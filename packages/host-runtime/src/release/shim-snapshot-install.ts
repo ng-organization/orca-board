@@ -28,6 +28,13 @@ import {
   type GitLauncherFastPathPolicy,
   type LauncherRenderParams,
 } from "./shim-launcher-render.ts";
+import {
+  computeLauncherSha256,
+  readShimInstallRecord,
+  shimInstallRecordsEqual,
+  writeShimInstallRecordAtomic,
+  type ShimInstallRecord,
+} from "./shim-install-record.ts";
 import { computeSnapshotDigest, unlockTreeWritable } from "./shim-snapshot-integrity.ts";
 
 const SHIM_SELF_MARKERS: readonly string[] = [
@@ -206,7 +213,7 @@ async function renderAndWriteShimLaunchers(params: {
   readonly gitShimPath: string;
   readonly ghShimPath: string;
   readonly options: InstallShimsFromSnapshotOptions;
-}): Promise<boolean> {
+}): Promise<{ readonly changed: boolean; readonly gitText: string; readonly ghText: string }> {
   const renderParams: LauncherRenderParams = {
     version: params.version,
     digest: params.digest,
@@ -221,9 +228,10 @@ async function renderAndWriteShimLaunchers(params: {
     releaseDir: params.releaseDir,
   };
   const gitText = renderGitLauncherScript(renderParams, params.options.fastPathPolicy);
+  const ghText = renderGhLauncherScript(renderParams);
   const gitChanged = await writeFileAtomicIfChanged(params.gitShimPath, gitText, 0o755);
-  const ghChanged = await writeFileAtomicIfChanged(params.ghShimPath, renderGhLauncherScript(renderParams), 0o755);
-  return gitChanged || ghChanged;
+  const ghChanged = await writeFileAtomicIfChanged(params.ghShimPath, ghText, 0o755);
+  return { changed: gitChanged || ghChanged, gitText, ghText };
 }
 
 export async function installShimsFromSnapshot(
@@ -265,7 +273,7 @@ export async function installShimsFromSnapshot(
   if (options.gitleaksSourcePath !== null && existsSync(options.gitleaksSourcePath)) {
     changed = (await copyFileAtomicIfChanged(options.gitleaksSourcePath, gitleaksPath, 0o755)) || changed;
   }
-  const launchersChanged = await renderAndWriteShimLaunchers({
+  const launchers = await renderAndWriteShimLaunchers({
     version: manifestRes.version,
     digest: snapOutcome.digest,
     releaseDir,
@@ -275,7 +283,29 @@ export async function installShimsFromSnapshot(
     ghShimPath,
     options,
   });
-  changed = launchersChanged || changed;
+  changed = launchers.changed || changed;
+  const expectedRecord: ShimInstallRecord = {
+    version: 1,
+    shims: {
+      git: {
+        path: gitShimPath,
+        sha256: computeLauncherSha256(launchers.gitText),
+        version: manifestRes.version,
+        digest: snapOutcome.digest,
+      },
+      gh: {
+        path: ghShimPath,
+        sha256: computeLauncherSha256(launchers.ghText),
+        version: manifestRes.version,
+        digest: snapOutcome.digest,
+      },
+    },
+  };
+  const existingRecord = await readShimInstallRecord(options.shimsDir);
+  if (!existingRecord.ok || !shimInstallRecordsEqual(existingRecord.record, expectedRecord)) {
+    await writeShimInstallRecordAtomic(options.shimsDir, expectedRecord);
+    changed = true;
+  }
   return {
     version: manifestRes.version,
     nodeVersion,

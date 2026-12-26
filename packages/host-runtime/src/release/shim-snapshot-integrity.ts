@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, lstat, readdir, readFile } from "node:fs/promises";
+import { chmod, lstat, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 
 export const REQUIRED_SNAPSHOT_FILES: readonly string[] = [
@@ -13,12 +13,21 @@ const EXECUTABLE_SNAPSHOT_FILES: ReadonlySet<string> = new Set([
   "git-push-hooks/pre-push",
 ]);
 
+const HASH_CHUNK_BYTES = 64 * 1024;
+
+export interface SnapshotDigestLimits {
+  readonly maxFiles?: number;
+  readonly maxFileBytes?: number;
+  readonly maxTotalBytes?: number;
+}
+
 export interface SnapshotIntegrityMessages {
   readonly disallowedSymlink: (rel: string) => string;
   readonly disallowedFileType: (rel: string) => string;
   readonly notRegularDirectory: string;
   readonly readFailed: (detail: string) => string;
   readonly missingRequiredFile: (req: string) => string;
+  readonly limitExceeded?: (detail: string) => string;
 }
 
 const DEFAULT_SNAPSHOT_MESSAGES: SnapshotIntegrityMessages = {
@@ -27,6 +36,7 @@ const DEFAULT_SNAPSHOT_MESSAGES: SnapshotIntegrityMessages = {
   notRegularDirectory: "snapshot path is not a regular directory",
   readFailed: (detail) => `failed to read snapshot directory (${detail})`,
   missingRequiredFile: (req) => `snapshot missing required file: ${req}`,
+  limitExceeded: (detail) => `snapshot exceeds limit (${detail})`,
 };
 
 export type SnapshotDigestResult =
@@ -41,53 +51,128 @@ function isEnoent(err: unknown): boolean {
   return err instanceof Error && "code" in err && err.code === "ENOENT";
 }
 
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
+function formatLimitExceeded(messages: SnapshotIntegrityMessages, detail: string): string {
+  return (messages.limitExceeded ?? DEFAULT_SNAPSHOT_MESSAGES.limitExceeded ?? ((text: string) => text))(detail);
+}
+
+interface CollectState {
+  readonly files: string[];
+  readonly dirs: string[];
+  readonly messages: SnapshotIntegrityMessages;
+  readonly limits: SnapshotDigestLimits | undefined;
+  readonly signal: AbortSignal | undefined;
+  totalBytes: number;
+}
+
 async function collectSnapshotEntries(
   rootDir: string,
   relPrefix: string,
-  files: string[],
-  dirs: string[],
-  messages: SnapshotIntegrityMessages = DEFAULT_SNAPSHOT_MESSAGES,
+  state: CollectState,
 ): Promise<string | null> {
+  state.signal?.throwIfAborted();
   const currentDir = relPrefix.length > 0 ? join(rootDir, relPrefix) : rootDir;
   const entries = await readdir(currentDir);
   for (const name of entries.sort(compareCodeUnits)) {
+    state.signal?.throwIfAborted();
     const rel = relPrefix.length > 0 ? `${relPrefix}/${name}` : name;
     const fullPath = join(rootDir, rel);
     const info = await lstat(fullPath);
-    if (info.isSymbolicLink()) return messages.disallowedSymlink(rel);
+    if (info.isSymbolicLink()) return state.messages.disallowedSymlink(rel);
     if (info.isDirectory()) {
-      dirs.push(rel);
-      const err = await collectSnapshotEntries(rootDir, rel, files, dirs, messages);
+      state.dirs.push(rel);
+      const err = await collectSnapshotEntries(rootDir, rel, state);
       if (err !== null) return err;
     } else if (info.isFile()) {
-      files.push(rel);
+      if (state.limits?.maxFiles !== undefined && state.files.length >= state.limits.maxFiles) {
+        return formatLimitExceeded(state.messages, `file count > ${String(state.limits.maxFiles)}`);
+      }
+      if (state.limits?.maxFileBytes !== undefined && info.size > state.limits.maxFileBytes) {
+        return formatLimitExceeded(state.messages, `${rel} size > ${String(state.limits.maxFileBytes)} bytes`);
+      }
+      state.totalBytes += info.size;
+      if (state.limits?.maxTotalBytes !== undefined && state.totalBytes > state.limits.maxTotalBytes) {
+        return formatLimitExceeded(state.messages, `total size > ${String(state.limits.maxTotalBytes)} bytes`);
+      }
+      state.files.push(rel);
     } else {
-      return messages.disallowedFileType(rel);
+      return state.messages.disallowedFileType(rel);
     }
   }
   return null;
 }
 
+async function hashFileStreaming(params: {
+  readonly filePath: string;
+  readonly rel: string;
+  readonly hash: ReturnType<typeof createHash>;
+  readonly buffer: Buffer;
+  readonly messages: SnapshotIntegrityMessages;
+  readonly limits: SnapshotDigestLimits | undefined;
+  readonly signal: AbortSignal | undefined;
+  readonly readBudget: { totalBytes: number };
+}): Promise<string | null> {
+  const handle = await open(params.filePath, "r");
+  try {
+    let fileBytes = 0;
+    let position = 0;
+    for (;;) {
+      params.signal?.throwIfAborted();
+      const { bytesRead } = await handle.read(params.buffer, 0, params.buffer.length, position);
+      if (bytesRead === 0) break;
+      position += bytesRead;
+      fileBytes += bytesRead;
+      params.readBudget.totalBytes += bytesRead;
+      if (params.limits?.maxFileBytes !== undefined && fileBytes > params.limits.maxFileBytes) {
+        return formatLimitExceeded(params.messages, `${params.rel} size > ${String(params.limits.maxFileBytes)} bytes`);
+      }
+      if (params.limits?.maxTotalBytes !== undefined && params.readBudget.totalBytes > params.limits.maxTotalBytes) {
+        return formatLimitExceeded(params.messages, `total size > ${String(params.limits.maxTotalBytes)} bytes`);
+      }
+      params.hash.update(params.buffer.subarray(0, bytesRead));
+    }
+    return null;
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function computeSnapshotDigest(
   releaseDir: string,
-  options?: { readonly requireManifest?: boolean; readonly messages?: SnapshotIntegrityMessages },
+  options?: {
+    readonly requireManifest?: boolean;
+    readonly messages?: SnapshotIntegrityMessages;
+    readonly signal?: AbortSignal;
+    readonly limits?: SnapshotDigestLimits;
+  },
 ): Promise<SnapshotDigestResult> {
   const messages = options?.messages ?? DEFAULT_SNAPSHOT_MESSAGES;
-  const files: string[] = [];
-  const dirs: string[] = [];
+  const state: CollectState = {
+    files: [],
+    dirs: [],
+    messages,
+    limits: options?.limits,
+    signal: options?.signal,
+    totalBytes: 0,
+  };
   try {
+    options?.signal?.throwIfAborted();
     const rootInfo = await lstat(releaseDir);
     if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) {
       return { ok: false, reason: messages.notRegularDirectory };
     }
-    const walkErr = await collectSnapshotEntries(releaseDir, "", files, dirs, messages);
+    const walkErr = await collectSnapshotEntries(releaseDir, "", state);
     if (walkErr !== null) return { ok: false, reason: walkErr };
   } catch (err: unknown) {
+    if (isAbortError(err)) throw err;
     const detail = err instanceof Error ? err.message : String(err);
     return { ok: false, reason: messages.readFailed(detail) };
   }
 
-  const fileSet = new Set(files);
+  const fileSet = new Set(state.files);
   const required =
     options?.requireManifest === false
       ? REQUIRED_SNAPSHOT_FILES.filter((item) => item !== "manifest.json")
@@ -98,13 +183,32 @@ export async function computeSnapshotDigest(
     }
   }
 
-  const sortedFiles = [...files].sort(compareCodeUnits);
+  const sortedFiles = [...state.files].sort(compareCodeUnits);
   const hash = createHash("sha256");
-  for (const rel of sortedFiles) {
-    hash.update(rel);
-    hash.update("\0");
-    hash.update(await readFile(join(releaseDir, rel)));
-    hash.update("\0");
+  const buffer = Buffer.alloc(HASH_CHUNK_BYTES);
+  const readBudget = { totalBytes: 0 };
+  try {
+    for (const rel of sortedFiles) {
+      options?.signal?.throwIfAborted();
+      hash.update(rel);
+      hash.update("\0");
+      const limitErr = await hashFileStreaming({
+        filePath: join(releaseDir, rel),
+        rel,
+        hash,
+        buffer,
+        messages,
+        limits: options?.limits,
+        signal: options?.signal,
+        readBudget,
+      });
+      if (limitErr !== null) return { ok: false, reason: limitErr };
+      hash.update("\0");
+    }
+  } catch (err: unknown) {
+    if (isAbortError(err)) throw err;
+    const detail = err instanceof Error ? err.message : String(err);
+    return { ok: false, reason: messages.readFailed(detail) };
   }
   return { ok: true, digest: hash.digest("hex"), files: sortedFiles };
 }
@@ -113,15 +217,21 @@ export async function lockSnapshotReadonly(
   releaseDir: string,
   messages: SnapshotIntegrityMessages = DEFAULT_SNAPSHOT_MESSAGES,
 ): Promise<void> {
-  const files: string[] = [];
-  const dirs: string[] = [];
-  const walkErr = await collectSnapshotEntries(releaseDir, "", files, dirs, messages);
+  const state: CollectState = {
+    files: [],
+    dirs: [],
+    messages,
+    limits: undefined,
+    signal: undefined,
+    totalBytes: 0,
+  };
+  const walkErr = await collectSnapshotEntries(releaseDir, "", state);
   if (walkErr !== null) throw new Error(walkErr);
-  for (const rel of files) {
+  for (const rel of state.files) {
     const mode = EXECUTABLE_SNAPSHOT_FILES.has(rel) ? 0o555 : 0o444;
     await chmod(join(releaseDir, rel), mode);
   }
-  const deepestFirst = [...dirs].sort((a, b) => b.split("/").length - a.split("/").length);
+  const deepestFirst = [...state.dirs].sort((a, b) => b.split("/").length - a.split("/").length);
   for (const rel of deepestFirst) {
     await chmod(join(releaseDir, rel), 0o555);
   }
@@ -129,17 +239,23 @@ export async function lockSnapshotReadonly(
 }
 
 export async function verifySnapshotReadonlyPermissions(releaseDir: string): Promise<boolean> {
-  const files: string[] = [];
-  const dirs: string[] = [];
+  const state: CollectState = {
+    files: [],
+    dirs: [],
+    messages: DEFAULT_SNAPSHOT_MESSAGES,
+    limits: undefined,
+    signal: undefined,
+    totalBytes: 0,
+  };
   try {
     const rootInfo = await lstat(releaseDir);
     if (!rootInfo.isDirectory() || (rootInfo.mode & 0o222) !== 0) return false;
-    const walkErr = await collectSnapshotEntries(releaseDir, "", files, dirs);
+    const walkErr = await collectSnapshotEntries(releaseDir, "", state);
     if (walkErr !== null) return false;
-    for (const rel of dirs) {
+    for (const rel of state.dirs) {
       if (((await lstat(join(releaseDir, rel))).mode & 0o222) !== 0) return false;
     }
-    for (const rel of files) {
+    for (const rel of state.files) {
       if (((await lstat(join(releaseDir, rel))).mode & 0o222) !== 0) return false;
     }
     return true;

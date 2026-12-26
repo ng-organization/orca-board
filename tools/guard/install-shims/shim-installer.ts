@@ -3,8 +3,10 @@ import { chmod, mkdir, readdir, realpath, rename, rm, stat, symlink, writeFile }
 import { join } from "node:path";
 import {
   assertNotOwnerCopyInIsolatedRun,
+  computeLauncherSha256,
   installRuntimeNodeAtomic,
   normalizeToolVersion,
+  writeShimInstallRecordAtomic,
 } from "@orca-board/host-runtime";
 import { isEnoentError } from "../../quality/check-shared.ts";
 import {
@@ -242,8 +244,27 @@ async function writeLaunchersAndCurrentPointer(params: {
     ghShimPath,
     releaseDir: params.releaseDir,
   };
-  await writeAtomicFile(gitShimPath, renderGitLauncherScript(renderParams), 0o755);
-  await writeAtomicFile(ghShimPath, renderGhLauncherScript(renderParams), 0o755);
+  const gitContent = renderGitLauncherScript(renderParams);
+  const ghContent = renderGhLauncherScript(renderParams);
+  await writeAtomicFile(gitShimPath, gitContent, 0o755);
+  await writeAtomicFile(ghShimPath, ghContent, 0o755);
+  await writeShimInstallRecordAtomic(params.paths.installDir, {
+    version: 1,
+    shims: {
+      git: {
+        path: gitShimPath,
+        sha256: computeLauncherSha256(gitContent),
+        version: params.version,
+        digest: params.digest,
+      },
+      gh: {
+        path: ghShimPath,
+        sha256: computeLauncherSha256(ghContent),
+        version: params.version,
+        digest: params.digest,
+      },
+    },
+  });
   const currentLinkPath = join(params.paths.installDir, "current");
   await writeAtomicSymlink(currentLinkPath, join("releases", params.version));
   await pruneOldReleases(params.releasesRoot, params.version);

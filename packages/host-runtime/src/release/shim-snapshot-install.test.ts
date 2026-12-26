@@ -12,6 +12,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import {
+  computeLauncherSha256,
+  readShimInstallRecord,
+  resolveShimInstallRecordPath,
+} from "./shim-install-record.ts";
 import { computeSnapshotDigest, lockSnapshotReadonly, unlockTreeWritable } from "./shim-snapshot-integrity.ts";
 import { installShimsFromSnapshot } from "./shim-snapshot-install.ts";
 import { installRuntimeNodeAtomic } from "../leak-guard/shim-runtime-node.ts";
@@ -88,6 +93,25 @@ it("installs full bash fast-path shims bound to standalone <shimsDir>/runtime/no
   });
   expect(second.changed).toBe(false);
   expect(readFileSync(second.gitShimPath, "utf8")).toBe(gitShim);
+
+  const record = await readShimInstallRecord(shimsDir);
+  expect(record.ok).toBe(true);
+  if (record.ok) {
+    expect(record.record.shims.git.path).toBe(first.gitShimPath);
+    expect(record.record.shims.git.sha256).toBe(computeLauncherSha256(gitShim));
+    expect(record.record.shims.git.digest).toBe(first.digest);
+    expect(record.record.shims.gh.path).toBe(first.ghShimPath);
+    expect(record.record.shims.gh.sha256).toBe(computeLauncherSha256(readFileSync(first.ghShimPath, "utf8")));
+  }
+
+  rmSync(resolveShimInstallRecordPath(shimsDir));
+  const repaired = await installShimsFromSnapshot({
+    snapshotSourceDir: snapSrc, gitleaksSourcePath: fakeGitleaks,
+    installRoot, binDir, shimsDir, privateConfigPath: join(root, "private.toml"),
+    fastPathPolicy: FAST_PATH_POLICY, envPath: `${binDir}:/usr/bin:/bin`,
+  });
+  expect(repaired.changed).toBe(true);
+  expect((await readShimInstallRecord(shimsDir)).ok).toBe(true);
 });
 
 it("replaces an existing read-only (0555/0444) snapshot cleanly without EACCES", async () => {

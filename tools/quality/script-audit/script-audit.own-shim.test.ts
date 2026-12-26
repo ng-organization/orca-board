@@ -1,6 +1,24 @@
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import {
+  computeLauncherSha256,
+  renderGhLauncherScript as renderSharedGhLauncherScript,
+  renderGitLauncherScript as renderSharedGitLauncherScript,
+  resolveShimInstallRecordPath,
+  writeShimInstallRecordAtomic,
+  type GitLauncherFastPathPolicy,
+  type ShimInstallRecord,
+} from "@orca-board/host-runtime";
+import {
+  GIT_AI_ENV_WHITELIST,
+  GIT_FAST_PATH_REV_PARSE_FLAGS,
+  GIT_GLOBAL_BOOLEAN_FLAGS,
+  GIT_GLOBAL_EQUALS_FLAGS,
+  GIT_GLOBAL_EXIT_FLAGS,
+  GIT_GLOBAL_VALUE_FLAGS,
+  GIT_GUARD_DENIED_ENV_KEYS,
+} from "@orca-board/outbound-args";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   renderGhLauncherScript,
@@ -9,12 +27,24 @@ import {
 } from "../../guard/install-shims/shim-installer-render.ts";
 import { computeSnapshotDigest } from "../../guard/install-shims/shim-integrity.ts";
 import { runScriptAudit } from "../audit-scripts.ts";
-import { day, linesAbout } from "./script-audit.acceptance-test-fixture.ts";
+import { day, linesAbout, markedScript, script } from "./script-audit.acceptance-test-fixture.ts";
+
+const FAST_PATH_POLICY: GitLauncherFastPathPolicy = {
+  deniedEnvKeys: GIT_GUARD_DENIED_ENV_KEYS,
+  envWhitelist: GIT_AI_ENV_WHITELIST,
+  globalValueFlags: GIT_GLOBAL_VALUE_FLAGS,
+  globalExitFlags: GIT_GLOBAL_EXIT_FLAGS,
+  globalBooleanFlags: GIT_GLOBAL_BOOLEAN_FLAGS,
+  globalEqualsFlags: GIT_GLOBAL_EQUALS_FLAGS,
+  revParseFlags: GIT_FAST_PATH_REV_PARSE_FLAGS,
+};
 
 let root: string;
 let homeDir: string;
 let binDir: string;
+let shimsDir: string;
 let releaseDir: string;
+let nodeBin: string;
 let env: Readonly<Record<string, string>>;
 
 async function writeText(filePath: string, content: string, mode = 0o644): Promise<void> {
@@ -35,10 +65,12 @@ async function createSnapshot(dir: string, version: string): Promise<string> {
   return digest.digest;
 }
 
-function buildParams(overrides: Partial<LauncherRenderParams> & { readonly digest: string; readonly version: string }): LauncherRenderParams {
+function buildParams(
+  overrides: Partial<LauncherRenderParams> & { readonly digest: string; readonly version: string },
+): LauncherRenderParams {
   return {
     bashBin: "/bin/bash",
-    nodeBin: "/usr/bin/node",
+    nodeBin,
     realGit: "/usr/bin/git",
     realGh: "/usr/bin/gh",
     gitleaksBin: "/usr/local/bin/gitleaks",
@@ -50,21 +82,57 @@ function buildParams(overrides: Partial<LauncherRenderParams> & { readonly diges
   };
 }
 
-async function installSyntheticShims(version = "nogit-11112222"): Promise<LauncherRenderParams> {
-  const digest = await createSnapshot(releaseDir, version);
-  const params = buildParams({ version, digest });
-  await writeText(params.gitShimPath, renderGitLauncherScript(params), 0o755);
-  await writeText(params.ghShimPath, renderGhLauncherScript(params), 0o755);
-  return params;
+async function writeRecordFor(params: LauncherRenderParams, gitText: string, ghText: string): Promise<ShimInstallRecord> {
+  const record: ShimInstallRecord = {
+    version: 1,
+    shims: {
+      git: {
+        path: params.gitShimPath,
+        sha256: computeLauncherSha256(gitText),
+        version: params.version,
+        digest: params.digest,
+      },
+      gh: {
+        path: params.ghShimPath,
+        sha256: computeLauncherSha256(ghText),
+        version: params.version,
+        digest: params.digest,
+      },
+    },
+  };
+  await writeShimInstallRecordAtomic(shimsDir, record);
+  return record;
 }
 
-async function audit(weekly = false, now = day(0)) {
+async function installSyntheticShims(version = "nogit-11112222"): Promise<{
+  readonly params: LauncherRenderParams;
+  readonly gitText: string;
+  readonly ghText: string;
+  readonly record: ShimInstallRecord;
+}> {
+  const targetReleaseDir = join(shimsDir, "releases", version);
+  const digest = await createSnapshot(targetReleaseDir, version);
+  const params = buildParams({ version, digest, releaseDir: targetReleaseDir });
+  const gitText = renderGitLauncherScript(params);
+  const ghText = renderGhLauncherScript(params);
+  await writeText(nodeBin, "#!/bin/sh\necho v22.0.0\n", 0o755);
+  await writeText(params.gitShimPath, gitText, 0o755);
+  await writeText(params.ghShimPath, ghText, 0o755);
+  const record = await writeRecordFor(params, gitText, ghText);
+  return { params, gitText, ghText, record };
+}
+
+async function audit(options?: {
+  readonly weekly?: boolean;
+  readonly now?: Date;
+  readonly env?: Readonly<Record<string, string>>;
+}) {
   return runScriptAudit({
-    weekly,
-    env,
+    weekly: options?.weekly ?? false,
+    env: options?.env ?? env,
     homeDir,
-    now,
-    lookupIssue: () => Promise.reject(new Error("替身检查不应查 GitHub")),
+    now: options?.now ?? day(0),
+    lookupIssue: (issueNumber) => Promise.resolve({ kind: "open", title: `#${String(issueNumber)}` }),
   });
 }
 
@@ -72,10 +140,13 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "orca-own-shim-unit-"));
   homeDir = join(root, "home");
   binDir = join(homeDir, ".local", "bin");
-  releaseDir = join(root, "data", "orca-board-shims", "releases", "nogit-11112222");
+  shimsDir = join(root, "xdg-data", "orca-board-shims");
+  releaseDir = join(shimsDir, "releases", "nogit-11112222");
+  nodeBin = join(shimsDir, "runtime", "node");
   env = {
     HOME: homeDir,
     XDG_CONFIG_HOME: join(root, "xdg-config"),
+    XDG_DATA_HOME: join(root, "xdg-data"),
     XDG_STATE_HOME: join(root, "xdg-state"),
   };
   await writeText(
@@ -89,20 +160,63 @@ afterEach(async () => {
 });
 
 describe("script-audit-own-shim 边界", () => {
-  it("路径里带单引号的合法 git、gh 替身也能核对通过", async () => {
+  it("路径里带单引号的合法 git、gh 替身（含状态目录不同）也能核对通过", async () => {
     await installSyntheticShims();
+    const otherStateEnv = { ...env, XDG_STATE_HOME: join(root, "other-state") };
+    const result = await audit({ env: otherStateEnv });
+    expect(result.exitCode).toBe(0);
+    expect(linesAbout(result.output, ".local/bin/git")).toEqual([]);
+    expect(linesAbout(result.output, ".local/bin/gh")).toEqual([]);
+  });
+
+  it("英文头替身（orca setup / upgrade 渲染）与安装记录匹配时核对通过", async () => {
+    const version = "nogit-aaaa2222";
+    const targetReleaseDir = join(shimsDir, "releases", version);
+    const digest = await createSnapshot(targetReleaseDir, version);
+    const params = buildParams({ version, digest, releaseDir: targetReleaseDir });
+    const gitText = renderSharedGitLauncherScript(params, FAST_PATH_POLICY);
+    const ghText = renderSharedGhLauncherScript(params);
+    await writeText(params.gitShimPath, gitText, 0o755);
+    await writeText(params.ghShimPath, ghText, 0o755);
+    await writeRecordFor(params, gitText, ghText);
+
     const result = await audit();
     expect(result.exitCode).toBe(0);
     expect(linesAbout(result.output, ".local/bin/git")).toEqual([]);
     expect(linesAbout(result.output, ".local/bin/gh")).toEqual([]);
   });
 
+  it("安装记录缺失、损坏、过大或变成软链接时，一律照列「替身被改过」", async () => {
+    await installSyntheticShims();
+    const recordPath = resolveShimInstallRecordPath(shimsDir);
+
+    await rm(recordPath);
+    const missing = await audit();
+    expect(linesAbout(missing.output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
+    expect(linesAbout(missing.output, ".local/bin/gh")).toEqual([expect.stringContaining("替身被改过")]);
+
+    await writeText(recordPath, "{broken");
+    const invalid = await audit();
+    expect(linesAbout(invalid.output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
+    expect(linesAbout(invalid.output, ".local/bin/gh")).toEqual([expect.stringContaining("替身被改过")]);
+
+    await writeText(recordPath, "x".repeat(20 * 1024));
+    const oversized = await audit();
+    expect(linesAbout(oversized.output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
+
+    const realRecord = join(root, "outside-record.json");
+    await writeText(realRecord, "{}");
+    await rm(recordPath);
+    await symlink(realRecord, recordPath);
+    const linked = await audit();
+    expect(linesAbout(linked.output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
+  });
+
   it("把真替身原样拷到别的文件名或别的目录，照列", async () => {
-    const params = await installSyntheticShims();
-    const gitContent = renderGitLauncherScript(params);
-    await writeText(join(binDir, "git-copy.sh"), gitContent, 0o755);
+    const { params, gitText } = await installSyntheticShims();
+    await writeText(join(binDir, "git-copy.sh"), gitText, 0o755);
     const otherBin = join(homeDir, "other-bin");
-    await writeText(join(otherBin, "git"), gitContent, 0o755);
+    await writeText(join(otherBin, "git"), gitText, 0o755);
     await writeText(
       join(env["XDG_CONFIG_HOME"] ?? "", "orca-board", "script-audit.toml"),
       'directories = ["~/.local/bin", "~/other-bin"]\n',
@@ -111,53 +225,138 @@ describe("script-audit-own-shim 边界", () => {
     expect(linesAbout(result.output, ".local/bin/git-copy.sh")).toEqual([expect.stringContaining("没有记号")]);
     expect(linesAbout(result.output, "other-bin/git")).toEqual([expect.stringContaining("替身被改过")]);
     expect(linesAbout(result.output, ".local/bin/git：")).toEqual([]);
+    expect(params.gitShimPath).toBe(join(binDir, "git"));
   });
 
-  it("替换成 CRLF、末尾多空行、改环境变量名，都判「替身被改过」", async () => {
-    const params = await installSyntheticShims();
-    const origGit = renderGitLauncherScript(params);
-    const origGh = renderGhLauncherScript(params);
+  it("替换成 CRLF、末尾多空行、改环境变量名，或篡改安装记录的摘要/版本，都判「替身被改过」", async () => {
+    const { params, gitText, ghText, record } = await installSyntheticShims();
 
-    await writeText(params.gitShimPath, origGit.replaceAll("\n", "\r\n"), 0o755);
+    await writeText(params.gitShimPath, gitText.replaceAll("\n", "\r\n"), 0o755);
     expect(linesAbout((await audit()).output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
 
-    await writeText(params.gitShimPath, `${origGit}\n`, 0o755);
+    await writeText(params.gitShimPath, `${gitText}\n`, 0o755);
     expect(linesAbout((await audit()).output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
 
-    await writeText(params.ghShimPath, origGh.replace("ORCA_BOARD_SHIM_DIGEST=", "ORCA_BOARD_SHIM_DIGESX="), 0o755);
+    await writeText(params.gitShimPath, gitText, 0o755);
+    await writeText(params.ghShimPath, ghText.replace("ORCA_BOARD_SHIM_DIGEST=", "ORCA_BOARD_SHIM_DIGESX="), 0o755);
     expect(linesAbout((await audit()).output, ".local/bin/gh")).toEqual([expect.stringContaining("替身被改过")]);
+
+    await writeText(params.ghShimPath, ghText, 0o755);
+    await writeShimInstallRecordAtomic(shimsDir, {
+      version: 1,
+      shims: {
+        git: { ...record.shims.git, sha256: "0".repeat(64) },
+        gh: { ...record.shims.gh, digest: "0".repeat(64) },
+      },
+    });
+    const badRecord = await audit();
+    expect(linesAbout(badRecord.output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
+    expect(linesAbout(badRecord.output, ".local/bin/gh")).toEqual([expect.stringContaining("替身被改过")]);
   });
 
-  it("manifest 版本与替身记录的版本不一致（即使摘要对上）也判「替身被改过」", async () => {
-    await installSyntheticShims("nogit-11112222");
+  it("manifest 版本不一致或格式损坏时判「替身被改过」，且报错不带问号乱码", async () => {
+    const { params, gitText, ghText } = await installSyntheticShims("nogit-11112222");
     const tamperedDigest = await createSnapshot(releaseDir, "nogit-99998888");
-    const params = buildParams({ version: "nogit-11112222", digest: tamperedDigest });
-    await writeText(params.ghShimPath, renderGhLauncherScript(params), 0o755);
-    const result = await audit();
-    expect(linesAbout(result.output, ".local/bin/gh")).toEqual([expect.stringContaining("替身被改过")]);
+    const mismatched = buildParams({ version: "nogit-11112222", digest: tamperedDigest });
+    const nextGhText = renderGhLauncherScript(mismatched);
+    await writeText(mismatched.ghShimPath, nextGhText, 0o755);
+    await writeRecordFor(mismatched, gitText, nextGhText);
+    const mismatchResult = await audit();
+    expect(linesAbout(mismatchResult.output, ".local/bin/gh")).toEqual([expect.stringContaining("替身被改过")]);
+
+    await writeText(join(releaseDir, "manifest.json"), "{not-json");
+    const brokenManifest = await audit();
+    const gitLines = linesAbout(brokenManifest.output, ".local/bin/git");
+    expect(gitLines).toEqual([expect.stringContaining("替身被改过")]);
+    expect(gitLines[0]).not.toContain("?");
+    expect(params.ghShimPath).toBe(join(binDir, "gh"));
+    expect(ghText.length).toBeGreaterThan(0);
   });
 
   it("快照路径被换成软链接，判「替身被改过」", async () => {
-    const linkDir = join(root, "data", "orca-board-shims", "releases", "nogit-symlink");
-    const digest = await createSnapshot(releaseDir, "nogit-symlink");
+    const version = "nogit-symlink";
+    const linkDir = join(shimsDir, "releases", version);
+    const digest = await createSnapshot(releaseDir, version);
     await symlink(releaseDir, linkDir);
-    const params = buildParams({ version: "nogit-symlink", digest, releaseDir: linkDir });
-    await writeText(params.gitShimPath, renderGitLauncherScript(params), 0o755);
+    const params = buildParams({ version, digest, releaseDir: linkDir });
+    const gitText = renderGitLauncherScript(params);
+    const ghText = renderGhLauncherScript(params);
+    await writeText(params.gitShimPath, gitText, 0o755);
+    await writeText(params.ghShimPath, ghText, 0o755);
+    await writeRecordFor(params, gitText, ghText);
     const result = await audit();
     expect(linesAbout(result.output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
   });
 
+  it("假 git 替身指向含 1 GB 稀疏文件的目录时直接拦下，不把大文件读进内存", async () => {
+    await installSyntheticShims();
+    const bigDir = join(root, "big-dir");
+    await mkdir(bigDir, { recursive: true });
+    const sparsePath = join(bigDir, "huge.bin");
+    const handle = await open(sparsePath, "w");
+    await handle.truncate(1024 * 1024 * 1024);
+    await handle.close();
+
+    const otherBin = join(homeDir, "other-bin");
+    const forgedParams = buildParams({
+      version: "fake-big",
+      digest: "f".repeat(64),
+      gitShimPath: join(otherBin, "git"),
+      releaseDir: bigDir,
+    });
+    await writeText(forgedParams.gitShimPath, renderGitLauncherScript(forgedParams), 0o755);
+    await writeText(
+      join(env["XDG_CONFIG_HOME"] ?? "", "orca-board", "script-audit.toml"),
+      'directories = ["~/other-bin"]\n',
+    );
+    const result = await audit();
+    expect(linesAbout(result.output, "other-bin/git")).toEqual([expect.stringContaining("替身被改过")]);
+  });
+
+  it("超过 64 KB 且带有效记号的假替身（无论有没有安装记录）照列「替身被改过」", async () => {
+    const { params, gitText } = await installSyntheticShims();
+    const marker = `# ${["STOP", "GAP"].join("")}(#11)`;
+    const [shebang = "", ...rest] = gitText.split("\n");
+    const bloated = [shebang, marker, ...rest, `# ${"x".repeat(70_000)}`, ""].join("\n");
+    await writeText(params.gitShimPath, bloated, 0o755);
+    expect(linesAbout((await audit()).output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
+
+    await rm(resolveShimInstallRecordPath(shimsDir));
+    expect(linesAbout((await audit()).output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
+  });
+
+  it("自写 git/gh 包装脚本只含个别 ORCA_BOARD_* 变量时仍按普通脚本判断", async () => {
+    const otherBin = join(homeDir, "other-bin");
+    await writeText(
+      join(otherBin, "gh"),
+      markedScript(11, 'ORCA_BOARD_REAL_GH=/usr/bin/gh exec /usr/bin/gh "$@"'),
+      0o755,
+    );
+    await writeText(
+      join(otherBin, "git"),
+      script('ORCA_BOARD_REAL_GIT=/usr/bin/git ORCA_BOARD_GITLEAKS_BIN=/usr/bin/gitleaks exec /usr/bin/git "$@"'),
+      0o755,
+    );
+    await writeText(
+      join(env["XDG_CONFIG_HOME"] ?? "", "orca-board", "script-audit.toml"),
+      'directories = ["~/other-bin"]\n',
+    );
+    const result = await audit();
+    expect(linesAbout(result.output, "other-bin/gh")).toEqual([]);
+    expect(linesAbout(result.output, "other-bin/git")).toEqual([expect.stringContaining("没有记号")]);
+  });
+
   it("每周摘要会把被改过的替身单列计数", async () => {
-    const params = await installSyntheticShims();
+    const { params, ghText } = await installSyntheticShims();
     await chmod(params.ghShimPath, 0o755);
-    await writeText(params.ghShimPath, `${renderGhLauncherScript(params)}\n`, 0o755);
-    const result = await audit(true);
+    await writeText(params.ghShimPath, `${ghText}\n`, 0o755);
+    const result = await audit({ weekly: true });
     expect(result.exitCode).toBe(0);
     expect(result.output).toContain("替身被改过 1 个");
   });
 
   it("上次记录里存过旧版本替身，升完重装照样不列", async () => {
-    const oldParams = await installSyntheticShims("nogit-11112222");
+    const { params: oldParams } = await installSyntheticShims("nogit-11112222");
     await writeText(
       join(env["XDG_STATE_HOME"] ?? "", "orca-board", "script-audit-record.json"),
       JSON.stringify({
@@ -171,11 +370,8 @@ describe("script-audit-own-shim 边界", () => {
         noticeAt: null,
       }),
     );
-    const newReleaseDir = join(root, "data", "orca-board-shims", "releases", "nogit-33334444");
-    const newDigest = await createSnapshot(newReleaseDir, "nogit-33334444");
-    const newParams = buildParams({ version: "nogit-33334444", digest: newDigest, releaseDir: newReleaseDir });
-    await writeText(newParams.gitShimPath, renderGitLauncherScript(newParams), 0o755);
-    const result = await audit(false, day(1));
+    await installSyntheticShims("nogit-33334444");
+    const result = await audit({ now: day(1) });
     expect(result.exitCode).toBe(0);
     expect(linesAbout(result.output, ".local/bin/git")).toEqual([]);
   });

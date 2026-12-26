@@ -1,52 +1,59 @@
-import { open, readFile } from "node:fs/promises";
-import { basename, isAbsolute, join } from "node:path";
+import { createHash } from "node:crypto";
+import { lstat, open, realpath } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
-import { z } from "zod";
-import { formatUnknownError } from "../check-shared.ts";
 import {
-  assertValidShebangBinary,
-  renderGhLauncherScript,
-  renderGitLauncherScript,
-  type LauncherRenderParams,
-} from "../../guard/install-shims/shim-installer-render.ts";
-import { computeSnapshotDigest } from "../../guard/install-shims/shim-integrity.ts";
+  computeSnapshotDigest,
+  isValidShimReleaseVersion,
+  readShimInstallRecord,
+  resolveShimsInstallDir,
+  type ReadShimInstallRecordResult,
+  type ShimInstallRecordEntry,
+  type SnapshotDigestLimits,
+  type SnapshotIntegrityMessages,
+} from "@orca-board/host-runtime";
+import { z } from "zod";
+import { formatUnknownError, isEnoentError } from "../check-shared.ts";
 import type { ScannedScript } from "./script-audit-scan.ts";
 
 type ShimKind = "git" | "gh";
+
+export interface OwnShimVerifierOptions {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly homeDir: string;
+}
 
 export type OwnShimCheckResult =
   | { readonly kind: "not_shim" }
   | { readonly kind: "valid" }
   | { readonly kind: "tampered"; readonly detail: string };
 
-interface ShimLayout {
-  readonly selfVar: string;
-  readonly firstRealVar: string;
-  readonly secondRealVar: string;
-  readonly entrySuffix: string;
-}
-
-const SHIM_LAYOUTS: Readonly<Record<ShimKind, ShimLayout>> = {
-  git: {
-    selfVar: "ORCA_BOARD_GIT_SHIM",
-    firstRealVar: "ORCA_BOARD_REAL_GIT",
-    secondRealVar: "ORCA_BOARD_REAL_GH",
-    entrySuffix: "/check-git-push.mjs",
-  },
-  gh: {
-    selfVar: "ORCA_BOARD_GH_SHIM",
-    firstRealVar: "ORCA_BOARD_REAL_GH",
-    secondRealVar: "ORCA_BOARD_REAL_GIT",
-    entrySuffix: "/check-outbound-github.mjs",
-  },
-};
-
 /** 正常生成的替身只有几 KB；超过这个大小不再整份读进内存。 */
 const MAX_SHIM_FILE_BYTES = 64 * 1024;
-const SHA256_HEX_RE = /^[0-9a-f]{64}$/u;
-const QUOTED_VALUE = "'(?:[^'\\0\\r\\n]|'\\\\'')*'";
-const SHIM_ENV_MARKER_RE =
-  /(?:^|\n)ORCA_BOARD_(?:SHIM_VERSION|SHIM_DIGEST|GIT_SHIM|GH_SHIM|REAL_GIT|REAL_GH|NODE_BIN|GITLEAKS_BIN|PRIVATE_GITLEAKS)=/u;
+const MAX_MANIFEST_BYTES = 256 * 1024;
+const READ_CHUNK_BYTES = 16 * 1024;
+
+const SNAPSHOT_LIMITS: SnapshotDigestLimits = {
+  maxFiles: 256,
+  maxFileBytes: 8 * 1024 * 1024,
+  maxTotalBytes: 32 * 1024 * 1024,
+};
+
+const ZH_SNAPSHOT_MESSAGES: SnapshotIntegrityMessages = {
+  disallowedSymlink: (rel) => `快照目录包含非法符号链接：${rel}`,
+  disallowedFileType: (rel) => `快照目录包含非法文件类型：${rel}`,
+  notRegularDirectory: "快照路径不是普通目录",
+  readFailed: (detail) => `读取快照目录失败（${detail}）`,
+  missingRequiredFile: (req) => `快照缺少核心文件：${req}`,
+  limitExceeded: (detail) => `快照超过大小或文件数上限（${detail}）`,
+};
+
+const OWN_SHIM_VERSION_RE = /(?:^|\n)ORCA_BOARD_SHIM_VERSION='([^'\0\r\n]*)'/u;
+const OWN_SHIM_DIGEST_RE = /(?:^|\n)ORCA_BOARD_SHIM_DIGEST='([^'\0\r\n]*)'/u;
+const OWN_SHIM_SELF_RE: Readonly<Record<ShimKind, RegExp>> = {
+  git: /(?:^|\n)ORCA_BOARD_GIT_SHIM='/u,
+  gh: /(?:^|\n)ORCA_BOARD_GH_SHIM='/u,
+};
 
 const ManifestSchema = z.object({ version: z.string() });
 
@@ -54,27 +61,10 @@ type SnapshotVerification =
   | { readonly ok: true; readonly digest: string; readonly version: string }
   | { readonly ok: false; readonly reason: string };
 
-function buildEnvBlockRegex(layout: ShimLayout): RegExp {
-  return new RegExp(
-    [
-      `^ORCA_BOARD_SHIM_VERSION=(${QUOTED_VALUE}) \\\\$`,
-      `^ORCA_BOARD_SHIM_DIGEST=(${QUOTED_VALUE}) \\\\$`,
-      `^${layout.selfVar}=(${QUOTED_VALUE}) \\\\$`,
-      `^${layout.firstRealVar}=(${QUOTED_VALUE}) \\\\$`,
-      `^${layout.secondRealVar}=(${QUOTED_VALUE}) \\\\$`,
-      `^ORCA_BOARD_NODE_BIN=(${QUOTED_VALUE}) \\\\$`,
-      `^ORCA_BOARD_GITLEAKS_BIN=(${QUOTED_VALUE}) \\\\$`,
-      `^ORCA_BOARD_PRIVATE_GITLEAKS=(${QUOTED_VALUE}) \\\\$`,
-      `^exec (${QUOTED_VALUE}) (${QUOTED_VALUE}) "\\$@"$`,
-    ].join("\n"),
-    "mu",
-  );
-}
-
-const ENV_BLOCK_REGEXES: Readonly<Record<ShimKind, RegExp>> = {
-  git: buildEnvBlockRegex(SHIM_LAYOUTS.git),
-  gh: buildEnvBlockRegex(SHIM_LAYOUTS.gh),
-};
+type CandidateRead =
+  | { readonly kind: "ok"; readonly content: string; readonly sha256: string }
+  | { readonly kind: "too_large"; readonly prefix: string }
+  | { readonly kind: "not_regular" };
 
 function tampered(detail: string): OwnShimCheckResult {
   return { kind: "tampered", detail };
@@ -85,125 +75,233 @@ function shimKindOf(filePath: string): ShimKind | null {
   return name === "git" || name === "gh" ? name : null;
 }
 
-function unquoteShellSingle(literal: string): string {
-  return literal.slice(1, -1).replaceAll("'\\''", "'");
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
 }
 
-function parseBashBin(
-  content: string,
-): { readonly ok: true; readonly bashBin: string } | { readonly ok: false; readonly reason: string } {
-  const firstNewline = content.indexOf("\n");
-  const firstLine = firstNewline === -1 ? content : content.slice(0, firstNewline);
-  if (!firstLine.startsWith("#!")) return { ok: false, reason: "missing_shebang" };
-  const bashBin = firstLine.slice(2);
-  try {
-    assertValidShebangBinary(bashBin);
-    return { ok: true, bashBin };
-  } catch {
-    return { ok: false, reason: "invalid_bash_bin" };
-  }
+function looksLikeOwnShim(kind: ShimKind, content: string): boolean {
+  let matched = 0;
+  if (OWN_SHIM_VERSION_RE.test(content)) matched += 1;
+  if (OWN_SHIM_DIGEST_RE.test(content)) matched += 1;
+  if (OWN_SHIM_SELF_RE[kind].test(content)) matched += 1;
+  return matched >= 2;
 }
 
-function extractRenderParams(
-  kind: ShimKind,
+async function readBoundedBytes(
   filePath: string,
-  content: string,
-): { readonly ok: true; readonly params: LauncherRenderParams } | { readonly ok: false; readonly detail: string } {
-  const parsedBash = parseBashBin(content);
-  if (!parsedBash.ok) return { ok: false, detail: "文件头的 bash 路径不对" };
-  const { bashBin } = parsedBash;
-
-  const match = ENV_BLOCK_REGEXES[kind].exec(content);
-  if (match === null) return { ok: false, detail: "内容与安装脚本生成的不同" };
-
-  const values = match.slice(1).map(unquoteShellSingle);
-  const [version, digest, selfShimPath, firstReal, secondReal, nodeBin, gitleaksBin, privateConfig, , checkEntry] =
-    values;
-  if (
-    version === undefined ||
-    digest === undefined ||
-    selfShimPath === undefined ||
-    firstReal === undefined ||
-    secondReal === undefined ||
-    nodeBin === undefined ||
-    gitleaksBin === undefined ||
-    privateConfig === undefined ||
-    checkEntry === undefined
-  ) {
-    return { ok: false, detail: "内容与安装脚本生成的不同" };
-  }
-  if (!SHA256_HEX_RE.test(digest)) return { ok: false, detail: "快照 SHA-256 格式不对" };
-  const suffix = SHIM_LAYOUTS[kind].entrySuffix;
-  if (!checkEntry.endsWith(suffix)) return { ok: false, detail: "快照入口路径不对" };
-  const releaseDir = checkEntry.slice(0, -suffix.length);
-  if (releaseDir.length === 0 || !isAbsolute(releaseDir)) return { ok: false, detail: "快照路径不对" };
-  if (selfShimPath !== filePath) return { ok: false, detail: "记录的自身路径与实际位置不同" };
-
-  return {
-    ok: true,
-    params: {
-      version,
-      digest,
-      bashBin,
-      nodeBin,
-      realGit: kind === "git" ? firstReal : secondReal,
-      realGh: kind === "git" ? secondReal : firstReal,
-      gitleaksBin,
-      privateConfig,
-      gitShimPath: selfShimPath,
-      ghShimPath: selfShimPath,
-      releaseDir,
-    },
-  };
-}
-
-function renderExpectedLauncher(kind: ShimKind, params: LauncherRenderParams): string {
-  return kind === "git" ? renderGitLauncherScript(params) : renderGhLauncherScript(params);
-}
-
-type CandidateContent =
-  | { readonly kind: "ok"; readonly content: string }
-  | { readonly kind: "too_large" };
-
-async function readCandidateContent(filePath: string): Promise<CandidateContent> {
+  maxBytes: number,
+  signal: AbortSignal | undefined,
+  hashContent: boolean,
+): Promise<CandidateRead> {
+  const info = await lstat(filePath);
+  if (info.isSymbolicLink() || !info.isFile()) return { kind: "not_regular" };
   const handle = await open(filePath, "r");
   try {
-    const info = await handle.stat();
-    if (!info.isFile() || info.size > MAX_SHIM_FILE_BYTES) return { kind: "too_large" };
-    const buffer = Buffer.alloc(info.size);
-    const { bytesRead } = await handle.read(buffer, 0, info.size, 0);
-    return { kind: "ok", content: buffer.subarray(0, bytesRead).toString("utf8") };
+    const openedInfo = await handle.stat();
+    if (!openedInfo.isFile()) return { kind: "not_regular" };
+    const chunkBuf = Buffer.alloc(Math.min(maxBytes + 1, READ_CHUNK_BYTES));
+    const chunks: Buffer[] = [];
+    const hash = hashContent ? createHash("sha256") : null;
+    let total = 0;
+    let exceeded = openedInfo.size > maxBytes;
+    for (;;) {
+      signal?.throwIfAborted();
+      const remaining = maxBytes - total;
+      const readSize = exceeded ? Math.min(chunkBuf.length, remaining) : Math.min(chunkBuf.length, remaining + 1);
+      if (readSize <= 0) break;
+      const { bytesRead } = await handle.read(chunkBuf, 0, readSize, total);
+      if (bytesRead === 0) break;
+      if (total + bytesRead > maxBytes) {
+        exceeded = true;
+        const allowed = maxBytes - total;
+        if (allowed > 0) chunks.push(Buffer.from(chunkBuf.subarray(0, allowed)));
+        total = maxBytes;
+        break;
+      }
+      const slice = Buffer.from(chunkBuf.subarray(0, bytesRead));
+      chunks.push(slice);
+      hash?.update(slice);
+      total += bytesRead;
+    }
+    const text = Buffer.concat(chunks, total).toString("utf8");
+    if (exceeded) return { kind: "too_large", prefix: text };
+    return { kind: "ok", content: text, sha256: hash?.digest("hex") ?? "" };
   } finally {
     await handle.close();
   }
 }
 
-async function verifySnapshotDir(releaseDir: string): Promise<SnapshotVerification> {
-  const digestResult = await computeSnapshotDigest(releaseDir);
-  if (!digestResult.ok) return { ok: false, reason: digestResult.reason };
+async function canonicalizeExistingFile(filePath: string): Promise<string | null> {
   try {
-    const manifest = parseJson(await readFile(join(releaseDir, "manifest.json"), "utf8"), ManifestSchema);
-    return { ok: true, digest: digestResult.digest, version: manifest.version };
+    const info = await lstat(filePath);
+    if (info.isSymbolicLink() || !info.isFile()) return null;
+    return await realpath(filePath);
   } catch (err: unknown) {
-    return { ok: false, reason: `读取快照清单失败（${formatUnknownError(err)}）` };
+    if (isEnoentError(err)) return null;
+    throw err;
   }
 }
 
+async function canonicalizeRecordedPath(recordedPath: string): Promise<string> {
+  try {
+    return await realpath(recordedPath);
+  } catch (err: unknown) {
+    if (isEnoentError(err)) return resolve(recordedPath);
+    throw err;
+  }
+}
+
+async function resolveTrustedReleaseDir(shimsDir: string, version: string): Promise<{ readonly ok: true; readonly releaseDir: string } | { readonly ok: false; readonly reason: string }> {
+  if (!isValidShimReleaseVersion(version)) {
+    return { ok: false, reason: "安装记录里的版本格式不对" };
+  }
+  const releasesRoot = resolve(shimsDir, "releases");
+  const releaseDir = resolve(releasesRoot, version);
+  if (dirname(releaseDir) !== releasesRoot) {
+    return { ok: false, reason: "安装记录里的快照路径越界" };
+  }
+  try {
+    const rootInfo = await lstat(releasesRoot);
+    if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
+      return { ok: false, reason: "快照根目录不是普通目录" };
+    }
+    const releaseInfo = await lstat(releaseDir);
+    if (releaseInfo.isSymbolicLink() || !releaseInfo.isDirectory()) {
+      return { ok: false, reason: "快照路径不是普通目录" };
+    }
+  } catch (err: unknown) {
+    if (isEnoentError(err)) return { ok: false, reason: "快照目录不存在" };
+    return { ok: false, reason: `读取快照目录失败（${formatUnknownError(err)}）` };
+  }
+  return { ok: true, releaseDir };
+}
+
+async function verifySnapshotDir(
+  shimsDir: string,
+  version: string,
+  signal?: AbortSignal,
+): Promise<SnapshotVerification> {
+  const resolved = await resolveTrustedReleaseDir(shimsDir, version);
+  if (!resolved.ok) return { ok: false, reason: resolved.reason };
+  const digestResult = await computeSnapshotDigest(resolved.releaseDir, {
+    limits: SNAPSHOT_LIMITS,
+    messages: ZH_SNAPSHOT_MESSAGES,
+    ...(signal !== undefined ? { signal } : {}),
+  });
+  if (!digestResult.ok) return { ok: false, reason: digestResult.reason };
+
+  let manifestLoaded: CandidateRead;
+  try {
+    manifestLoaded = await readBoundedBytes(join(resolved.releaseDir, "manifest.json"), MAX_MANIFEST_BYTES, signal, false);
+  } catch (err: unknown) {
+    if (isAbortError(err)) throw err;
+    return { ok: false, reason: `读取快照清单失败（${formatUnknownError(err)}）` };
+  }
+  if (manifestLoaded.kind !== "ok") {
+    return { ok: false, reason: manifestLoaded.kind === "too_large" ? "快照清单过大" : "快照清单不是普通文件" };
+  }
+  try {
+    const manifest = parseJson(manifestLoaded.content, ManifestSchema);
+    return { ok: true, digest: digestResult.digest, version: manifest.version };
+  } catch {
+    return { ok: false, reason: "快照清单格式不对" };
+  }
+}
+
+function describeRecordFailure(result: Extract<ReadShimInstallRecordResult, { readonly ok: false }>): string {
+  switch (result.kind) {
+    case "missing":
+      return "没有安装记录，无法核对，请重新安装替身";
+    case "too_large":
+      return "安装记录过大，无法核对，请重新安装替身";
+    case "invalid":
+      return "安装记录格式不对，请重新安装替身";
+    case "unreadable":
+      return `读取安装记录失败（${result.detail}）`;
+  }
+}
+
+function matchesRecordedMetadata(content: string, entry: ShimInstallRecordEntry): boolean {
+  const version = OWN_SHIM_VERSION_RE.exec(content)?.[1];
+  const digest = OWN_SHIM_DIGEST_RE.exec(content)?.[1];
+  return version === entry.version && digest === entry.digest;
+}
+
+async function verifyRecordedLauncher(params: {
+  readonly filePath: string;
+  readonly shimsDir: string;
+  readonly entry: ShimInstallRecordEntry;
+  readonly getSnapshot: (version: string, signal?: AbortSignal) => Promise<SnapshotVerification>;
+  readonly signal: AbortSignal | undefined;
+}): Promise<OwnShimCheckResult> {
+  let loaded: CandidateRead;
+  try {
+    loaded = await readBoundedBytes(params.filePath, MAX_SHIM_FILE_BYTES, params.signal, true);
+  } catch (err: unknown) {
+    if (isAbortError(err)) throw err;
+    return tampered(`读取替身失败（${formatUnknownError(err)}）`);
+  }
+  if (loaded.kind === "too_large") return tampered("文件过大");
+  if (loaded.kind === "not_regular") return tampered("不是普通文件");
+  if (loaded.sha256 !== params.entry.sha256) return tampered("启动文件摘要对不上");
+  if (!matchesRecordedMetadata(loaded.content, params.entry)) return tampered("版本或快照摘要与安装记录对不上");
+
+  params.signal?.throwIfAborted();
+  const snapshot = await params.getSnapshot(params.entry.version, params.signal);
+  if (!snapshot.ok) return tampered(snapshot.reason);
+  if (snapshot.digest !== params.entry.digest) return tampered("快照摘要对不上");
+  if (snapshot.version !== params.entry.version) return tampered("快照版本对不上");
+  return { kind: "valid" };
+}
+
+async function verifyUnrecordedCandidate(
+  kind: ShimKind,
+  filePath: string,
+  failureDetail: string,
+  signal: AbortSignal | undefined,
+): Promise<OwnShimCheckResult> {
+  let loaded: CandidateRead;
+  try {
+    loaded = await readBoundedBytes(filePath, MAX_SHIM_FILE_BYTES, signal, false);
+  } catch (err: unknown) {
+    if (isAbortError(err)) throw err;
+    return { kind: "not_shim" };
+  }
+  if (loaded.kind === "not_regular") return { kind: "not_shim" };
+  const text = loaded.kind === "ok" ? loaded.content : loaded.prefix;
+  return looksLikeOwnShim(kind, text) ? tampered(failureDetail) : { kind: "not_shim" };
+}
+
 /**
- * 核对文件是不是 tools/install-shims.ts 生成、且一个字没被改过的自家 git / gh 替身。
- * 只抄了文件头注释、没有替身环境变量的脚本按普通脚本算（not_shim）；
- * 一旦带着替身字段却和重渲染结果或快照 SHA-256、版本对不上，就判成 tampered。
+ * 核对文件是不是由 tools/install-shims.ts 或 orca setup / upgrade 安装、且一个字没被改过的自家 git / gh 替身。
+ * 以账号替身安装目录里的 install-record.json 为准；没有记录、记录损坏、路径或摘要对不上，一律照列「替身被改过」，
+ * 且绝不依据被查文件里写的路径去遍历外部目录。
  */
-export function createOwnShimVerifier(): (
+export function createOwnShimVerifier(options: OwnShimVerifierOptions): (
   script: ScannedScript,
   signal?: AbortSignal,
 ) => Promise<OwnShimCheckResult> {
+  const shimsDir = resolveShimsInstallDir(options);
+  let recordPromise: Promise<ReadShimInstallRecordResult> | undefined;
+  const canonicalRecordedPaths = new Map<ShimKind, Promise<string>>();
   const snapshotCache = new Map<string, Promise<SnapshotVerification>>();
-  const getSnapshot = (releaseDir: string): Promise<SnapshotVerification> => {
-    const cached = snapshotCache.get(releaseDir);
+
+  const getRecord = (signal?: AbortSignal): Promise<ReadShimInstallRecordResult> => {
+    recordPromise ??= readShimInstallRecord(shimsDir, signal !== undefined ? { signal } : undefined);
+    return recordPromise;
+  };
+  const getCanonicalRecordedPath = (kind: ShimKind, recordedPath: string): Promise<string> => {
+    const cached = canonicalRecordedPaths.get(kind);
     if (cached !== undefined) return cached;
-    const pending = verifySnapshotDir(releaseDir);
-    snapshotCache.set(releaseDir, pending);
+    const pending = canonicalizeRecordedPath(recordedPath);
+    canonicalRecordedPaths.set(kind, pending);
+    return pending;
+  };
+  const getSnapshot = (version: string, signal?: AbortSignal): Promise<SnapshotVerification> => {
+    const cached = snapshotCache.get(version);
+    if (cached !== undefined) return cached;
+    const pending = verifySnapshotDir(shimsDir, version, signal);
+    snapshotCache.set(version, pending);
     return pending;
   };
 
@@ -212,29 +310,19 @@ export function createOwnShimVerifier(): (
     if (kind === null) return { kind: "not_shim" };
     signal?.throwIfAborted();
 
-    let loaded: CandidateContent;
-    try {
-      loaded = await readCandidateContent(script.path);
-    } catch (err: unknown) {
-      return tampered(`读取替身失败（${formatUnknownError(err)}）`);
-    }
-    if (loaded.kind === "too_large") {
-      return SHIM_ENV_MARKER_RE.test(script.headLines.join("\n")) ? tampered("文件过大") : { kind: "not_shim" };
-    }
-    const { content } = loaded;
-    if (!SHIM_ENV_MARKER_RE.test(content)) return { kind: "not_shim" };
-
-    const extracted = extractRenderParams(kind, script.path, content);
-    if (!extracted.ok) return tampered(extracted.detail);
-    if (content !== renderExpectedLauncher(kind, extracted.params)) {
-      return tampered("内容与安装脚本生成的不同");
+    const recordResult = await getRecord(signal);
+    if (!recordResult.ok) {
+      return verifyUnrecordedCandidate(kind, script.path, describeRecordFailure(recordResult), signal);
     }
 
-    signal?.throwIfAborted();
-    const snapshot = await getSnapshot(extracted.params.releaseDir);
-    if (!snapshot.ok) return tampered(snapshot.reason);
-    if (snapshot.digest !== extracted.params.digest) return tampered("快照摘要对不上");
-    if (snapshot.version !== extracted.params.version) return tampered("快照版本对不上");
-    return { kind: "valid" };
+    const entry = recordResult.record.shims[kind];
+    const [actualCanonical, recordedCanonical] = await Promise.all([
+      canonicalizeExistingFile(script.path),
+      getCanonicalRecordedPath(kind, entry.path),
+    ]);
+    if (actualCanonical === null || actualCanonical !== recordedCanonical) {
+      return verifyUnrecordedCandidate(kind, script.path, "不在安装记录登记的位置", signal);
+    }
+    return verifyRecordedLauncher({ filePath: script.path, shimsDir, entry, getSnapshot, signal });
   };
 }
