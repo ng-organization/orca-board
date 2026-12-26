@@ -150,12 +150,12 @@ describe("#1537 延迟发送与撤回（假时钟）", () => {
       },
     });
     const storedAfterAccept = rig.entry("e1");
-    expect(storedAfterAccept?.answer, "收下不许写成已答").toBeUndefined();
-    expect(storedAfterAccept?.pending, "准备送的必须写进文档，不能只放内存").toBeDefined();
-    if (storedAfterAccept !== undefined) {
-      expect(isAwaitingAnswer(storedAfterAccept)).toBe(true);
-      expect(describeAsk(storedAfterAccept, null)).toBe("waiting");
-    }
+    expect(storedAfterAccept, "收下后文档里必须有该条目").toBeDefined();
+    if (storedAfterAccept === undefined) throw new Error("expected storedAfterAccept to be defined");
+    expect(storedAfterAccept.answer, "收下不许写成已答").toBeUndefined();
+    expect(storedAfterAccept.pending, "准备送的必须写进文档，不能只放内存").toBeDefined();
+    expect(isAwaitingAnswer(storedAfterAccept)).toBe(true);
+    expect(describeAsk(storedAfterAccept, null)).toBe("waiting");
     expect(rig.pushed).toHaveLength(1);
     expectNoSecret(rig);
 
@@ -228,16 +228,16 @@ describe("#1537 延迟发送与撤回（假时钟）", () => {
       })(),
     ]);
     expect(undoRes.ok).toBe(true);
-    if (!undoRes.ok) return;
+    if (!undoRes.ok) throw new Error("expected undoRes.ok to be true");
     const saved = rig.entry("e1");
-    if (undoRes.output.status === "undone") {
-      expect(rig.core.sendsTo(WORKER)).toHaveLength(0);
-      expect(saved?.answer).toBeUndefined();
-    } else {
-      expect(undoRes.output.status).toBe("already_answered");
-      expect(rig.core.sendsTo(WORKER)).toHaveLength(1);
-      expect(saved?.answer).toEqual(undoRes.output.entry.answer);
-    }
+    const expectedOutcome = undoRes.output.status === "undone"
+      ? { status: "undone", sendCount: 0, answer: undefined }
+      : { status: "already_answered", sendCount: 1, answer: undoRes.output.entry.answer };
+    expect({
+      status: undoRes.output.status,
+      sendCount: rig.core.sendsTo(WORKER).length,
+      answer: saved?.answer,
+    }).toEqual(expectedOutcome);
   });
 
   it("连点两次 undoable：不换内容、只送一遍", async () => {
@@ -274,11 +274,13 @@ describe("#1537 延迟发送与撤回（假时钟）", () => {
   it("等着的时候问题更新了：不送，最新版记 unsent（question_changed），旧的去掉 pending", async () => {
     const rig = await createRig([askEntry("e1", WORKER, false)]);
     await rig.service.answer(OWNER, { entryId: "e1", text: SECRET, undoable: true });
+    const nextAsk = askEntry("e2", WORKER, false).ask;
+    if (nextAsk === undefined) throw new Error("expected ask on e2");
     rig.core.writeDocDirect(INBOX_A, {
       groupId: GROUP_A,
       entries: [
         askEntry("e1", WORKER, false, { supersededBy: "e2", pending: rig.entry("e1")?.pending }),
-        askEntry("e2", WORKER, false, { ask: { ...askEntry("e2", WORKER, false).ask!, version: 2, question: "New question?" } }),
+        askEntry("e2", WORKER, false, { ask: { ...nextAsk, version: 2, question: "New question?" } }),
       ],
     });
     await vi.advanceTimersByTimeAsync(10_000);
@@ -296,11 +298,13 @@ describe("#1537 延迟发送与撤回（假时钟）", () => {
       at: "2026-12-25T10:00:05.000Z", by: { kind: "owner" as const, terminalId: null }, text: "已答新版",
       via: "sent" as const, deliveredTo: WORKER, viaLiaison: false, copiedToLiaison: true,
     };
+    const nextAsk = askEntry("e2", WORKER, false).ask;
+    if (nextAsk === undefined) throw new Error("expected ask on e2");
     rig.core.writeDocDirect(INBOX_A, {
       groupId: GROUP_A,
       entries: [
         askEntry("e1", WORKER, false, { supersededBy: "e2", pending: rig.entry("e1")?.pending }),
-        askEntry("e2", WORKER, false, { ask: { ...askEntry("e2", WORKER, false).ask!, version: 2 }, answer: answered }),
+        askEntry("e2", WORKER, false, { ask: { ...nextAsk, version: 2 }, answer: answered }),
       ],
     });
     await vi.advanceTimersByTimeAsync(10_000);
@@ -443,16 +447,16 @@ describe("#1537 配置 [limits] answer_undo_seconds", () => {
   it("默认表缺 answer_undo_seconds 或覆盖写负数时拒绝启动并写明 limits.answer_undo_seconds", async () => {
     const baseLines = readFileSync(ORCHESTRATION_DEFAULTS_TOML_PATH, "utf8").split(/\r?\n/u);
     const missingToml = `${baseLines.filter((line) => !/^answer_undo_seconds\s*=/u.test(line)).join("\n")}\n`;
-    await expect(loadOrchestrationConfig({ defaultsToml: missingToml, defaultsSource: "orchestration-tables.toml" }))
-      .rejects.toMatchObject({ issues: expect.arrayContaining([expect.objectContaining({ path: "limits.answer_undo_seconds" })]) });
+    const missingErr: unknown = await loadOrchestrationConfig({ defaultsToml: missingToml, defaultsSource: "orchestration-tables.toml" })
+      .catch((err: unknown) => err);
+    expect(missingErr).toBeInstanceOf(OrchestrationConfigError);
+    if (!(missingErr instanceof OrchestrationConfigError)) throw new Error("expected OrchestrationConfigError");
+    expect(missingErr.issues.map((issue) => issue.path)).toContain("limits.answer_undo_seconds");
 
-    try {
-      await loadOrchestrationConfig({ localOverridePath: "/virtual/1537.toml", localOverrideToml: "[limits]\nanswer_undo_seconds = -5\n" });
-      throw new Error("expected OrchestrationConfigError");
-    } catch (err: unknown) {
-      expect(err).toBeInstanceOf(OrchestrationConfigError);
-      const issues = err instanceof OrchestrationConfigError ? err.issues : [];
-      expect(issues[0]?.path).toBe("limits.answer_undo_seconds");
-    }
+    const overrideErr: unknown = await loadOrchestrationConfig({ localOverridePath: "/virtual/1537.toml", localOverrideToml: "[limits]\nanswer_undo_seconds = -5\n" })
+      .catch((err: unknown) => err);
+    expect(overrideErr).toBeInstanceOf(OrchestrationConfigError);
+    if (!(overrideErr instanceof OrchestrationConfigError)) throw new Error("expected OrchestrationConfigError");
+    expect(overrideErr.issues[0]?.path).toBe("limits.answer_undo_seconds");
   });
 });

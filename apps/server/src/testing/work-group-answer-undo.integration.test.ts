@@ -61,7 +61,7 @@ it("后台重起：没到点的接着等，过了点的马上送，一句不丢�
 
   await booted1.server.stop();
 
-  const booted2 = await boot(h, "[limits]\nanswer_undo_seconds = 1\n");
+  await boot(h, "[limits]\nanswer_undo_seconds = 1\n");
   await vi.waitFor(() => {
     expect(h.core.sendsTo("m1:t1").some((send) => send.text.includes("过了点马上送"))).toBe(true);
   }, { timeout: 2_000, interval: 20 });
@@ -70,7 +70,6 @@ it("后台重起：没到点的接着等，过了点的马上送，一句不丢�
   await vi.waitFor(() => {
     expect(h.core.sendsTo("m1:t1").some((send) => send.text.includes("没到点接着等"))).toBe(true);
   }, { timeout: 3_000, interval: 50 });
-  void booted2;
 });
 
 it("listAsks 两个组加调度一次取全并按等得久的排；一份读不出来照实带出；AI 凭证被拒", async () => {
