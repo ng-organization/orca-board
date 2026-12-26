@@ -36,6 +36,10 @@ export const NARROW_GUARD_LONG_CONTENT = {
   workflow: "wf-a-rather-long-workflow-name-that-should-wrap-or-truncate-on-phones",
   branch: "feature/an-unusually-long-branch-name-for-narrow-layout-checks",
   runnerName: "fake-self-hosted-runner-with-a-long-name-for-narrow-guard",
+  issueTitleEn: "A very long issue title for narrow 320px and 390px overflow regression checks without clipping",
+  issueLabelEn: "very-long-issue-label-for-narrow-check",
+  deviceNameEn: "Very long paired mobile device name for narrow viewport overflow guard checks",
+  quotaAccountEn: "very-long-quota-account-name-for-narrow-checks",
 } as const;
 
 export interface NarrowGuardExemption {
@@ -134,21 +138,21 @@ export function partitionTinyHitTargets(
   observed: readonly string[],
 ): HitTargetPartition {
   const rules = TINY_HIT_TARGET_EXCEPTIONS.filter((entry) => entry.page === pageKey);
-  const matchedIndices = new Set<number>();
+  const consumedIndices = new Set<number>();
   const unexpected: string[] = [];
 
   for (const item of observed) {
-    const idx = rules.findIndex((rule) => rule.labelPattern.test(item));
+    const idx = rules.findIndex((rule, ruleIdx) => !consumedIndices.has(ruleIdx) && rule.labelPattern.test(item));
     if (idx === -1) {
       unexpected.push(item);
     } else {
-      matchedIndices.add(idx);
+      consumedIndices.add(idx);
     }
   }
 
   const resolved: string[] = [];
   rules.forEach((rule, idx) => {
-    if (!matchedIndices.has(idx)) {
+    if (!consumedIndices.has(idx)) {
       resolved.push(`${rule.page} ${rule.issue} ${rule.labelPattern.source}`);
     }
   });
@@ -160,16 +164,19 @@ export interface HitBox {
   readonly height: number;
 }
 
-export interface PseudoStyleSample {
-  readonly content: string;
-  readonly position: string;
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-  readonly left: number;
-  readonly width: number;
-  readonly height: number;
-}
+const PseudoStyleSampleSchema = z.object({
+  content: z.string(),
+  position: z.string(),
+  pointerEvents: z.string().optional(),
+  top: z.number(),
+  right: z.number(),
+  bottom: z.number(),
+  left: z.number(),
+  width: z.number(),
+  height: z.number(),
+});
+
+export type PseudoStyleSample = z.infer<typeof PseudoStyleSampleSchema>;
 
 interface MutableBounds {
   minLeft: number;
@@ -179,24 +186,32 @@ interface MutableBounds {
 }
 
 function isExpandingPseudo(p: PseudoStyleSample): boolean {
+  if (p.pointerEvents === "none") return false;
   return p.position === "absolute" && p.content !== "none" && p.content !== "normal" && p.content !== "";
 }
 
+function resolveAxisSpan(
+  hostSize: number,
+  start: number,
+  end: number,
+  size: number,
+): readonly [number, number] {
+  if (start < 0 && end < 0) return [start, hostSize - end];
+  if (start < 0) return [start, Math.max(hostSize - end, start + size)];
+  if (end < 0) return [Math.min(start, hostSize - end - size), hostSize - end];
+  if (size > hostSize) {
+    return [start, Math.max(hostSize - end, start + size)];
+  }
+  return [0, hostSize];
+}
+
 function applyPseudoToBounds(rect: HitBox, bounds: MutableBounds, p: PseudoStyleSample): void {
-  if (p.left < 0) bounds.minLeft = Math.min(bounds.minLeft, p.left);
-  if (p.top < 0) bounds.minTop = Math.min(bounds.minTop, p.top);
-  if (p.right < 0) bounds.maxRight = Math.max(bounds.maxRight, rect.width - p.right);
-  if (p.bottom < 0) bounds.maxBottom = Math.max(bounds.maxBottom, rect.height - p.bottom);
-  if (p.width > rect.width) {
-    const half = (p.width - rect.width) / 2;
-    bounds.minLeft = Math.min(bounds.minLeft, -half);
-    bounds.maxRight = Math.max(bounds.maxRight, rect.width + half);
-  }
-  if (p.height > rect.height) {
-    const half = (p.height - rect.height) / 2;
-    bounds.minTop = Math.min(bounds.minTop, -half);
-    bounds.maxBottom = Math.max(bounds.maxBottom, rect.height + half);
-  }
+  const [x0, x1] = resolveAxisSpan(rect.width, p.left, p.right, p.width);
+  const [y0, y1] = resolveAxisSpan(rect.height, p.top, p.bottom, p.height);
+  bounds.minLeft = Math.min(bounds.minLeft, x0);
+  bounds.maxRight = Math.max(bounds.maxRight, x1);
+  bounds.minTop = Math.min(bounds.minTop, y0);
+  bounds.maxBottom = Math.max(bounds.maxBottom, y1);
 }
 
 export function computeExpandedHitBox(
@@ -210,26 +225,31 @@ export function computeExpandedHitBox(
   return { width: bounds.maxRight - bounds.minLeft, height: bounds.maxBottom - bounds.minTop };
 }
 
-export interface TextElementSample {
-  readonly text: string;
-  readonly scrollWidth: number;
-  readonly clientWidth: number;
-  readonly overflowX: string;
-  readonly textOverflow: string;
-  readonly fontSize: number;
-  readonly paddingX: number;
-  readonly ariaHidden: boolean;
-  readonly inPreOrCode: boolean;
-}
+const TextElementSampleSchema = z.object({
+  text: z.string(),
+  scrollWidth: z.number(),
+  clientWidth: z.number(),
+  overflowX: z.string(),
+  textOverflow: z.string(),
+  fontSize: z.number(),
+  paddingX: z.number(),
+  ariaHidden: z.boolean(),
+  inPreOrCode: z.boolean(),
+});
 
-export interface InteractiveElementSample {
-  readonly label: string;
-  readonly width: number;
-  readonly height: number;
-  readonly display: string;
-  readonly isAnchor: boolean;
-  readonly inControlRow: boolean;
-}
+export type TextElementSample = z.infer<typeof TextElementSampleSchema>;
+
+const InteractiveElementSampleSchema = z.object({
+  label: z.string(),
+  width: z.number(),
+  height: z.number(),
+  display: z.string(),
+  isAnchor: z.boolean(),
+  inControlRow: z.boolean(),
+  pseudos: z.array(PseudoStyleSampleSchema).optional(),
+});
+
+export type InteractiveElementSample = z.infer<typeof InteractiveElementSampleSchema>;
 
 export interface NarrowDomReport {
   readonly clippedWithoutEllipsis: readonly string[];
@@ -249,8 +269,8 @@ function classifyTextSample(
     clippedWithoutEllipsis.push(`${el.text.slice(0, 24)} (${String(el.scrollWidth)}>${String(el.clientWidth)})`);
     return;
   }
-  if (el.textOverflow === "ellipsis" && !el.ariaHidden) {
-    const innerWidth = Math.max(0, el.clientWidth - el.paddingX);
+  if (hidesOverflow && el.textOverflow === "ellipsis" && !el.ariaHidden) {
+    const innerWidth = Math.max(0, el.clientWidth - el.paddingX - Math.max(el.fontSize, 1));
     const visibleChars = Math.floor(innerWidth / Math.max(el.fontSize, 1));
     if (visibleChars < 3) {
       ellipsisUnderThreeChars.push(`${el.text.slice(0, 24)} (~${String(visibleChars)} chars)`);
@@ -261,7 +281,11 @@ function classifyTextSample(
 function isTinyInteractive(item: InteractiveElementSample): boolean {
   const isInlineBodyLink = item.isAnchor && item.display === "inline" && !item.inControlRow;
   if (isInlineBodyLink) return false;
-  return Math.min(item.width, item.height) < 43.5;
+  const expanded =
+    item.pseudos !== undefined && item.pseudos.length > 0
+      ? computeExpandedHitBox({ width: item.width, height: item.height }, item.pseudos)
+      : { width: item.width, height: item.height };
+  return Math.min(expanded.width, expanded.height) < 43.5;
 }
 
 export function classifyNarrowDomSnapshot(
@@ -277,21 +301,28 @@ export function classifyNarrowDomSnapshot(
   }
   for (const item of interactiveElements) {
     if (isTinyInteractive(item)) {
-      tinyHitTarget.push(`${item.label.slice(0, 24)} (${String(Math.round(item.width))}x${String(Math.round(item.height))})`);
+      const expanded =
+        item.pseudos !== undefined && item.pseudos.length > 0
+          ? computeExpandedHitBox({ width: item.width, height: item.height }, item.pseudos)
+          : { width: item.width, height: item.height };
+      tinyHitTarget.push(
+        `${item.label.slice(0, 24)} (${String(Math.round(expanded.width))}x${String(Math.round(expanded.height))})`,
+      );
     }
   }
 
   return { clippedWithoutEllipsis, ellipsisUnderThreeChars, tinyHitTarget };
 }
 
-const PageMeasurementSchema = z.object({
+const RawDomSnapshotSchema = z.object({
   pageOverflow: z.number(),
-  clippedWithoutEllipsis: z.array(z.string()),
-  ellipsisUnderThreeChars: z.array(z.string()),
-  tinyHitTarget: z.array(z.string()),
+  textElements: z.array(TextElementSampleSchema),
+  interactiveElements: z.array(InteractiveElementSampleSchema),
 });
 
-export type PageMeasurement = z.infer<typeof PageMeasurementSchema>;
+export interface PageMeasurement extends NarrowDomReport {
+  readonly pageOverflow: number;
+}
 
 export async function measureNarrowPageViolations(page: Page): Promise<PageMeasurement> {
   const raw: unknown = await page.evaluate(`(() => {
@@ -305,81 +336,117 @@ export async function measureNarrowPageViolations(page: Page): Promise<PageMeasu
       const num = parseFloat(value);
       return Number.isFinite(num) ? num : 0;
     };
-    const expandBox = (el, box) => {
-      let minLeft = 0;
-      let minTop = 0;
-      let maxRight = box.width;
-      let maxBottom = box.height;
-      for (const pseudo of ["::before", "::after"]) {
-        const ps = getComputedStyle(el, pseudo);
-        if (ps.position !== "absolute") continue;
-        if (ps.content === "none" || ps.content === "normal" || ps.content === "") continue;
-        const left = px(ps.left);
-        const top = px(ps.top);
-        const right = px(ps.right);
-        const bottom = px(ps.bottom);
-        const w = px(ps.width);
-        const h = px(ps.height);
-        if (left < 0) minLeft = Math.min(minLeft, left);
-        if (top < 0) minTop = Math.min(minTop, top);
-        if (right < 0) maxRight = Math.max(maxRight, box.width - right);
-        if (bottom < 0) maxBottom = Math.max(maxBottom, box.height - bottom);
-        if (w > box.width) {
-          const half = (w - box.width) / 2;
-          minLeft = Math.min(minLeft, -half);
-          maxRight = Math.max(maxRight, box.width + half);
-        }
-        if (h > box.height) {
-          const half = (h - box.height) / 2;
-          minTop = Math.min(minTop, -half);
-          maxBottom = Math.max(maxBottom, box.height + half);
-        }
-      }
-      return { width: maxRight - minLeft, height: maxBottom - minTop };
+    const measureTextRect = (el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getBoundingClientRect();
     };
-    const clippedWithoutEllipsis = [];
-    const ellipsisUnderThreeChars = [];
+    const findClippingHost = (el, textRect, elRect) => {
+      const selfStyle = getComputedStyle(el);
+      if (
+        (selfStyle.overflowX === "hidden" || selfStyle.overflowX === "clip") &&
+        el.scrollWidth > el.clientWidth + 1
+      ) {
+        return { el, style: selfStyle, scrollWidth: el.scrollWidth };
+      }
+      let cur = el.parentElement;
+      while (cur && cur instanceof HTMLElement) {
+        const s = getComputedStyle(cur);
+        if (s.overflowX === "hidden" || s.overflowX === "clip") {
+          const curRect = cur.getBoundingClientRect();
+          const clippedRight = textRect.right > curRect.right + 1 || elRect.right > curRect.right + 1;
+          const clippedLeft = textRect.left < curRect.left - 1 || elRect.left < curRect.left - 1;
+          if (clippedRight || clippedLeft) {
+            return {
+              el: cur,
+              style: s,
+              scrollWidth: Math.max(el.scrollWidth, Math.ceil(textRect.width), Math.ceil(elRect.width)),
+            };
+          }
+          return null;
+        }
+        cur = cur.parentElement;
+      }
+      return null;
+    };
+    const textElements = [];
+    const seenClipEntries = new Set();
     for (const el of document.querySelectorAll("h1, h2, h3, p, span, div, button, a, label")) {
       if (!(el instanceof HTMLElement) || !isVisible(el)) continue;
       if (el.closest("pre, code")) continue;
-      const text = (el.textContent || "").trim();
-      if (!text) continue;
       const hasDirectText = Array.from(el.childNodes).some((n) => n.nodeType === 3 && (n.textContent || "").trim().length > 0);
       if (!hasDirectText) continue;
-      const style = getComputedStyle(el);
-      const isOverflowing = el.scrollWidth > el.clientWidth + 1;
-      if (!isOverflowing) continue;
-      if ((style.overflowX === "hidden" || style.overflowX === "clip") && style.textOverflow !== "ellipsis") {
-        clippedWithoutEllipsis.push(text.slice(0, 24) + " (" + el.scrollWidth + ">" + el.clientWidth + ")");
-      } else if (style.textOverflow === "ellipsis" && el.getAttribute("aria-hidden") !== "true") {
-        const padX = px(style.paddingLeft) + px(style.paddingRight);
-        const fontSize = Math.max(px(style.fontSize) || 14, 1);
-        const chars = Math.floor(Math.max(0, el.clientWidth - padX) / fontSize);
-        if (chars < 3) ellipsisUnderThreeChars.push(text.slice(0, 24) + " (~" + chars + " chars)");
+      const text = (el.textContent || "").trim();
+      if (!text) continue;
+      const textRect = measureTextRect(el);
+      const elRect = el.getBoundingClientRect();
+      const hostInfo = findClippingHost(el, textRect, elRect);
+      if (hostInfo === null) continue;
+      const target = hostInfo.el;
+      const style = hostInfo.style;
+      const dedupeKey = text + ":" + String(target.clientWidth);
+      if (seenClipEntries.has(dedupeKey)) continue;
+      const scrollWidth = hostInfo.scrollWidth;
+      if (scrollWidth > target.clientWidth + 1) {
+        seenClipEntries.add(dedupeKey);
+        textElements.push({
+          text,
+          scrollWidth,
+          clientWidth: target.clientWidth,
+          overflowX: style.overflowX,
+          textOverflow: style.textOverflow,
+          fontSize: Math.max(px(style.fontSize) || 14, 1),
+          paddingX: px(style.paddingLeft) + px(style.paddingRight),
+          ariaHidden: target.getAttribute("aria-hidden") === "true" || el.getAttribute("aria-hidden") === "true",
+          inPreOrCode: false,
+        });
       }
     }
     const interactiveSelector = 'button, a[href], [role="button"], [role="tab"], [role="menuitem"], select, input';
-    const tinyHitTarget = [];
+    const interactiveElements = [];
     for (const el of document.querySelectorAll(interactiveSelector)) {
       if (!(el instanceof HTMLElement) || !isVisible(el)) continue;
       if (el.parentElement && el.parentElement.closest(interactiveSelector)) continue;
       const style = getComputedStyle(el);
-      const isInlineLink = el.tagName === "A" && style.display === "inline" && el.closest("p, li") !== null;
-      if (isInlineLink) continue;
-      const expanded = expandBox(el, el.getBoundingClientRect());
-      if (Math.min(expanded.width, expanded.height) < 43.5) {
-        const label = (el.getAttribute("aria-label") || el.textContent || el.tagName).trim();
-        tinyHitTarget.push(label.slice(0, 24) + " (" + Math.round(expanded.width) + "x" + Math.round(expanded.height) + ")");
+      const box = el.getBoundingClientRect();
+      const pseudos = [];
+      for (const pseudo of ["::before", "::after"]) {
+        const ps = getComputedStyle(el, pseudo);
+        pseudos.push({
+          content: ps.content,
+          position: ps.position,
+          pointerEvents: ps.pointerEvents,
+          top: px(ps.top),
+          right: px(ps.right),
+          bottom: px(ps.bottom),
+          left: px(ps.left),
+          width: px(ps.width),
+          height: px(ps.height),
+        });
       }
+      const inParagraphOnly = el.closest("p") !== null && el.closest("nav, li, [role='tablist'], [role='menu']") === null;
+      interactiveElements.push({
+        label: (el.getAttribute("aria-label") || el.textContent || el.tagName).trim(),
+        width: box.width,
+        height: box.height,
+        display: style.display,
+        isAnchor: el.tagName === "A",
+        inControlRow: !inParagraphOnly,
+        pseudos,
+      });
     }
     return {
       pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      clippedWithoutEllipsis,
-      ellipsisUnderThreeChars,
-      tinyHitTarget,
+      textElements,
+      interactiveElements,
     };
   })()`);
-  return PageMeasurementSchema.parse(raw);
+  const snapshot = RawDomSnapshotSchema.parse(raw);
+  const report = classifyNarrowDomSnapshot(snapshot.textElements, snapshot.interactiveElements);
+  return {
+    pageOverflow: snapshot.pageOverflow,
+    ...report,
+  };
 }
 
 const NO_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };

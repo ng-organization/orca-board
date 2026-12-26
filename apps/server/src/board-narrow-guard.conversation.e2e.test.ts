@@ -12,12 +12,12 @@ import {
 for (const locale of NARROW_GUARD_LOCALES) {
   it(`窄屏检查 conversation（${locale}）：390/320 长 AI 名对话页无横向溢出、切断无省略或小热区`, async () => {
     await withNarrowGuardBoard(`conv-${locale}`, async (env) => {
-      await withBoardBrowserContext({ locale, viewport: DEFAULT_NARROW_VIEWPORT }, async (context) => {
+      await withBoardBrowserContext({ locale, viewport: DEFAULT_NARROW_VIEWPORT, hasTouch: true }, async (context) => {
         const page = await context.newPage();
         await page.goto(new URL(`/#code=${encodeURIComponent(env.code)}`, env.server.baseUrl).href);
         await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
         await expandCollapsedProjects(page);
-        await page.getByText(NARROW_GUARD_LONG_CONTENT.aiName).first().click();
+        await page.getByText(NARROW_GUARD_LONG_CONTENT.aiName).first().tap();
         await page.getByTestId("conversation-view").waitFor({ state: "visible", timeout: 8_000 });
         for (const viewport of NARROW_GUARD_VIEWPORTS) {
           await page.setViewportSize(viewport);
