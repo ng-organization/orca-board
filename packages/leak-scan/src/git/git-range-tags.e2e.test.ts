@@ -225,13 +225,13 @@ it.each(CONVERTIBLE_NARROW_ENCODINGS)("设成 $encoding：转出来的说明和�
   expect(await findInBothPaths(root, shown)).toEqual({ quotes: true, leaks: inNames });
 });
 
-// 本机字符集转换不认这几种生僻编码时，git 会把原样字节吐出来；断言两条路仍能查到 source，证明没有漏查。
-it.each(UNCONVERTIBLE_NARROW_ENCODINGS)("设成 $encoding：本机转不出时原样的说明和名字照样查得到", async ({ encoding, source, inNames }) => {
+// 本机字符集转换不认这几种生僻编码时，git 会把原样字节吐出来，不会出现转码后写不出分隔空字节的情况；断言两条路仍能查到 source，证明没有漏查。
+it.each(UNCONVERTIBLE_NARROW_ENCODINGS)("设成 $encoding：本机转不出时原样的说明和名字照样查得到", async ({ encoding, source }) => {
   git(["config", "i18n.logOutputEncoding", encoding]);
   expect((await readBothPaths(writeCommit({ parent: base, message: source }))).quotes).toContain(source);
   const person = `${source} <${source.slice(0, 3)}>`;
   const root = writeCommit({ message: source, author: person, committer: person });
-  expect(await findInBothPaths(root, source)).toEqual({ quotes: true, leaks: inNames });
+  expect(await findInBothPaths(root, source)).toEqual(SHOWN);
 });
 
 it("git log 读到的和对象里读到的各算一份，不拼在一起", async () => {
