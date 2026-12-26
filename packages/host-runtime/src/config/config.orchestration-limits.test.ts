@@ -22,6 +22,7 @@ const OVERRIDE_PATH = "/srv/orca/demo/orchestration.toml";
 const DEFAULT_LIMITS = {
   stallMinutes: 20,
   backgroundWaitMinutes: 60,
+  liaisonWaitMinutes: 20,
   quotaRelaunchGapMinutes: 10,
   newGroupGraceSeconds: 180,
   supervisorIntervalSeconds: 30,

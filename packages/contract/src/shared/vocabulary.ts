@@ -27,6 +27,7 @@ export const GLOSSARY_TERMS = {
   handover: "handover",
   rejection: "rejection",
   workJournal: "work_journal",
+  selfOpenedAi: "self_opened_ai",
   board: "board",
   terminal: "terminal",
   aiProgram: "ai_program",

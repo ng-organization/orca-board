@@ -79,6 +79,14 @@ function bareAddress(ref: string): string {
   return ref.replace(/^m1:/u, "");
 }
 
+function isRemoteTerminalAddress(address: string): boolean {
+  const slashIdx = address.indexOf("/");
+  if (slashIdx > 0) return address.slice(0, slashIdx) !== "m1";
+  const colonIdx = address.indexOf(":");
+  if (colonIdx > 0) return address.slice(0, colonIdx) !== "m1";
+  return false;
+}
+
 function displayName(terminal: HerdrTerminal): string {
   return terminal.labels["orca.name"] ?? terminal.name ?? terminal.address;
 }
@@ -282,12 +290,14 @@ async function detectPatrolFinding(
   const parked = readParkedWait({ aiProgram, screenLines: lines, processes: [], rootPid: terminal.pid ?? null });
   const state = terminal.status?.state;
   if (parked !== null && (state === "done" || state === "working" || state === "idle")) {
+    if (isRemoteTerminalAddress(terminal.address)) return null;
     if (silentMs >= deps.limits.backgroundWaitMinutes * MS_PER_MINUTE) {
       return { reasonKind: "silent_timeout", ownBackground: true, lastOutputMs, screenTail: tailNonEmptyLines(lines) };
     }
     return null;
   }
   if (state === "working" && silentMs >= deps.limits.stallMinutes * MS_PER_MINUTE) {
+    if (isRemoteTerminalAddress(terminal.address)) return null;
     return { reasonKind: "silent_timeout", ownBackground: false, lastOutputMs, screenTail: tailNonEmptyLines(lines) };
   }
   return null;

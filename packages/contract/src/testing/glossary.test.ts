@@ -38,6 +38,7 @@ const EXPECTED_GLOSSARY_PAIRS: Readonly<Record<string, string>> = {
   交出: GLOSSARY_TERMS.handover,
   打回: GLOSSARY_TERMS.rejection,
   流水账: GLOSSARY_TERMS.workJournal,
+  "自己开的 AI": GLOSSARY_TERMS.selfOpenedAi,
   看板: GLOSSARY_TERMS.board,
   终端: GLOSSARY_TERMS.terminal,
   "AI 程序": GLOSSARY_TERMS.aiProgram,
