@@ -1712,10 +1712,41 @@ it("命令和按项分开排的参数两个框（电脑 1280×600）：各保 4 
   );
 });
 
+it("只有框里的字变大、别处都不动：露不满 4 行就收走允许，字变回来又给", async () => {
+  await withHookApprovalPage(
+    DESKTOP_NORMAL,
+    {
+      toolName: "Write",
+      summary: "/workspace/release/deploy.ts",
+      command: null,
+      inputPreview: JSON.stringify({ file_path: "/workspace/release/deploy.ts", content: SIXTY_LINE_WRITE_CONTENT }),
+      suggestionLabel: null,
+    },
+    async ({ questionId, session }) => {
+      const readAllowCount = async (): Promise<number> => (await inspectApprovalDock(session.page, questionId)).enabledAllowCount;
+      expect(await readAllowCount(), "前提：字没变大时给点").toBe(1);
+      await session.page.evaluate(`(() => {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync('[data-fields-box="true"]{font-size:50px!important;line-height:80px!important}');
+        document.adoptedStyleSheets = [sheet];
+      })()`);
+      await expect.poll(readAllowCount).toBe(0);
+      expect(Number(await session.page.evaluate(VISIBLE_FIELD_BODY_LINES_JS)), "前提：真露出来的正文不满 4 行").toBeLessThan(3.95);
+      await session.page.evaluate("document.adoptedStyleSheets = []; 0");
+      await expect.poll(readAllowCount).toBe(1);
+    },
+  );
+});
+
+const THREE_LINES_WITH_TRAILING_NEWLINE = "openGate();\nrunChecks();\ncloseGate();\n";
+const CRLF_WITH_BLANK_LINE = "openGate();\r\n\r\ncloseGate();\r\n";
+
 it.each([
-  { label: "电脑平常窗口（1280×800）", preset: DESKTOP_NORMAL },
-  { label: "手机竖屏（390×844）", preset: PHONE_PORTRAIT },
-])("$label：旧内容三行、末尾带换行，新内容很长：真露出来的正文够 4 行，照常给点允许", async ({ preset }) => {
+  { label: "电脑平常窗口（1280×800）：旧内容三行、末尾带换行", preset: DESKTOP_NORMAL, oldString: THREE_LINES_WITH_TRAILING_NEWLINE },
+  { label: "手机竖屏（390×844）：旧内容三行、末尾带换行", preset: PHONE_PORTRAIT, oldString: THREE_LINES_WITH_TRAILING_NEWLINE },
+  { label: "电脑平常窗口（1280×800）：旧内容用回车加换行、中间一行是空的", preset: DESKTOP_NORMAL, oldString: CRLF_WITH_BLANK_LINE },
+  { label: "手机竖屏（390×844）：旧内容用回车加换行、中间一行是空的", preset: PHONE_PORTRAIT, oldString: CRLF_WITH_BLANK_LINE },
+])("$label，新内容很长：真露出来的正文够 4 行，照常给点允许", async ({ preset, oldString }) => {
   await withHookApprovalPage(
     preset,
     {
@@ -1724,7 +1755,7 @@ it.each([
       command: null,
       inputPreview: JSON.stringify({
         file_path: "/workspace/release/deploy.ts",
-        old_string: "openGate();\nrunChecks();\ncloseGate();\n",
+        old_string: oldString,
         new_string: SIXTY_LINE_WRITE_CONTENT,
       }),
       suggestionLabel: null,

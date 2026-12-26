@@ -51,6 +51,11 @@ interface RandomCase {
   readonly payload: HookApprovalPayloadOptions;
 }
 
+const FIXED_OLD_STRINGS: ReadonlyMap<string, string> = new Map([
+  ["trailing_nl_three_old", "openGate();\nrunChecks();\ncloseGate();\n"],
+  ["crlf_blank_line", "openGate();\r\n\r\ncloseGate();\r\n"],
+]);
+
 function buildRandomInput(rng: () => number, kind: string): {
   readonly toolName: string;
   readonly input: Record<string, unknown>;
@@ -114,12 +119,13 @@ function buildRandomInput(rng: () => number, kind: string): {
       input: { file_path: shortPath, old_string: shortLine, new_string: `${multiLines}\n\n` },
     };
   }
-  if (kind === "trailing_nl_three_old") {
+  const fixedOldString = FIXED_OLD_STRINGS.get(kind);
+  if (fixedOldString !== undefined) {
     return {
       toolName: "Edit",
       input: {
         file_path: shortPath,
-        old_string: "openGate();\nrunChecks();\ncloseGate();\n",
+        old_string: fixedOldString,
         new_string: multiLines,
       },
     };
@@ -160,6 +166,7 @@ function generateCases(seed: number): readonly RandomCase[] {
     "trailing_nl_three_old",
     "mixed",
     "mixed",
+    "crlf_blank_line",
   ] as const;
   return kinds.map((kind, idx) => {
     const built = buildRandomInput(rng, kind);

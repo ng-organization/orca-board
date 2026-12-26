@@ -304,7 +304,9 @@ interface FieldLineSpanLayout {
 function layoutFieldSpans(box: Element): {
   readonly bySpan: Map<Element, FieldLineSpanLayout>;
   readonly fieldBottomByKey: Map<string, number>;
+  readonly byValue: Map<Element, { readonly top: number; readonly height: number }>;
 } {
+  const byValue = new Map<Element, { readonly top: number; readonly height: number }>();
   const bySpan = new Map<Element, FieldLineSpanLayout>();
   const fieldBottomByKey = new Map<string, number>();
   let cursorTop = FIELD_BOX_TOP_PX;
@@ -317,6 +319,7 @@ function layoutFieldSpans(box: Element): {
     if (valueEl === null) continue;
     const spans = [...valueEl.children].filter((child) => child.tagName === "SPAN");
     const lastIdx = spans.length - 1;
+    const valueTop = cursorTop;
     let fieldBottom = cursorTop;
     for (const [idx, span] of spans.entries()) {
       const isTrailingEmpty = idx === lastIdx && span.textContent.length === 0;
@@ -325,15 +328,15 @@ function layoutFieldSpans(box: Element): {
       cursorTop += height;
       fieldBottom = cursorTop;
     }
+    byValue.set(valueEl, { top: valueTop, height: cursorTop - valueTop });
     const key = field.getAttribute("data-field-key");
     if (key !== null) fieldBottomByKey.set(key, fieldBottom);
   }
-  return { bySpan, fieldBottomByKey };
+  return { bySpan, fieldBottomByKey, byValue };
 }
 
 function stubFieldsLineGeometry(boxHeight: number): {
   readonly restore: () => void;
-  readonly getCreateRangeCalls: () => number;
 } {
   const protoGetRectDesc = Object.getOwnPropertyDescriptor(Element.prototype, "getBoundingClientRect");
   const scrollHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
@@ -341,7 +344,6 @@ function stubFieldsLineGeometry(boxHeight: number): {
   const getComputedStyleOrig = globalThis.getComputedStyle;
   const createRangeDesc = Object.getOwnPropertyDescriptor(document, "createRange");
   const origRO = globalThis.ResizeObserver;
-  let createRangeCalls = 0;
   FakeResizeObserver.instances = [];
   vi.stubGlobal("ResizeObserver", FakeResizeObserver);
 
@@ -386,6 +388,8 @@ function stubFieldsLineGeometry(boxHeight: number): {
         if (spanLayout !== undefined) {
           return rect(spanLayout.top, 0, spanLayout.height > 0 ? 360 : 0, spanLayout.height);
         }
+        const valueLayout = layout.byValue.get(this);
+        if (valueLayout !== undefined) return rect(valueLayout.top, 0, 360, valueLayout.height);
         const key = this.getAttribute("data-field-key");
         if (key !== null) {
           const bottom = layout.fieldBottomByKey.get(key) ?? FIELD_BOX_TOP_PX;
@@ -412,7 +416,6 @@ function stubFieldsLineGeometry(boxHeight: number): {
   Object.defineProperty(document, "createRange", {
     configurable: true,
     value(this: Document) {
-      createRangeCalls += 1;
       let selected: Node | null = null;
       return {
         selectNodeContents(node: Node) {
@@ -439,7 +442,6 @@ function stubFieldsLineGeometry(boxHeight: number): {
   });
 
   return {
-    getCreateRangeCalls: () => createRangeCalls,
     restore: () => {
       if (protoGetRectDesc !== undefined) {
         Object.defineProperty(Element.prototype, "getBoundingClientRect", protoGetRectDesc);
@@ -464,7 +466,6 @@ function stubFieldsLineGeometry(boxHeight: number): {
 function renderFieldsCard(fields: Record<string, string>, boxHeight: number): {
   readonly allowVisible: boolean;
   readonly noticeVisible: boolean;
-  readonly createRangeCalls: number;
 } {
   const stub = stubFieldsLineGeometry(boxHeight);
   try {
@@ -488,7 +489,6 @@ function renderFieldsCard(fields: Record<string, string>, boxHeight: number): {
     return {
       allowVisible: screen.queryByTestId(`question-allow-once-${QUESTION_ID}`) !== null,
       noticeVisible: screen.queryByTestId("approval-clipped-notice") !== null,
-      createRangeCalls: stub.getCreateRangeCalls(),
     };
   } finally {
     stub.restore();
@@ -546,7 +546,6 @@ it.each([
   },
 ])("分项值行数判法：$label", ({ fields, boxHeight, expectedAllow }) => {
   const result = renderFieldsCard(fields, boxHeight);
-  expect(result.createRangeCalls, "前提：真正走到了范围矩形测量").toBeGreaterThan(0);
   expect({
     allowVisible: result.allowVisible,
     noticeVisible: result.noticeVisible,
