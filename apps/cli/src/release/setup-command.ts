@@ -140,8 +140,10 @@ function findSetupExecutable(
   bin: string,
   env: Readonly<Record<string, string | undefined>>,
   homeDir: string,
+  configuredPath?: string,
 ): string | null {
   return resolveExecutablePath(bin, {
+    ...(configuredPath !== undefined ? { configuredPath } : {}),
     pathText: env["PATH"],
     env,
     homeDir,
@@ -152,9 +154,13 @@ function findSetupExecutable(
 function runAiProgramsCheckStep(
   env: Readonly<Record<string, string | undefined>>,
   homeDir: string,
+  aiPrograms: ResolvedCliConfig["aiPrograms"],
   translator: CliTranslator,
 ): DiagnosticCheckItem {
-  const found = AI_CANDIDATE_BINS.filter((bin) => findSetupExecutable(bin, env, homeDir) !== null);
+  const found = AI_CANDIDATE_BINS.filter((bin) => {
+    const key = bin === "claude" || bin === "agy" || bin === "codex" ? bin : undefined;
+    return findSetupExecutable(bin, env, homeDir, key !== undefined ? aiPrograms[key] : undefined) !== null;
+  });
   if (found.length === 0) {
     return {
       id: "ai_programs", status: "fail",
@@ -230,8 +236,8 @@ async function executeSetupCommand(options: ExecuteSetupCommandOptions): Promise
     });
   }
   const installPaths = resolveInstallPaths({ env, homeDir, ...optHome });
-  const hcCheck = await runHcCheckStep(adapter, env, translator);
-  const aiCheck = runAiProgramsCheckStep(env, homeDir, translator);
+  const hcCheck = await runHcCheckStep(adapter, env, translator, { homeDir, configuredHcBin: config.herdrBin });
+  const aiCheck = runAiProgramsCheckStep(env, homeDir, config.aiPrograms, translator);
   const shimCheck = await runInstallShimsStep({ env, homeDir, adapter, translator, ...optHome });
   const configCheck = runConfigPathsStep(env, homeDir, config.paths.configFilePath, translator);
   const quotaChecks = runQuotaToolsSetupStep({ config, env, translator });
@@ -245,6 +251,7 @@ async function executeSetupCommand(options: ExecuteSetupCommandOptions): Promise
   const statuslineCheck = await runClaudeStatuslineSetupCheck({
     installPaths, runtimePaths: resolveRuntimePaths({ env, homeDir, ...optHome }),
     serviceStateDir: svcCtxRes.ok ? svcCtxRes.serviceStateDir : null, env, homeDir, ...optHome,
+    ...(config.aiPrograms.claude !== undefined ? { configuredClaudePath: config.aiPrograms.claude } : {}),
     ...(args.claudeConfigDir !== undefined ? { claudeConfigDirOverride: args.claudeConfigDir } : {}),
     skip: args.skipClaudeStatusline, isInteractiveTty: options.isInteractiveTty,
     nonInteractive: args.nonInteractive, confirmPrompt: options.confirmPrompt, translator,
