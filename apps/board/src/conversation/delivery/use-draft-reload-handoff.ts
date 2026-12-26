@@ -5,6 +5,7 @@ import type { PairingTokenHolder } from "../../pairing/exchange/use-pairing-exch
 import type { CredentialStore } from "../../pairing/shell/auth.ts";
 import type { AskDraftStore } from "../../questions/ask-user-draft.ts";
 import type { QuestionStore } from "../../questions/question-store.ts";
+import { reportBackgroundFailure } from "../../shared/errors/report-background-failure.ts";
 import type { ComposerQuote, QuoteDraftsController } from "../composer/composer-quote-format.ts";
 import type { ComposerDraftStore } from "./composer-draft-store.ts";
 import { runSwTakeQuery } from "./draft-reload-take-query.ts";
@@ -219,7 +220,9 @@ function useDraftReloadHandoff(
         stores.composer.clearAll(); stores.quotes.clearAll(); stores.ask.clearAll(); stores.outbound.clearAll();
         controller.discardRemoteHandoff();
       })
-      .catch((err: unknown) => ({ ok: false as const, reason: err instanceof Error ? err.message : String(err) }));
+      .catch((err: unknown) => {
+        reportBackgroundFailure("credential_hydrate", err);
+      });
     return () => { cancelled = true; };
   }, [controller, credentialStore, discardOnMount, hasInitialAttempt, initialToken, stores, tokenHolder]);
 
