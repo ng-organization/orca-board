@@ -40,11 +40,40 @@ for (const locale of NARROW_GUARD_LOCALES) {
         await page.evaluate(`(() => {
           const probe = document.createElement("div");
           probe.id = "narrow-guard-negative-probe";
-          probe.style.cssText = "position:fixed;top:0;left:0;z-index:9999;background:#fff;";
-          probe.innerHTML =
-            '<div style="width:80px;overflow:hidden;white-space:nowrap;font-size:14px"><span>被硬裁切且没有省略号的长文本测试内容</span></div>' +
-            '<div style="width:32px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px">非常长的省略标题文字内容</div>' +
-            '<button type="button" style="width:20px;height:20px;padding:0;border:0">小按钮</button>';
+          probe.style.position = "fixed";
+          probe.style.top = "0";
+          probe.style.left = "0";
+          probe.style.zIndex = "9999";
+          probe.style.backgroundColor = "#fff";
+
+          const clipped = document.createElement("div");
+          clipped.style.width = "80px";
+          clipped.style.overflowX = "hidden";
+          clipped.style.whiteSpace = "nowrap";
+          clipped.style.fontSize = "14px";
+          const clippedSpan = document.createElement("span");
+          clippedSpan.textContent = "被硬裁切且没有省略号的长文本测试内容";
+          clipped.appendChild(clippedSpan);
+
+          const ellipsis = document.createElement("div");
+          ellipsis.style.width = "32px";
+          ellipsis.style.overflowX = "hidden";
+          ellipsis.style.textOverflow = "ellipsis";
+          ellipsis.style.whiteSpace = "nowrap";
+          ellipsis.style.fontSize = "14px";
+          ellipsis.textContent = "非常长的省略标题文字内容";
+
+          const tiny = document.createElement("button");
+          tiny.type = "button";
+          tiny.style.width = "20px";
+          tiny.style.height = "20px";
+          tiny.style.padding = "0";
+          tiny.style.border = "0";
+          tiny.textContent = "小按钮";
+
+          probe.appendChild(clipped);
+          probe.appendChild(ellipsis);
+          probe.appendChild(tiny);
           document.body.appendChild(probe);
         })()`);
         const negative = await measureNarrowPageViolations(page);

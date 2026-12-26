@@ -70,6 +70,10 @@ for (const locale of NARROW_GUARD_LOCALES) {
         }
         await openBoardPage(page, "issues", { press: tapEntry, triggerPressMs: 5_000 });
         await page.getByTestId("sidebar-issues-page").waitFor({ state: "visible", timeout: 5_000 });
+        const projectToggle = page.getByTestId(`issues-project-${env.projectId}`).locator('button[aria-expanded="false"]').first();
+        if ((await projectToggle.count()) > 0) {
+          await projectToggle.tap();
+        }
         await page.getByText(issueTitle).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 5_000 });
         for (const viewport of NARROW_GUARD_VIEWPORTS) {
           await page.setViewportSize(viewport);
