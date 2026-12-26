@@ -1,4 +1,4 @@
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { resolveScriptAuditPaths } from "../../quality/script-audit/script-audit-config.ts";
 import { writePrivateFile, type ScriptAuditRecord } from "../../quality/script-audit/script-audit-record.ts";
@@ -8,6 +8,7 @@ import {
   createIsolatedToolBin,
   runRealGit,
   spawnCommand,
+  writeExecutableScript,
 } from "../../testing/fixtures/guard-runner.ts";
 import {
   createGuardRepoPair,
@@ -114,6 +115,18 @@ async function createFixtureWithoutAuditRecord(): Promise<HooksTestFixture> {
     includeGitleaks: true,
   });
   if (realGitPath === null) throw new Error("测试环境缺少真 git");
+  await rm(join(toolBinDir, "node"));
+  await writeExecutableScript(
+    join(toolBinDir, "node"),
+    [
+      "#!/usr/bin/env bash",
+      'if [[ "${1:-}" == *tools/quality/push/check-push.ts ]]; then',
+      "  exit 0",
+      "fi",
+      `exec ${JSON.stringify(process.execPath)} "$@"`,
+      "",
+    ].join("\n"),
+  );
 
   const baseEnv: Env = {
     PATH: toolBinDir,
