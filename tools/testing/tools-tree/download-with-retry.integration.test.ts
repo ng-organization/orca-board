@@ -24,6 +24,7 @@ type FakeCurlStep =
       readonly exitCode: number;
       readonly body?: string;
       readonly stderrHex?: string;
+      readonly transfer?: { readonly seconds: number; readonly bytesPerSecond: number };
     };
 
 interface HelperResult {
@@ -47,6 +48,15 @@ appendFileSync(cfg.curlLogPath, String(idx + 1) + "\n");
 
 let outFile = null;
 let hasWriteOut = false;
+const limits = {};
+const limitNames = new Map([
+  ["-m", "maxTime"],
+  ["--max-time", "maxTime"],
+  ["-y", "speedTime"],
+  ["--speed-time", "speedTime"],
+  ["-Y", "speedLimit"],
+  ["--speed-limit", "speedLimit"],
+]);
 for (let i = 0; i < args.length; i += 1) {
   const arg = args[i];
   if (arg === "-o" || arg === "--output") {
@@ -55,10 +65,28 @@ for (let i = 0; i < args.length; i += 1) {
   } else if (arg === "-w" || arg === "--write-out") {
     hasWriteOut = true;
     i += 1;
+  } else {
+    const [flag, inlineValue] = arg.split("=", 2);
+    const limitName = limitNames.get(flag);
+    if (limitName !== undefined) {
+      limits[limitName] = Number(inlineValue ?? args[++i]);
+    }
   }
 }
 
 const step = cfg.steps[Math.min(idx, cfg.steps.length - 1)];
+if (step.transfer !== undefined) {
+  const { seconds, bytesPerSecond } = step.transfer;
+  const watchesSpeed = limits.speedTime !== undefined || limits.speedLimit !== undefined;
+  const tooSlow = watchesSpeed && bytesPerSecond < (limits.speedLimit ?? 1);
+  const cutoff = Math.min(limits.maxTime ?? Infinity, tooSlow ? (limits.speedTime ?? 30) : Infinity);
+  writeFileSync(cfg.clockPath, String(Math.ceil(Math.min(cutoff, seconds))));
+  if (cutoff < seconds) {
+    process.stderr.write("curl: (28) Operation timed out\n");
+    if (hasWriteOut) process.stdout.write("200");
+    process.exit(28);
+  }
+}
 if (typeof step.body === "string" && outFile !== null) {
   writeFileSync(outFile, step.body, "utf8");
 }
@@ -72,10 +100,11 @@ process.exit(step.exitCode);
 `;
 
 const FAKE_SLEEP_SCRIPT = String.raw`
-import { appendFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 
-const [logPath, ...args] = process.argv.slice(2);
+const [logPath, clockPath, secondsPerSleep, ...args] = process.argv.slice(2);
 appendFileSync(logPath, args.join(" ") + "\n");
+writeFileSync(clockPath, secondsPerSleep);
 process.exit(0);
 `;
 
@@ -166,7 +195,7 @@ afterAll(() => {
   }
 });
 
-async function runHelper(steps: readonly FakeCurlStep[]): Promise<HelperResult> {
+async function runHelper(steps: readonly FakeCurlStep[], secondsPerSleep = 0): Promise<HelperResult> {
   caseSeq += 1;
   const runDir = join(sandboxRoot, `case-${String(caseSeq)}`);
   const binDir = join(runDir, "bin");
@@ -177,13 +206,15 @@ async function runHelper(steps: readonly FakeCurlStep[]): Promise<HelperResult> 
   const statePath = join(runDir, "curl-state");
   const curlLogPath = join(runDir, "curl-log");
   const sleepLogPath = join(runDir, "sleep-log");
+  const clockPath = join(runDir, "clock");
   const cfgPath = join(runDir, "cfg.json");
   const outputPath = join(outDir, "artifact.tar.gz");
 
   writeFileSync(statePath, "0", "utf8");
   writeFileSync(curlLogPath, "", "utf8");
   writeFileSync(sleepLogPath, "", "utf8");
-  writeFileSync(cfgPath, JSON.stringify({ statePath, curlLogPath, steps }), "utf8");
+  writeFileSync(clockPath, "", "utf8");
+  writeFileSync(cfgPath, JSON.stringify({ statePath, curlLogPath, clockPath, steps }), "utf8");
 
   const curlWrapper = join(binDir, "curl");
   writeFileSync(
@@ -196,12 +227,14 @@ async function runHelper(steps: readonly FakeCurlStep[]): Promise<HelperResult> 
   const sleepWrapper = join(binDir, "sleep");
   writeFileSync(
     sleepWrapper,
-    `#!/bin/sh\nexec ${[process.execPath, sleepShimPath, sleepLogPath].map(shQuote).join(" ")} "$@"\n`,
+    `#!/bin/sh\nexec ${[process.execPath, sleepShimPath, sleepLogPath, clockPath, String(secondsPerSleep)].map(shQuote).join(" ")} "$@"\n`,
     "utf8",
   );
   chmodSync(sleepWrapper, 0o755);
 
-  const script = `set -euo pipefail; source ${shQuote(HELPER_SCRIPT)}; download_with_retry "$1" "$2" "$3"`;
+  const clock = shQuote(clockPath);
+  const advanceClock = `if [ -s ${clock} ]; then SECONDS=$((SECONDS + $(cat ${clock}))); : >${clock}; fi`;
+  const script = `set -euo pipefail; set -T; trap ${shQuote(advanceClock)} DEBUG; source ${shQuote(HELPER_SCRIPT)}; download_with_retry "$1" "$2" "$3"`;
   const proc = await spawnBash(
     script,
     ["https://example.invalid/release.tar.gz", outputPath, "release.tar.gz"],
@@ -288,5 +321,48 @@ describe("download_with_retry 重定向后传输层错误与输出兜底", () =>
     expect(res.curlCount, res.stderr).toBe(2);
     expect(res.stderr).toContain("curl 退出码 56");
     expect(readFileSync(res.outputPath, "utf8")).toBe("ok-payload");
+  });
+
+  it("下载途中卡住直到超时后，第 2 次成功时应重试并成功", async () => {
+    const res = await runHelper([
+      { httpCode: "200", exitCode: 0, transfer: { seconds: 100_000, bytesPerSecond: 0 } },
+      { httpCode: "200", exitCode: 0, body: "ok-payload" },
+    ]);
+    expect(res.code, res.stderr).toBe(0);
+    expect(res.curlCount, res.stderr).toBe(2);
+    expect(readFileSync(res.outputPath, "utf8")).toBe("ok-payload");
+  });
+
+  it("网速慢但一直有数据、90 秒才下完时不应被中途掐断", async () => {
+    const res = await runHelper([
+      { httpCode: "200", exitCode: 0, body: "ok-payload", transfer: { seconds: 90, bytesPerSecond: 90_000 } },
+    ]);
+    expect(res.code, res.stderr).toBe(0);
+    expect(res.curlCount, res.stderr).toBe(1);
+    expect(readFileSync(res.outputPath, "utf8")).toBe("ok-payload");
+  });
+
+  it.each([
+    { label: "域名解析失败", exitCode: 6, message: "curl: (6) Could not resolve host: github.com" },
+    { label: "TLS 握手时被断开", exitCode: 35, message: "curl: (35) Recv failure: Connection reset by peer" },
+    { label: "HTTP/2 流被中断", exitCode: 92, message: "curl: (92) HTTP/2 stream 1 was not closed cleanly" },
+  ])("$label（curl $exitCode）后第 2 次成功时应重试并成功", async ({ exitCode, message }) => {
+    const res = await runHelper([
+      { httpCode: "000", exitCode, stderrHex: Buffer.from(`${message}\n`, "utf8").toString("hex") },
+      { httpCode: "200", exitCode: 0, body: "ok-payload" },
+    ]);
+    expect(res.code, res.stderr).toBe(0);
+    expect(res.curlCount, res.stderr).toBe(2);
+    expect(res.sleepArgs, res.stderr).toHaveLength(1);
+  });
+
+  it("总时长用完后应停止，不再试满次数上限", async () => {
+    const res = await runHelper(
+      [{ httpCode: "403", exitCode: 22, stderrHex: Buffer.from("curl: (22) 403\n", "utf8").toString("hex") }],
+      100_000,
+    );
+    expect(res.code, res.stderr).not.toBe(0);
+    expect(res.curlCount, res.stderr).toBe(2);
+    expect(res.leftoverEntries).toEqual([]);
   });
 });
