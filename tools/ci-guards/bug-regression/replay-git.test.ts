@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { parseCatFileBatch, parseTreeBlobs } from "./replay-git.ts";
+import { parseCatFileBatch, parseCatFileBatchResult, parseTreeBlobs } from "./replay-git.ts";
 
 const COMMIT_SHA = "1111111111111111111111111111111111111111";
 const OID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -108,4 +108,55 @@ it("parseCatFileBatch 遇到缺失对象、类型不是 blob、对象号错位�
       requests: [{ oid: OID_A, path: "packages/no-eol.ts" }],
     }),
   ).toThrow(`无法从 ${COMMIT_SHA} 读取 packages/no-eol.ts`);
+});
+
+it("parseCatFileBatchResult 在非零退出时优先把 stderr 对象号或未完成条目对应回文件路径", () => {
+  const requests = [
+    { oid: OID_A, path: "packages/ok.ts" },
+    { oid: OID_B, path: ".github/workflows/trunc.yml" },
+  ];
+
+  // stderr 点到了截断的对象号（即使 stdout 已提前吐出部分内容或被缓冲），也要报出对应文件路径并保留原话。
+  expect(() =>
+    parseCatFileBatchResult({
+      code: 128,
+      stdout: batchEntry(OID_A, "ok"),
+      stderr: `fatal: unable to stream ${OID_B} to stdout`,
+      sha: COMMIT_SHA,
+      requests,
+    }),
+  ).toThrow(`无法从 ${COMMIT_SHA} 读取 .github/workflows/trunc.yml（git cat-file 退出码 128：fatal: unable to stream ${OID_B} to stdout）`);
+
+  // stderr 没有对象号时，靠已收到的 stdout 定位到首个未完成的文件。
+  expect(() =>
+    parseCatFileBatchResult({
+      code: 128,
+      stdout: Buffer.concat([batchEntry(OID_A, "ok"), Buffer.from(`${OID_B} blob 10\nhalf`, "utf8")]),
+      stderr: "fatal: unexpected disconnect",
+      sha: COMMIT_SHA,
+      requests,
+    }),
+  ).toThrow(`无法从 ${COMMIT_SHA} 读取 .github/workflows/trunc.yml（git cat-file 退出码 128：fatal: unexpected disconnect）`);
+
+  // 全部条目完整但退出码仍非零时，仍判错并保留退出码和 stderr。
+  expect(() =>
+    parseCatFileBatchResult({
+      code: 128,
+      stdout: Buffer.concat([batchEntry(OID_A, "ok"), batchEntry(OID_B, "done")]),
+      stderr: "fatal: trailing failure",
+      sha: COMMIT_SHA,
+      requests,
+    }),
+  ).toThrow("git cat-file 退出码 128：fatal: trailing failure");
+
+  // 正常退出码 0 时按原样返回内容。
+  const contents = parseCatFileBatchResult({
+    code: 0,
+    stdout: Buffer.concat([batchEntry(OID_A, "ok"), batchEntry(OID_B, "done")]),
+    stderr: "",
+    sha: COMMIT_SHA,
+    requests,
+  });
+  expect(contents.get(OID_A)).toBe("ok");
+  expect(contents.get(OID_B)).toBe("done");
 });
