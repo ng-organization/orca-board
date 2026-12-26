@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { REAL_HISTORY_GIT_ENV, UNCACHED_HISTORY_CONFIG_ARGS } from "../git/git-command.ts";
 import { resolveNonShimGitBinary } from "../git/git-binary-resolve.ts";
-import { isIgnorableFsProbeError } from "../shared/types.ts";
+import { killChildProcessGroup, type KillChildGroupOutcome } from "../shared/types.ts";
 
 /**
  * Unlike the read-only runner, these overrides leave `credential.helper` and
@@ -66,21 +66,16 @@ function buildQueryEnv(
   return out;
 }
 
-function killProcessGroup(child: ChildProcess): void {
-  if (child.pid === undefined) return;
-  try {
-    process.kill(-child.pid, "SIGKILL");
-  } catch (err: unknown) {
-    const alreadyGone = err instanceof Error && "code" in err && err.code === "ESRCH";
-    if (!alreadyGone && !isIgnorableFsProbeError(err)) throw err;
-  }
+function killProcessGroup(child: ChildProcess): KillChildGroupOutcome {
+  return killChildProcessGroup(child.pid, () => { child.kill("SIGKILL"); });
 }
 
 /** The group is detached from the terminal, so Ctrl-C has to be passed on by hand. */
 function killGroupOnSignal(child: ChildProcess): () => void {
   const handlers = FORWARDED_SIGNALS.map((signal) => {
     const handler = (): void => {
-      killProcessGroup(child);
+      const killRes = killProcessGroup(child);
+      if (!killRes.ok) process.stderr.write(`[leak-scan] ${killRes.reason}\n`);
       stop();
       process.kill(process.pid, signal);
     };
@@ -125,7 +120,8 @@ export function runRemoteQuery(params: {
       });
     };
     const onDeadline = (): void => {
-      killProcessGroup(child);
+      const killRes = killProcessGroup(child);
+      if (!killRes.ok) stderr.push(Buffer.from(`\n${killRes.reason}\n`, "utf8"));
       finish(null, true);
     };
     params.deadline.addEventListener("abort", onDeadline);

@@ -310,3 +310,65 @@ export function parsePrePushUpdates(stdinText: string): readonly PrePushUpdate[]
   }
   return updates;
 }
+
+export type KillChildGroupOutcome =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: string; readonly error: unknown };
+
+export interface KillChildGroupDeps {
+  readonly signal?: (target: number, sig: NodeJS.Signals) => void;
+  readonly platform?: NodeJS.Platform;
+}
+
+function formatKillError(err: unknown): string {
+  const code = getErrorCode(err);
+  const message = formatUnknownError(err);
+  return code !== undefined && !message.includes(code) ? `${code}: ${message}` : message;
+}
+
+/**
+ * 收掉独立成组的子进程（及其后代）。
+ * - `ESRCH` 表示整组已退完。
+ * - `EPERM` 在 macOS 上既可能是子进程刚退掉还没被回收，也可能是真没权限收；
+ *   先退回去单收子进程，单收仍失败（非 `ESRCH`）时返回原因，不悄悄当成收好了。
+ * - 其他错误同样先退回单收，无论单收是否成功都返回原因，不吞掉错误。
+ */
+export function killChildProcessGroup(
+  pid: number | undefined,
+  fallbackKill: () => void,
+  deps: KillChildGroupDeps = {},
+): KillChildGroupOutcome {
+  const signal = deps.signal ?? process.kill.bind(process);
+  const platform = deps.platform ?? process.platform;
+  let groupError: unknown = null;
+  if (pid !== undefined && platform !== "win32") {
+    try {
+      signal(-pid, "SIGKILL");
+      return { ok: true };
+    } catch (err: unknown) {
+      if (getErrorCode(err) === "ESRCH") return { ok: true };
+      groupError = err;
+    }
+  }
+  try {
+    fallbackKill();
+  } catch (err: unknown) {
+    if (getErrorCode(err) !== "ESRCH") {
+      const groupCode = groupError === null ? undefined : getErrorCode(groupError);
+      const childCode = getErrorCode(err);
+      const detail =
+        groupError !== null && groupCode !== childCode
+          ? `进程组：${formatKillError(groupError)}；子进程：${formatKillError(err)}`
+          : formatKillError(err);
+      return { ok: false, reason: `无法收掉子进程（${detail}）`, error: err };
+    }
+  }
+  if (groupError !== null && getErrorCode(groupError) !== "EPERM") {
+    return {
+      ok: false,
+      reason: `无法收掉进程组（${formatKillError(groupError)}）；已退回单收子进程`,
+      error: groupError,
+    };
+  }
+  return { ok: true };
+}

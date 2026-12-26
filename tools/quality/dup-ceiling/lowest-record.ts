@@ -1,5 +1,6 @@
 // 主干到过的最低测试重复率，记在远端单独一个 git 引用里（#1320）。读不要令牌，本机和 GitHub 上走同一条路。
 import { spawn, type ChildProcess } from "node:child_process";
+import { killChildProcessGroup, type KillChildGroupOutcome } from "@orca-board/leak-scan";
 import { formatUnknownError } from "../check-shared.ts";
 import { formatLowestRecord, parseLowestRecord, type LowestDupReading } from "./dup-ceiling.ts";
 
@@ -48,6 +49,7 @@ interface GitOutcome {
   readonly stdout: string;
   readonly stderr: string;
   readonly timedOut: boolean;
+  readonly cleanupError?: string | undefined;
 }
 
 interface RemoteRecord {
@@ -57,15 +59,8 @@ interface RemoteRecord {
 }
 
 /** git 会再起 git-remote-https、ssh；只杀外层，它们会留着占住连接，所以整组一起收。 */
-function killGitGroup(child: ChildProcess): void {
-  if (child.pid === undefined) return;
-  try {
-    process.kill(-child.pid, "SIGKILL");
-  } catch (err: unknown) {
-    // 刚好在这一刻自己退完了；macOS 上退了还没收尸时报的是 EPERM。
-    const code = err instanceof Error && "code" in err ? err.code : undefined;
-    if (code !== "ESRCH" && code !== "EPERM") throw err;
-  }
+function killGitGroup(child: ChildProcess): KillChildGroupOutcome {
+  return killChildProcessGroup(child.pid, () => { child.kill("SIGKILL"); });
 }
 
 /**
@@ -78,7 +73,10 @@ function killGitGroupOnSignal(startedGit: () => ChildProcess | undefined): () =>
   };
   const onSignal = (signal: NodeJS.Signals): void => {
     const child = startedGit();
-    if (child !== undefined) killGitGroup(child);
+    if (child !== undefined) {
+      const killRes = killGitGroup(child);
+      if (!killRes.ok) process.stderr.write(`[dup-ceiling] ${killRes.reason}\n`);
+    }
     stop();
     process.kill(process.pid, signal);
   };
@@ -105,6 +103,7 @@ function runGit(args: readonly string[], call: GitCall): Promise<GitOutcome> {
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     let timedOut = false;
+    let cleanupError: string | undefined;
     const settle = (code: number | null): void => {
       clearTimeout(timer);
       stopForwarding();
@@ -113,11 +112,13 @@ function runGit(args: readonly string[], call: GitCall): Promise<GitOutcome> {
         stdout: Buffer.concat(stdout).toString("utf8"),
         stderr: dropUrlCredentials(Buffer.concat(stderr).toString("utf8").trim()),
         timedOut,
+        ...(cleanupError !== undefined ? { cleanupError } : {}),
       });
     };
     const timer = setTimeout(() => {
       timedOut = true;
-      killGitGroup(child);
+      const killRes = killGitGroup(child);
+      if (!killRes.ok) cleanupError = killRes.reason;
       child.stdout.destroy();
       child.stderr.destroy();
       settle(null);
@@ -144,7 +145,10 @@ function unread(kind: "unreachable" | "timeout", reason: string): RemoteRecord {
 }
 
 function unreadFrom(step: string, res: GitOutcome): RemoteRecord {
-  if (res.timedOut) return unread("timeout", `${step}超过时限`);
+  if (res.timedOut) {
+    const suffix = res.cleanupError !== undefined ? `（${res.cleanupError}）` : "";
+    return unread("timeout", `${step}超过时限${suffix}`);
+  }
   const detail = res.stderr.length > 0 ? res.stderr : `git 退出码 ${String(res.code)}`;
   return unread("unreachable", `${step}失败：${detail}`);
 }
