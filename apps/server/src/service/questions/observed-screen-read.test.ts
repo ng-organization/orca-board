@@ -1,5 +1,5 @@
 // #1588 看板拉题的读屏：到点先走的要记着补通知，存着的晚到画面只在又到点时顶上。
-import { AgentIdSchema, TerminalIdSchema } from "@orca-board/contract";
+import { AgentIdSchema, MachineCodeSchema, TerminalIdSchema } from "@orca-board/contract";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReadTerminalScreenResult } from "../board-service.ts";
 import { ObservedSlowScreenReads } from "./observed-screen-read.ts";
@@ -32,6 +32,11 @@ function pulls() {
     pull: (): Promise<string | null> => reads
       .read({ boardService, terminalId: TERMINAL, lines: undefined, ctx: { agentId: AGENT, stopToken: "stop", isCurrentStop: () => true, onLateReady: noticed } })
       .then((result) => (result?.ok === true ? result.output.content : null)),
+    /** 第 `nth` 次读屏 10 秒没人答，断了：真后台这时给的就是「连不上」，不是抛错。 */
+    lose: async (nth: number): Promise<void> => {
+      waiting[nth]?.({ ok: false, code: "MACHINE_UNREACHABLE", machineCode: MachineCodeSchema.parse("m1") });
+      await vi.advanceTimersByTimeAsync(0);
+    },
     answer: async (nth: number, content: string): Promise<void> => {
       waiting[nth]?.(screen(content));
       await vi.advanceTimersByTimeAsync(0);
@@ -92,4 +97,19 @@ it("这一题了结以后：存着的画面不再拿出来，还在读的那次�
   board.reads.forgetAgent(AGENT);
   await board.answer(0, "answered");
   expect(board.noticed).not.toHaveBeenCalled();
+});
+
+it("没等到就走了的那次读屏最后断了：也要通知看板再拉一次，卡不能就此停在「没读到」", async () => {
+  const board = pulls();
+  const first = board.pull();
+  await vi.advanceTimersByTimeAsync(LEFT_AFTER_MS);
+  expect(await first).toBeNull();
+  expect(await board.pull()).toBeNull();
+  expect(board.noticed).not.toHaveBeenCalled();
+
+  await board.lose(0);
+  expect(board.noticed).toHaveBeenCalledTimes(1);
+  const next = board.pull();
+  await board.answer(1, "whole");
+  expect(await next).toBe("whole");
 });

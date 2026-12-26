@@ -4,7 +4,7 @@ import { API_PREFIX, AgentIdSchema, CONTRACT_VERSION, CONTRACT_VERSION_HEADER } 
 import { withObservedBoard, type ObservedBoard } from "../board-observed-question-keys-test-fixture.ts";
 import { SseProbe, runDeviceRevokeCleanups } from "../device-revoke-test-fixture.ts";
 import {
-  HandStartedClaude, answerAs, bashCall, pullAllCards, pullCard, pullUntil, type ShownCard,
+  HandStartedClaude, answerAs, askCall, bashCall, pullAllCards, pullCard, pullUntil, type ShownCard,
 } from "../testing/stale-question-card-test-fixture.ts";
 import { answerHalfPaintedAfter, answerReadsAfter, answerWholeSlowlyAfterHalf } from "./question-slow-screen-test-fixture.ts";
 
@@ -15,6 +15,8 @@ const NOT_HELD_BACK_MS = 2_000;
 const BUILD = bashCall("toolu_build", "pnpm run build", "构建整个工作区");
 const DEPLOY = bashCall("toolu_deploy", "pnpm run deploy", "发布到测试环境");
 const BUILD_AGAIN = bashCall("toolu_build_again", "pnpm run build", "再构建一遍");
+const askToGoOn = (toolUseId: string, question: string): ReturnType<typeof askCall> =>
+  askCall(toolUseId, { intro: "下一步需要确认。", header: "清理缓存", question, options: [{ label: "先停下", description: "什么都不做" }, { label: "继续", description: "只清本机缓存" }] });
 
 afterEach(runDeviceRevokeCleanups);
 
@@ -263,5 +265,38 @@ it.each([
     const next = await pullCard(board, ai.agentId);
     expect(next?.answerableOnBoard).toBe(true);
     expect(next?.approval?.command).toContain("再构建一遍");
+  });
+});
+
+it("终端一直慢过半秒、屏幕上又认不出能点的题：它要读两遍屏，别的 AI 的题也要在 1 秒内拉出来", async () => {
+  const slow = new HandStartedClaude({ address: "t2", name: "claude-slow-unknown", pid: 160_047, recorded: false }, askToGoOn("toolu_choice", "可以继续吗？"));
+  const healthy = new HandStartedClaude({ address: "t3", name: "claude-healthy", pid: 160_048, recorded: false }, DEPLOY);
+  await withObservedBoard([slow.spec, healthy.spec], "", async (board) => {
+    await readyToPress(board, [slow, healthy]);
+    // 屏幕上的题跟它报的那道对不上：看板不给点，改拿屏幕文字给人看，为此要再读一遍。
+    board.core.setScreen(slow.spec.address, askToGoOn("toolu_other", "要不要换一种清法？").screen);
+    answerReadsAfter(board, [slow, healthy], ({ ai }) => (ai === healthy ? 0 : SLOW_MS));
+    const screenReads = vi.spyOn(board.server.boardService, "readTerminalScreen");
+    const pulls: TimedPull[] = [];
+    for (let round = 0; round < 3; round += 1) {
+      pulls.push(await timedPull(board));
+      await Promise.all(screenReads.mock.results.map((read): unknown => read.value));
+    }
+    const expected = { inTime: true, answerable: [healthy.agentId] };
+    expect(pulls).toEqual([expected, expected, expected]);
+  });
+});
+
+it("推送提醒找题号的那次读屏丢了：没画完的批准框照样由后台重读，画完了马上通知看板，不排在它后面", async () => {
+  const ai = new HandStartedClaude({ address: "t2", name: "claude-lost-lookup-half", pid: 160_049, recorded: false }, BUILD);
+  await withObservedBoard([ai.spec], "", async (board) => {
+    await readyToPress(board, [ai]);
+    const page = await openBoard(board);
+    await loseOneRead(board, ai, lookUpQuestion);
+    answerWholeSlowlyAfterHalf(board, ai, 0);
+    expect((await page.refresh()).map((card) => card.approval?.["summary"])).toEqual(["unreadable"]);
+    await vi.waitFor(async () => {
+      expect((await page.refresh()).map((card) => card.answerableOnBoard)).toEqual([true]);
+    }, { timeout: 3_000, interval: 20 });
   });
 });
