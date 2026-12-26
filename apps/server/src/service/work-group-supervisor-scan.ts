@@ -40,7 +40,7 @@ import {
   type QuotaScanDeps,
 } from "./work-group-supervisor-quota-scan.ts";
 import {
-  buildMachineLookupFromViews, buildStrictMachineLookupFromViews, sameTerminalRef, type MachineLookupContext,
+  buildMachineLookupFromViews, buildStrictMachineLookupFromViews, resolveTerminalRef, sameTerminalRef, type MachineLookupContext,
 } from "./work-group-terminal-address.ts";
 
 export interface SupervisorScanDeps extends QuotaScanDeps {
@@ -171,8 +171,11 @@ function collectHealthAndStallNotices(params: {
   const matchesRef = (address: string, leadTerminalId: string): boolean =>
     sameTerminalRef(address, leadTerminalId, params.machineCtx);
   const activeRosters = params.rosters.filter((r) => !params.relaunchedGroupIds.has(r.groupId));
+  const onlineRosters = activeRosters.filter(
+    (r) => !resolveTerminalRef(r.leadTerminalId, params.machineCtx).isOffline,
+  );
   for (const health of detectDeadOrErroredLeads({
-    rosters: activeRosters, terminals: params.terminals, handledQuotaGroupIds: params.handledQuotaGroupIds,
+    rosters: onlineRosters, terminals: params.terminals, handledQuotaGroupIds: params.handledQuotaGroupIds,
     limits: { newGroupGraceSeconds: params.deps.limits.newGroupGraceSeconds }, nowMs: params.nowMs, matchesRef,
   })) {
     notices.push({ kind: health.kind, dedupeKey: health.dedupeKey, time: params.nowIso, summary: health.summary, groupId: health.groupId, terminal: health.leadRef, links: [] });

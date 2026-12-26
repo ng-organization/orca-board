@@ -16,7 +16,10 @@ import type { QuotaService } from "./quota-service.ts";
 import type { AccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import { createLeadLauncher } from "./work-group-lead-launch.ts";
 import type { LeadRelaunchWiring } from "./work-group-lead-relaunch-launch.ts";
+import { formatPreflightRefusalMessage, runControllerDevicePreflight } from "./work-group-preflight-expected.ts";
+import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
 import { mergeLiveGroupMembers } from "./work-group-roster-ops.ts";
+import { ensureRemoteQuoteSnapshotSynced } from "./work-group-spawn-helpers.ts";
 import { detectLeadQuotaExhaustion } from "./work-group-supervisor-detectors.ts";
 import { findLeadTerminal } from "./work-group-supervisor-quota.ts";
 import {
@@ -33,6 +36,7 @@ export interface QuotaScanDeps extends LeadRelaunchWiring {
   readonly aiPrograms: readonly AiProgramEntry[];
   readonly accountBindings: readonly AccountBindingEntry[];
   readonly quotaService?: QuotaService;
+  readonly quoteSync?: WorkGroupQuoteSync;
   readonly accountRuntime?: AccountSelectionRuntime;
   readonly getLocalCoreId: () => string | null;
   readonly throttle: QuotaRelaunchThrottle;
@@ -167,7 +171,13 @@ function resolveLeadRelaunchTarget(params: {
 }): LeadRelaunchTargetOutcome {
   const leadResolved = resolveTerminalRef(params.leadAddress, params.machineCtx);
   const colonIdx = leadResolved.terminalId.indexOf(":");
-  const leadMachineCode = colonIdx > 0 ? leadResolved.terminalId.slice(0, colonIdx) : LOCAL_MACHINE_CODE;
+  if (leadResolved.isOffline || colonIdx <= 0) {
+    return {
+      ok: false,
+      reason: `Refusing to relaunch lead "${params.leadAddress}": cannot determine a connected target machine`,
+    };
+  }
+  const leadMachineCode = leadResolved.terminalId.slice(0, colonIdx);
   if (leadMachineCode === LOCAL_MACHINE_CODE) {
     return {
       ok: true,
@@ -185,6 +195,23 @@ function resolveLeadRelaunchTarget(params: {
     target: { isLocal: false, machineCode: remoteEntry.machineCode, hcMachineName: remoteEntry.hcMachineName, hcMachineId: remoteEntry.hcMachineId },
     machineId: remoteEntry.hcMachineId,
   };
+}
+
+async function runRemoteRelaunchPreflightAndQuoteSync(
+  deps: QuotaScanDeps,
+  target: ResolvedSpawnTargetMachine,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
+  if (target.isLocal) return { ok: true };
+  const preflight = await runControllerDevicePreflight(deps.herdrClient, target.hcMachineName);
+  if (!preflight.ok) return { ok: false, reason: formatPreflightRefusalMessage(preflight) };
+  const quoteRes = await ensureRemoteQuoteSnapshotSynced({ quoteSync: deps.quoteSync, target });
+  if (!quoteRes.ok) {
+    const reason = "message" in quoteRes && typeof quoteRes.message === "string"
+      ? quoteRes.message
+      : `Refusing to relaunch lead on "${target.hcMachineName}": quote snapshot sync failed`;
+    return { ok: false, reason };
+  }
+  return { ok: true };
 }
 
 export async function checkAndRelaunchQuotaLead(params: {
@@ -234,6 +261,14 @@ export async function checkAndRelaunchQuotaLead(params: {
     };
   }
   const { target, machineId } = targetRes;
+  const readyRes = await runRemoteRelaunchPreflightAndQuoteSync(deps, target);
+  if (!readyRes.ok) {
+    return {
+      handledQuota: true,
+      relaunched: false,
+      notice: buildQuotaNotice({ roster, lead, outcome: { ok: false, code: "launch_failed", reason: readyRes.reason }, source: verdict.source, nowIso }),
+    };
+  }
   const outcome = await relaunchQuotaExhaustedLead({
     roster: mergeLiveGroupMembers(roster, terminals, params.machineCtx),
     inbox: params.inbox,

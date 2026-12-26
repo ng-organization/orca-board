@@ -124,7 +124,7 @@ async function describeCaller(deps: WorkJournalServiceDeps, call: NoteCall): Pro
   return {
     id: input.kind === "rework_reason" ? journalValues().reworkReasonJournalId(input.requestId) : journalValues().mistakeJournalId(input.requestId),
     role: identity.kind === "role" ? identity.role : null,
-    // The lead always runs on this machine, so its reference resolves without a machine list.
+    // A local lead resolves without a machine list; remote mN:t… refs stay as-is and compare directly by terminalId.
     isLead: lead === undefined ? null : resolveTerminalRef(lead, { byCode: new Map(), byName: new Map() }).terminalId === terminalId,
     step: started?.step ?? null,
     terminalId,

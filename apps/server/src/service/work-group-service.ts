@@ -1,5 +1,5 @@
 import {
-  ORCHESTRATION_MERGE_DEFAULTS, type AcquireSlotInput, type AcquireSlotOutput, type AgentId,
+  LOCAL_MACHINE_CODE, ORCHESTRATION_MERGE_DEFAULTS, type AcquireSlotInput, type AcquireSlotOutput, type AgentId,
   type CheckWorkGroupDeviceInput, type CheckWorkGroupDeviceOutput, type DisbandWorkGroupInput, type DisbandWorkGroupOutput,
   type DispatchWorkGroupsInput, type DispatchWorkGroupsOutput, type GetWorkGroupInput, type GetWorkGroupOutput, type Identity,
   type ListSlotsOutput, type ListWorkGroupsOutput, type MergeWorkGroupInput, type MergeWorkGroupOutput, type OrchestrationMergeConfig,
@@ -43,7 +43,7 @@ import { WorkGroupSupervisor } from "./work-group-supervisor.ts";
 import { reapIssueSafe, tablesSource, wrapCall } from "./work-group-service-orchestration.ts";
 import type { LiveOrchestrationTables } from "./orchestration-config-holder.ts";
 import type { WorkGroupService, WorkGroupServiceOptions } from "./work-group-service-types.ts";
-import { buildMachineLookupFromViews, loadFreshMachineLookup } from "./work-group-terminal-address.ts";
+import { buildMachineLookupFromViews, loadFreshMachineLookup, resolveTerminalRef } from "./work-group-terminal-address.ts";
 
 export type { WorkGroupResult, WorkGroupService, WorkGroupServiceError, WorkGroupServiceOptions };
 
@@ -73,7 +73,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
     const pollOpt = options.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {};
     this.mergeWatcherDeps = { herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, githubMergeAdapter: this.githubMergeAdapter, mergeConfig: this.mergeConfig, ...pollOpt, logger: options.logger, now: this.now, onReportAdvanced: (gid) => { this.notifyWaiters(gid); }, onActiveMergesChanged: (tasks) => { options.boardService.updateActiveMergeTasks?.(tasks); }, onMergedIssue: (gid) => reapIssueSafe(this.opts, this.now, this.activeSpawningAgentIds, gid) };
     this.mergeWatcher = new WorkGroupMergeWatcher(this.mergeWatcherDeps); this.watchdog = createWatchdogService({ store: options.store, readPatrolStatus: () => this.supervisor.readStatus(), logger: options.logger, now: this.now });
-    this.supervisor = new WorkGroupSupervisor({ activeSpawningAgentIds: this.activeSpawningAgentIds, ...(options.sessionLocator !== undefined ? { sessionLocator: options.sessionLocator } : {}), ...(options.desktopRegistryPath !== undefined ? { desktopRegistryPath: options.desktopRegistryPath } : {}), herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, roles: options.roles ?? [], aiPrograms: options.aiPrograms ?? [], accountBindings: options.accountBindings ?? [], getOrchestration: this.tables, ...(options.quotaService !== undefined ? { quotaService: options.quotaService } : {}), ...(options.authService !== undefined ? { authService: options.authService } : {}), ...(options.supervisorLimits !== undefined ? { limits: options.supervisorLimits } : {}), ...(options.mainAheadWatches !== undefined ? { mainAheadWatches: options.mainAheadWatches } : {}), getLocalCoreId: () => this.effectiveLocalCoreId(), accountRuntime: this.accountRuntime, cleanupTracker: this.cleanupTracker, ...(options.getApiBaseUrl !== undefined ? { getApiBaseUrl: options.getApiBaseUrl } : {}), ...(options.getRemoteApiBaseUrl !== undefined ? { getRemoteApiBaseUrl: options.getRemoteApiBaseUrl } : {}), ...(options.allowInsecureRemoteSpawnUrl !== undefined ? { allowInsecureRemoteSpawnUrl: options.allowInsecureRemoteSpawnUrl } : {}), logger: options.logger, now: this.now });
+    this.supervisor = new WorkGroupSupervisor({ activeSpawningAgentIds: this.activeSpawningAgentIds, ...(options.sessionLocator !== undefined ? { sessionLocator: options.sessionLocator } : {}), ...(options.desktopRegistryPath !== undefined ? { desktopRegistryPath: options.desktopRegistryPath } : {}), herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, roles: options.roles ?? [], aiPrograms: options.aiPrograms ?? [], accountBindings: options.accountBindings ?? [], getOrchestration: this.tables, ...(options.quotaService !== undefined ? { quotaService: options.quotaService } : {}), ...(options.quoteSync !== undefined ? { quoteSync: options.quoteSync } : {}), ...(options.authService !== undefined ? { authService: options.authService } : {}), ...(options.supervisorLimits !== undefined ? { limits: options.supervisorLimits } : {}), ...(options.mainAheadWatches !== undefined ? { mainAheadWatches: options.mainAheadWatches } : {}), getLocalCoreId: () => this.effectiveLocalCoreId(), accountRuntime: this.accountRuntime, cleanupTracker: this.cleanupTracker, ...(options.getApiBaseUrl !== undefined ? { getApiBaseUrl: options.getApiBaseUrl } : {}), ...(options.getRemoteApiBaseUrl !== undefined ? { getRemoteApiBaseUrl: options.getRemoteApiBaseUrl } : {}), ...(options.allowInsecureRemoteSpawnUrl !== undefined ? { allowInsecureRemoteSpawnUrl: options.allowInsecureRemoteSpawnUrl } : {}), logger: options.logger, now: this.now });
   }
 
   private opContext(tables: LiveOrchestrationTables): RosterOpContext {
@@ -134,7 +134,11 @@ class WorkGroupServiceImpl implements WorkGroupService {
       const listed = await this.opts.herdrClient.listTerminals(true);
       const machineCtx = buildMachineLookupFromViews({ ...ctx, machines: listed.machines });
       if (!isValidMasterLeadTerminal(input.leadTerminalId, listed.terminals, machineCtx)) return { ok: false, code: "INVALID_INPUT", field: "leadTerminalId" };
-      return { ok: true, output: await startWorkGroupInDocs(ctx, { projectId: input.projectId, issueNumber: input.issueNumber, leadTerminalId: input.leadTerminalId }, normalizedQueue.issueQueue) };
+      const resolvedLead = resolveTerminalRef(input.leadTerminalId, machineCtx);
+      const leadTerminalId = resolvedLead.terminalId.startsWith(`${LOCAL_MACHINE_CODE}:`)
+        ? input.leadTerminalId
+        : resolvedLead.terminalId;
+      return { ok: true, output: await startWorkGroupInDocs(ctx, { projectId: input.projectId, issueNumber: input.issueNumber, leadTerminalId }, normalizedQueue.issueQueue) };
     });
   }
 
