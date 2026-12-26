@@ -178,7 +178,7 @@ it("重新构建中途失败时，旧目录内容不变且仍可执行", async (
   expect(res.code, res.stderr).toBe(0);
   expect(res.stdout).toMatch(/^git version\b/iu);
 });
-it("搭到一半写不下去时，旧目录内容不变", async () => {
+it("搭到一半写不下去时，旧目录内容不变，不留半成品", async () => {
   const targetDir = join(workDir, "case2-halfway");
   await buildNestedGitDir({ realGit: realGitPath, shim: fakeShimPath, targetDir });
   const baseline = await snapshotNestedDir(targetDir);
@@ -214,6 +214,7 @@ it("搭到一半写不下去时，旧目录内容不变", async () => {
     buildNestedGitDir({ realGit: listingGit, shim: fakeShimPath, targetDir }),
   ).rejects.toThrow(/ENAMETOOLONG/u);
   expect(await snapshotNestedDir(targetDir)).toEqual(baseline);
+  expect((await readdir(workDir)).filter((name) => name.startsWith(".case2-halfway"))).toEqual([]);
 });
 
 it("安装时环境里已经带着别的程序目录，仍链接到真 git 自己的那份", async () => {

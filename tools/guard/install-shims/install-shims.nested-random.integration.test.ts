@@ -16,7 +16,7 @@ import { buildNestedGitDir } from "./nested-git-dir.ts";
 const TEMP_PREFIX = "iso-nested-rand.";
 const TEMPLATE_PATH = resolve(import.meta.dirname, "..", "..", "git-nested-shim.sh");
 const SEED = 202010;
-const RANDOM_CASES = 60;
+const ROUNDS = [1, 2, 3, 4] as const;
 
 let workDir: string;
 let shimLogPath: string;
@@ -112,25 +112,19 @@ function buildRandomGlobalArgs(rng: () => number, localRepo: string): string[] {
   return out;
 }
 
-function buildRandomCommand(
-  rng: () => number,
-  remoteRepo: string,
-): { readonly entry: string; readonly args: string[] } {
-  const entry = pick(rng, ["git", "git-push", "git-send-pack", "git-http-push"] as const);
-  if (entry === "git-push") {
-    return { entry, args: [pick(rng, ["origin", remoteRepo]), "main"] };
-  }
-  if (entry === "git-send-pack" || entry === "git-http-push") {
-    const flagSets: readonly (readonly string[])[] = [
-      [],
-      ["--stateless-rpc"],
-      ["--stateless-rpc", "--no-stateless-rpc"],
-      ["--stateless-rpc", "--no-stateless"],
-      ["--push-option", "--stateless-rpc"],
-      ["--remote", "--stateless-rpc"],
-    ];
-    return { entry, args: [...pick(rng, flagSets), remoteRepo, "main"] };
-  }
+function listCommands(remoteRepo: string): readonly { readonly entry: string; readonly args: readonly string[] }[] {
+  const lowLevelFlags: readonly (readonly string[])[] = [
+    [],
+    ["--stateless-rpc"],
+    ["--stateless-rpc", "--no-stateless-rpc"],
+    ["--stateless-rpc", "--no-stateless"],
+    ["--push-option", "--stateless-rpc"],
+    ["--remote", "--stateless-rpc"],
+  ];
+  const direct = lowLevelFlags.flatMap((flags) => [
+    { entry: "git-send-pack", args: [...flags, remoteRepo, "main"] },
+    { entry: "git-http-push", args: [...flags, remoteRepo, "main"] },
+  ]);
   const subcmds: readonly (readonly string[])[] = [
     ["push", "origin", "main"],
     ["send-pack", remoteRepo, "main"],
@@ -141,13 +135,18 @@ function buildRandomCommand(
     ["sp", remoteRepo, "main"],
     ["st", "--short"],
     ["pusj", "origin", "main"],
-    ["status", "--short"],
+    ["status", "push", "origin", "main"],
     ["--help", "status"],
     ["-h", "status"],
     ["--exec-path"],
     ["--version"],
   ];
-  return { entry, args: [...pick(rng, subcmds)] };
+  return [
+    { entry: "git-push", args: ["origin", "main"] },
+    { entry: "git-push", args: [remoteRepo, "main"] },
+    ...direct,
+    ...subcmds.map((args) => ({ entry: "git", args })),
+  ];
 }
 
 beforeAll(async () => {
@@ -247,12 +246,11 @@ it("脚本里没有第二处直接起真 git 或真程序目录里的 git* 程�
   expect(script).not.toContain("is_known_alias");
 });
 
-it("随机组合跑临时裸仓库时，裸仓库收到东西就一定叫到过替身", async () => {
-  const rng = createRng(SEED);
+it.each(ROUNDS)("随机组合第 %i 轮：裸仓库收到东西就一定叫到过替身", async (round) => {
+  const rng = createRng(SEED + round);
   const violations: string[] = [];
-  for (let i = 0; i < RANDOM_CASES; i += 1) {
+  for (const cmd of listCommands(repo.remoteRepo)) {
     await rm(shimLogPath, { force: true });
-    const cmd = buildRandomCommand(rng, repo.remoteRepo);
     const args = cmd.entry === "git" ? [...buildRandomGlobalArgs(rng, repo.localRepo), ...cmd.args] : cmd.args;
     const env = rng() < 0.25 ? { ...baseEnv, _ORCA_HTTP_PUSH_PASS: "1" } : baseEnv;
     const bin = nestedBins[cmd.entry];
@@ -261,9 +259,11 @@ it("随机组合跑临时裸仓库时，裸仓库收到东西就一定叫到过�
     }
     await spawnCommand({ bin, args, cwd: repo.localRepo, env });
     const remoteSha = await runRealGit(realGitPath, repo.remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv);
-    if (remoteSha !== repo.baseSha && (await readNulCalls(shimLogPath)).length === 0) {
-      violations.push(`seed=${String(SEED)} case=${String(i)} entry=${cmd.entry} args=${JSON.stringify(args)}`);
+    if (remoteSha === repo.baseSha) continue;
+    if ((await readNulCalls(shimLogPath)).length === 0) {
+      violations.push(`seed=${String(SEED + round)} entry=${cmd.entry} args=${JSON.stringify(args)}`);
     }
+    await runRealGit(realGitPath, repo.remoteRepo, ["update-ref", "refs/heads/main", repo.baseSha], baseEnv);
   }
   expect(violations).toEqual([]);
 });
