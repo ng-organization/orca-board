@@ -168,6 +168,12 @@ export {
   type TailscaleCommandSource,
 } from "./paths/tailscale-bin.ts";
 export {
+  resolveExecutablePath,
+  resolveWellKnownBinDirs,
+  type ResolveExecutablePathOptions,
+  type WellKnownBinDirsOptions,
+} from "./paths/executable-paths.ts";
+export {
   computeFileSha256AndSize,
   type FileSha256AndSize,
 } from "./files/file-hash.ts";
