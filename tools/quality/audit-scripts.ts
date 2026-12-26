@@ -8,6 +8,7 @@ import {
   type ScriptAuditPaths,
 } from "./script-audit/script-audit-config.ts";
 import { judgeScripts, type LookupIssue } from "./script-audit/script-audit-judge.ts";
+import { createOwnShimVerifier } from "./script-audit/script-audit-own-shim.ts";
 import {
   loadRecord,
   writePrivateFile,
@@ -71,14 +72,17 @@ async function runAudit(
   loaded: LoadedRecord,
   signal: AbortSignal,
 ): Promise<{ readonly report: AuditReportInput; readonly scripts: readonly ScannedScript[] }> {
-  const { scripts, errors } = await scanScripts(config, signal);
+  const shimOptions = { env: options.env, homeDir: options.homeDir };
+  const shimVerifier = createOwnShimVerifier(shimOptions);
+  const { scripts, errors } = await scanScripts(config, signal, (filePath) => shimVerifier.isRecordedPath(filePath, signal));
   const { lastAudit } = loaded.record;
   const findings = await judgeScripts(
     scripts,
     lastAudit,
     options.lookupIssue,
-    { env: options.env, homeDir: options.homeDir },
+    shimOptions,
     signal,
+    shimVerifier,
   );
   const report = {
     homeDir: paths.homeDir,

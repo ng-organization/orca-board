@@ -196,14 +196,15 @@ export async function readShimInstallRecord(
   const rawRead = await readRecordText(recordPath, maxBytes, options?.signal);
   if (!rawRead.ok) return rawRead;
 
-  const [{ parseJson }, { z }] = await Promise.all([
-    import("@orca-board/contract"),
-    import("zod"),
-  ]);
   let parsedJson: unknown;
   try {
+    const [{ parseJson }, { z }] = await Promise.all([
+      import("@orca-board/contract"),
+      import("zod"),
+    ]);
     parsedJson = parseJson(rawRead.text, z.unknown());
   } catch (err: unknown) {
+    if (isAbortError(err)) throw err;
     return { ok: false, kind: "invalid", path: recordPath, detail: err instanceof Error ? err.message : String(err) };
   }
   const validated = parseShimInstallRecord(parsedJson);

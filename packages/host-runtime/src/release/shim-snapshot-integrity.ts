@@ -21,13 +21,29 @@ export interface SnapshotDigestLimits {
   readonly maxTotalBytes?: number;
 }
 
+export type SnapshotLimitExceeded =
+  | { readonly kind: "max_files"; readonly maxFiles: number }
+  | { readonly kind: "max_file_bytes"; readonly rel: string; readonly maxFileBytes: number }
+  | { readonly kind: "max_total_bytes"; readonly maxTotalBytes: number };
+
 export interface SnapshotIntegrityMessages {
   readonly disallowedSymlink: (rel: string) => string;
   readonly disallowedFileType: (rel: string) => string;
   readonly notRegularDirectory: string;
   readonly readFailed: (detail: string) => string;
   readonly missingRequiredFile: (req: string) => string;
-  readonly limitExceeded?: (detail: string) => string;
+  readonly limitExceeded?: (reason: SnapshotLimitExceeded) => string;
+}
+
+function formatDefaultLimitDetail(reason: SnapshotLimitExceeded): string {
+  switch (reason.kind) {
+    case "max_files":
+      return `file count > ${String(reason.maxFiles)}`;
+    case "max_file_bytes":
+      return `${reason.rel} size > ${String(reason.maxFileBytes)} bytes`;
+    case "max_total_bytes":
+      return `total size > ${String(reason.maxTotalBytes)} bytes`;
+  }
 }
 
 const DEFAULT_SNAPSHOT_MESSAGES: SnapshotIntegrityMessages = {
@@ -36,7 +52,7 @@ const DEFAULT_SNAPSHOT_MESSAGES: SnapshotIntegrityMessages = {
   notRegularDirectory: "snapshot path is not a regular directory",
   readFailed: (detail) => `failed to read snapshot directory (${detail})`,
   missingRequiredFile: (req) => `snapshot missing required file: ${req}`,
-  limitExceeded: (detail) => `snapshot exceeds limit (${detail})`,
+  limitExceeded: (reason) => `snapshot exceeds limit (${formatDefaultLimitDetail(reason)})`,
 };
 
 export type SnapshotDigestResult =
@@ -55,8 +71,9 @@ function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === "AbortError";
 }
 
-function formatLimitExceeded(messages: SnapshotIntegrityMessages, detail: string): string {
-  return (messages.limitExceeded ?? DEFAULT_SNAPSHOT_MESSAGES.limitExceeded ?? ((text: string) => text))(detail);
+function formatLimitExceeded(messages: SnapshotIntegrityMessages, reason: SnapshotLimitExceeded): string {
+  const formatter = messages.limitExceeded ?? DEFAULT_SNAPSHOT_MESSAGES.limitExceeded;
+  return formatter !== undefined ? formatter(reason) : formatDefaultLimitDetail(reason);
 }
 
 interface CollectState {
@@ -70,14 +87,14 @@ interface CollectState {
 
 function checkAndRecordFileEntry(rel: string, fileSize: number, state: CollectState): string | null {
   if (state.limits?.maxFiles !== undefined && state.files.length >= state.limits.maxFiles) {
-    return formatLimitExceeded(state.messages, `file count > ${String(state.limits.maxFiles)}`);
+    return formatLimitExceeded(state.messages, { kind: "max_files", maxFiles: state.limits.maxFiles });
   }
   if (state.limits?.maxFileBytes !== undefined && fileSize > state.limits.maxFileBytes) {
-    return formatLimitExceeded(state.messages, `${rel} size > ${String(state.limits.maxFileBytes)} bytes`);
+    return formatLimitExceeded(state.messages, { kind: "max_file_bytes", rel, maxFileBytes: state.limits.maxFileBytes });
   }
   state.totalBytes += fileSize;
   if (state.limits?.maxTotalBytes !== undefined && state.totalBytes > state.limits.maxTotalBytes) {
-    return formatLimitExceeded(state.messages, `total size > ${String(state.limits.maxTotalBytes)} bytes`);
+    return formatLimitExceeded(state.messages, { kind: "max_total_bytes", maxTotalBytes: state.limits.maxTotalBytes });
   }
   state.files.push(rel);
   return null;
@@ -131,10 +148,10 @@ async function hashFileStreaming(params: {
       fileBytes += bytesRead;
       params.readBudget.totalBytes += bytesRead;
       if (params.limits?.maxFileBytes !== undefined && fileBytes > params.limits.maxFileBytes) {
-        return formatLimitExceeded(params.messages, `${params.rel} size > ${String(params.limits.maxFileBytes)} bytes`);
+        return formatLimitExceeded(params.messages, { kind: "max_file_bytes", rel: params.rel, maxFileBytes: params.limits.maxFileBytes });
       }
       if (params.limits?.maxTotalBytes !== undefined && params.readBudget.totalBytes > params.limits.maxTotalBytes) {
-        return formatLimitExceeded(params.messages, `total size > ${String(params.limits.maxTotalBytes)} bytes`);
+        return formatLimitExceeded(params.messages, { kind: "max_total_bytes", maxTotalBytes: params.limits.maxTotalBytes });
       }
       params.hash.update(params.buffer.subarray(0, bytesRead));
     }

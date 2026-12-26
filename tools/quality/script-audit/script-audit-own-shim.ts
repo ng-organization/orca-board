@@ -6,11 +6,14 @@ import {
   computeSnapshotDigest,
   isValidShimReleaseVersion,
   readShimInstallRecord,
+  resolveShimInstallRecordPath,
   resolveShimsInstallDir,
   type ReadShimInstallRecordResult,
   type ShimInstallRecordEntry,
   type SnapshotDigestLimits,
+  type SnapshotDigestResult,
   type SnapshotIntegrityMessages,
+  type SnapshotLimitExceeded,
 } from "@orca-board/host-runtime";
 import { z } from "zod";
 import { formatUnknownError, isEnoentError } from "../check-shared.ts";
@@ -28,6 +31,11 @@ export type OwnShimCheckResult =
   | { readonly kind: "valid" }
   | { readonly kind: "tampered"; readonly detail: string };
 
+export interface OwnShimVerifier {
+  readonly isRecordedPath: (filePath: string, signal?: AbortSignal) => Promise<boolean>;
+  readonly verify: (script: ScannedScript, signal?: AbortSignal) => Promise<OwnShimCheckResult>;
+}
+
 /** 正常生成的替身只有几 KB；超过这个大小不再整份读进内存。 */
 const MAX_SHIM_FILE_BYTES = 64 * 1024;
 const MAX_MANIFEST_BYTES = 256 * 1024;
@@ -39,13 +47,24 @@ const SNAPSHOT_LIMITS: SnapshotDigestLimits = {
   maxTotalBytes: 32 * 1024 * 1024,
 };
 
+function formatSnapshotLimitExceeded(reason: SnapshotLimitExceeded): string {
+  switch (reason.kind) {
+    case "max_files":
+      return `快照文件数超过上限（最多 ${String(reason.maxFiles)} 个）`;
+    case "max_file_bytes":
+      return `快照文件超过大小上限（${reason.rel} 超过 ${String(reason.maxFileBytes)} 字节）`;
+    case "max_total_bytes":
+      return `快照总大小超过上限（超过 ${String(reason.maxTotalBytes)} 字节）`;
+  }
+}
+
 const ZH_SNAPSHOT_MESSAGES: SnapshotIntegrityMessages = {
   disallowedSymlink: (rel) => `快照目录包含非法符号链接：${rel}`,
   disallowedFileType: (rel) => `快照目录包含非法文件类型：${rel}`,
   notRegularDirectory: "快照路径不是普通目录",
   readFailed: (detail) => `读取快照目录失败（${detail}）`,
   missingRequiredFile: (req) => `快照缺少核心文件：${req}`,
-  limitExceeded: (detail) => `快照超过大小或文件数上限（${detail}）`,
+  limitExceeded: formatSnapshotLimitExceeded,
 };
 
 const OWN_SHIM_VERSION_RE = /(?:^|\n)ORCA_BOARD_SHIM_VERSION='([^'\0\r\n]*)'/u;
@@ -142,23 +161,37 @@ async function readBoundedBytes(
   }
 }
 
-async function canonicalizeExistingFile(filePath: string): Promise<string | null> {
+type ExistingFilePathResult =
+  | { readonly ok: true; readonly canonical: string | null }
+  | { readonly ok: false; readonly reason: string };
+
+type RecordedPathResult =
+  | { readonly ok: true; readonly canonical: string }
+  | { readonly ok: false; readonly reason: string };
+
+async function canonicalizeExistingFile(
+  filePath: string,
+  signal?: AbortSignal,
+): Promise<ExistingFilePathResult> {
   try {
+    signal?.throwIfAborted();
     const info = await lstat(filePath);
-    if (info.isSymbolicLink() || !info.isFile()) return null;
-    return await realpath(filePath);
+    if (info.isSymbolicLink() || !info.isFile()) return { ok: true, canonical: null };
+    return { ok: true, canonical: await realpath(filePath) };
   } catch (err: unknown) {
-    if (isEnoentError(err)) return null;
-    throw err;
+    if (isAbortError(err)) throw err;
+    if (isEnoentError(err)) return { ok: true, canonical: null };
+    return { ok: false, reason: formatUnknownError(err) };
   }
 }
 
-async function canonicalizeRecordedPath(recordedPath: string): Promise<string> {
+async function canonicalizeRecordedPath(recordedPath: string): Promise<RecordedPathResult> {
   try {
-    return await realpath(recordedPath);
+    return { ok: true, canonical: await realpath(recordedPath) };
   } catch (err: unknown) {
-    if (isEnoentError(err)) return resolve(recordedPath);
-    throw err;
+    if (isAbortError(err)) throw err;
+    if (isEnoentError(err)) return { ok: true, canonical: resolve(recordedPath) };
+    return { ok: false, reason: formatUnknownError(err) };
   }
 }
 
@@ -181,6 +214,7 @@ async function resolveTrustedReleaseDir(shimsDir: string, version: string): Prom
       return { ok: false, reason: "快照路径不是普通目录" };
     }
   } catch (err: unknown) {
+    if (isAbortError(err)) throw err;
     if (isEnoentError(err)) return { ok: false, reason: "快照目录不存在" };
     return { ok: false, reason: `读取快照目录失败（${formatUnknownError(err)}）` };
   }
@@ -194,11 +228,17 @@ async function verifySnapshotDir(
 ): Promise<SnapshotVerification> {
   const resolved = await resolveTrustedReleaseDir(shimsDir, version);
   if (!resolved.ok) return { ok: false, reason: resolved.reason };
-  const digestResult = await computeSnapshotDigest(resolved.releaseDir, {
-    limits: SNAPSHOT_LIMITS,
-    messages: ZH_SNAPSHOT_MESSAGES,
-    ...(signal !== undefined ? { signal } : {}),
-  });
+  let digestResult: SnapshotDigestResult;
+  try {
+    digestResult = await computeSnapshotDigest(resolved.releaseDir, {
+      limits: SNAPSHOT_LIMITS,
+      messages: ZH_SNAPSHOT_MESSAGES,
+      ...(signal !== undefined ? { signal } : {}),
+    });
+  } catch (err: unknown) {
+    if (isAbortError(err)) throw err;
+    return { ok: false, reason: `读取快照目录失败（${formatUnknownError(err)}）` };
+  }
   if (!digestResult.ok) return { ok: false, reason: digestResult.reason };
 
   let manifestLoaded: CandidateRead;
@@ -283,25 +323,73 @@ async function verifyUnrecordedCandidate(
   return looksLikeOwnShim(kind, text) ? tampered(failureDetail) : { kind: "not_shim" };
 }
 
+async function verifyAgainstRecord(params: {
+  readonly kind: ShimKind;
+  readonly filePath: string;
+  readonly shimsDir: string;
+  readonly entry: ShimInstallRecordEntry;
+  readonly getCanonicalRecordedPath: (kind: ShimKind, recordedPath: string) => Promise<RecordedPathResult>;
+  readonly getSnapshot: (version: string, signal?: AbortSignal) => Promise<SnapshotVerification>;
+  readonly signal: AbortSignal | undefined;
+}): Promise<OwnShimCheckResult> {
+  const [actualCanonical, recordedCanonical] = await Promise.all([
+    canonicalizeExistingFile(params.filePath, params.signal),
+    params.getCanonicalRecordedPath(params.kind, params.entry.path),
+  ]);
+  const isSameRawPath = resolve(params.filePath) === resolve(params.entry.path);
+  if (!recordedCanonical.ok) {
+    const detail = `安装记录登记的位置读不了（${recordedCanonical.reason}）`;
+    return isSameRawPath
+      ? tampered(detail)
+      : verifyUnrecordedCandidate(params.kind, params.filePath, detail, params.signal);
+  }
+  if (!actualCanonical.ok) {
+    return tampered(`读取替身路径失败（${actualCanonical.reason}）`);
+  }
+  const matchesPath =
+    isSameRawPath || (actualCanonical.canonical !== null && actualCanonical.canonical === recordedCanonical.canonical);
+  if (!matchesPath) {
+    return verifyUnrecordedCandidate(params.kind, params.filePath, "不在安装记录登记的位置", params.signal);
+  }
+  return verifyRecordedLauncher({
+    filePath: params.filePath,
+    shimsDir: params.shimsDir,
+    entry: params.entry,
+    getSnapshot: params.getSnapshot,
+    signal: params.signal,
+  });
+}
+
+async function loadRecordSafely(shimsDir: string, signal?: AbortSignal): Promise<ReadShimInstallRecordResult> {
+  try {
+    return await readShimInstallRecord(shimsDir, signal !== undefined ? { signal } : undefined);
+  } catch (err: unknown) {
+    if (isAbortError(err)) throw err;
+    return {
+      ok: false,
+      kind: "unreadable",
+      path: resolveShimInstallRecordPath(shimsDir),
+      detail: formatUnknownError(err),
+    };
+  }
+}
+
 /**
  * 核对文件是不是由 tools/install-shims.ts 或 orca setup / upgrade 安装、且一个字没被改过的自家 git / gh 替身。
  * 以账号替身安装目录里的 install-record.json 为准；没有记录、记录损坏、路径或摘要对不上，一律照列「替身被改过」，
  * 且绝不依据被查文件里写的路径去遍历外部目录。
  */
-export function createOwnShimVerifier(options: OwnShimVerifierOptions): (
-  script: ScannedScript,
-  signal?: AbortSignal,
-) => Promise<OwnShimCheckResult> {
+export function createOwnShimVerifier(options: OwnShimVerifierOptions): OwnShimVerifier {
   const shimsDir = resolveShimsInstallDir(options);
   let recordPromise: Promise<ReadShimInstallRecordResult> | undefined;
-  const canonicalRecordedPaths = new Map<ShimKind, Promise<string>>();
+  const canonicalRecordedPaths = new Map<ShimKind, Promise<RecordedPathResult>>();
   const snapshotCache = new Map<string, Promise<SnapshotVerification>>();
 
   const getRecord = (signal?: AbortSignal): Promise<ReadShimInstallRecordResult> => {
-    recordPromise ??= readShimInstallRecord(shimsDir, signal !== undefined ? { signal } : undefined);
+    recordPromise ??= loadRecordSafely(shimsDir, signal);
     return recordPromise;
   };
-  const getCanonicalRecordedPath = (kind: ShimKind, recordedPath: string): Promise<string> => {
+  const getCanonicalRecordedPath = (kind: ShimKind, recordedPath: string): Promise<RecordedPathResult> => {
     const cached = canonicalRecordedPaths.get(kind);
     if (cached !== undefined) return cached;
     const pending = canonicalizeRecordedPath(recordedPath);
@@ -316,7 +404,27 @@ export function createOwnShimVerifier(options: OwnShimVerifierOptions): (
     return pending;
   };
 
-  return async (script, signal) => {
+  const isRecordedPath = async (filePath: string, signal?: AbortSignal): Promise<boolean> => {
+    const kind = shimKindOf(filePath);
+    if (kind === null) return false;
+    signal?.throwIfAborted();
+    const recordResult = await getRecord(signal);
+    if (!recordResult.ok) return false;
+    const entry = recordResult.record.shims[kind];
+    if (resolve(filePath) === resolve(entry.path)) return true;
+    const [actualCanonical, recordedCanonical] = await Promise.all([
+      canonicalizeExistingFile(filePath, signal),
+      getCanonicalRecordedPath(kind, entry.path),
+    ]);
+    return (
+      actualCanonical.ok &&
+      recordedCanonical.ok &&
+      actualCanonical.canonical !== null &&
+      actualCanonical.canonical === recordedCanonical.canonical
+    );
+  };
+
+  const verify = async (script: ScannedScript, signal?: AbortSignal): Promise<OwnShimCheckResult> => {
     const kind = shimKindOf(script.path);
     if (kind === null) return { kind: "not_shim" };
     signal?.throwIfAborted();
@@ -326,14 +434,16 @@ export function createOwnShimVerifier(options: OwnShimVerifierOptions): (
       return verifyUnrecordedCandidate(kind, script.path, describeRecordFailure(recordResult), signal);
     }
 
-    const entry = recordResult.record.shims[kind];
-    const [actualCanonical, recordedCanonical] = await Promise.all([
-      canonicalizeExistingFile(script.path),
-      getCanonicalRecordedPath(kind, entry.path),
-    ]);
-    if (actualCanonical === null || actualCanonical !== recordedCanonical) {
-      return verifyUnrecordedCandidate(kind, script.path, "不在安装记录登记的位置", signal);
-    }
-    return verifyRecordedLauncher({ filePath: script.path, shimsDir, entry, getSnapshot, signal });
+    return verifyAgainstRecord({
+      kind,
+      filePath: script.path,
+      shimsDir,
+      entry: recordResult.record.shims[kind],
+      getCanonicalRecordedPath,
+      getSnapshot,
+      signal,
+    });
   };
+
+  return { isRecordedPath, verify };
 }

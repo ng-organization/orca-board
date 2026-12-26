@@ -26,11 +26,18 @@ export interface ScanResult {
   readonly errors: readonly string[];
 }
 
+export type RecordedPathCheck = (filePath: string) => Promise<boolean>;
+
 interface ScanState {
   readonly exclude: readonly string[];
   readonly signal: AbortSignal;
+  readonly isRecordedPath: RecordedPathCheck;
   readonly scripts: Map<string, ScannedScript>;
   readonly errors: string[];
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
 }
 
 async function startsWithShebang(handle: FileHandle): Promise<boolean> {
@@ -70,10 +77,16 @@ async function summarizeScript(path: string, handle: FileHandle): Promise<Scanne
   };
 }
 
-async function readScript(path: string): Promise<ScannedScript | null> {
+async function readScript(path: string, isRecordedPath: RecordedPathCheck): Promise<ScannedScript | null> {
   const handle = await open(path, "r");
   try {
-    if (!SCRIPT_EXTENSION_SET.has(extname(path)) && !(await startsWithShebang(handle))) return null;
+    if (
+      !SCRIPT_EXTENSION_SET.has(extname(path)) &&
+      !(await startsWithShebang(handle)) &&
+      !(await isRecordedPath(path))
+    ) {
+      return null;
+    }
     return await summarizeScript(path, handle);
   } finally {
     await handle.close();
@@ -88,9 +101,10 @@ function recordReadError(state: ScanState, path: string, err: unknown): void {
 async function visitFile(path: string, state: ScanState): Promise<void> {
   if (state.scripts.has(path)) return;
   try {
-    const script = await readScript(path);
+    const script = await readScript(path, state.isRecordedPath);
     if (script !== null) state.scripts.set(path, script);
   } catch (err: unknown) {
+    if (isAbortError(err)) throw err;
     recordReadError(state, path, err);
   }
 }
@@ -122,9 +136,15 @@ async function describeRootProblem(dir: string): Promise<string | null> {
   }
 }
 
-/** 递归找出配置里各目录下的脚本，不跟软链接；有的目录坏了，好的照查。 */
-export async function scanScripts(config: ScriptAuditConfig, signal: AbortSignal): Promise<ScanResult> {
-  const state: ScanState = { exclude: config.exclude, signal, scripts: new Map(), errors: [] };
+const NEVER_RECORDED: RecordedPathCheck = () => Promise.resolve(false);
+
+/** 递归找出配置里各目录下的脚本，不跟软链接；有的目录坏了，好的照查。登记在安装记录里的路径不受「什么算脚本」限制。 */
+export async function scanScripts(
+  config: ScriptAuditConfig,
+  signal: AbortSignal,
+  isRecordedPath: RecordedPathCheck = NEVER_RECORDED,
+): Promise<ScanResult> {
+  const state: ScanState = { exclude: config.exclude, signal, isRecordedPath, scripts: new Map(), errors: [] };
   for (const dir of config.directories) {
     const problem = await describeRootProblem(dir);
     if (problem === null) await walk(dir, true, state);
