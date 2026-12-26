@@ -34,6 +34,7 @@ export interface MergeGroupEvaluationResult {
   readonly branch: string;
   readonly prNumbers: readonly number[];
   readonly results: readonly ApiPullRequestEvaluationResult[];
+  readonly bugRegressionReason?: string;
 }
 
 export interface ParsedQueueHeadRef {
@@ -204,5 +205,6 @@ export async function evaluateMergeGroupViaApi(
     branch,
     prNumbers: [prNumber],
     results: [result],
+    ...(bugRegressionCheck.ok ? {} : { bugRegressionReason: bugRegressionCheck.reason }),
   };
 }

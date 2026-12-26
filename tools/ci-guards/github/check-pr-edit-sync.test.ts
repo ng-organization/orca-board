@@ -27,6 +27,11 @@ function normalCiJobs(): readonly unknown[] {
       conclusion: "success",
       steps: [
         {
+          name: "Evaluate PR linked issues and protected files",
+          status: "completed",
+          conclusion: "success",
+        },
+        {
           name: "Apply base branch check configs and tools for normal PR",
           status: "completed",
           conclusion: "success",
@@ -63,9 +68,16 @@ function makePrEditClient(params: {
             body: params.currentBody,
             merged: false,
             state: "open",
+            draft: false,
+            changed_files: 1,
             base: { sha: "1111111", ref: "main" },
             head: { sha: HEAD_SHA, ref: "feat/1606" },
           }),
+        );
+      }
+      if (path === `/pulls/${String(PR)}/files`) {
+        return Promise.resolve(
+          json([{ filename: "apps/server/src/example.ts", status: "modified" }]),
         );
       }
       if (/^\/actions\/runs\/\d+\/jobs$/u.test(path)) {
@@ -109,7 +121,6 @@ describe("syncPrEditToCi", () => {
       prNumber: PR,
       editedAt: EDITED_AT,
       hasBodyChange: false,
-      previousBody: "",
       waitOptions: waitFor(github),
     });
 
@@ -133,7 +144,6 @@ describe("syncPrEditToCi", () => {
       prNumber: PR,
       editedAt: EDITED_AT,
       hasBodyChange: true,
-      previousBody: "修好了拼写错别字\nCloses #10",
       waitOptions: waitFor(github),
     });
 
@@ -155,7 +165,6 @@ describe("syncPrEditToCi", () => {
       prNumber: PR,
       editedAt: EDITED_AT,
       hasBodyChange: true,
-      previousBody: "Closes #10",
       waitOptions: waitFor(github),
     });
 
@@ -179,7 +188,6 @@ describe("syncPrEditToCi", () => {
       prNumber: PR,
       editedAt: EDITED_AT,
       hasBodyChange: true,
-      previousBody: "Closes #10",
       waitOptions: waitFor(github),
     });
 
@@ -202,7 +210,6 @@ describe("syncPrEditToCi", () => {
       prNumber: PR,
       editedAt: EDITED_AT,
       hasBodyChange: true,
-      previousBody: "Closes #10",
       waitOptions: waitFor(github),
     });
 
@@ -226,7 +233,6 @@ describe("syncPrEditToCi", () => {
       prNumber: PR,
       editedAt: EDITED_AT,
       hasBodyChange: true,
-      previousBody: "Closes #10",
       waitOptions: waitFor(github),
     });
 

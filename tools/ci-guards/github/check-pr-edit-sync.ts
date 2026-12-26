@@ -9,13 +9,16 @@ import {
   type LinkedIssueRecord,
 } from "../pr-policy/policy.ts";
 import {
+  fetchApiFieldDiffs,
   listWorkflowRunJobs,
   type WorkflowJobSummary,
 } from "./github-actions-api.ts";
 import {
   fetchIssueDetails,
   fetchPullRequestDetails,
+  fetchPullRequestFiles,
   type GitHubApiClientOptions,
+  type PullRequestDetails,
 } from "./github-api.ts";
 import {
   commentOnFailedReruns,
@@ -38,17 +41,25 @@ const CI_WORKFLOW_PATH = ".github/workflows/ci.yml";
 const PR_GUARD_JOB_NAME = "pr-guard";
 const BUG_REGRESSION_JOB_NAME = "bug-regression";
 const STATIC_JOB_NAME = "static";
+const EVALUATE_PR_STEP_NAME = "Evaluate PR linked issues and protected files";
 const APPLY_NORMAL_CONFIG_STEP_NAME =
   "Apply base branch check configs and tools for normal PR";
 const EditedAtSchema = z.iso.datetime({ offset: true });
 const PR_EDIT_COMMENT_HEADING =
-  "这个 PR 的关联工单类型变了，ci.yml 需要按新关联的工单重跑，但自动重跑没有成功，需要有人手动补一下：";
+  "这个 PR 的正文修改后需要按新关联的工单重跑 ci.yml，但自动重跑没有成功，需要有人手动补一下：";
+const PR_EDIT_UNREADABLE_HEADING =
+  "没能核对这个 PR 的正文编辑是否需要重跑 ci.yml，请手动检查：";
 
 interface RecognizedPolicy {
   readonly ok: boolean;
   readonly mode: string;
   readonly isBug: boolean;
 }
+
+type PolicyRecognitionResult =
+  | { readonly kind: "recognized"; readonly policy: RecognizedPolicy }
+  | { readonly kind: "pending" }
+  | { readonly kind: "unrecognizable" };
 
 export interface PrEditSyncOutcome {
   readonly ok: boolean;
@@ -69,42 +80,122 @@ function parseEditedAt(raw: string): number {
   return Date.parse(parsed.data);
 }
 
-/** 从最新一遍 ci.yml 的任务和步骤结果还原它开跑时认的策略；缺项或未完成则返回 null（按安全默认重跑）。 */
-function recognizePolicyFromJobs(
+function recognizeStaticMode(
   jobs: readonly WorkflowJobSummary[],
-): RecognizedPolicy | null {
-  const prGuard = jobs.find((job) => job.name === PR_GUARD_JOB_NAME);
-  if (prGuard === undefined || prGuard.status !== "completed") return null;
-  if (prGuard.conclusion !== "success") {
-    return { ok: false, mode: "normal", isBug: false };
-  }
-  const bugRegression = jobs.find((job) => job.name === BUG_REGRESSION_JOB_NAME);
-  if (bugRegression === undefined || bugRegression.status !== "completed") return null;
-  const isBug = bugRegression.conclusion !== "skipped";
+):
+  | { readonly kind: "mode"; readonly mode: string }
+  | { readonly kind: "pending" | "unrecognizable" } {
   const staticJob = jobs.find((job) => job.name === STATIC_JOB_NAME);
+  const evaluateStep = staticJob?.steps.find(
+    (step) => step.name === EVALUATE_PR_STEP_NAME,
+  );
+  if (evaluateStep === undefined || evaluateStep.status !== "completed") {
+    return { kind: staticJob?.status === "completed" ? "unrecognizable" : "pending" };
+  }
+  if (evaluateStep.conclusion !== "success") {
+    return { kind: "unrecognizable" };
+  }
   const normalStep = staticJob?.steps.find(
     (step) => step.name === APPLY_NORMAL_CONFIG_STEP_NAME,
   );
-  if (normalStep === undefined || normalStep.status !== "completed") return null;
-  const mode = normalStep.conclusion === "skipped" ? CHECK_ADJUSTMENT_LABEL : "normal";
-  return { ok: true, mode, isBug };
+  if (normalStep === undefined || normalStep.status !== "completed") {
+    return { kind: staticJob?.status === "completed" ? "unrecognizable" : "pending" };
+  }
+  return {
+    kind: "mode",
+    mode: normalStep.conclusion === "skipped" ? CHECK_ADJUSTMENT_LABEL : "normal",
+  };
 }
 
-function samePolicy(before: RecognizedPolicy, after: RecognizedPolicy): boolean {
+/** 从最新一遍 ci.yml 的任务和步骤结果还原它开跑时认的策略。 */
+function recognizePolicyFromJobs(
+  jobs: readonly WorkflowJobSummary[],
+  draft: boolean,
+): PolicyRecognitionResult {
+  const prGuard = jobs.find((job) => job.name === PR_GUARD_JOB_NAME);
+  if (prGuard === undefined || prGuard.status !== "completed") {
+    return { kind: "pending" };
+  }
+  if (prGuard.conclusion !== "success") {
+    return { kind: "recognized", policy: { ok: false, mode: "normal", isBug: false } };
+  }
+  const staticResult = recognizeStaticMode(jobs);
+  if (staticResult.kind !== "mode") {
+    return staticResult;
+  }
+  if (draft) {
+    return {
+      kind: "recognized",
+      policy: { ok: true, mode: staticResult.mode, isBug: false },
+    };
+  }
+  const bugRegression = jobs.find((job) => job.name === BUG_REGRESSION_JOB_NAME);
+  if (bugRegression === undefined) {
+    return { kind: "pending" };
+  }
+  const isBug =
+    bugRegression.status !== "completed" || bugRegression.conclusion !== "skipped";
+  return {
+    kind: "recognized",
+    policy: { ok: true, mode: staticResult.mode, isBug },
+  };
+}
+
+async function waitAndRecognizePolicy(params: {
+  readonly client: GitHubApiClientOptions;
+  readonly ciRunId: number;
+  readonly draft: boolean;
+  readonly plan: WaitPlan;
+}): Promise<RecognizedPolicy | null> {
+  const waitMs = params.plan.stages[0]?.waitMs ?? 0;
+  const deadlineMs = Math.min(params.plan.now() + waitMs, params.plan.deadlineMs);
+  for (;;) {
+    const jobs = await listWorkflowRunJobs(params.client, params.ciRunId);
+    const recognized = recognizePolicyFromJobs(jobs, params.draft);
+    if (recognized.kind === "recognized") return recognized.policy;
+    if (recognized.kind === "unrecognizable") return null;
+    const remainingMs = deadlineMs - params.plan.now();
+    if (remainingMs <= 0) return null;
+    await params.plan.sleep(Math.min(params.plan.pollIntervalMs, remainingMs));
+  }
+}
+
+function samePolicy(
+  before: RecognizedPolicy,
+  after: RecognizedPolicy,
+  draft: boolean,
+): boolean {
   if (before.ok !== after.ok) return false;
   if (!before.ok) return true;
-  return before.mode === after.mode && before.isBug === after.isBug;
+  if (before.mode !== after.mode) return false;
+  return draft || before.isBug === after.isBug;
 }
 
 async function evaluateCurrentBodyPolicy(params: {
   readonly client: GitHubApiClientOptions;
-  readonly body: string;
-  readonly prMerged: boolean;
+  readonly pr: PullRequestDetails;
 }): Promise<{ readonly policy: RecognizedPolicy | null; readonly reason: string }> {
-  const issueNumbers = extractClosingIssueNumbers(params.body, params.client.repo);
-  const linkedIssues: LinkedIssueRecord[] = await Promise.all(
-    issueNumbers.map((num) => fetchIssueDetails(params.client, num)),
-  );
+  const issueNumbers = extractClosingIssueNumbers(params.pr.body, params.client.repo);
+  let linkedIssues: LinkedIssueRecord[];
+  let filesRes;
+  let diffs;
+  try {
+    [linkedIssues, filesRes] = await Promise.all([
+      Promise.all(issueNumbers.map((num) => fetchIssueDetails(params.client, num))),
+      fetchPullRequestFiles(params.client, params.pr.number, params.pr.changedFilesCount),
+    ]);
+    diffs = await fetchApiFieldDiffs({
+      client: params.client,
+      baseSha: params.pr.baseSha,
+      headSha: params.pr.headSha,
+      filesRes,
+    });
+  } catch (err: unknown) {
+    return {
+      policy: null,
+      reason: `读取 PR #${String(params.pr.number)} 变更文件失败（${formatUnknownError(err)}），按安全默认重跑 ci.yml。`,
+    };
+  }
   const failedNums = linkedIssues
     .filter((item): item is Extract<LinkedIssueRecord, { readonly kind: "error" }> => item.kind === "error")
     .map((item) => `#${String(item.number)}`);
@@ -116,23 +207,22 @@ async function evaluateCurrentBodyPolicy(params: {
   }
   const { ok, mode, isBug } = evaluatePrPolicy({
     linkedIssues,
-    changedFiles: [],
-    packageJsonDiffs: new Map(),
-    prMerged: params.prMerged,
+    changedFiles: filesRes.changedFiles,
+    packageJsonDiffs: diffs.packageJsonDiffs,
+    pnpmWorkspaceDiff: diffs.pnpmWorkspaceDiff,
+    prMerged: params.pr.merged,
   });
   return { policy: { ok, mode, isBug }, reason: "" };
 }
 
 async function shouldRerunForCurrentBody(params: {
   readonly client: GitHubApiClientOptions;
-  readonly headSha: string;
-  readonly currentBody: string;
-  readonly prMerged: boolean;
+  readonly pr: PullRequestDetails;
+  readonly plan: WaitPlan;
 }): Promise<{ readonly rerun: boolean; readonly reason: string }> {
   const current = await evaluateCurrentBodyPolicy({
     client: params.client,
-    body: params.currentBody,
-    prMerged: params.prMerged,
+    pr: params.pr,
   });
   if (current.policy === null) {
     return { rerun: true, reason: current.reason };
@@ -140,7 +230,7 @@ async function shouldRerunForCurrentBody(params: {
 
   let ciRunId: number;
   try {
-    const ciRun = (await listLatestCheckRuns(params.client, params.headSha)).find(
+    const ciRun = (await listLatestCheckRuns(params.client, params.pr.headSha)).find(
       (run) => run.path === CI_WORKFLOW_PATH,
     );
     if (ciRun === undefined) {
@@ -156,7 +246,12 @@ async function shouldRerunForCurrentBody(params: {
 
   let before: RecognizedPolicy | null;
   try {
-    before = recognizePolicyFromJobs(await listWorkflowRunJobs(params.client, ciRunId));
+    before = await waitAndRecognizePolicy({
+      client: params.client,
+      ciRunId,
+      draft: params.pr.draft,
+      plan: params.plan,
+    });
   } catch (err: unknown) {
     return {
       rerun: true,
@@ -170,10 +265,10 @@ async function shouldRerunForCurrentBody(params: {
     };
   }
 
-  if (samePolicy(before, current.policy)) {
+  if (samePolicy(before, current.policy, params.pr.draft)) {
     return {
       rerun: false,
-      reason: `当前正文认出的策略（ok=${String(current.policy.ok)}, mode=${current.policy.mode}, isBug=${String(current.policy.isBug)}）与最新一遍 ci.yml 一致，无需重跑。`,
+      reason: `当前正文认出的策略（ok=${String(current.policy.ok)}, mode=${current.policy.mode}, isBug=${String(current.policy.isBug)}, draft=${String(params.pr.draft)}）与最新一遍 ci.yml 一致，无需重跑。`,
     };
   }
   return {
@@ -216,6 +311,7 @@ async function reportPrEditResult(
 async function handleUnreadablePr(
   client: GitHubApiClientOptions,
   prNumber: number,
+  editedAt: string,
   err: unknown,
 ): Promise<PrEditSyncOutcome> {
   const reason = formatUnknownError(err);
@@ -224,8 +320,8 @@ async function handleUnreadablePr(
     prNumber,
     issueNumber: 0,
     labelName: "PR 关联工单类型",
-    heading: PR_EDIT_COMMENT_HEADING,
-    notices: [describeUnreadablePr(prNumber, reason)],
+    heading: PR_EDIT_UNREADABLE_HEADING,
+    notices: [describeUnreadablePr(prNumber, reason, editedAt)],
   });
   return {
     ok: false,
@@ -246,7 +342,6 @@ export async function syncPrEditToCi(params: {
   readonly prNumber: number;
   readonly editedAt: string;
   readonly hasBodyChange: boolean;
-  readonly previousBody: string;
   readonly waitOptions?: WaitRunCompletionOptions;
 }): Promise<PrEditSyncOutcome> {
   const editedAtMs = parseEditedAt(params.editedAt);
@@ -265,7 +360,7 @@ export async function syncPrEditToCi(params: {
   try {
     pr = await fetchPullRequestDetails(params.client, params.prNumber);
   } catch (err: unknown) {
-    return handleUnreadablePr(params.client, params.prNumber, err);
+    return handleUnreadablePr(params.client, params.prNumber, params.editedAt, err);
   }
   if (pr.closed) {
     return {
@@ -278,11 +373,11 @@ export async function syncPrEditToCi(params: {
     };
   }
 
+  const plan = createWaitPlan(params.waitOptions ?? {});
   const decision = await shouldRerunForCurrentBody({
     client: params.client,
-    headSha: pr.headSha,
-    currentBody: pr.body,
-    prMerged: pr.merged,
+    pr,
+    plan,
   });
   if (!decision.rerun) {
     return {
@@ -299,7 +394,7 @@ export async function syncPrEditToCi(params: {
     client: params.client,
     prNumber: params.prNumber,
     editedAtMs,
-    plan: createWaitPlan(params.waitOptions ?? {}),
+    plan,
   };
   const roundParams = {
     client: job.client,
@@ -352,14 +447,12 @@ async function runCli(): Promise<void> {
   const editedAt = values.get("edited-at") ?? "";
   parseEditedAt(editedAt);
   const hasBodyChange = process.env["HAS_BODY_CHANGE"] === "true";
-  const previousBody = process.env["PREVIOUS_BODY"] ?? "";
   const creds = await resolveGitHubCredentialsAndRepo(process.cwd());
   const outcome = await syncPrEditToCi({
     client: { repo: creds.repo, token: creds.token },
     prNumber,
     editedAt,
     hasBodyChange,
-    previousBody,
   });
   printSyncOutcome({
     summary: `PR #${String(outcome.prNumber)} 编辑同步完成：需要重跑=${String(outcome.shouldRerun)}，已触发重跑 ${String(outcome.triggeredRunIds.length)} 个工作流。`,

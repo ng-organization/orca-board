@@ -199,6 +199,19 @@ async function runEvaluateApi(
   printEvaluationReport(evaluation, "主干信任根 PR 防改松守卫");
 }
 
+function describeBugRegressionFailure(reason: string): string {
+  switch (reason) {
+    case "bug_regression_missing_ci_run":
+      return "合并队列信任根守卫未通过：未找到头提交最新的 ci.yml 运行记录（bug-regression 回归检查未执行）。请重跑或触发 ci.yml。";
+    case "bug_regression_not_success":
+      return "合并队列信任根守卫未通过：头提交最新一遍 ci.yml 的 bug-regression 回归检查未通过或尚未完成。请重跑最新一遍 ci.yml（bug-regression）。";
+    case "bug_regression_check_unavailable":
+      return "合并队列信任根守卫未通过：无法查询头提交最新一遍 ci.yml 的 bug-regression 回归检查状态。请稍后重跑 ci.yml。";
+    default:
+      return `合并队列信任根守卫未通过：bug-regression 回归检查校验未通过（${reason}）。请重跑最新一遍 ci.yml。`;
+  }
+}
+
 async function runEvaluateMergeGroup(
   values: ReadonlyMap<string, string>,
 ): Promise<void> {
@@ -225,6 +238,11 @@ async function runEvaluateMergeGroup(
     );
   }
   if (!groupResult.ok) {
+    if (groupResult.bugRegressionReason !== undefined) {
+      process.stderr.write(
+        `${describeBugRegressionFailure(groupResult.bugRegressionReason)}\n`,
+      );
+    }
     process.exitCode = 1;
     return;
   }
