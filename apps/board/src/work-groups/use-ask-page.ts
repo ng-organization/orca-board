@@ -76,7 +76,7 @@ const PENDING_DEADLINE_BUFFER_MS = 250;
 
 const UnavailableReasonParamsSchema = z.object({
   params: z.object({
-    reason: z.enum(["nobody_left", "send_failed", "machine_offline", "read_failed"]),
+    reason: z.enum(["nobody_left", "no_liaison", "send_failed", "machine_offline", "read_failed"]),
   }),
 });
 

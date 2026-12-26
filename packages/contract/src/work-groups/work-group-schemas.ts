@@ -204,7 +204,7 @@ export const InboxPendingSchema = z.strictObject({
 export const InboxUnsentSchema = z.strictObject({
   text: InboxAnswerTextSchema,
   acceptedAt: IsoTimestampSchema,
-  reason: z.enum(["question_changed", "nobody_left", "send_failed"]),
+  reason: z.enum(["question_changed", "nobody_left", "no_liaison", "send_failed"]),
 });
 
 export const InboxCheckSchema = z.strictObject({

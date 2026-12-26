@@ -17,6 +17,7 @@ type ActionKind = "answer" | "undo" | "check";
 interface ActionFailureState {
   readonly action: ActionKind;
   readonly entryKey: string;
+  readonly previousAskedAt?: string | null;
 }
 
 
@@ -81,7 +82,7 @@ function isActionFailureResolved(failure: ActionFailureState, items: readonly As
   const item = items.find((candidate) => askItemKey(candidate) === failure.entryKey);
   if (item === undefined) return true;
   if (failure.action === "undo") return item.pending === undefined;
-  if (failure.action === "check") return item.check !== undefined;
+  if (failure.action === "check") return (item.check?.askedAt ?? null) !== (failure.previousAskedAt ?? null);
   return item.pending !== undefined || item.delivered !== undefined;
 }
 
@@ -168,8 +169,8 @@ export function AskPage(props: AskPageProps): ReactElement {
     setInFlightKeys(new Set(inFlightRef.current));
   };
 
-  const handleActionFailure = (action: ActionKind, entryKey: string, entryId: string, error: unknown): void => {
-    setActionFailure({ action, entryKey });
+  const handleActionFailure = (action: ActionKind, entryKey: string, entryId: string, error: unknown, previousAskedAt?: string | null): void => {
+    setActionFailure(previousAskedAt === undefined ? { action, entryKey } : { action, entryKey, previousAskedAt });
     console.warn("ask_page_action_failed", { action, entryId, error });
   };
 
@@ -212,10 +213,11 @@ export function AskPage(props: AskPageProps): ReactElement {
   const handleCheck = (item: AskItemView): void => {
     const key = askItemKey(item);
     if (inFlightRef.current.has(key)) return;
+    const previousAskedAt = item.check?.askedAt ?? null;
     updateInFlight(key, true);
     setActionFailure(null);
     onCheck({ groupId: item.groupId, entryId: item.entryId })
-      .catch((error: unknown) => { handleActionFailure("check", key, item.entryId, error); })
+      .catch((error: unknown) => { handleActionFailure("check", key, item.entryId, error, previousAskedAt); })
       .finally(() => { updateInFlight(key, false); });
   };
 

@@ -17,6 +17,7 @@ export const part = {
   "ask_page.question_updated": "问题已更新",
   "ask_page.question_updated_body": "{time} 的回答「{v}」未送出。请查看新问题后重新回答。",
   "ask_page.failed_body": "你的回答：「{v}」。这个 AI 已关闭，问题仍待回答。",
+  "ask_page.no_liaison_body": "你的回答：「{v}」。当前没有可用的对接，问题仍待回答。",
   "ask_page.send_failed_body": "你的回答：「{v}」未送出，问题仍待回答。",
   "ask_page.machine_offline_body": "你的回答：「{v}」。对应电脑连不上，问题仍待回答。",
   "ask_page.unavailable_body": "你的回答：「{v}」。暂时读不到后台或终端，请稍后重试。",
