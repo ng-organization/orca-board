@@ -498,7 +498,7 @@ async function sendWakeOnce(params: {
   }
 }
 
-function isSelfReportedWaitingOrError(statusState: string | null): boolean {
+function isSelfReportedWaitingOrError(statusState: string | null): statusState is "waiting" | "blocked" | "error" {
   return statusState === "waiting" || statusState === "blocked" || statusState === "error";
 }
 
@@ -804,6 +804,24 @@ interface PatrolCandidate {
   readonly snapshot: WatchdogTerminalSnapshot;
 }
 
+function observeScopedTerminalStatus(
+  deps: WatchdogPatrolDeps,
+  ledger: WatchdogNotificationLedger,
+  terminalId: TerminalId,
+  terminal: HerdrTerminal,
+): void {
+  const currentState = terminal.status?.state ?? null;
+  for (const st of ["waiting", "blocked", "error"] as const) {
+    if (st !== currentState) {
+      deps.state.firstSeenWaitingOrErrorAtMs.delete(`${terminalId}\0${st}`);
+    }
+  }
+  deps.sessionEndStore?.observeStatus(terminalId, currentState, terminal.status_ms ?? null);
+  if (currentState === "working") {
+    ledger.observeWorking(terminalId, terminal.status_ms ?? null);
+  }
+}
+
 function toPatrolCandidate(params: {
   readonly deps: WatchdogPatrolDeps;
   readonly ledger: WatchdogNotificationLedger;
@@ -819,16 +837,7 @@ function toPatrolCandidate(params: {
   const machineCode = hcMachineName === null ? LOCAL_MACHINE_CODE : (maps.codeByName.get(hcMachineName) ?? null);
   const scoped = machineCode !== null ? buildScopedIds(machineCode, rawLocalId) : null;
   if (scoped !== null) {
-    const currentState = terminal.status?.state ?? null;
-    for (const st of ["waiting", "blocked", "error"] as const) {
-      if (st !== currentState) {
-        deps.state.firstSeenWaitingOrErrorAtMs.delete(`${scoped.terminalId}\0${st}`);
-      }
-    }
-    deps.sessionEndStore?.observeStatus(scoped.terminalId, currentState, terminal.status_ms ?? null);
-    if (currentState === "working") {
-      ledger.observeWorking(scoped.terminalId, terminal.status_ms ?? null);
-    }
+    observeScopedTerminalStatus(deps, ledger, scoped.terminalId, terminal);
   }
   const persistedProvider = scoped !== null ? (deps.store?.getAgentRecord?.(scoped.agentId)?.provider ?? null) : null;
   const provider = recognizeWatchdogProvider({
