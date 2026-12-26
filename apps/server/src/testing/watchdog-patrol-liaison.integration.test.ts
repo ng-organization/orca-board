@@ -66,7 +66,7 @@ it("换人那一刻认谁：新对接带 orca.replaces 指向仍活着的旧对�
   expect(beforeSwap, "新对接尚未接手前不得被当成现任").not.toContain("liaison-t-new");
 
   // 接手：旧的改成 liaison-old
-  await rig.scene.core.base.setLabels("t-old", { "orca.role": "liaison-old" });
+  await rig.scene.core.setLabels("t-old", { "orca.role": "liaison-old" });
   await waitUntil(() => {
     expect(pushTexts(rig.readPushes())).toContain("liaison-t-new");
   }, "等待接手后新对接被识别为现任");
@@ -94,9 +94,10 @@ it("同一项目分不清哪个是现任对接时都盯着推送，并在推送�
 
 it("第 141 条：对接卡在自己的后台命令上，19 分钟不推、满 20 分钟推一次，再查不推第二次", async () => {
   const parkedScreen = [
-    "● Ran 1 background command",
-    "  ⎿  still running...",
+    "● Worked for 1m 2s · done 10:00 · 1 shell still running",
+    "─".repeat(40),
     "❯ ",
+    "─".repeat(40),
   ].join("\n");
   const rig = await bootPatrolRig({
     toml: FAST_TOML,

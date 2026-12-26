@@ -506,7 +506,8 @@ export async function runWholeMachinePatrol(
       deps.state.pendingConfirmByAddress.delete(bareAddress(candidate.terminal.address));
       continue;
     }
-    if (shouldWaitForConfirm(candidate.terminal, judgement, judgement.eventKey, deps.state)) {
+    const eventKey = `${bareAddress(candidate.terminal.address)}|${judgement.eventKey}`;
+    if (shouldWaitForConfirm(candidate.terminal, judgement, eventKey, deps.state)) {
       continue;
     }
     await routeJudgement({
@@ -514,7 +515,7 @@ export async function runWholeMachinePatrol(
       ownership: candidate.ownership,
       judgement,
       reasonKind: judgement.reasonKind,
-      eventKey: judgement.eventKey,
+      eventKey,
       byAddress,
       productRefs,
       activeLiaisons,
