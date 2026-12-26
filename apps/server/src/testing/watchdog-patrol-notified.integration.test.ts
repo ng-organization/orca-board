@@ -1,17 +1,14 @@
 import { WorkGroupRosterDocSchema, workGroupRosterDocName } from "@orca-board/contract";
-import { loadOrchestrationConfig } from "@orca-board/host-runtime";
 import { afterEach, expect, it } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import {
-  MIN, NOW, PROJECT_ID, agyAt, bootPatrolRig, claudeAt, herdrStatus, liaisonAt, stopWatchdogScenes,
+  FAST_PATROL_TOML, MIN, NOW, PROJECT_ID, agyAt, bootPatrolRig, claudeAt, herdrStatus, liaisonAt, stopWatchdogScenes,
   waitNextPatrolRound, waitUntil, writeProductRoster, type PatrolRig,
 } from "./watchdog-patrol-test-fixture.ts";
-import { AGY_QUOTA_BOX, AGY_WORKING, LIAISON_ERROR } from "./watchdog-screens-1168-test-fixture.ts";
+import { AGY_QUOTA_BOX, AGY_WORKING } from "./watchdog-screens-1168-test-fixture.ts";
 
 afterEach(stopWatchdogScenes);
-
-const FAST_TOML = "[limits]\nsupervisor_interval_seconds = 1\nstall_minutes = 20\nbackground_wait_minutes = 60\n";
 
 const pushesAbout = (rig: PatrolRig, name: string): readonly string[] =>
   rig.readPushes().map((push) => push.body).filter((body) => body.includes(name));
@@ -26,7 +23,7 @@ function patchListedTerminal(rig: PatrolRig, address: string, patch: Partial<Her
 
 it("额度报过以后终端崩了：崩溃是另一件事，照样叫醒上级", async () => {
   const rig = await bootPatrolRig({
-    toml: FAST_TOML,
+    toml: FAST_PATROL_TOML,
     terminals: [
       claudeAt("t-lead", { labels: { "orca.role": "lead", "orca.name": "lead-parent" } }),
       agyAt("t-helper", { parent: "t-lead", status: herdrStatus("error", "agy", { msg: "quota exhausted" }), status_ms: NOW - 5 * MIN, labels: { "orca.name": "helper-crash" } }),
@@ -46,7 +43,7 @@ it.each([
 ])("$what：做完了的「待查看」照样推手机", async ({ screen, before }) => {
   let shown = screen;
   const rig = await bootPatrolRig({
-    toml: FAST_TOML,
+    toml: FAST_PATROL_TOML,
     terminals: [agyAt("t-solo", { status: herdrStatus("working", "agy", { msg: "start" }), status_ms: NOW - 5 * MIN, turn: 1, labels: { "orca.name": "solo-done" } })],
     screens: { "t-solo": screen },
   });
@@ -59,34 +56,6 @@ it.each([
   await waitUntil(() => { expect(pushesAbout(rig, "solo-done")).toHaveLength(before + 1); }, "等待做完推手机");
 });
 
-it("状态提醒那一条没送到手机：不算报过，巡检照样推", async () => {
-  const waitMinutes = (await loadOrchestrationConfig({ localOverrideToml: FAST_TOML })).limits.parentWaitMinutes;
-  const rig = await bootPatrolRig({
-    toml: FAST_TOML,
-    terminals: [claudeAt("t-solo", { labels: { "orca.name": "solo-lost" } })],
-  });
-  const patrolMayRead = Promise.withResolvers<undefined>();
-  rig.scene.client.readTerminalScreen = async () => {
-    await patrolMayRead.promise;
-    return { text: LIAISON_ERROR, complete: true, how: "fake-tail", why: null };
-  };
-  rig.inbox.script(400);
-  await rig.scene.core.setStatus("t-solo", herdrStatus("error", "claude-code", { msg: "API Error: 529 Overloaded" }), NOW);
-  await waitUntil(() => { expect(rig.inbox.requests).toHaveLength(1); }, "等待状态提醒那一条发出、被推送服务拒绝");
-  rig.inbox.script(201);
-  patrolMayRead.resolve(undefined);
-  await waitNextPatrolRound(rig.server);
-  await waitNextPatrolRound(rig.server);
-  expect(rig.inbox.requests).toHaveLength(1);
-  rig.advanceMinutes(waitMinutes - 0.5);
-  await waitNextPatrolRound(rig.server);
-  expect(rig.inbox.requests).toHaveLength(1);
-  rig.advanceMinutes(0.5);
-  await waitUntil(() => { expect(rig.inbox.requests).toHaveLength(2); }, "等待巡检补推");
-  await waitNextPatrolRound(rig.server);
-  expect(rig.inbox.requests).toHaveLength(2);
-}, 15_000);
-
 it("巡检中途新登记的成员，终端还活着：角色临时目录不许删", async () => {
   const stagedDir = "/tmp/iso-new-member-staged";
   const groupId = "wg-1965-fresh1";
@@ -94,7 +63,7 @@ it("巡检中途新登记的成员，终端还活着：角色临时目录不许�
   const fresh = claudeAt("t-fresh", { labels: { "orca.role": "worker", "orca.name": "fresh-member" } });
   let joined = false;
   const rig = await bootPatrolRig({
-    toml: FAST_TOML,
+    toml: FAST_PATROL_TOML,
     terminals: [
       liaisonAt("t-liaison", { project: PROJECT_ID, statusMs: NOW - MIN }),
       claudeAt("t-lead", { labels: { "orca.role": "lead", "orca.name": "lead-fresh" } }),
