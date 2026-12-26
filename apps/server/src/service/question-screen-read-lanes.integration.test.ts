@@ -84,8 +84,10 @@ const READERS: readonly Reader[] = [
 const EVERY_LANE: Readonly<Record<ScreenReadLane, number>> = {
   view: 160_061, pull: 160_063, lookup: 160_065, reread: 160_067, recheck: 160_069, press: 160_071,
 };
+const isLane = (value: string): value is ScreenReadLane => Object.hasOwn(EVERY_LANE, value);
+const CASES = Object.keys(EVERY_LANE).filter(isLane).map((lost) => ({ lost, pid: EVERY_LANE[lost] }));
 
-it.each(Object.entries(EVERY_LANE))("%s 这种用途丢了一次读屏：别的用途发起的读屏照常", async (lost, pid) => {
+it.each(CASES)("$lost 这种用途丢了一次读屏：别的用途发起的读屏照常", async ({ lost, pid }) => {
   const approving = new HandStartedClaude({ address: "t2", name: "claude-lane-approve", pid, recorded: false }, BUILD);
   const choosing = new HandStartedClaude({ address: "t3", name: "claude-lane-choice", pid: pid + 1, recorded: false }, CHOICE);
   await withObservedBoard([approving.spec, choosing.spec], "", async (board) => {
@@ -99,15 +101,15 @@ it.each(Object.entries(EVERY_LANE))("%s 这种用途丢了一次读屏：别的�
     const ended = vi.fn<(outcome: unknown) => void>();
     for (const ai of [approving, choosing]) {
       board.server.boardService
-        .readTerminalScreen(TerminalIdSchema.parse(ai.agentId), undefined, { lane: lost as ScreenReadLane })
+        .readTerminalScreen(TerminalIdSchema.parse(ai.agentId), undefined, { lane: lost })
         .then(ended, ended);
     }
     await vi.waitFor(() => { expect(reads()).toBe(2); }, { timeout: 1_000, interval: 5 });
 
-    for (const reader of READERS.filter((candidate) => !candidate.lanes.includes(lost as ScreenReadLane))) {
+    for (const reader of READERS.filter((candidate) => !candidate.lanes.includes(lost))) {
       const startedAt = performance.now();
       await reader.worksAsUsual(scene);
       expect(performance.now() - startedAt, reader.lanes.join("+")).toBeLessThan(NOT_HELD_BACK_MS);
     }
   });
-}, 20_000);
+});
