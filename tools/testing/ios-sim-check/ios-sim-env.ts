@@ -73,6 +73,7 @@ function resolveDefaultOutDir(env: Readonly<Record<string, string | undefined>>,
   return join(resolveXdgCacheHome({ env }), REPORTS_CACHE_SUBDIR, ts);
 }
 
+// https://nodejs.org/api/fs.html#fsrealpathsyncnativepath-options
 function realpathNativeNearest(targetPath: string): string {
   let current = resolve(targetPath);
   const suffixParts: string[] = [];

@@ -30,6 +30,7 @@ function describe(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+// https://man7.org/linux/man-pages/man2/open.2.html
 function appendLine(runRoot: string, line: string): void {
   const file = ledgerFileOf(runRoot);
   const bytes = Buffer.from(`${line}\n`, "utf8");

@@ -2,6 +2,7 @@ import { writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+// https://git-scm.com/docs/gitcredentials
 const EMPTY_CREDENTIAL_HELPER_BLOCK = "[credential]\n\thelper =\n";
 
 function formatFakeGitConfig(extra?: string): string {

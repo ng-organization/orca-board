@@ -13,6 +13,7 @@ export function isMissingOrGone(err: unknown): boolean {
   return isErrnoCode(err, "ENOENT") || isErrnoCode(err, "ENOTDIR");
 }
 
+// https://man7.org/linux/man-pages/man2/kill.2.html
 export function isPidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) {
     return false;
