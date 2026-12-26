@@ -16,6 +16,7 @@ const DEFAULT_PLATFORM_DIR_PREFIXES = [
 ] as const;
 
 const PATHS_MODULE_RE = /^packages\/host-runtime\/src\/paths\//u;
+const I18N_FILE_RE = /^packages\/i18n\//u;
 const ADR_FILE_RE = /^docs\/adr\//u;
 const SOURCE_CODE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/u;
 const TEST_FILE_EXT_RE = /\.test\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/u;
@@ -43,7 +44,7 @@ const DEFAULT_DIR_HOW_TO_FIX =
   `默认目录只许写在 packages/host-runtime/src/paths/ 路径模块里，请移到该模块并从那里引用；真要过渡，在同一行写 ${MARKER_PLACEHOLDER}（见 docs/external-scripts.md）`;
 
 const BARE_PYTHON3_HOW_TO_FIX =
-  `请不要直接裸调 python3，改用 node、配置项或显式探测并给出提示；真要过渡，在同一行写 ${MARKER_PLACEHOLDER}（见 docs/external-scripts.md）`;
+  `请不要直接写 python3，改用 node 或配置项；确需探测时把程序名和探测放在 packages/host-runtime/src/paths/ 并从那里引用，缺程序提示写进 packages/i18n/；真要过渡，在同一行写 ${MARKER_PLACEHOLDER}（见 docs/external-scripts.md）`;
 
 type HardcodedLocationKind =
   | "external-script"
@@ -116,6 +117,14 @@ export function isPathsModuleFile(file: string): boolean {
   return PATHS_MODULE_RE.test(file);
 }
 
+export function isI18nFile(file: string): boolean {
+  return I18N_FILE_RE.test(file);
+}
+
+export function isPython3AllowedFile(file: string): boolean {
+  return isPathsModuleFile(file) || isI18nFile(file) || PYTHON3_RULES_FILES.has(file);
+}
+
 export function isAdrFile(file: string): boolean {
   return ADR_FILE_RE.test(file);
 }
@@ -144,13 +153,14 @@ export function isTomlFile(file: string): boolean {
 function isCommentBoundary(line: string, index: number): boolean {
   if (index === 0) return true;
   const prev = line[index - 1];
-  return prev === " " || prev === "\t" || prev === ";" || prev === "&" || prev === "|";
+  return prev !== undefined && /[\s;&|]/u.test(prev);
 }
 
-function stripTrailingHashComment(line: string): string {
+function stripTrailingHashComment(line: string, preserveShebang = false): string {
   let quote: "'" | '"' | null = null;
   let escaped = false;
-  for (let i = 0; i < line.length; i += 1) {
+  const startIndex = preserveShebang && line.startsWith("#!") ? 2 : 0;
+  for (let i = startIndex; i < line.length; i += 1) {
     const ch = line[i];
     if (escaped) {
       escaped = false;
@@ -247,8 +257,9 @@ export function findBarePython3InShellLine(
   line: string,
   lineNumber: number,
   colOffset: number,
+  preserveShebang = false,
 ): readonly HardcodedLocationHit[] {
-  const codePart = stripTrailingHashComment(line);
+  const codePart = stripTrailingHashComment(line, preserveShebang);
   if (codePart.trim().length === 0) return [];
   return findBarePython3Matches(codePart, BARE_PYTHON3_WORD_RE, lineNumber, colOffset);
 }
@@ -280,6 +291,7 @@ export interface ScanLineOptions {
   readonly allowLocalBin?: boolean;
   readonly allowRelativeLocalBin?: boolean;
   readonly checkBarePython3: boolean;
+  readonly preserveShebang?: boolean;
   readonly stripHashCommentForPython3?: boolean;
   readonly colOffset?: number;
 }
@@ -329,7 +341,9 @@ export function scanLineForHardcodedLocations(
     if (options.stripHashCommentForPython3 === false) {
       hits.push(...findBarePython3Matches(line, BARE_PYTHON3_WORD_RE, lineNumber, colOffset));
     } else {
-      hits.push(...findBarePython3InShellLine(line, lineNumber, colOffset));
+      hits.push(
+        ...findBarePython3InShellLine(line, lineNumber, colOffset, options.preserveShebang === true),
+      );
     }
   }
 
