@@ -306,6 +306,17 @@ function recognizeLiveProvider(
   return fromLaunch ?? persistedProvider;
 }
 
+export function isRecognizedAgentForeground(
+  foreground: NonNullable<HerdrTerminal["foreground"]>,
+  extraCommands?: readonly KnownCommandRule[],
+): boolean {
+  const rules =
+    extraCommands !== undefined && extraCommands.length > 0
+      ? [...extraCommands, ...DEFAULT_KNOWN_COMMANDS]
+      : DEFAULT_KNOWN_COMMANDS;
+  return matchCommandRules(foreground.name, foreground.argv, rules) !== null;
+}
+
 export function recognizeAgentProvider(
   input: RecognizeAgentInput,
 ): AgentProvider | null {

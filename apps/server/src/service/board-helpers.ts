@@ -221,6 +221,7 @@ export function durableSummaryEquals(
     a.waitingKind === b.waitingKind &&
     a.statusSince === b.statusSince &&
     a.turnSeq === b.turnSeq &&
+    (a.instanceKey ?? null) === (b.instanceKey ?? null) &&
     a.machineReachable === b.machineReachable
   );
 }

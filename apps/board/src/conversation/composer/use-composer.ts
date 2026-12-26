@@ -102,6 +102,7 @@ async function sendFirstAttemptSafe(
   input: {
     readonly messageId: OutboundMessageId; readonly agentId: AgentId; readonly expectedStatus: SendableAgentStatus;
     readonly text: string; readonly imageIds: readonly NonNullable<ComposerImageItem["imageId"]>[];
+    readonly instanceKey?: string | undefined;
   },
   signal: AbortSignal,
 ): Promise<FirstSendResult> {
@@ -109,6 +110,7 @@ async function sendFirstAttemptSafe(
     const output = await apiBundle.client.agents.sendMessage(
       {
         agentId: input.agentId, expectedStatus: input.expectedStatus, text: input.text, messageId: input.messageId,
+        ...(input.instanceKey !== undefined ? { expectedInstanceKey: input.instanceKey } : {}),
         ...(input.imageIds.length > 0 ? { imageIds: [...input.imageIds] } : {}),
       },
       { signal },
@@ -136,6 +138,7 @@ interface SendMutationInput {
   readonly sentQuotes: readonly ComposerQuote[]; readonly sentAtMs?: number | undefined;
   readonly baselineOwnerBlockIds?: readonly string[] | undefined;
   readonly sameContentAhead: number; readonly refused?: (() => void) | undefined;
+  readonly instanceKey?: string | undefined;
 }
 
 function handleFirstSendFailure(
@@ -153,6 +156,7 @@ function handleFirstSendFailure(
       text: input.text, imageIds: input.imageIds, sameContentAhead: input.sameContentAhead,
       ...(input.sentAtMs !== undefined ? { sentAtMs: input.sentAtMs } : {}),
       ...(input.baselineOwnerBlockIds !== undefined ? { baselineOwnerBlockIds: input.baselineOwnerBlockIds } : {}),
+      ...(input.instanceKey !== undefined ? { instanceKey: input.instanceKey } : {}),
     });
     clearSubmittedDraft(params.draft, input.sentQuotes, params.onQuotesSent);
   } else params.draft.setError(code, detail);
@@ -290,6 +294,7 @@ export function useComposerController(params: UseComposerControllerParams): Comp
         agentId: agent.id, expectedStatus: sendableStatus,
         text: content.text, imageIds: readyImageIds, sentQuotes,
         sameContentAhead: ticket.sameContentAhead ?? 0, refused: start?.refused,
+        ...(agent.instanceKey !== undefined ? { instanceKey: agent.instanceKey } : {}),
         ...(ticket.sentAtMs !== undefined ? { sentAtMs: ticket.sentAtMs } : {}),
         ...(ticket.baselineOwnerBlockIds !== undefined ? { baselineOwnerBlockIds: ticket.baselineOwnerBlockIds } : {}),
       });
