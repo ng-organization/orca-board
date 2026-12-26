@@ -1,12 +1,19 @@
+import { detectBinaryBytes } from "../shared/binary-text.ts";
 import {
+  captureReadOnlyGitBuffer,
   captureReadOnlyGitText,
   formatGitFailure,
   verifyGitBinary,
 } from "./git-command.ts";
 import {
   buildCommitMetaVirtualFile,
-  extractSingleChangedEntry,
+  buildMetadataOnlyChangedFile,
+  checkBlobLimits,
+  isReadableBlobEntry,
+  parseBatchDiffTreeZ,
   parseRawDiffTreeZ,
+  pushBlobVirtualFiles,
+  readBlobSizesBatch,
   type ExtractedGitChangedFile,
   type ExtractedGitCommit,
   type ExtractedGitTag,
@@ -19,6 +26,7 @@ import {
 } from "./git-range-entries.ts";
 import {
   extractRequestedTagsAndRefs,
+  readBlobsInBatches,
   readGitIdentity,
   readGitObjectViews,
   type GitObjectView,
@@ -35,21 +43,76 @@ export {
   type GitTagInput,
 };
 
-async function readCommitMetadata(
+const LOG_FIELD_COUNT = 7;
+const SAFE_BATCH_LOG_ENCODINGS: ReadonlySet<string> = new Set([
+  "utf-8",
+  "utf8",
+  "us-ascii",
+  "ascii",
+  "iso-8859-1",
+  "iso8859-1",
+  "iso88591",
+  "latin1",
+  "latin-1",
+  "windows-1252",
+  "cp1252",
+  "gbk",
+  "gb2312",
+  "gb18030",
+  "big5",
+  "shift_jis",
+  "sjis",
+  "euc-jp",
+  "euc-kr",
+  "koi8-r",
+]);
+
+function canBatchLogWithShaPrefix(encoding: string | undefined): boolean {
+  if (encoding === undefined) return true;
+  return SAFE_BATCH_LOG_ENCODINGS.has(encoding.trim().toLowerCase());
+}
+
+interface CommitMetadata {
+  readonly parents: readonly string[];
+  readonly authorName: string;
+  readonly authorEmail: string;
+  readonly committerName: string;
+  readonly committerEmail: string;
+  readonly message: string;
+}
+
+function parseParentsField(parentsRaw: string): readonly string[] {
+  const trimmed = parentsRaw.trim();
+  return trimmed.length > 0 ? trimmed.split(/\s+/) : [];
+}
+
+async function readLogOutputEncoding(
+  ctx: GitRangeCtx,
+): Promise<{ readonly ok: true; readonly encoding: string | undefined } | GitRangeExtractFailure> {
+  const res = await captureReadOnlyGitText(
+    ctx.gitBin,
+    ["config", "--get", "i18n.logOutputEncoding"],
+    ctx.cwd,
+    ctx.env,
+  );
+  if (res.exitCode === 0) {
+    const value = res.stdout.trim();
+    return { ok: true, encoding: value.length > 0 ? value : undefined };
+  }
+  if (res.exitCode === 1) {
+    return { ok: true, encoding: undefined };
+  }
+  return {
+    ok: false,
+    code: "git_error",
+    message: formatGitFailure("git config --get i18n.logOutputEncoding", res.exitCode, res.stderr),
+  };
+}
+
+async function readSingleCommitMetadata(
   ctx: GitRangeCtx,
   sha: string,
-): Promise<
-  | {
-      readonly ok: true;
-      readonly parents: readonly string[];
-      readonly authorName: string;
-      readonly authorEmail: string;
-      readonly committerName: string;
-      readonly committerEmail: string;
-      readonly message: string;
-    }
-  | { readonly ok: false; readonly message: string }
-> {
+): Promise<{ readonly ok: true; readonly meta: CommitMetadata } | GitRangeExtractFailure> {
   const res = await captureReadOnlyGitText(
     ctx.gitBin,
     ["log", "-n", "1", "--format=%P%x00%an%x00%ae%x00%cn%x00%ce%x00%B", sha],
@@ -57,71 +120,259 @@ async function readCommitMetadata(
     ctx.env,
   );
   if (res.exitCode !== 0) {
-    return { ok: false, message: formatGitFailure("git log -n 1", res.exitCode, res.stderr) };
+    return {
+      ok: false,
+      code: "git_error",
+      message: formatGitFailure("git log -n 1", res.exitCode, res.stderr),
+    };
   }
   const fields = res.stdout.split("\0");
-  const parentsRaw = (fields[0] ?? "").trim();
   return {
     ok: true,
-    parents: parentsRaw.length > 0 ? parentsRaw.split(/\s+/) : [],
-    authorName: fields[1] ?? "",
-    authorEmail: fields[2] ?? "",
-    committerName: fields[3] ?? "",
-    committerEmail: fields[4] ?? "",
-    message: fields.slice(5).join("\0"),
+    meta: {
+      parents: parseParentsField(fields[0] ?? ""),
+      authorName: fields[1] ?? "",
+      authorEmail: fields[2] ?? "",
+      committerName: fields[3] ?? "",
+      committerEmail: fields[4] ?? "",
+      message: fields.slice(5).join("\0"),
+    },
   };
 }
 
-async function extractCommitChangedFiles(params: {
-  readonly ctx: GitRangeCtx;
-  readonly sha: string;
-  readonly commitIndex: number;
-  readonly shortSha: string;
-  readonly limits: GitRangeLimits;
-  readonly totalBytesRef: { value: number };
-  readonly virtualFiles: ScanVirtualFile[];
-  readonly blobCache: Map<string, Buffer>;
-}): Promise<
-  | { readonly ok: true; readonly changedFiles: readonly ExtractedGitChangedFile[] }
+async function readCommitMetadataBatch(
+  ctx: GitRangeCtx,
+  shas: readonly string[],
+): Promise<
+  | { readonly ok: true; readonly metadataBySha: Map<string, CommitMetadata> }
   | GitRangeExtractFailure
 > {
-  const diffTree = await captureReadOnlyGitText(
-    params.ctx.gitBin,
-    ["diff-tree", "-r", "--root", "--no-commit-id", "-m", "-M", "-z", "--no-abbrev", params.sha],
-    params.ctx.cwd,
-    params.ctx.env,
+  const metadataBySha = new Map<string, CommitMetadata>();
+  if (shas.length === 0) return { ok: true, metadataBySha };
+
+  const encodingRes = await readLogOutputEncoding(ctx);
+  if (!encodingRes.ok) return encodingRes;
+  if (!canBatchLogWithShaPrefix(encodingRes.encoding)) {
+    for (const sha of shas) {
+      const single = await readSingleCommitMetadata(ctx, sha);
+      if (!single.ok) return single;
+      metadataBySha.set(sha, single.meta);
+    }
+    return { ok: true, metadataBySha };
+  }
+
+  const res = await captureReadOnlyGitBuffer(
+    ctx.gitBin,
+    [
+      "log",
+      "-z",
+      "--no-walk=unsorted",
+      "--stdin",
+      "--format=%H%x00%P%x00%an%x00%ae%x00%cn%x00%ce%x00%B",
+    ],
+    ctx.cwd,
+    ctx.env,
+    { stdin: `${shas.join("\n")}\n` },
+  );
+  if (res.exitCode !== 0) {
+    return {
+      ok: false,
+      code: "git_error",
+      message: formatGitFailure("git log --no-walk=unsorted --stdin", res.exitCode, res.stderr),
+    };
+  }
+  if (res.stdout.length === 0 || res.stdout[res.stdout.length - 1] !== 0x00) {
+    return {
+      ok: false,
+      code: "git_error",
+      message: "git log --no-walk=unsorted --stdin output was empty or truncated",
+    };
+  }
+  const fields = res.stdout.subarray(0, -1).toString("utf8").split("\0");
+  const expectedFieldCount = shas.length * LOG_FIELD_COUNT;
+  if (fields.length !== expectedFieldCount) {
+    return {
+      ok: false,
+      code: "git_error",
+      message: `git log --no-walk=unsorted --stdin field count mismatch (${String(fields.length)} != ${String(expectedFieldCount)})`,
+    };
+  }
+  for (const [idx, expectedSha] of shas.entries()) {
+    const base = idx * LOG_FIELD_COUNT;
+    const foundSha = fields[base];
+    if (foundSha !== expectedSha) {
+      return {
+        ok: false,
+        code: "git_error",
+        message: `git log --no-walk=unsorted --stdin commit mismatch at index ${String(idx)}`,
+      };
+    }
+    metadataBySha.set(expectedSha, {
+      parents: parseParentsField(fields[base + 1] ?? ""),
+      authorName: fields[base + 2] ?? "",
+      authorEmail: fields[base + 3] ?? "",
+      committerName: fields[base + 4] ?? "",
+      committerEmail: fields[base + 5] ?? "",
+      message: fields[base + 6] ?? "",
+    });
+  }
+  return { ok: true, metadataBySha };
+}
+
+async function extractChangedFilesBatch(
+  ctx: GitRangeCtx,
+  shas: readonly string[],
+): Promise<
+  | { readonly ok: true; readonly byCommit: Map<string, Map<string, RawDiffEntry>> }
+  | GitRangeExtractFailure
+> {
+  if (shas.length === 0) return { ok: true, byCommit: new Map() };
+  const diffTree = await captureReadOnlyGitBuffer(
+    ctx.gitBin,
+    ["diff-tree", "-r", "--root", "-m", "-M", "-z", "--no-abbrev", "--stdin"],
+    ctx.cwd,
+    ctx.env,
+    { stdin: `${shas.join("\n")}\n` },
   );
   if (diffTree.exitCode !== 0) {
     return {
       ok: false,
       code: "git_error",
-      message: formatGitFailure("git diff-tree", diffTree.exitCode, diffTree.stderr),
+      message: formatGitFailure("git diff-tree --stdin", diffTree.exitCode, diffTree.stderr),
     };
   }
-  const deduped = new Map<string, RawDiffEntry>();
-  for (const entry of parseRawDiffTreeZ(diffTree.stdout)) {
-    const key = `${entry.status}\0${entry.oldPath ?? ""}\0${entry.path}\0${entry.newSha}`;
-    if (!deduped.has(key)) deduped.set(key, entry);
+  return parseBatchDiffTreeZ(diffTree.stdout.toString("utf8"), new Set(shas));
+}
+
+function collectUniqueReadableBlobShas(
+  shas: readonly string[],
+  byCommit: ReadonlyMap<string, ReadonlyMap<string, RawDiffEntry>>,
+): readonly string[] {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const sha of shas) {
+    const deduped = byCommit.get(sha);
+    if (deduped === undefined) continue;
+    for (const entry of deduped.values()) {
+      if (isReadableBlobEntry(entry) && !seen.has(entry.newSha)) {
+        seen.add(entry.newSha);
+        unique.push(entry.newSha);
+      }
+    }
   }
-  const scopePrefix = `commit #${String(params.commitIndex)} (${params.shortSha})`;
+  return unique;
+}
+
+function checkAllBlobLimits(
+  shas: readonly string[],
+  byCommit: ReadonlyMap<string, ReadonlyMap<string, RawDiffEntry>>,
+  blobSizes: ReadonlyMap<string, number>,
+  limits: GitRangeLimits,
+  totalBytesRef: { value: number },
+): GitRangeExtractFailure | null {
+  for (const sha of shas) {
+    const deduped = byCommit.get(sha);
+    if (deduped === undefined) continue;
+    for (const entry of deduped.values()) {
+      if (!isReadableBlobEntry(entry)) continue;
+      const sizeBytes = blobSizes.get(entry.newSha);
+      if (sizeBytes === undefined) {
+        return {
+          ok: false,
+          code: "git_error",
+          message: `failed to read size of blob ${entry.newSha}`,
+        };
+      }
+      const limitErr = checkBlobLimits(entry.newSha, sizeBytes, limits, totalBytesRef);
+      if (limitErr !== null) return limitErr;
+    }
+  }
+  return null;
+}
+
+function buildSingleCommitChangedFiles(params: {
+  readonly scopePrefix: string;
+  readonly deduped: ReadonlyMap<string, RawDiffEntry> | undefined;
+  readonly blobSizes: ReadonlyMap<string, number>;
+  readonly blobCache: ReadonlyMap<string, Buffer>;
+  readonly virtualFiles: ScanVirtualFile[];
+}): { readonly ok: true; readonly changedFiles: ExtractedGitChangedFile[] } | GitRangeExtractFailure {
   const changedFiles: ExtractedGitChangedFile[] = [];
+  if (params.deduped === undefined) return { ok: true, changedFiles };
   let fileIndex = 0;
-  for (const entry of deduped.values()) {
+  for (const entry of params.deduped.values()) {
     fileIndex += 1;
-    const res = await extractSingleChangedEntry({
-      ctx: params.ctx,
-      scopePrefix,
-      fileIndex,
-      entry,
-      limits: params.limits,
-      totalBytesRef: params.totalBytesRef,
-      virtualFiles: params.virtualFiles,
-      blobCache: params.blobCache,
+    if (!isReadableBlobEntry(entry)) {
+      changedFiles.push(
+        buildMetadataOnlyChangedFile(params.scopePrefix, fileIndex, entry, params.virtualFiles),
+      );
+      continue;
+    }
+    const bytes = params.blobCache.get(entry.newSha);
+    const sizeBytes = params.blobSizes.get(entry.newSha);
+    if (bytes === undefined || sizeBytes === undefined) {
+      return {
+        ok: false,
+        code: "git_error",
+        message: `missing blob content for ${entry.newSha.slice(0, 8)}`,
+      };
+    }
+    pushBlobVirtualFiles(params.scopePrefix, fileIndex, entry, bytes, params.virtualFiles);
+    changedFiles.push({
+      status: entry.status,
+      ...(entry.oldPath !== undefined ? { oldPath: entry.oldPath } : {}),
+      path: entry.path,
+      oldMode: entry.oldMode,
+      newMode: entry.newMode,
+      blobSha: entry.newSha,
+      sizeBytes,
+      isBinary: detectBinaryBytes(bytes),
+      bytes,
     });
-    if (!res.ok) return res;
-    changedFiles.push(res.file);
   }
   return { ok: true, changedFiles };
+}
+
+function buildCommitsFromBatch(params: {
+  readonly shas: readonly string[];
+  readonly metadataBySha: ReadonlyMap<string, CommitMetadata>;
+  readonly byCommit: ReadonlyMap<string, ReadonlyMap<string, RawDiffEntry>>;
+  readonly blobSizes: ReadonlyMap<string, number>;
+  readonly blobCache: ReadonlyMap<string, Buffer>;
+  readonly virtualFiles: ScanVirtualFile[];
+}): { readonly ok: true; readonly commits: ExtractedGitCommit[] } | GitRangeExtractFailure {
+  const commits: ExtractedGitCommit[] = [];
+  for (const [idx, sha] of params.shas.entries()) {
+    const commitIndex = idx + 1;
+    const shortSha = sha.slice(0, 8);
+    const meta = params.metadataBySha.get(sha);
+    if (meta === undefined) {
+      return { ok: false, code: "git_error", message: `missing metadata for commit ${shortSha}` };
+    }
+    const filesRes = buildSingleCommitChangedFiles({
+      scopePrefix: `commit #${String(commitIndex)} (${shortSha})`,
+      deduped: params.byCommit.get(sha),
+      blobSizes: params.blobSizes,
+      blobCache: params.blobCache,
+      virtualFiles: params.virtualFiles,
+    });
+    if (!filesRes.ok) return filesRes;
+    const commit: ExtractedGitCommit = {
+      sha,
+      shortSha,
+      parents: meta.parents,
+      authorName: meta.authorName,
+      authorEmail: meta.authorEmail,
+      committerName: meta.committerName,
+      committerEmail: meta.committerEmail,
+      message: meta.message,
+      changedFiles: filesRes.changedFiles,
+    };
+    const metaVf = buildCommitMetaVirtualFile(commit, commitIndex);
+    if (metaVf !== null) params.virtualFiles.push(metaVf);
+    commits.push(commit);
+  }
+  return { ok: true, commits };
 }
 
 async function listCommitShas(
@@ -163,50 +414,6 @@ async function listCommitShas(
   return { ok: true, shas };
 }
 
-async function extractSingleCommit(params: {
-  readonly ctx: GitRangeCtx;
-  readonly sha: string;
-  readonly commitIndex: number;
-  readonly limits: GitRangeLimits;
-  readonly totalBytesRef: { value: number };
-  readonly virtualFiles: ScanVirtualFile[];
-  readonly blobCache: Map<string, Buffer>;
-}): Promise<
-  | { readonly ok: true; readonly commit: ExtractedGitCommit }
-  | GitRangeExtractFailure
-> {
-  const shortSha = params.sha.slice(0, 8);
-  const meta = await readCommitMetadata(params.ctx, params.sha);
-  if (!meta.ok) return { ok: false, code: "git_error", message: meta.message };
-
-  const filesRes = await extractCommitChangedFiles({
-    ctx: params.ctx,
-    sha: params.sha,
-    commitIndex: params.commitIndex,
-    shortSha,
-    limits: params.limits,
-    totalBytesRef: params.totalBytesRef,
-    virtualFiles: params.virtualFiles,
-    blobCache: params.blobCache,
-  });
-  if (!filesRes.ok) return filesRes;
-
-  const commit: ExtractedGitCommit = {
-    sha: params.sha,
-    shortSha,
-    parents: meta.parents,
-    authorName: meta.authorName,
-    authorEmail: meta.authorEmail,
-    committerName: meta.committerName,
-    committerEmail: meta.committerEmail,
-    message: meta.message,
-    changedFiles: filesRes.changedFiles,
-  };
-  const metaVf = buildCommitMetaVirtualFile(commit, params.commitIndex);
-  if (metaVf !== null) params.virtualFiles.push(metaVf);
-  return { ok: true, commit };
-}
-
 function readObjectMetadata({ header, body }: GitObjectView): Omit<ExtractedGitCommit, "sha" | "shortSha" | "changedFiles"> {
   const author = readGitIdentity(header, "author");
   const committer = readGitIdentity(header, "committer");
@@ -246,6 +453,52 @@ async function appendObjectReadings(
   return null;
 }
 
+async function extractCommitsBatch(params: {
+  readonly ctx: GitRangeCtx;
+  readonly shas: readonly string[];
+  readonly limits: GitRangeLimits;
+  readonly totalBytesRef: { value: number };
+  readonly commits: ExtractedGitCommit[];
+  readonly virtualFiles: ScanVirtualFile[];
+}): Promise<GitRangeExtractFailure | null> {
+  if (params.shas.length === 0) return null;
+  const metaRes = await readCommitMetadataBatch(params.ctx, params.shas);
+  if (!metaRes.ok) return metaRes;
+
+  const diffRes = await extractChangedFilesBatch(params.ctx, params.shas);
+  if (!diffRes.ok) return diffRes;
+
+  const uniqueBlobShas = collectUniqueReadableBlobShas(params.shas, diffRes.byCommit);
+  const sizesRes = await readBlobSizesBatch(params.ctx, uniqueBlobShas);
+  if (!sizesRes.ok) return sizesRes;
+
+  const limitErr = checkAllBlobLimits(
+    params.shas,
+    diffRes.byCommit,
+    sizesRes.sizes,
+    params.limits,
+    params.totalBytesRef,
+  );
+  if (limitErr !== null) return limitErr;
+
+  const blobCache = new Map<string, Buffer>();
+  const blobErr = await readBlobsInBatches(params.ctx, uniqueBlobShas, sizesRes.sizes, blobCache);
+  if (blobErr !== null) return blobErr;
+
+  const built = buildCommitsFromBatch({
+    shas: params.shas,
+    metadataBySha: metaRes.metadataBySha,
+    byCommit: diffRes.byCommit,
+    blobSizes: sizesRes.sizes,
+    blobCache,
+    virtualFiles: params.virtualFiles,
+  });
+  if (!built.ok) return built;
+  params.commits.push(...built.commits);
+
+  return appendObjectReadings(params.ctx, params.commits, params.virtualFiles);
+}
+
 /**
  * Extracts all outbound content for a git revision range (commits, authors, messages,
  * changed/renamed file paths, full contents of added/modified files with binary/UTF-16 decoding,
@@ -271,24 +524,16 @@ export async function extractGitRangeContent(params: {
   const commits: ExtractedGitCommit[] = [];
   const virtualFiles: ScanVirtualFile[] = [];
   const totalBytesRef = { value: 0 };
-  const blobCache = new Map<string, Buffer>();
 
-  for (const [idx, sha] of listRes.shas.entries()) {
-    const commitRes = await extractSingleCommit({
-      ctx: params,
-      sha,
-      commitIndex: idx + 1,
-      limits,
-      totalBytesRef,
-      virtualFiles,
-      blobCache,
-    });
-    if (!commitRes.ok) return commitRes;
-    commits.push(commitRes.commit);
-  }
-
-  const appended = await appendObjectReadings(params, commits, virtualFiles);
-  if (appended !== null) return appended;
+  const batchErr = await extractCommitsBatch({
+    ctx: params,
+    shas: listRes.shas,
+    limits,
+    totalBytesRef,
+    commits,
+    virtualFiles,
+  });
+  if (batchErr !== null) return batchErr;
 
   const tagsRes = await extractRequestedTagsAndRefs(
     params,

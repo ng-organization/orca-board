@@ -13,6 +13,7 @@ import {
 } from "../shared/types.ts";
 
 const TAG_OBJECT_LINE_RE = /^object ([0-9a-f]{40}(?:[0-9a-f]{24})?)$/imu;
+const MAX_BLOB_BATCH_BYTES = 64 * 1024 * 1024;
 
 /** One reading of a commit or tag object. */
 export interface GitObjectView {
@@ -130,21 +131,44 @@ export function readObjectTexts(
  */
 export function splitBatchObjects(
   output: Buffer,
-  type: "commit" | "tag",
+  type: "commit" | "tag" | "blob",
   shas: readonly string[],
 ): { readonly ok: true; readonly objects: readonly Buffer[] } | { readonly ok: false; readonly message: string } {
   const objects: Buffer[] = [];
   let offset = 0;
   for (const sha of shas) {
     const lineEnd = output.indexOf("\n", offset);
-    const [, foundType, size] = output.toString("latin1", offset, Math.max(lineEnd, offset)).split(" ");
+    if (lineEnd === -1) {
+      return { ok: false, message: `git cat-file --batch did not return ${type} ${sha.slice(0, 8)}` };
+    }
+    const header = output.toString("latin1", offset, lineEnd);
+    const parts = header.split(" ");
+    const foundSha = parts[0];
+    const foundType = parts[1];
+    const sizeText = parts[2];
+    const parsedSize =
+      sizeText !== undefined && /^\d+$/u.test(sizeText) ? Number(sizeText) : Number.NaN;
+    if (
+      parts.length !== 3 ||
+      foundSha !== sha ||
+      foundType !== type ||
+      !Number.isSafeInteger(parsedSize)
+    ) {
+      return { ok: false, message: `git cat-file --batch did not return ${type} ${sha.slice(0, 8)}` };
+    }
     const start = lineEnd + 1;
-    const end = start + Number(size);
-    if (foundType !== type || !Number.isSafeInteger(end) || end >= output.length) {
+    const end = start + parsedSize;
+    if (!Number.isSafeInteger(end) || end >= output.length || output[end] !== 0x0a) {
       return { ok: false, message: `git cat-file --batch did not return ${type} ${sha.slice(0, 8)}` };
     }
     objects.push(output.subarray(start, end));
     offset = end + 1;
+  }
+  if (offset !== output.length) {
+    return {
+      ok: false,
+      message: `git cat-file --batch returned unexpected trailing output (${String(output.length - offset)} bytes)`,
+    };
   }
   return { ok: true, objects };
 }
@@ -154,6 +178,68 @@ export function splitBatchObjects(
  * come from the object itself, so no i18n setting of the repository can re-encode them.
  * One object that cannot be decoded fails the whole read.
  */
+function groupBlobsByByteBudget(
+  blobShas: readonly string[],
+  blobSizes: ReadonlyMap<string, number>,
+): readonly (readonly string[])[] {
+  const batches: string[][] = [];
+  let current: string[] = [];
+  let currentBytes = 0;
+  for (const sha of blobShas) {
+    const size = blobSizes.get(sha) ?? 0;
+    if (current.length > 0 && currentBytes + size > MAX_BLOB_BATCH_BYTES) {
+      batches.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(sha);
+    currentBytes += size;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
+}
+
+export async function readBlobsInBatches(
+  ctx: GitRangeCtx,
+  blobShas: readonly string[],
+  blobSizes: ReadonlyMap<string, number>,
+  blobCache: Map<string, Buffer>,
+): Promise<GitRangeExtractFailure | null> {
+  const pending = blobShas.filter((sha) => !blobCache.has(sha));
+  if (pending.length === 0) return null;
+  for (const batch of groupBlobsByByteBudget(pending, blobSizes)) {
+    const res = await captureReadOnlyGitBuffer(
+      ctx.gitBin,
+      ["cat-file", "--batch"],
+      ctx.cwd,
+      ctx.env,
+      { stdin: `${batch.join("\n")}\n` },
+    );
+    if (res.exitCode !== 0) {
+      return {
+        ok: false,
+        code: "git_error",
+        message: formatGitFailure("git cat-file --batch", res.exitCode, res.stderr),
+      };
+    }
+    const split = splitBatchObjects(res.stdout, "blob", batch);
+    if (!split.ok) return { ok: false, code: "git_error", message: split.message };
+    for (const [idx, sha] of batch.entries()) {
+      const bytes = split.objects[idx];
+      const expectedSize = blobSizes.get(sha);
+      if (bytes === undefined || (expectedSize !== undefined && bytes.length !== expectedSize)) {
+        return {
+          ok: false,
+          code: "git_error",
+          message: `git cat-file --batch size mismatch for blob ${sha.slice(0, 8)}`,
+        };
+      }
+      blobCache.set(sha, bytes);
+    }
+  }
+  return null;
+}
+
 export async function readGitObjectViews(
   ctx: GitRangeCtx,
   type: "commit" | "tag",
