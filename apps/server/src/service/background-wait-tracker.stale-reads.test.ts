@@ -1,0 +1,174 @@
+// 不变式（#1998）：标不标新回复只看「上次停下以后有没有人问过」。人早先打的命令、打断、后台那轮什么时候
+// 读到对话记录，都不算新的提问；人在后台那轮里插话、话带大截图，都算。派工开场白不是人问的。
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  NOTIFICATION,
+  WAIT_REC,
+  runTurnStarterCleanups,
+  startLiaison,
+  type Liaison,
+} from "./background-wait-turn-starter-test-fixture.ts";
+
+afterEach(runTurnStarterCleanups);
+
+/** 挂着一条后台等候停下的对接，上一轮是后台叫醒的。 */
+async function startWaitingLiaison() {
+  const ai = await startLiaison();
+  await ai.report("working", {});
+  ai.user(NOTIFICATION);
+  ai.reply("继续等。");
+  await ai.report("done", { wait0: WAIT_REC });
+  await ai.readTranscript();
+  expect(ai.status()).toBe("working");
+  return ai;
+}
+
+/** 后台命令跑完把它叫醒，它答一句、又挂上一条。 */
+async function wakeByBackground(ai: Liaison): Promise<void> {
+  ai.user(NOTIFICATION);
+  await ai.report("working", {});
+  expect(ai.status()).toBe("working");
+  ai.reply("收到，继续等。");
+  await ai.report("done", { wait9: WAIT_REC });
+  await ai.readTranscript();
+  await ai.readTranscript();
+}
+
+describe("没有人问过：后台叫醒的一轮保持处理中", () => {
+  it("之前打过 /compact", async () => {
+    const ai = await startWaitingLiaison();
+    await ai.report("working", { wait0: WAIT_REC });
+    ai.write({ type: "user", isCompactSummary: true, message: { role: "user", content: "摘要" } });
+    ai.user("<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>");
+    ai.user("<local-command-stdout>Compacted</local-command-stdout>");
+    await ai.report("done", { wait0: WAIT_REC });
+    await ai.readTranscript();
+    await wakeByBackground(ai);
+    expect(ai.status()).toBe("working");
+  });
+
+  it("之前那一轮被按 Esc 打断", async () => {
+    const ai = await startWaitingLiaison();
+    ai.user(NOTIFICATION);
+    await ai.report("working", {});
+    ai.reply("处理中");
+    ai.user([{ type: "text", text: "[Request interrupted by user]" }]);
+    await ai.report("done", { wait0: WAIT_REC });
+    await ai.readTranscript();
+    await wakeByBackground(ai);
+    expect(ai.status()).toBe("working");
+  });
+
+  it("上一轮人问过、后台没换，停下后还没来得及读对话记录就被叫醒", async () => {
+    const ai = await startWaitingLiaison();
+    ai.user("进度怎么样？");
+    await ai.report("working", { wait0: WAIT_REC });
+    ai.reply("顺利。");
+    await ai.report("done", { wait0: WAIT_REC });
+    expect(ai.status()).toBe("new_reply");
+    await wakeByBackground(ai);
+    expect(ai.status()).toBe("working");
+  });
+
+  it("新开的 AI 第一问没挂后台、还没读到对话记录就被后台叫醒", async () => {
+    let mode: "located" | "empty" = "empty";
+    const ai = await startLiaison(() => mode);
+    mode = "located";
+    ai.user("第一问");
+    await ai.report("working", {});
+    ai.reply("第一答");
+    await ai.report("done", {});
+    await wakeByBackground(ai);
+    expect(ai.status()).toBe("working");
+  });
+
+  it("开头是派工开场白，这一轮只说一句在跑", async () => {
+    const ai = await startLiaison();
+    ai.user("[orca-board:role] worker.simple orca-board-1\n跑一遍测试");
+    await ai.report("working", {});
+    ai.reply("在跑");
+    await ai.report("done", { wait: WAIT_REC });
+    await ai.readTranscript();
+    await ai.readTranscript();
+    expect(ai.status()).toBe("working");
+  });
+});
+
+describe("有人问过：标新回复", () => {
+  it("后台叫醒的那轮里人插话，插话之前刚读过一次对话记录", async () => {
+    const ai = await startWaitingLiaison();
+    ai.user(NOTIFICATION);
+    await ai.report("working", {});
+    await ai.readTranscript();
+    ai.write({ type: "attachment", attachment: { type: "queued_command", origin: { kind: "human" }, prompt: "进度怎么样？" } });
+    ai.reply("进展顺利。");
+    await ai.report("done", { wait1: WAIT_REC });
+    await ai.readTranscript();
+    await ai.readTranscript();
+    await vi.waitFor(() => { expect(ai.status()).toBe("new_reply"); });
+  });
+
+  it("人问完、AI 还没开口就插进一条后台通知，这时刚读过一次对话记录", async () => {
+    const ai = await startWaitingLiaison();
+    ai.user("进度怎么样？");
+    await ai.report("working", { wait0: WAIT_REC });
+    ai.midTurnNotification();
+    await ai.readTranscript();
+    ai.reply("进展顺利。");
+    await ai.report("done", { wait1: WAIT_REC });
+    await ai.readTranscript();
+    await ai.readTranscript();
+    await vi.waitFor(() => { expect(ai.status()).toBe("new_reply"); });
+  });
+
+  it("问第一句时对话记录一直读不到，答完停下以后才读到这一问", async () => {
+    let mode: "located" | "fail" = "fail";
+    const ai = await startLiaison(() => mode);
+    ai.user("第一问");
+    await ai.report("working", {});
+    ai.reply("第一答");
+    await ai.report("done", { wait: WAIT_REC });
+    mode = "located";
+    await ai.readTranscript();
+    await ai.readTranscript();
+    await vi.waitFor(() => { expect(ai.status()).toBe("new_reply"); });
+  });
+
+  it("两次读取之间这一轮写了八兆", async () => {
+    const ai = await startWaitingLiaison();
+    ai.user("进度怎么样？");
+    await ai.report("working", { wait0: WAIT_REC });
+    for (let i = 0; i < 10; i += 1) ai.toolResult(800_000);
+    ai.reply("看完了。");
+    await ai.report("done", { wait1: WAIT_REC });
+    await ai.readTranscript();
+    await ai.readTranscript();
+    await ai.readTranscript();
+    await vi.waitFor(() => { expect(ai.status()).toBe("new_reply"); });
+  });
+
+  it("人停着时发话，AI 开工前这句话已经读到过", async () => {
+    const ai = await startWaitingLiaison();
+    ai.user("进度怎么样？");
+    await ai.readTranscript();
+    await ai.report("working", { wait0: WAIT_REC });
+    ai.reply("进展顺利。");
+    await ai.report("done", { wait1: WAIT_REC });
+    await ai.readTranscript();
+    await vi.waitFor(() => { expect(ai.status()).toBe("new_reply"); });
+  });
+
+  it("人发的话带一张超过 1MB 的截图", async () => {
+    const ai = await startWaitingLiaison();
+    ai.user([
+      { type: "text", text: "看这张图" },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: "a".repeat(1_100_000) } },
+    ]);
+    await ai.report("working", {});
+    ai.reply("看到了。");
+    await ai.report("done", { wait1: WAIT_REC });
+    await ai.readTranscript();
+    await ai.readTranscript();
+    await vi.waitFor(() => { expect(ai.status()).toBe("new_reply"); });
+  });
+});

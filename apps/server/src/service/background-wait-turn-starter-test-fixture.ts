@@ -2,6 +2,7 @@ import { appendFileSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConversationSessionIdSchema, deriveLocalProjectId, type AgentSummary } from "@orca-board/contract";
+import { expect, vi } from "vitest";
 import type { HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createLocalFileSliceReader, type FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
@@ -125,4 +126,68 @@ export async function startBoardWithTranscript(
     return found;
   };
   return { board, herdr, clock, filePath, reads, currentAgent };
+}
+
+type Records = Readonly<Record<string, HerdrStatus>>;
+export type LocateMode = "located" | "empty" | "fail";
+
+export const NOTIFICATION = "<task-notification><task-id>w1</task-id><status>completed</status></task-notification>";
+
+export interface Liaison {
+  readonly report: (state: "working" | "done", records: Records) => Promise<void>;
+  /** 跑一轮看板的定时读取，等它把对话记录读完。 */
+  readonly readTranscript: () => Promise<void>;
+  readonly status: () => AgentSummary["status"];
+  readonly write: (record: Readonly<Record<string, unknown>>) => void;
+  readonly user: (content: unknown) => void;
+  readonly reply: (text: string) => void;
+  readonly toolResult: (bytes: number) => void;
+  readonly midTurnNotification: () => void;
+}
+
+export async function startLiaison(locate: () => LocateMode = () => "located"): Promise<Liaison> {
+  const env = await startBoardWithTranscript(locate);
+  const { board, herdr, clock, filePath, reads, currentAgent } = env;
+  const write = (record: Readonly<Record<string, unknown>>): void => {
+    clock.ms += 100;
+    appendJsonLine(filePath, { timestamp: new Date(clock.ms).toISOString(), ...record });
+  };
+  const report = async (state: "working" | "done", records: Records): Promise<void> => {
+    clock.ms += 100;
+    await herdr.emit("status", "t1", {
+      status: { state, app: "claude-code" }, records, reported: true, status_ms: clock.ms,
+    });
+  };
+  const readTranscript = async (): Promise<void> => {
+    const before = reads.started;
+    // 上一次读取还没完时这一次会被跳过，所以没读起来就再来一次。
+    await vi.waitFor(async () => {
+      await board.pollMachinesOnce();
+      expect(reads.started).toBeGreaterThan(before);
+    });
+    await vi.waitFor(() => { expect(reads.inFlight).toBe(0); });
+  };
+  await readTranscript();
+  return {
+    report, readTranscript,
+    status: () => currentAgent().status,
+    write,
+    user: (content: unknown) => { write({ type: "user", message: { role: "user", content } }); },
+    reply: (text: string) => { write({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text }] } }); },
+    toolResult: (bytes: number) => {
+      write({
+        type: "user",
+        message: { role: "user", content: [{ type: "tool_result", tool_use_id: "r1", content: "x".repeat(bytes) }] },
+      });
+    },
+    midTurnNotification: () => {
+      write({
+        type: "attachment",
+        attachment: {
+          type: "queued_command", commandMode: "task-notification",
+          origin: { kind: "task-notification" }, prompt: NOTIFICATION,
+        },
+      });
+    },
+  };
 }
