@@ -321,7 +321,7 @@ it.each(GENERATED_CASES)("固定种子随机分项批准内容 × 多视口（�
     );
   });
 
-  expect(checkedAllowStates).toBeGreaterThanOrEqual(0);
+  expect(checkedAllowStates > 0, "前提：除了项太多、框里放不下的那种，至少有一种屏幕给点允许").toBe(item.kind !== "many_fields");
   expect(failures, failures.join("\n")).toEqual([]);
 });
 
