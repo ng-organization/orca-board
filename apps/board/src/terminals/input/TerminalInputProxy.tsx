@@ -113,6 +113,7 @@ function discardCompositionState(state: CompositionState, node: HTMLTextAreaElem
   clearQueuedTimer(state);
   state.isComposing = false;
   state.blurredWhileComposing = false;
+  state.discardingComposition = false;
   state.queuedEncoded = null;
   state.queuedDelayMs = 0;
   state.justCommitted = null;
@@ -268,6 +269,7 @@ function useTerminalProxyEvents(
     const onDiscard = (): void => {
       const dropPendingEnd = state.isComposing || state.discardingComposition;
       discardCompositionState(state, localElRef.current);
+      // Set after clearing el.value: WebKit can fire an empty compositionend synchronously on clear.
       state.discardingComposition = dropPendingEnd;
     };
     discardListeners.add(onDiscard);
@@ -309,6 +311,7 @@ function useTerminalProxyEvents(
     const el = event.currentTarget;
     if (opts.disabled) { el.value = ""; return; }
     const state = stateRef.current;
+    if (state.discardingComposition) { el.value = ""; return; }
     const meta = readInputEventMeta(event.nativeEvent);
     if (state.isComposing || meta.isComposing) return;
     const raw = el.value;
@@ -404,10 +407,12 @@ function useTerminalProxyEvents(
 
   return {
     handleKeyDown: (ev: KeyboardEvent<HTMLTextAreaElement>): void => {
-      dispatchKeyDownEvent(ev, opts, stateRef.current.isComposing, flushBeforeSend);
+      const composing = stateRef.current.isComposing || stateRef.current.discardingComposition;
+      dispatchKeyDownEvent(ev, opts, composing, flushBeforeSend);
     },
     handleBeforeInput: (ev: SyntheticEvent<HTMLTextAreaElement>): void => {
-      dispatchBeforeInputEvent(ev, opts, stateRef.current.isComposing, flushBeforeSend);
+      const composing = stateRef.current.isComposing || stateRef.current.discardingComposition;
+      dispatchBeforeInputEvent(ev, opts, composing, flushBeforeSend);
     },
     handleCompositionStart,
     handleInput,
