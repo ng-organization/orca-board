@@ -11,6 +11,14 @@ vi.mock("node:child_process", async (importOriginal) => ({
 
 import { readLowestRecord, writeLowestRecord } from "./lowest-record.ts";
 
+function listenerCounts(): Record<"SIGINT" | "SIGTERM" | "SIGHUP", number> {
+  return {
+    SIGINT: process.listenerCount("SIGINT"),
+    SIGTERM: process.listenerCount("SIGTERM"),
+    SIGHUP: process.listenerCount("SIGHUP"),
+  };
+}
+
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -57,4 +65,17 @@ it("写的时候进程组和子进程都报 EPERM：抛出的错仍说超过时�
   await vi.advanceTimersByTimeAsync(60_000);
 
   await failure;
+});
+
+it("spawn 同步抛错时撤掉 SIGINT、SIGTERM、SIGHUP 监听", async () => {
+  const before = listenerCounts();
+  mocks.spawn.mockImplementation(() => { throw new Error("spawn boom"); });
+
+  const reading = await readLowestRecord({ cwd: ".", timeoutMs: 2_000 });
+
+  expect(reading.ok).toBe(false);
+  if (reading.ok) throw new Error("expected unreachable");
+  expect(reading.kind).toBe("unreachable");
+  expect(reading.reason).toContain("spawn boom");
+  expect(listenerCounts()).toEqual(before);
 });

@@ -100,3 +100,12 @@ it("标准 6：PR 里跑写记录的命令，命令自己拒绝：非 0 退出�
   expect(refused.output).toContain("pull_request");
   expect(await recordOid(box.hub)).toBe("");
 });
+
+it("扫到 0 个测试文件时拒绝写记录：非 0 退出、说明原因，远端没多出记录", async () => {
+  await rm(join(repo, FIRST_TEST));
+  await rm(join(repo, SECOND_TEST));
+  const refused = runShellLine(RECORD_LINE, repo, PUSH_TO_MAIN);
+  expect(refused.status, refused.output).not.toBe(0);
+  expect(refused.output).toContain("一个测试文件都没扫到");
+  expect(await recordOid(box.hub)).toBe("");
+});

@@ -4,7 +4,7 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import {
-  changeSelection, clearSelection, DOCKED_BOTTOM, expectDockedBar, mountReplies, placeSelection, queryBar, queryButton, selectSpan, setRange,
+  changeSelection, clearSelection, dispatchDownLikeBrowser, DOCKED_BOTTOM, expectDockedBar, mountReplies, placeSelection, queryBar, queryButton, selectSpan, setRange,
   setupQuoteTests, stubPhoneWindow, wait, type MediaApi, type Pointer,
 } from "../../testing/conversation/reply-quote-touch-test-fixture.tsx";
 import { findTextNode } from "./quote-selection-test-fixture.tsx";
@@ -171,4 +171,25 @@ it("没有 matchMedia 时，手机宽的窗口也按鼠标算，出浮层", () =
   selectFirst();
   expectPill();
   expect(queryButton()?.style.top).toBe(`${String(DOCKED_BOTTOM - 100 + 8)}px`);
+});
+
+it("按下停靠引用条留白处与按钮时阻止 pointerdown 和 mousedown 默认行为并保住选区", () => {
+  stubPhoneWindow();
+  const { scroller, reply } = mount();
+  placeSelection(scroller, { bottom: 200 });
+  changeSelection(() => { selectSpan(reply, "结论。", "后文紧跟着写"); }, 200);
+
+  const bar = screen.getByTestId("reply-quote-bar");
+  const button = screen.getByTestId("reply-quote-button");
+  const barPointerDown = dispatchDownLikeBrowser(bar, "pointerdown");
+  const barMouseDown = dispatchDownLikeBrowser(bar, "mousedown");
+  const btnPointerDown = dispatchDownLikeBrowser(button, "pointerdown");
+  const btnMouseDown = dispatchDownLikeBrowser(button, "mousedown");
+
+  expect(barPointerDown.defaultPrevented).toBe(true);
+  expect(barMouseDown.defaultPrevented).toBe(true);
+  expect(btnPointerDown.defaultPrevented).toBe(true);
+  expect(btnMouseDown.defaultPrevented).toBe(true);
+  expect(document.getSelection()?.isCollapsed).toBe(false);
+  expect(document.getSelection()?.toString()).toBe(FIRST);
 });

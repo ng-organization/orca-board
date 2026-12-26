@@ -182,3 +182,15 @@ export function tapQuoteButton(button: HTMLElement, heldMs = 0): void {
   lift(button, ON_BAR, { id: 2 });
   act(() => { fireEvent.click(button); });
 }
+
+export function dispatchDownLikeBrowser(target: HTMLElement, type: "pointerdown" | "mousedown"): Event {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  act(() => {
+    target.dispatchEvent(event);
+    if (!event.defaultPrevented) {
+      document.getSelection()?.removeAllRanges();
+      document.dispatchEvent(new Event("selectionchange"));
+    }
+  });
+  return event;
+}

@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 // 电脑鼠标的引用浮层：贴在选区最后一行的右下、不出屏幕、不滚动页面，鼠标松手立刻更新、按下立刻收；以及代码首尾空行的修剪。
 import { act, fireEvent } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
-  changeSelection, clearSelection, elementOf, FULL_BOTTOM, MARGIN, mountReplies, placeSelection, queryBar, queryButton, SELECTION_RIGHT, selectSpan,
+  changeSelection, clearSelection, dispatchDownLikeBrowser, elementOf, FULL_BOTTOM, MARGIN, mountReplies, placeSelection, queryBar, queryButton, SELECTION_RIGHT, selectSpan,
   setupQuoteTests, START_SCROLL_TOP, stubPhoneWindow, wait,
 } from "../../testing/conversation/reply-quote-touch-test-fixture.tsx";
+import { readViewportBounds } from "./quote-selection-dom.ts";
 import { getQuoteButton, pressQuoteButton } from "./quote-selection-test-fixture.tsx";
 import { replyBlock, replyElement } from "./reply-markdown-test-fixture.tsx";
 import { computeClampedQuotePosition, getSelectionRect, trimCodeBlankEdgeLines } from "./ReplyQuoteButton.tsx";
@@ -93,5 +94,120 @@ it("在浮层外按下鼠标，选区还在也立刻收起；松手时不闪回�
   act(() => { fireEvent.mouseUp(target); });
   expect(queryButton()).toBeNull();
   changeSelection(clearSelection);
+  expect(queryButton()).toBeNull();
+});
+
+const originalVisualViewport = Object.getOwnPropertyDescriptor(window, "visualViewport");
+
+afterEach(() => {
+  if (originalVisualViewport === undefined) Reflect.deleteProperty(window, "visualViewport");
+  else Object.defineProperty(window, "visualViewport", originalVisualViewport);
+});
+
+interface StubbedViewport {
+  readonly update: (next: { offsetLeft?: number; offsetTop?: number; width?: number; height?: number }) => void;
+  readonly emit: (type: "resize" | "scroll") => void;
+}
+
+function stubVisualViewport(initial: {
+  offsetLeft: number;
+  offsetTop: number;
+  width: number;
+  height: number;
+}): StubbedViewport {
+  const state = { ...initial };
+  const listeners: Record<"resize" | "scroll", Set<() => void>> = {
+    resize: new Set(),
+    scroll: new Set(),
+  };
+  const vv = {
+    get offsetLeft() { return state.offsetLeft; },
+    get offsetTop() { return state.offsetTop; },
+    get width() { return state.width; },
+    get height() { return state.height; },
+    addEventListener: (type: string, cb: () => void) => {
+      if (type === "resize" || type === "scroll") listeners[type].add(cb);
+    },
+    removeEventListener: (type: string, cb: () => void) => {
+      if (type === "resize" || type === "scroll") listeners[type].delete(cb);
+    },
+  };
+  Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
+  return {
+    update: (next) => { Object.assign(state, next); },
+    emit: (type) => {
+      act(() => {
+        for (const cb of listeners[type]) cb();
+      });
+    },
+  };
+}
+
+it("readViewportBounds reflects visualViewport offset and clamps dimensions to window", () => {
+  stubPhoneWindow();
+  stubVisualViewport({ offsetLeft: 60, offsetTop: 120, width: 200, height: 400 });
+  expect(readViewportBounds()).toEqual({ left: 60, top: 120, width: 200, height: 400 });
+
+  stubVisualViewport({ offsetLeft: 0, offsetTop: 0, width: 500, height: 1000 });
+  expect(readViewportBounds()).toEqual({ left: 0, top: 0, width: 390, height: 844 });
+
+  Object.defineProperty(window, "visualViewport", { configurable: true, value: null });
+  expect(readViewportBounds()).toEqual({ left: 0, top: 0, width: 390, height: 844 });
+});
+
+it("floating quote button repositions when visualViewport shrinks for keyboard and shifts on zoom", () => {
+  vi.spyOn(HTMLButtonElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLButtonElement) {
+    if (this.getAttribute("data-testid") === "reply-quote-button") return new DOMRect(0, 0, 120, 60);
+    return new DOMRect(0, 0, 0, 0);
+  });
+  stubPhoneWindow();
+  const vv = stubVisualViewport({ offsetLeft: 0, offsetTop: 10, width: 390, height: 500 });
+  const { scroller } = mountReplies("fine", [replyBlock("r-1", REPLY_TEXT)]);
+  const reply = replyElement("r-1");
+  placeSelection(scroller, { bottom: 520 });
+  changeSelection(() => { selectSpan(reply, "结论。"); }, 200);
+
+  let pill = getQuoteButton();
+  expect([pill.style.top, pill.style.left]).toEqual(["442px", "174px"]);
+
+  vv.update({ offsetTop: 0, height: 844 });
+  vv.emit("resize");
+  pill = getQuoteButton();
+  expect([pill.style.top, pill.style.left]).toEqual(["528px", "174px"]);
+
+  vv.update({ offsetTop: 10, height: 500 });
+  vv.emit("resize");
+  pill = getQuoteButton();
+  expect([pill.style.top, pill.style.left]).toEqual(["442px", "174px"]);
+
+  vv.update({ offsetLeft: 200, offsetTop: 200, width: 180, height: 300 });
+  vv.emit("scroll");
+  pill = getQuoteButton();
+  expect([pill.style.top, pill.style.left]).toEqual(["432px", "208px"]);
+});
+
+it("pressing floating quote button prevents default, keeps selected text intact, and holds quote through collapse", () => {
+  stubPhoneWindow();
+  stubVisualViewport({ offsetLeft: 0, offsetTop: 0, width: 390, height: 844 });
+  const { scroller, onQuote } = mountReplies("fine", [replyBlock("r-1", REPLY_TEXT)]);
+  const reply = replyElement("r-1");
+  placeSelection(scroller, { bottom: 200 });
+  changeSelection(() => { selectSpan(reply, "结论。", "后文紧跟着写"); }, 200);
+  wait(0);
+
+  const button = getQuoteButton();
+  const pointerDown = dispatchDownLikeBrowser(button, "pointerdown");
+  const mouseDown = dispatchDownLikeBrowser(button, "mousedown");
+
+  expect(pointerDown.defaultPrevented).toBe(true);
+  expect(mouseDown.defaultPrevented).toBe(true);
+  expect(document.getSelection()?.isCollapsed).toBe(false);
+  expect(document.getSelection()?.toString()).toBe("结论。后文紧跟着写");
+
+  changeSelection(clearSelection, 200);
+  expect(queryButton()).toBe(button);
+  act(() => { fireEvent.click(button); });
+  expect(onQuote).toHaveBeenCalledTimes(1);
+  expect(onQuote).toHaveBeenCalledWith({ text: "结论。后文紧跟着写", fromCode: false });
   expect(queryButton()).toBeNull();
 });
