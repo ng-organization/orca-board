@@ -262,6 +262,8 @@ describe("标准 5（守护）：已合入主干的迁移不许动", () => {
   beforeAll(async () => {
     mkdirSync(template);
     await runGit(template, ["init", "-q", "-b", "feature"]);
+    await runGit(template, ["config", "maintenance.auto", "false"]);
+    await runGit(template, ["config", "gc.auto", "0"]);
     await runGit(template, ["config", "user.name", "Sample"]);
     await runGit(template, ["config", "user.email", "sample@example.com"]);
     write(template, "apps/server/package.json", '{"type":"module"}\n');

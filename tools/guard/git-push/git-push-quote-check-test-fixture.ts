@@ -198,6 +198,11 @@ export interface PublicMainPushFixture extends QuotePushFixture<PlantedConversat
 
 export async function createPublicMainPushFixture(): Promise<PublicMainPushFixture> {
   const fx = await createQuotePushFixture(plantConversations);
+  await runRealGit(fx.realGitPath, fx.localRepo, ["config", "maintenance.auto", "false"], fx.baseEnv);
+  await runRealGit(fx.realGitPath, fx.localRepo, ["config", "gc.auto", "0"], fx.baseEnv);
+  await runRealGit(fx.realGitPath, fx.remoteRepo, ["config", "maintenance.auto", "false"], fx.baseEnv);
+  await runRealGit(fx.realGitPath, fx.remoteRepo, ["config", "gc.auto", "0"], fx.baseEnv);
+  await runRealGit(fx.realGitPath, fx.remoteRepo, ["config", "receive.autogc", "false"], fx.baseEnv);
   const commit: PublicMainPushFixture["commit"] = (files, message) =>
     commitFiles({ realGitPath: fx.realGitPath, env: fx.baseEnv }, fx.localRepo, files, message);
   return {
