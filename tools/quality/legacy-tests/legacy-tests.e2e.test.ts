@@ -2,15 +2,16 @@
 // 约定见同目录 legacy-tests.layout-check.test.ts 开头。脚本按当前工作目录（cwd）生成，只认 git 跟踪的文件；
 // 直接跑 tools/quality/legacy-tests/baseline-legacy-tests.ts，不经过根 package.json 的 baseline:legacy-tests。
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { parseJson } from "@orca-board/contract";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { checkLayout, createDefaultSource, formatViolationReport } from "../../layout/check-layout.ts";
 import { compareCodeUnitOrder, formatUnknownError, listGitTrackedFiles } from "../check-shared.ts";
+import { createMergeBaseFileReader } from "./merge-base-file.ts";
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
@@ -134,4 +135,40 @@ it("第 1、4 条：拿整个仓库的真实文件列表跑目录检查没有误
   expect(tracked.filter(isNumberedTestOrAid).filter((path) => !listed.includes(path))).toEqual([]);
   const result = await checkLayout(createDefaultSource(REPO_ROOT));
   expect(formatViolationReport(result.violations)).toBe("");
+});
+
+it("刚 git init、没有任何提交的仓库读基准文件返回 null，不抛错", async () => {
+  expect(await createMergeBaseFileReader(repo)(NUMBERED_LIST)).toBeNull();
+});
+
+it("同一个 merge-base 读取器连续读多份文件时，分叉点只算一次", async () => {
+  const countFile = join(repo, "calls");
+  const fakeGit = join(repo, "git");
+  await writeFile(
+    fakeGit,
+    [
+      "#!/bin/sh",
+      'if [ "$1" = "merge-base" ]; then',
+      `  echo call >> '${countFile}'`,
+      "  echo 1111111111111111111111111111111111111111",
+      "  exit 0",
+      "fi",
+      'if [ "$1" = "cat-file" ]; then',
+      "  echo '[]'",
+      "  exit 0",
+      "fi",
+      "exit 1",
+      "",
+    ].join("\n"),
+  );
+  await chmod(fakeGit, 0o755);
+  vi.stubEnv("PATH", [repo, process.env["PATH"] ?? ""].join(delimiter));
+  try {
+    const readBase = createMergeBaseFileReader(repo);
+    expect(await readBase(NUMBERED_LIST)).toBe("[]\n");
+    expect(await readBase(SOURCE_READ_LIST)).toBe("[]\n");
+    expect((await readFile(countFile, "utf8")).trim().split("\n")).toHaveLength(1);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

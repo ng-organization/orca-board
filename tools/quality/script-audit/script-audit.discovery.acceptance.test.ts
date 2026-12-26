@@ -106,6 +106,16 @@ it("#1208 怎么算成功第 3 条、留言二.5：没配目录时写明没配�
   expect(result.output).not.toContain("scripts/a.sh");
 });
 
+it("配置文件里 directories 是空列表时，按没配处理并退出码 0", async () => {
+  await box.configure("directories = []");
+  await box.write("scripts/a.sh", PLAIN);
+  const result = await box.run();
+  expect(result.exitCode).toBe(0);
+  expect(result.output).toContain("没配");
+  expect(result.output).toContain("没查");
+  expect(result.output).not.toContain("scripts/a.sh");
+});
+
 it("#1208 留言二.6：目录不存在、写的是文件时说清是哪个，退出码 1；好的目录照查", async () => {
   await box.configure('directories = ["~/missing-dir", "~/scripts", "~/just-a-file"]');
   await box.write("scripts/a.sh", PLAIN);

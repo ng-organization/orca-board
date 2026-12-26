@@ -253,3 +253,26 @@ it("git 报错里的网址：@ 前那段抹掉，令牌不印出来，读和写�
     expect(text).not.toContain(TOKEN);
   }
 });
+
+it("调用 git 时关掉所有密码提示环境变量，覆盖外部已有值", async () => {
+  vi.stubEnv("GIT_TERMINAL_PROMPT", "1");
+  vi.stubEnv("GIT_ASKPASS", "/bin/echo");
+  vi.stubEnv("SSH_ASKPASS", "/bin/echo");
+  vi.stubEnv("SSH_ASKPASS_REQUIRE", "force");
+  vi.stubEnv("GCM_INTERACTIVE", "always");
+  const dump = join(dir, "no-prompt-env");
+  await writeExecutableScript(
+    join(dir, "git"),
+    [
+      "#!/bin/sh",
+      `printf 'GIT_TERMINAL_PROMPT=%s\\nGIT_ASKPASS=%s\\nSSH_ASKPASS=%s\\nSSH_ASKPASS_REQUIRE=%s\\nGCM_INTERACTIVE=%s\\n' "$GIT_TERMINAL_PROMPT" "$GIT_ASKPASS" "$SSH_ASKPASS" "$SSH_ASKPASS_REQUIRE" "$GCM_INTERACTIVE" > '${dump}'`,
+      "exit 0",
+      "",
+    ].join("\n"),
+  );
+  putFakeGitFirst();
+  await readLowestRecord({ cwd: dir });
+  expect(await readFile(dump, "utf8")).toBe(
+    "GIT_TERMINAL_PROMPT=0\nGIT_ASKPASS=\nSSH_ASKPASS=\nSSH_ASKPASS_REQUIRE=never\nGCM_INTERACTIVE=never\n",
+  );
+});

@@ -1,9 +1,24 @@
 // 预写测试没盖到的：查单子一直不回时按时收场、目录没权限读、记录坏了、查单子抛错、带控制字符的文件名。
-import { chmod, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { runScriptAudit, type ScriptAuditOptions, type ScriptAuditResult } from "../audit-scripts.ts";
+import { scanScripts } from "./script-audit-scan.ts";
 import { createAuditSandbox, day, linesAbout, markedScript, script, snapshot, type AuditSandbox } from "./script-audit.acceptance-test-fixture.ts";
+
+const openControl = vi.hoisted((): { hook: ((path: string) => Error | undefined) | undefined } => ({
+  hook: undefined,
+}));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual: typeof import("node:fs/promises") = await importOriginal();
+  const open: typeof actual.open = async (...args) => {
+    const injected = openControl.hook?.(String(args[0]));
+    if (injected !== undefined) throw injected;
+    return actual.open(...args);
+  };
+  return { ...actual, open };
+});
 
 const IS_ROOT = typeof process.getuid === "function" && process.getuid() === 0;
 
@@ -16,6 +31,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  openControl.hook = undefined;
+  vi.useRealTimers();
   await chmod(join(box.homeDir, "scripts"), 0o700);
   await box.cleanup();
 });
@@ -85,4 +102,60 @@ it("最后一行没换行符也算一行：补上换行符算改过、行数没�
   await audit({});
   await box.write("scripts/tool.sh", markedScript(11, "echo 1"));
   expect((await audit({ weekly: false, now: day(1) })).output).toContain("改过（行数没变）");
+});
+
+it("每周那次默认时限是 25 秒：差 1 毫秒未超时，满 25 秒按时收场", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let settled = false;
+  const pending = audit({ lookupIssue: () => new Promise(() => undefined) }).then((res) => {
+    settled = true;
+    return res;
+  });
+  await vi.advanceTimersByTimeAsync(24_999);
+  expect(settled).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  const result = await pending;
+  expect(result.exitCode).toBe(1);
+  expect(result.timedOut).toBe(true);
+  expect(result.output).toContain("超过 25 秒没查完");
+});
+
+it("上次检查时间在将来（时钟往回拨过）也算到期，立刻重查", async () => {
+  await audit({ now: day(10) });
+  const result = await audit({ now: day(0) });
+  expect(result.exitCode).toBe(0);
+  expect(result.output).toContain("完整结果");
+});
+
+it("记录里有未满 7 天的上次检查、但提过没配时，配好后下一次立刻查", async () => {
+  await mkdir(box.stateDir, { recursive: true });
+  const recordFile = join(box.stateDir, "script-audit-record.json");
+  await writeFile(
+    recordFile,
+    JSON.stringify({
+      version: 1,
+      lastAudit: { at: day(0).toISOString(), scripts: {} },
+      noticeAt: day(1).toISOString(),
+    }),
+  );
+  const result = await audit({ now: day(2) });
+  expect(result.exitCode).toBe(0);
+  expect(result.output).toContain("完整结果");
+});
+
+it("扫描过程中文件消失（ENOENT）不算出错，其它读取错误照常记录", async () => {
+  await box.write("scripts/gone.sh", script("echo gone"));
+  await box.write("scripts/broken.sh", script("echo broken"));
+  openControl.hook = (filePath) => {
+    if (filePath.endsWith("gone.sh")) return Object.assign(new Error("gone"), { code: "ENOENT" });
+    if (filePath.endsWith("broken.sh")) return Object.assign(new Error("io boom"), { code: "EIO" });
+    return undefined;
+  };
+  const scan = await scanScripts(
+    { directories: [join(box.homeDir, "scripts")], exclude: [] },
+    new AbortController().signal,
+  );
+  expect(scan.errors).toHaveLength(1);
+  expect(scan.errors[0]).toContain("broken.sh");
+  expect(scan.errors[0]).not.toContain("gone.sh");
 });
