@@ -1,12 +1,14 @@
 import type { PlainTerminalSummary, TerminalId } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import { useCallback, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
+import { createContext, use, useCallback, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
 import { MobileDrawerTrigger } from "../../agents/shell/MobileDrawerTrigger.tsx";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { TerminalInputProxy } from "../input/TerminalInputProxy.tsx";
 import { TerminalKeyBar } from "../input/TerminalKeyBar.tsx";
 import { useTerminalKeyboardOpen } from "../input/use-terminal-keyboard-open.ts";
 import { PlainTerminalMenu } from "./PlainTerminalMenu.tsx";
+
+export const TerminalInputPausedContext = createContext<boolean>(false);
 import {
   createOrpcTerminalScreenStreamAdapter,
   type TerminalScreenStreamAdapter,
@@ -165,6 +167,7 @@ function useTerminalInputControls(params: {
 export function TerminalScreenView(props: TerminalScreenViewProps): ReactElement {
   const embedded = props.embedded === true;
   const useSafeBottom = props.bottomSafeArea ?? !embedded;
+  const pauseCommitFlush = use(TerminalInputPausedContext);
   const keyboardOpen = useTerminalKeyboardOpen();
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -200,7 +203,7 @@ export function TerminalScreenView(props: TerminalScreenViewProps): ReactElement
       <TerminalInputProxy
         key={props.terminalId}
         ref={inputProxyRef} flushHeldRef={flushHeldCompositionRef} locale={props.locale} disabled={isEnded}
-        ctrlActive={ctrlActive} getModes={streamState.getModes}
+        ctrlActive={ctrlActive} pauseCommitFlush={pauseCommitFlush} getModes={streamState.getModes}
         onConsumeCtrl={clearCtrl} onSendInput={streamState.sendInput}
       />
       <div ref={bodyRef} className={bodyClass} onClick={handleBodyClick}>
