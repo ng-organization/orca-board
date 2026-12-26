@@ -13,7 +13,7 @@ import { aiSays, ownerSays, type ClaudeRecord } from "./board-wide-layout-scroll
 // 场景：交办人开着「对接」的对话（最后一条回复首尾各有标记），后台照真实规则把 AI 状态推给看板；
 // 桌面 1280×800 鼠标、iPhone 竖屏 390×844 hasTouch 手指 .tap()，系统配色深 / 浅各跑一遍；每种组合测 1 个、4 个要你动手的 AI。
 // 1 个：对接自己先进入等你（正在看它，顶部不出），随后另一个 AI 等你，顶部一行写它的名字；点这一行直接进它的对话，进去后顶部不再提它。
-// 4 个：对接之外 3 个 AI 等你、1 个出错，顶部只有一行，屏幕只显示图标加数字（3、1），读屏（aria-label）保留「3 个 AI 等你 · 1 个出错」整句，不写名字；点这一行：电脑上不跳进任何对话，iPhone 上拉出左栏（对话列表抽屉）。
+// 4 个：对接之外 3 个 AI 等你、1 个出错，顶部只有一行，不写名字；电脑上写「3 个 AI 等你 · 1 个出错」整句，iPhone 上只显示图标加数字（3、1）且读屏（aria-label）保留整句；点这一行：电脑上不跳进任何对话，iPhone 上拉出左栏（对话列表抽屉）。
 // 每种情况都量：
 // - 不挡对话：提醒区跟消息区、最新回复首尾两行都不重叠；摘要出现前后最新回复首尾两行都完整落在消息区可见范围和屏幕内；
 //   摘要只占一行：卡片高不超过 40px、文字只占一行，对话可见高度最多少 48px（旧版一条一行往下叠，3 条约占 iPhone 屏的四分之一）；
@@ -166,15 +166,21 @@ async function manyCase(board: SummaryBoard): Promise<void> {
   const { page } = board;
   const before = await viewedNeedsYou(board);
   for (const key of ["w1", "w2", "w3", "e1"] as const) await board.fire(key);
-  await expect.poll(async () => (await shownSummary(page).count()) === 1 ? shownSummary(page).innerText() : "", {
-    message: "顶部只有一行，屏幕只显示图标加数字 3、1（正在看的对接不算）", ...WAIT,
-  }).toMatch(/^\s*3\s+1\s*$/u);
   const expectedLabel = `${t("zh-CN", "board.page_alert_summary_lead", { count: 3 })}${WAITING}${t("zh-CN", "board.page_alert_summary_more", { count: 1 })}${ERROR}`;
+  if (board.device.touch) {
+    await expect.poll(async () => (await shownSummary(page).count()) === 1 ? shownSummary(page).innerText() : "", {
+      message: "iPhone 顶部只有一行，屏幕只显示图标加数字 3、1（正在看的对接不算）", ...WAIT,
+    }).toMatch(/^\s*3\s+1\s*$/u);
+  } else {
+    await expect.poll(async () => (await shownSummary(page).count()) === 1 ? shownSummary(page).innerText() : "", {
+      message: "电脑顶部只有一行，写着 3 个等你、1 个出错（正在看的对接不算）", ...WAIT,
+    }).toMatch(/(?<!\d)3\s*个[\s\S]*(?<!\d)1\s*个/u);
+  }
   expect(await shownSummary(page).getByTestId("page-alert-summary-open").getAttribute("aria-label"), "打开按钮读屏名字保留整句").toBe(expectedLabel);
   const copy = await readRegionCopy(page, REGION);
   expect([NAMES.viewed, ...OTHER_NAMES].filter((name) => copy.includes(name)), "多个时不写 AI 名，不一条一行").toEqual([]);
   expect(await page.getByTestId("page-alert").filter({ visible: true }).count(), "不再给每个 AI 各出一条").toBe(0);
-  await expectSummaryLooksRight(page, before, ["3", "1"]);
+  await expectSummaryLooksRight(page, before, board.device.touch ? ["3", "1"] : [WAITING, ERROR]);
 
   await board.press(shownSummary(page).getByTestId("page-alert-summary-open"));
   if (board.device.touch) {
