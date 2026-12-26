@@ -57,7 +57,7 @@ it("findChangedTestFiles 只收集新增和修改的 *.test.{ts,tsx}，排除已
   ]);
 });
 
-it("evaluateOldCodeTestRun 拦下缺测试、旧代码全过与未执行任何测试套件（No test files found）", () => {
+it("evaluateOldCodeTestRun 拦下缺测试、旧代码全过与未执行任何测试套件（Vitest 没找到测试文件）", () => {
   const missing = evaluateOldCodeTestRun({
     testedFiles: [],
     exitCode: 0,
