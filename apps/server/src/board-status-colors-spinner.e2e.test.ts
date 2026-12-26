@@ -265,7 +265,7 @@ it("#698 决定第 85 条：--color-status-idle-fg 保持原灰 #bcc0ca，CI 页
       await openBoardPage(page, "ci", { entryMs: null });
       const ciPage = page.getByTestId("sidebar-ci-page");
       await ciPage.waitFor({ state: "visible", timeout: 5_000 });
-      expectNeutralGrey(await readVisibleBadgeColor(ciPage, "闲"), neutralGreys, "CI 空闲 runner 徽章");
+      expectNeutralGrey(await readVisibleBadgeColor(ciPage, "空闲"), neutralGreys, "CI 空闲 runner 徽章");
       expectNeutralGrey(await readVisibleBadgeColor(ciPage, "已取消"), neutralGreys, "CI 已取消运行徽章");
 
       await openBoardPage(page, "issues", { entryMs: null });
