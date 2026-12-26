@@ -397,6 +397,7 @@ it("fetchWithHeadersTimeout 支持 AbortSignal 覆盖、收到头后 abort 清�
   expect(emptyRes.status).toBe(204);
   expect(await emptyRes.text()).toBe("");
 
+  const socketTimeoutSpy = vi.spyOn(Socket.prototype, "setTimeout");
   const emptyPostRes = await fetchWithHeadersTimeout(
     new Request(`${origin}/empty-post`, { method: "POST", headers: { "accept-encoding": "gzip, br" } }),
     { signal: null },
@@ -406,6 +407,9 @@ it("fetchWithHeadersTimeout 支持 AbortSignal 覆盖、收到头后 abort 清�
   expect(emptyPostRes.status).toBe(200);
   expect(seenPostHeaders?.["content-length"]).toBe("0");
   expect(seenPostHeaders?.["accept-encoding"]).toBe("identity");
+  expect(seenPostHeaders?.["connection"]).toBe("close");
+  expect(socketTimeoutSpy).toHaveBeenCalledWith(0);
+  socketTimeoutSpy.mockRestore();
 
   const overrideRes = await fetchWithHeadersTimeout(
     new Request(`${origin}/empty`, { signal: AbortSignal.abort() }),
