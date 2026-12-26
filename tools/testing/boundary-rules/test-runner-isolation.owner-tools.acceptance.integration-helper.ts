@@ -101,7 +101,7 @@ function escapeRegExp(text: string): string {
 export function staticViolations(pathValue: string): string[] {
   const found: string[] = [];
   const scope = [...OWNER_ROOTS, OWNER_UNIT_FILE].map(escapeRegExp).join("|");
-  // https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap03.html#tag_03_282
+  // https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap03.html#tag_03_265
   const referenced = new RegExp(`(?:${scope})(?:/[^\\s'"\`;|&<>()$]*|(?![A-Za-z0-9._-]))`, "gu");
   for (const tool of TOOLS) {
     const file = findOnPath(tool, pathValue);
