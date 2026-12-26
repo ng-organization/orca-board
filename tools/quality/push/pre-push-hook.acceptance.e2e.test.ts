@@ -126,6 +126,7 @@ it("#1670 防泄露检查没过时，不跑检查命令，推送被拦下，直�
     "guard-fail-bin",
     [
       'if [[ "$1" == *tools/guard-shared.ts ]]; then',
+      "  cat >/dev/null",
       `  echo "guard $*" >> ${JSON.stringify(callsFile)}`,
       "  exit 7",
       "fi",

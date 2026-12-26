@@ -11,6 +11,7 @@ const GUARD_CALL = `guard scan-git --pre-push --config .gitleaks.toml --private 
 const FAKE_NODE = `#!/usr/bin/env bash
 if [[ "$1" == *tools/guard-shared.ts ]]; then
   shift
+  cat >/dev/null
   echo "guard $*" >> "$FAKE_LOG_DIR/calls"
   exit "$FAKE_GUARD_EXIT"
 fi
