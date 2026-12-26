@@ -16,8 +16,8 @@ import {
 // 点「刷新」会再请求一次列表；列表恢复后再点「刷新」，提示消失、它的题出现。
 // 出错提示按 data-testid="questions-error-banner" 找（集中答页现在用的同一个），只认对话页里的。
 const EXPECTED: Readonly<Record<BoardLocale, { readonly message: string; readonly refresh: string }>> = {
-  "zh-CN": { message: "内部发生未预期错误。", refresh: "刷新" },
-  en: { message: "An unexpected internal error occurred.", refresh: "Refresh" },
+  "zh-CN": { message: "读取问题列表失败", refresh: "刷新" },
+  en: { message: "Failed to load questions", refresh: "Refresh" },
 };
 
 interface QuestionListTracker {
