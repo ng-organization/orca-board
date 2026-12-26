@@ -52,6 +52,7 @@ export function readOverrideText(options: OrchestrationSettingsOptions): string 
   return readOverrideBytes(options)?.toString("utf8") ?? null;
 }
 
+// https://nodejs.org/api/buffer.html#bufferisutf8input
 export function readOverrideForEdit(options: OrchestrationSettingsOptions): string | null {
   const bytes = readOverrideBytes(options);
   if (bytes === null || isUtf8(bytes)) return bytes?.toString("utf8") ?? null;

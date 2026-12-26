@@ -68,6 +68,7 @@ export async function readInstallReceipt(installRoot: string): Promise<ReadInsta
   }
 }
 
+// https://man7.org/linux/man-pages/man2/fsync.2.html
 export async function writeInstallReceiptAtomic(installRoot: string, receipt: InstallReceipt): Promise<string> {
   const receiptPath = resolveInstallReceiptPath(installRoot);
   assertNotOwnerCopyInIsolatedRun({ dirs: [installRoot], files: [receiptPath] });

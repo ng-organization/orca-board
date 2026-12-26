@@ -93,6 +93,7 @@ function collectServeMountTargets(
   return [...found.values()].sort(compareMountTargets);
 }
 
+// https://tailscale.com/kb/1312/tailscale-serve
 export async function parseTailscaleServeTargetsForPort(
   serveStatusJson: string,
   orcaPort: number,

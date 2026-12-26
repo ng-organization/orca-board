@@ -123,6 +123,7 @@ function readNextKeySegment(
   return bare.value.length > 0 ? bare : null;
 }
 
+// https://toml.io/en/v1.0.0#keys
 export function parseTomlKeyPath(raw: string): readonly string[] | null {
   const segments: string[] = [];
   let i = skipSpaces(raw, 0);

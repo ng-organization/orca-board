@@ -53,6 +53,7 @@ export function resolveOptionalAbsDir(
   return raw !== undefined ? resolve(raw) : fallback;
 }
 
+// https://nodejs.org/api/os.html#osuserinfooptions
 export function resolveSystemHomeDir(): string {
   try {
     const dir = userInfo().homedir.trim();
@@ -98,6 +99,7 @@ export function normalizeOrcaHome(
   return envValue !== undefined ? resolve(envValue) : undefined;
 }
 
+// https://specifications.freedesktop.org/basedir-spec/latest/
 export function resolveXdgConfigHome(
   options?: ResolveAccountConfigDirOptions,
 ): string {
@@ -106,6 +108,7 @@ export function resolveXdgConfigHome(
   return readAbsoluteEnvPath(env, XDG_CONFIG_HOME_ENV) ?? join(effectiveHome, ".config");
 }
 
+// https://specifications.freedesktop.org/basedir-spec/latest/
 export function resolveXdgDataHome(
   options?: ResolveAccountConfigDirOptions,
 ): string {
