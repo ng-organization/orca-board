@@ -1,6 +1,7 @@
+import type { Locator, Page } from "playwright-core";
 import { expect, it } from "vitest";
 import {
-  countVisibleText, expectNoHorizontalOverflow, failConversationReads, openConversationIn, promptToggle, tapRecentErrorsShortcut,
+  countVisibleText, expectNoHorizontalOverflow, failConversationReads, openConversationIn, promptToggle, rowToggle, tapRecentErrorsShortcut,
   waitForDetailedPrompt, waitForRecentError, withErrorBoard,
 } from "./board-error-details-test-fixture.ts";
 
@@ -15,6 +16,9 @@ type PhoneLocale = "zh-CN" | "en-US";
 const HAN = /\p{Script=Han}/u;
 const GENERIC_OLD = ["内部发生未预期错误。", "An unexpected internal error occurred."] as const;
 const PHONE_WIDTH = 390;
+const PHONE_HEIGHT = 844;
+const NARROW_WIDTH = 320;
+const MIN_TAP_PX = 44;
 const WAIT = { timeout: 8_000, interval: 100 } as const;
 const EN_RECENT_ERRORS = /\berrors\b|\berror (?:log|history|list|records?)\b/iu;
 const COPY: Readonly<Record<PhoneLocale, { readonly step: RegExp; readonly retry: RegExp; readonly shortcut: RegExp; readonly title: RegExp; readonly refresh: RegExp }>> = {
@@ -25,6 +29,18 @@ const LONG_MARK = "ps-snapshot-1040-long";
 const LONG_CAUSE = `${LONG_MARK}：process-tree-snapshot-unavailable-after-repeated-invocation-timeouts-on-local-host-machine-0123456789abcdef（exit 1，signal none）`;
 const FRESH_MARK = "fresh-1040";
 const FRESH_CAUSE = `${FRESH_MARK}：terminal attach refused（second cause）`;
+
+/** 390 和 320 两个宽度下，这几个按钮能点的地方都到 44×44，整页不横向溢出；量完回到 390。 */
+async function expectTapTargets(page: Page, buttons: Readonly<Record<string, Locator>>): Promise<void> {
+  for (const width of [NARROW_WIDTH, PHONE_WIDTH]) {
+    await page.setViewportSize({ width, height: PHONE_HEIGHT });
+    for (const [name, button] of Object.entries(buttons)) {
+      const box = await button.boundingBox();
+      expect(Math.min(box?.width ?? 0, box?.height ?? 0), `${String(width)} 宽时「${name}」的短边`).toBeGreaterThanOrEqual(MIN_TAP_PX - 0.5);
+    }
+    await expectNoHorizontalOverflow(page, `${String(width)} 宽`);
+  }
+}
 
 async function runPhoneFlow(locale: PhoneLocale): Promise<void> {
   const copy = COPY[locale];
@@ -37,6 +53,10 @@ async function runPhoneFlow(locale: PhoneLocale): Promise<void> {
     if (locale === "en-US") expect(facts.boxText ?? "", "英文下提示里没有中文").not.toMatch(HAN);
     expect(facts.boxRight ?? Number.POSITIVE_INFINITY, "提示框右边缘不出屏").toBeLessThanOrEqual(PHONE_WIDTH);
     await expectNoHorizontalOverflow(page, "提示出现后");
+    await expectTapTargets(page, {
+      看原因: promptToggle(page, entry.errorId),
+      看出错记录: page.getByTestId("conversation-view").getByRole("button", { name: copy.shortcut }).filter({ visible: true }).first(),
+    });
 
     await promptToggle(page, entry.errorId).tap({ timeout: 8_000 });
     await expect.poll(() => countVisibleText(page, entry.summary), { message: "轻触后看得见长单行简短原因", ...WAIT }).toBeGreaterThan(0);
@@ -44,7 +64,11 @@ async function runPhoneFlow(locale: PhoneLocale): Promise<void> {
 
     const view = await tapRecentErrorsShortcut(page, copy.shortcut, copy.title);
     await expect.poll(async () => (await view.innerText()).includes(entry.errorId), { message: `出错记录页列出 ${entry.errorId}`, ...WAIT }).toBe(true);
-    await expectNoHorizontalOverflow(page, "轻触打开最近出错记录页后");
+    await expectNoHorizontalOverflow(page, "轻触打开出错记录页后");
+    await expectTapTargets(page, {
+      刷新: view.getByRole("button", { name: copy.refresh }).filter({ visible: true }).first(),
+      记录里的看原因: rowToggle(view, entry.errorId),
+    });
 
     failLocate("err-beta", FRESH_CAUSE);
     await failConversationReads(server, "m1:t2", 1);
