@@ -24,10 +24,10 @@ const ALERT_ROW_BASE_CLASS =
   "flex w-full max-w-full min-w-0 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-caption leading-body";
 
 const PRIMARY_ACTION_BTN_CLASS =
-  "min-h-9 shrink-0 cursor-pointer rounded-md border border-border-strong bg-bg-surface px-3 py-1.5 text-caption leading-tight font-semibold whitespace-nowrap text-text-primary transition-colors hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
+  "min-h-11 shrink-0 cursor-pointer rounded-md border border-border-strong bg-bg-surface px-3 py-1.5 text-caption leading-tight font-semibold whitespace-nowrap text-text-primary transition-colors hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
 
 const DISMISS_ACTION_BTN_CLASS =
-  "min-h-9 shrink-0 cursor-pointer rounded-md border border-border-subtle bg-transparent px-3 py-1.5 text-caption leading-tight font-medium whitespace-nowrap text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
+  "min-h-11 shrink-0 cursor-pointer rounded-md border border-border-subtle bg-transparent px-3 py-1.5 text-caption leading-tight font-medium whitespace-nowrap text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
 
 function formatSummaryStatusWord(
   locale: Locale,
@@ -40,6 +40,27 @@ function formatSummaryStatusWord(
 
 function statusTextToneClass(status: PageAlertAttentionStatus): string {
   return status === "waiting" ? "text-status-waiting-fg" : "text-status-error-fg";
+}
+
+function formatSummaryFullText(
+  locale: Locale,
+  summary: PageAlertSummaryModel,
+): LocalizedText {
+  if (summary.kind === "single") {
+    const displayName = formatAgentDisplayName(locale, summary.item.agent);
+    const statusWord = formatSummaryStatusWord(locale, summary.item.status);
+    return t(locale, "board.agent_name", {
+      name: `${t(locale, "board.page_alert_summary_agent", { name: displayName })}${statusWord}`,
+    });
+  }
+  const leadStatus: PageAlertAttentionStatus = summary.waitingCount > 0 ? "waiting" : "error";
+  const leadCount = leadStatus === "waiting" ? summary.waitingCount : summary.errorCount;
+  const lead = `${t(locale, "board.page_alert_summary_lead", { count: leadCount })}${formatSummaryStatusWord(locale, leadStatus)}`;
+  const raw =
+    summary.waitingCount > 0 && summary.errorCount > 0
+      ? `${lead}${t(locale, "board.page_alert_summary_more", { count: summary.errorCount })}${formatSummaryStatusWord(locale, "error")}`
+      : lead;
+  return t(locale, "board.agent_name", { name: raw });
 }
 
 function SummaryStatusDots(props: { readonly summary: PageAlertSummaryModel }): ReactElement {
@@ -87,31 +108,36 @@ function SingleAgentSummaryCopy(props: {
 }
 
 function MultipleAgentsSummaryCopy(props: {
-  readonly locale: Locale;
   readonly summary: Extract<PageAlertSummaryModel, { readonly kind: "multiple" }>;
 }): ReactElement {
-  const { locale, summary } = props;
-  const leadStatus: PageAlertAttentionStatus = summary.waitingCount > 0 ? "waiting" : "error";
-  const leadCount = leadStatus === "waiting" ? summary.waitingCount : summary.errorCount;
-  const hasSecondaryError = summary.waitingCount > 0 && summary.errorCount > 0;
+  const { summary } = props;
   return (
-    <span className="min-w-0 truncate font-medium whitespace-nowrap text-text-primary">
-      {t(locale, "board.page_alert_summary_lead", { count: leadCount })}
-      <span
-        data-summary-status={leadStatus}
-        className={mergeClassNames("whitespace-nowrap", statusTextToneClass(leadStatus))}
-      >
-        {formatSummaryStatusWord(locale, leadStatus)}
-      </span>
-      {hasSecondaryError ? (
-        <>
-          <span className="whitespace-nowrap text-text-secondary">
-            {t(locale, "board.page_alert_summary_more", { count: summary.errorCount })}
+    <span className="inline-flex min-w-0 items-center gap-2 font-medium whitespace-nowrap">
+      {summary.waitingCount > 0 ? (
+        <span className="inline-flex shrink-0 items-center gap-1">
+          <span className="status-dot status-dot--waiting" aria-hidden="true">
+            <StatusDotIcon kind="waiting" />
           </span>
-          <span data-summary-status="error" className="whitespace-nowrap text-status-error-fg">
-            {formatSummaryStatusWord(locale, "error")}
+          <span
+            data-summary-status="waiting"
+            className="whitespace-nowrap text-status-waiting-fg tabular-nums"
+          >
+            {summary.waitingCount}
           </span>
-        </>
+        </span>
+      ) : null}
+      {summary.errorCount > 0 ? (
+        <span className="inline-flex shrink-0 items-center gap-1">
+          <span className="status-dot status-dot--error" aria-hidden="true">
+            <StatusDotIcon kind="error" />
+          </span>
+          <span
+            data-summary-status="error"
+            className="whitespace-nowrap text-status-error-fg tabular-nums"
+          >
+            {summary.errorCount}
+          </span>
+        </span>
       ) : null}
     </span>
   );
@@ -142,6 +168,7 @@ function PageAlertSummaryRow(props: {
   const { locale, summary } = props;
   const openDrawerFromAlert = useAlertMobileDrawerOpener();
   const mobileDrawer = useMobileDrawerController();
+  const fullSummaryText = formatSummaryFullText(locale, summary);
   const handleOpen = (event: MouseEvent<HTMLButtonElement>): void => {
     if (summary.kind === "single") {
       props.onOpenAlertAgent(summary.item.agentId);
@@ -154,7 +181,7 @@ function PageAlertSummaryRow(props: {
     mobileDrawer?.onOpenDrawer();
   };
   return (
-    <div className="flex w-full min-w-0 px-1.5 py-0.5 lg:px-4">
+    <div className="flex w-full min-w-0 px-1.5 py-2 lg:px-4">
       <div
         role="status"
         aria-atomic="true"
@@ -164,14 +191,18 @@ function PageAlertSummaryRow(props: {
         <button
           type="button"
           data-testid="page-alert-summary-open"
+          aria-label={fullSummaryText}
+          title={fullSummaryText}
           onClick={handleOpen}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-l-md border-0 bg-transparent py-1 pr-1.5 pl-2 text-left font-sans text-caption leading-tight text-text-primary transition-colors hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+          className="-my-2 flex min-h-11 min-w-11 flex-1 cursor-pointer items-center gap-1.5 rounded-l-md border-0 bg-transparent py-1 pr-1.5 pl-2 text-left font-sans text-caption leading-tight text-text-primary transition-colors hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
         >
-          <SummaryStatusDots summary={summary} />
           {summary.kind === "single" ? (
-            <SingleAgentSummaryCopy locale={locale} summary={summary} />
+            <>
+              <SummaryStatusDots summary={summary} />
+              <SingleAgentSummaryCopy locale={locale} summary={summary} />
+            </>
           ) : (
-            <MultipleAgentsSummaryCopy locale={locale} summary={summary} />
+            <MultipleAgentsSummaryCopy summary={summary} />
           )}
           <SummaryChevronIcon />
         </button>
@@ -180,7 +211,7 @@ function PageAlertSummaryRow(props: {
           data-testid="page-alert-summary-dismiss"
           aria-label={t(locale, "board.page_alert_dismiss_aria")}
           onClick={props.onDismissSummary}
-          className="mr-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+          className="-my-2 mr-0.5 inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
         >
           <SummaryDismissIcon />
         </button>

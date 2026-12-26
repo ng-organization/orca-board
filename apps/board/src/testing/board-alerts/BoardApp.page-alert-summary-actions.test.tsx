@@ -94,7 +94,8 @@ it.each(MULTI_SUMMARY_CASES)("$device，$locale：别的 3 个 AI 都是出错�
 
   const summary = await theSummary(board, (copy) => countPattern(locale, 3).test(copy), "写着 3 个出错");
   const expectedLead = `${t(locale, "board.page_alert_summary_lead", { count: 3 })}${t(locale, "board.status_error")}`;
-  expect(partOf(summary, "page-alert-summary-open").textContent.trim(), "整句只写 3 个 AI 出错").toBe(expectedLead);
+  expect(partOf(summary, "page-alert-summary-open").textContent.trim(), "屏幕上只显示数字 3").toBe("3");
+  expect(partOf(summary, "page-alert-summary-open").getAttribute("aria-label"), "读屏整句只写 3 个 AI 出错").toBe(expectedLead);
   expect(
     [...summary.querySelectorAll("[data-summary-status]")].map((el) => el.getAttribute("data-summary-status")),
     "只有一个 error 状态词，不重复拼第二段出错、也不混进等你",
