@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { formatUnknownError, runCliIfMain, runCommandBuffer } from "../check-shared.ts";
+import { KILL_WAIT_MS, TERM_WAIT_MS } from "./check-push-process-group.ts";
 import { linkDependencies } from "./pre-push-dependencies.ts";
 
 const CHECK_PUSH_REL = "tools/quality/push/check-push.ts";
@@ -12,7 +13,8 @@ const AUDIT_SCRIPTS_REL = "tools/quality/audit-scripts.ts";
 const BLOCK_EXIT_CODE = 10;
 /** check-push 并发跑 8 步，常规耗时约 15–45 秒；给足 3–4 倍余量，封顶 180 秒。 */
 const CHECK_PUSH_TIMEOUT_MS = 180_000;
-const KILL_GRACE_MS = 1_000;
+/** 里层 check-push 收到 SIGTERM 后还要等 TERM_WAIT_MS + KILL_WAIT_MS 清理子进程组，外层宽限要比它明显更长。 */
+const KILL_GRACE_MS = TERM_WAIT_MS + KILL_WAIT_MS + 1_500;
 const CANCEL_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const ZERO_SHA_RE = /^0+$/u;
 
@@ -133,12 +135,15 @@ function runNodeChild(params: {
       detached: params.limit !== undefined && process.platform !== "win32",
     });
 
+    let stopping = false;
     let settled = false;
     let timedOut = false;
     let timer: NodeJS.Timeout | undefined;
     let killTimer: NodeJS.Timeout | undefined;
 
     const stop = (): void => {
+      if (stopping || settled) return;
+      stopping = true;
       killProcessGroup(child.pid, "SIGTERM");
       killTimer = setTimeout(() => {
         killProcessGroup(child.pid, "SIGKILL");
@@ -189,13 +194,32 @@ async function detectWorktreeMismatch(
   }
 }
 
-async function cleanupWorktree(repoRoot: string, worktreeDir: string): Promise<void> {
+async function removeQuietly(target: string, label: string, recursive: boolean): Promise<void> {
   try {
-    await runCommandBuffer("git", ["--no-optional-locks", "worktree", "remove", "--force", worktreeDir], repoRoot);
+    await rm(target, { recursive, force: true });
   } catch (err: unknown) {
-    process.stderr.write(`[pre-push] 清理临时工作区失败：${formatUnknownError(err)}\n`);
+    process.stderr.write(`[pre-push] ${label}失败：${formatUnknownError(err)}\n`);
   }
-  await rm(worktreeDir, { recursive: true, force: true });
+}
+
+async function cleanupWorktree(repoRoot: string, worktreeDir: string, worktreeAdded: boolean): Promise<void> {
+  let needsPrune = false;
+  if (worktreeAdded) {
+    try {
+      await runCommandBuffer("git", ["--no-optional-locks", "worktree", "remove", "--force", worktreeDir], repoRoot);
+    } catch (err: unknown) {
+      needsPrune = true;
+      process.stderr.write(`[pre-push] 清理临时工作区失败：${formatUnknownError(err)}\n`);
+    }
+  }
+  await removeQuietly(worktreeDir, "删除临时工作区目录", true);
+  if (needsPrune) {
+    try {
+      await runCommandBuffer("git", ["--no-optional-locks", "worktree", "prune"], repoRoot);
+    } catch (err: unknown) {
+      process.stderr.write(`[pre-push] 清理临时工作区登记失败：${formatUnknownError(err)}\n`);
+    }
+  }
 }
 
 function allowWithNotice(reason: string): { readonly kind: "allow" } {
@@ -235,8 +259,10 @@ async function checkSingleCommit(params: {
 
   const worktreeDir = await mkdtemp(join(tmpdir(), "orca-pre-push-wt-"));
   const verdictFile = `${worktreeDir}.verdict`;
+  let worktreeAdded = false;
   try {
     await runCommandBuffer("git", ["--no-optional-locks", "worktree", "add", "--detach", worktreeDir, targetSha], repoRoot);
+    worktreeAdded = true;
     await linkDependencies(repoRoot, worktreeDir);
     const result = await runNodeChild({
       scriptPath: params.checkPushEntry,
@@ -246,8 +272,8 @@ async function checkSingleCommit(params: {
     });
     return classifyCheckPushResult(result, existsSync(verdictFile), timeoutMs);
   } finally {
-    await cleanupWorktree(repoRoot, worktreeDir);
-    await rm(verdictFile, { force: true });
+    await cleanupWorktree(repoRoot, worktreeDir, worktreeAdded);
+    await removeQuietly(verdictFile, "删除检查结果标记文件", false);
   }
 }
 
