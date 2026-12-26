@@ -49,9 +49,7 @@ function explainFailure(result: RemoteQueryResult, url: string, earlier?: Remote
   const told = result.timedOut ? earlier : result;
   // A killed git may have been cut off mid-sentence.
   const said = told === undefined || told.timedOut ? "" : told.stderr;
-  const cleanup = result.cleanupError;
-  const combined = cleanup !== undefined && said.length > 0 ? `${cleanup}\n${said}` : (cleanup ?? said);
-  return { kind: result.timedOut ? "timeout" : "git", message: washGitMessage(combined, url) };
+  return { kind: result.timedOut ? "timeout" : "git", message: washGitMessage(said, url) };
 }
 
 /**

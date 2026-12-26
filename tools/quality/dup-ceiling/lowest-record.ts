@@ -60,7 +60,7 @@ interface RemoteRecord {
 
 /** git 会再起 git-remote-https、ssh；只杀外层，它们会留着占住连接，所以整组一起收。 */
 function killGitGroup(child: ChildProcess): KillChildGroupOutcome {
-  return killChildProcessGroup(child.pid, () => { child.kill("SIGKILL"); });
+  return killChildProcessGroup(child.pid, () => child.kill("SIGKILL"));
 }
 
 /**
