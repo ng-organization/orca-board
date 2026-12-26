@@ -5,11 +5,12 @@ import { join } from "node:path";
 import { deriveLocalProjectId, type ProjectSummary } from "@orca-board/contract";
 import type { Page } from "playwright-core";
 import { z } from "zod";
-import type { HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { HerdrStatus } from "../adapters/herdr-types.ts";
 import { bootWithBoardClock } from "../board-browser-test-fixture.ts";
 import { startServer } from "../index.ts";
 import { MIN, NOW, terminal } from "../service/board-activity-1124-test-fixture.ts";
 import { FakeHerdrClient } from "../service/board-service-agent-writes-test-fixture.ts";
+import { reportFakeTerminalStatus } from "./background-command-status-test-fixture.ts";
 import { openDesktopSidebar, openPhoneDrawer } from "./board-activity-waiting-1125-test-fixture.ts";
 import { bootStalledScene } from "./board-stalled-test-fixture.ts";
 import { withBoardTools } from "./project-other-group-board-test-fixture.ts";
@@ -251,36 +252,13 @@ class BackgroundCountCore extends FakeHerdrClient {
   }
 
   async reportStatus(address: string, input: BackgroundStatusUpdateInput): Promise<void> {
-    const index = this.terminals.findIndex((item) => item.address === address);
-    const current = this.terminals[index];
-    if (current === undefined) {
-      throw new Error(`missing terminal ${address}`);
-    }
-    const leavingWorking = current.status?.state === "working" && input.status?.state !== "working";
-    const nextTurn = leavingWorking ? current.turn + 1 : current.turn;
-    const statusMs = NOW;
-    const nextTerminal: HerdrTerminal = {
-      ...current,
-      turn: nextTurn,
-      reported: true,
-      status: input.status,
-      status_ms: statusMs,
-    };
-    if (input.records !== undefined) {
-      nextTerminal.records = { ...input.records };
-    } else {
-      delete nextTerminal.records;
-    }
-    this.terminals[index] = nextTerminal;
-    await this.emit("status", address, {
-      status: input.status,
-      ...(input.records !== undefined ? { records: { ...input.records } } : {}),
-      reported: true,
-      status_ms: statusMs,
+    await reportFakeTerminalStatus({
+      terminals: this.terminals,
+      address,
+      input: { ...input, reported: true, statusMs: NOW },
+      onStatus: (addr, payload) => this.emit("status", addr, payload),
+      onTurn: (addr, payload) => this.emit("turn", addr, payload),
     });
-    if (leavingWorking) {
-      await this.emit("turn", address, { turn: nextTurn, state: input.status?.state ?? null });
-    }
   }
 }
 

@@ -74,6 +74,66 @@ export interface StatusUpdateInput {
   readonly status: HerdrStatus | null;
   readonly records?: Readonly<Record<string, HerdrStatus>>;
   readonly reported?: boolean;
+  readonly statusMs?: number;
+}
+
+export interface ReportFakeTerminalStatusOptions {
+  readonly terminals: HerdrTerminal[];
+  readonly address: string;
+  readonly input: StatusUpdateInput;
+  readonly onStatus: (
+    address: string,
+    payload: {
+      readonly status: HerdrStatus | null;
+      readonly records?: Readonly<Record<string, HerdrStatus>>;
+      readonly reported: boolean;
+      readonly status_ms: number;
+    },
+  ) => Promise<void>;
+  readonly onTurn: (
+    address: string,
+    payload: {
+      readonly turn: number;
+      readonly state: HerdrStatus["state"] | null;
+    },
+  ) => Promise<void>;
+}
+
+export async function reportFakeTerminalStatus(
+  options: ReportFakeTerminalStatusOptions,
+): Promise<void> {
+  const { terminals, address, input, onStatus, onTurn } = options;
+  const index = terminals.findIndex((item) => item.address === address);
+  const current = terminals[index];
+  if (current === undefined) {
+    throw new Error(`missing terminal ${address}`);
+  }
+  const leavingWorking = current.status?.state === "working" && input.status?.state !== "working";
+  const nextTurn = leavingWorking ? current.turn + 1 : current.turn;
+  const statusMs = input.statusMs ?? Date.now();
+  const reported = input.reported ?? current.reported;
+  const nextTerminal: HerdrTerminal = {
+    ...current,
+    turn: nextTurn,
+    reported,
+    status: input.status,
+    status_ms: statusMs,
+  };
+  if (input.records !== undefined) {
+    nextTerminal.records = { ...input.records };
+  } else {
+    delete nextTerminal.records;
+  }
+  terminals[index] = nextTerminal;
+  await onStatus(address, {
+    status: input.status,
+    ...(input.records !== undefined ? { records: { ...input.records } } : {}),
+    reported,
+    status_ms: statusMs,
+  });
+  if (leavingWorking) {
+    await onTurn(address, { turn: nextTurn, state: input.status?.state ?? null });
+  }
 }
 
 function buildSeedTerminal(seed: BackgroundTerminalSeed, index: number, workDir: string): HerdrTerminal {
@@ -129,37 +189,13 @@ export class BackgroundStatusCore extends FakeHerdrClient {
   }
 
   async reportStatus(address: string, input: StatusUpdateInput): Promise<void> {
-    const index = this.terminals.findIndex((item) => item.address === address);
-    const current = this.terminals[index];
-    if (current === undefined) {
-      throw new Error(`missing terminal ${address}`);
-    }
-    const leavingWorking = current.status?.state === "working" && input.status?.state !== "working";
-    const nextTurn = leavingWorking ? current.turn + 1 : current.turn;
-    const statusMs = Date.now();
-    const reported = input.reported ?? current.reported;
-    const nextTerminal: HerdrTerminal = {
-      ...current,
-      turn: nextTurn,
-      reported,
-      status: input.status,
-      status_ms: statusMs,
-    };
-    if (input.records !== undefined) {
-      nextTerminal.records = { ...input.records };
-    } else {
-      delete nextTerminal.records;
-    }
-    this.terminals[index] = nextTerminal;
-    await this.emit("status", address, {
-      status: input.status,
-      ...(input.records !== undefined ? { records: { ...input.records } } : {}),
-      reported,
-      status_ms: statusMs,
+    await reportFakeTerminalStatus({
+      terminals: this.terminals,
+      address,
+      input,
+      onStatus: (addr, payload) => this.emit("status", addr, payload),
+      onTurn: (addr, payload) => this.emit("turn", addr, payload),
     });
-    if (leavingWorking) {
-      await this.emit("turn", address, { turn: nextTurn, state: input.status?.state ?? null });
-    }
   }
 
   setMachineState(name: string, state: HerdrMachineState): void {
