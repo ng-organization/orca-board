@@ -206,6 +206,14 @@ describe("主目录遮盖：反斜杠相对路径与 file:// 保留", () => {
     expect(scrubHomePaths(input, homeDir)).toBe("file://~/a.txt");
   });
 
+  it.each(["cat file://host:8080/home/other9/a", "cat file://host:8080/root/a"])(
+    "file:// 带端口时照样认得：%s",
+    (text) => {
+      expect(hasUnscrubbedHomePath(text)).toBe(true);
+      expect(sanitizeTerminalTitle(text, LINUX_HOME) ?? "").not.toMatch(/other9|root/u);
+    },
+  );
+
   it.each([
     { input: `host_c:\\Users\\${ACCOUNT}\\a.txt`, homeDir: `C:\\Users\\${ACCOUNT}`, expected: "host_c:~\\a.txt" },
     { input: `errorC:\\Users\\${ACCOUNT}\\a`, homeDir: `C:\\Users\\${ACCOUNT}`, expected: "errorC:~\\a" },
@@ -216,7 +224,7 @@ describe("主目录遮盖：反斜杠相对路径与 file:// 保留", () => {
 });
 
 describe("主目录遮盖：没有空白的长串不变慢", () => {
-  it.each(["-.", "../home/", "_../src/", "../Users/"])("二十万字的 %s", (piece) => {
+  it.each(["-.", "../home/", "_../src/", "../Users/", ".../", "../..", ".../../"])("二十万字的 %s", (piece) => {
     const text = piece.repeat(Math.ceil(200_000 / piece.length));
     const startedAt = performance.now();
     expect(scrubHomePaths(text, LINUX_HOME)).toBe(text);
