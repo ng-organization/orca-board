@@ -2,3 +2,5 @@ tools/docs
 tools/workflows
 tools/eslint-rules
 tools/layout
+packages/i18n
+tools/testing

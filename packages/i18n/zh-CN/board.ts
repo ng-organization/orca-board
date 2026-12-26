@@ -1,7 +1,3 @@
-/**
- * 中文看板界面文案（按功能模块拆分的 board 词典）。
- * 键名统一以 `board.` 开头，使用 `lower_snake_case`。
- */
 export const zhCnBoard = {
   "board.brand_name": "orca-board",
   "board.page_title": "orca-board 看板",

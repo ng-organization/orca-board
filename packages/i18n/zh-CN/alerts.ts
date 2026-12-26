@@ -1,7 +1,3 @@
-/**
- * 中文提醒推送文案（按功能模块拆分的 alerts 词典）。
- * 键名统一以 `alerts.` 开头，使用 `lower_snake_case`。
- */
 export const zhCnAlerts = {
   "alerts.push.brand_title": "orca-board",
   "alerts.push.single_body": "{agentName} · {projectName} · {action}",
