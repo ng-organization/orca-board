@@ -80,7 +80,6 @@ function DeviceRowInfo(props: {
           onSendTestPush={props.onSendTestPush}
         />
       ) : null}
-
     </div>
   );
 }

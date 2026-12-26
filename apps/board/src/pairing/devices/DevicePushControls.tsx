@@ -75,7 +75,7 @@ export function DevicePushControls(props: DevicePushControlsProps): ReactElement
 
   return (
     <div className="flex min-w-0 flex-col gap-1 pt-0.5">
-      <div className="flex min-w-0 flex-nowrap items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span
           data-testid={`device-push-status-${deviceId}`}
           className={mergeClassNames(
@@ -114,11 +114,11 @@ export function DevicePushControls(props: DevicePushControlsProps): ReactElement
       ) : null}
       {push.staleReminderSuggested ? (
         <p
-          aria-label={t(locale, "board.devices_push_stale_hint_full")}
           title={t(locale, "board.devices_push_stale_hint_full")}
           className="m-0 text-caption leading-body wrap-anywhere text-status-waiting-fg"
         >
-          {t(locale, "board.devices_push_stale_hint")}
+          <span aria-hidden="true">{t(locale, "board.devices_push_stale_hint")}</span>
+          <span className="sr-only">{t(locale, "board.devices_push_stale_hint_full")}</span>
         </p>
       ) : null}
     </div>
