@@ -91,6 +91,10 @@ export function extractMergeTargetParams(input: unknown): { readonly groupId: st
   return { groupId, pr };
 }
 
+export function formatMergeQueueCheckCommand(pr: string): string {
+  return `gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){state isInMergeQueue mergeQueueEntry{ state position } autoMergeRequest{ enabledAt }}}}' -f o=<owner> -f r=<repo> -F n=${pr}`;
+}
+
 export function isMidFlightDisconnectError(err: unknown): boolean {
   if (typeof err === "object" && err !== null && preConnectErrors.has(err)) return false;
   const directSyscall = readRecordField(err, "syscall");
