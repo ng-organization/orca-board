@@ -27,6 +27,8 @@ import type { MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
 import type { LiveOrchestrationTables } from "./orchestration-config-holder.ts";
 import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
 import type { QuoteSyncOutcome } from "./work-group-quote-sync-remote.ts";
+import type { WatchdogPushNotice } from "./watchdog-patrol.ts";
+import type { WatchdogSessionEndReason } from "./watchdog-session-end.ts";
 
 export interface WorkGroupServiceOptions {
   readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
@@ -76,5 +78,7 @@ export interface WorkGroupService {
   removeMachineQuoteSnapshot(machine: string): Promise<QuoteSyncOutcome>;
   handleHerdrSnapshot(snapshot: HerdrSnapshotPayload): Promise<void>;
   handleHerdrFactEvent(event: HerdrFactEvent): Promise<void>;
+  recordSessionEnd?(terminalId: string, reason: WatchdogSessionEndReason): void;
+  setOwnerPush?(push: (notice: WatchdogPushNotice) => Promise<void>): void;
   close(): void;
 }

@@ -32,6 +32,8 @@ import { findLeadTerminal } from "./work-group-supervisor-quota.ts";
 import { QuotaRelaunchThrottle } from "./work-group-supervisor-relaunch.ts";
 import { runSupervisorScan, type SupervisorScanDeps } from "./work-group-supervisor-scan.ts";
 import { sameTerminalRef } from "./work-group-terminal-address.ts";
+import { createWatchdogPatrolState, runWholeMachinePatrol, type WatchdogPushNotice } from "./watchdog-patrol.ts";
+import { createWatchdogSessionEndStore, type WatchdogSessionEndReason } from "./watchdog-session-end.ts";
 
 const MAX_RETAINED_DEDUPE_KEYS = 5_000;
 const MS_PER_SECOND = 1_000;
@@ -115,6 +117,9 @@ export class WorkGroupSupervisor {
   private readonly marks: DeliveredReportMarks;
   private readonly seenNoticeKeys = new Set<string>();
   private readonly liaison: LiaisonBacklog;
+  private readonly patrolState = createWatchdogPatrolState();
+  private readonly sessionEndStore = createWatchdogSessionEndStore();
+  private pushOwner: ((notice: WatchdogPushNotice) => Promise<void>) | undefined;
   private readonly pendingNotices = new Map<string, SupervisorNotice>();
   private readonly waiters = new Set<PendingWaiter>();
   private lastRosters: readonly WorkGroupRosterDoc[] = [];
@@ -233,6 +238,20 @@ export class WorkGroupSupervisor {
       if (this.isClosed()) return;
       this.lastRosters = outcome.rosters;
       const machineCtx = outcome.machineCtx;
+      const examinedCount = await runWholeMachinePatrol(
+        {
+          herdrClient: this.scanDeps.herdrClient,
+          herdrDispatch: this.scanDeps.herdrDispatch,
+          limits: this.scanDeps.limits,
+          state: this.patrolState,
+          sessionEndStore: this.sessionEndStore,
+          ...(this.pushOwner !== undefined ? { pushOwner: this.pushOwner } : {}),
+          logger: this.logger,
+          nowMs: this.scanDeps.now().getTime(),
+        },
+        outcome.terminals,
+        outcome.rosters,
+      );
       const examined = outcome.rosters.map((roster) =>
         findLeadTerminal(
           outcome.terminals,
@@ -242,7 +261,8 @@ export class WorkGroupSupervisor {
             : undefined,
         )?.address,
       );
-      this.lastScan = { at, examinedCount: new Set(examined.filter((address) => address !== undefined)).size };
+      const leadCount = new Set(examined.filter((address) => address !== undefined)).size;
+      this.lastScan = { at, examinedCount: Math.max(leadCount, examinedCount) };
       this.marks.delivered(await this.liaison.push(this.ingestNotices(outcome.notices), outcome));
       this.wakeMatchingWaiters();
       await this.marks.flush();
@@ -289,6 +309,14 @@ export class WorkGroupSupervisor {
   triggerEventPatrol(): void {
     if (this.isClosed()) return;
     this.runPatrolInBackground(false);
+  }
+
+  recordSessionEnd(terminalId: string, reason: WatchdogSessionEndReason): void {
+    this.sessionEndStore.record(terminalId, reason);
+  }
+
+  setOwnerPush(push: (notice: WatchdogPushNotice) => Promise<void>): void {
+    this.pushOwner = push;
   }
 
   async waitAll(
