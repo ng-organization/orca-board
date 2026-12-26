@@ -173,11 +173,6 @@ export function splitBatchObjects(
   return { ok: true, objects };
 }
 
-/**
- * Reads commit or tag objects, in the order asked, with a single git process. The bytes
- * come from the object itself, so no i18n setting of the repository can re-encode them.
- * One object that cannot be decoded fails the whole read.
- */
 function groupBlobsByByteBudget(
   blobShas: readonly string[],
   blobSizes: ReadonlyMap<string, number>,
@@ -240,6 +235,11 @@ export async function readBlobsInBatches(
   return null;
 }
 
+/**
+ * Reads commit or tag objects, in the order asked, with a single git process. The bytes
+ * come from the object itself, so no i18n setting of the repository can re-encode them.
+ * One object that cannot be decoded fails the whole read.
+ */
 export async function readGitObjectViews(
   ctx: GitRangeCtx,
   type: "commit" | "tag",
