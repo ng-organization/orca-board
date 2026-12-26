@@ -182,6 +182,21 @@ it.each(["__proto__", "constructor", "toString"])("参数名跟语言自带的�
   expect(card.textContent).toContain("value-behind-the-name");
 });
 
+it.each([
+  { label: "数组里的对象", nested: '"edits":[{"new_string":"first-nested-value","new_string":"second-nested-value"}]' },
+  { label: "要写的内容本身是对象", nested: '"content":{"body":"first-nested-value","body":"second-nested-value"}' },
+  { label: "名字一个照写、一个转义", nested: '"extra":{"deep":{"k":"first-nested-value","\\u006b":"second-nested-value"}}' },
+])("里层参数名重复（$label）：两个值都露出来，不藏掉前一个", ({ nested }) => {
+  const card = renderApproval("zh-CN", {
+    toolName: "Write",
+    summary: FABRICATED_WRITE_PATH,
+    command: null,
+    inputPreview: `{"file_path":${JSON.stringify(FABRICATED_WRITE_PATH)},${nested}}`,
+  });
+  expect(card.textContent).toContain("first-nested-value");
+  expect(card.textContent).toContain("second-nested-value");
+});
+
 it("写 60 行文件：按项分开排（文件 → 分隔线 → 要写的内容），保留换行与缩进，不露 JSON 符号和字面 \\n，不带横滑样式", () => {
   const preview = JSON.stringify({ file_path: FABRICATED_WRITE_PATH, content: FABRICATED_WRITE_CONTENT });
   const panel = renderApproval("zh-CN", {

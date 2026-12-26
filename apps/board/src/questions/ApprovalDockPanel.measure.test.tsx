@@ -295,13 +295,18 @@ it.each([
 const FIELD_LINE_HEIGHT_PX = 20;
 const FIELD_BOX_TOP_PX = 40;
 
+interface BrokenValueHeight {
+  readonly key: string;
+  readonly height: number;
+}
+
 interface FieldLineSpanLayout {
   readonly span: Element;
   readonly top: number;
   readonly height: number;
 }
 
-function layoutFieldSpans(box: Element): {
+function layoutFieldSpans(box: Element, brokenValue: BrokenValueHeight | null): {
   readonly bySpan: Map<Element, FieldLineSpanLayout>;
   readonly fieldBottomByKey: Map<string, number>;
   readonly byValue: Map<Element, { readonly top: number; readonly height: number }>;
@@ -328,14 +333,15 @@ function layoutFieldSpans(box: Element): {
       cursorTop += height;
       fieldBottom = cursorTop;
     }
-    byValue.set(valueEl, { top: valueTop, height: cursorTop - valueTop });
     const key = field.getAttribute("data-field-key");
+    const measuredHeight = brokenValue !== null && brokenValue.key === key ? brokenValue.height : cursorTop - valueTop;
+    byValue.set(valueEl, { top: valueTop, height: measuredHeight });
     if (key !== null) fieldBottomByKey.set(key, fieldBottom);
   }
   return { bySpan, fieldBottomByKey, byValue };
 }
 
-function stubFieldsLineGeometry(boxHeight: number): {
+function stubFieldsLineGeometry(boxHeight: number, brokenValue: BrokenValueHeight | null): {
   readonly restore: () => void;
 } {
   const protoGetRectDesc = Object.getOwnPropertyDescriptor(Element.prototype, "getBoundingClientRect");
@@ -353,7 +359,7 @@ function stubFieldsLineGeometry(boxHeight: number): {
     if (box === null) return null;
     const existing = cachedByBox.get(box);
     if (existing !== undefined) return existing;
-    const built = layoutFieldSpans(box);
+    const built = layoutFieldSpans(box, brokenValue);
     cachedByBox.set(box, built);
     return built;
   };
@@ -463,11 +469,11 @@ function stubFieldsLineGeometry(boxHeight: number): {
   };
 }
 
-function renderFieldsCard(fields: Record<string, string>, boxHeight: number): {
+function renderFieldsCard(fields: Record<string, string>, boxHeight: number, brokenValue: BrokenValueHeight | null = null): {
   readonly allowVisible: boolean;
   readonly noticeVisible: boolean;
 } {
-  const stub = stubFieldsLineGeometry(boxHeight);
+  const stub = stubFieldsLineGeometry(boxHeight, brokenValue);
   try {
     const question = makeQuestion({
       command: null,
@@ -553,6 +559,16 @@ it.each([
     allowVisible: expectedAllow,
     noticeVisible: !expectedAllow,
   });
+});
+
+it.each([
+  { label: "只有这一段，高是 0", fields: { content: "a\nb\nc\nd\ne" }, brokenValue: { key: "content", height: 0 } },
+  { label: "只有这一段，高不是数", fields: { content: "a\nb\nc\nd\ne" }, brokenValue: { key: "content", height: Number.NaN } },
+  { label: "后面还有一段正常的，高是 0", fields: { old_string: "a", new_string: "b\nc" }, brokenValue: { key: "old_string", height: 0 } },
+])("分项框里有一段有字却量不出高度（$label）：框再高也不给点允许", ({ fields, brokenValue }) => {
+  expect(renderFieldsCard(fields, 200), "前提：高度正常时照常给点").toEqual({ allowVisible: true, noticeVisible: false });
+  cleanup();
+  expect(renderFieldsCard(fields, 200, brokenValue)).toEqual({ allowVisible: false, noticeVisible: true });
 });
 
 it("重新量之前先放开之前藏起来的允许按钮再量：按钮一放出来框变矮就不给点", () => {
