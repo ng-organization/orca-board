@@ -100,6 +100,7 @@ export function createBoardRuntimeState(
     readonly syncAndGetMachineInfo: (address: string) => Promise<ResolvedMachineTarget | null>;
     readonly syncOtherProjects: (excludeTerminalId?: TerminalId) => void;
     readonly pruneExpiredCrashes: () => void;
+    readonly scheduleTurnStarter?: (work: () => Promise<void>) => void;
   },
 ): BoardRuntimeState {
   const now = options.now ?? (() => new Date());
@@ -133,7 +134,19 @@ export function createBoardRuntimeState(
     conversationActivityProbe: new BoardConversationRounds(
       options,
       activityTracker,
-      (agentId, turnStarter) => { reconcileTurnStarterOnBoard(state, agentId, turnStarter); },
+      (agentId, turnStarter, noTranscript) => {
+        const apply = () => {
+          reconcileTurnStarterOnBoard(state, agentId, turnStarter, noTranscript === true);
+        };
+        if (callbacks.scheduleTurnStarter !== undefined) {
+          callbacks.scheduleTurnStarter(() => {
+            apply();
+            return Promise.resolve();
+          });
+        } else {
+          apply();
+        }
+      },
     ),
     stallJudgements: new BoardStallJudgements(options.limits?.stallMinutes ?? DEFAULT_STALL_MINUTES),
     activeMergeTasks: [],
@@ -214,7 +227,11 @@ function reconcileTurnStarterOnBoard(
   state: BoardRuntimeState,
   agentId: AgentId,
   turnStarter: ClaudeTurnStarterObservation | null,
+  noTranscript: boolean,
 ): void {
+  if (noTranscript) {
+    state.backgroundWaitTracker.observeNoTranscript(agentId);
+  }
   if (turnStarter === null) return;
   const address = state.addressByAgentId.get(agentId);
   const terminal = address !== undefined ? state.terminalsByAddress.get(address) : undefined;

@@ -199,7 +199,7 @@ export async function reconcileSingleTerminalOnBoard(
   trackLineageOnBoard(state, prepared);
   applyPreparedOnBoard(state, prepared);
   if (state.backgroundWaitTracker.hasPendingHumanCheck(prepared.agentId)) {
-    state.conversationActivityProbe.startRound(state);
+    state.conversationActivityProbe.startRound(state, true);
   }
   syncOtherProjectsOnBoard(state, prepared.terminalId);
   state.options.projectResolver.pruneInactiveRetries?.();

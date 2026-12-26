@@ -61,6 +61,7 @@ class BoardServiceImpl implements BoardService {
       },
       syncOtherProjects: (excludeId) => { syncOtherProjectsOnBoard(this.state, excludeId); },
       pruneExpiredCrashes: () => { this.pruneExpiredCrashesOnce(); },
+      scheduleTurnStarter: (work) => { this.workQueue.schedule("turn_starter", work); },
     });
   }
 

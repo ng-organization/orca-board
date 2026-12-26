@@ -1,13 +1,18 @@
 import type { AgentId } from "@orca-board/contract";
-import type { ClaudeTurnStarterObservation } from "../adapters/claude-turn-starter.ts";
+import type {
+  ClaudeTurnStarterCursor,
+  ClaudeTurnStarterObservation,
+} from "../adapters/claude-turn-starter.ts";
 import type { FileFingerprint } from "../adapters/remote-file-tail-batch.ts";
 
 export interface CachedFileActivity extends FileFingerprint {
   readonly lastRecordIso: string | null;
   /** Records after that one whose time had not come yet when the file was read, last one first. */
   readonly skippedRecordMs: readonly number[];
-  /** Most recent turn-starting record seen in the tail of a Claude Code transcript. */
+  /** Most recent turn-starting observation for a Claude Code transcript. */
   readonly lastTurnStarter: ClaudeTurnStarterObservation | null;
+  /** Incremental forward-scan cursor for Claude Code turn starters. */
+  readonly starterCursor?: ClaudeTurnStarterCursor | null;
 }
 
 export interface FileToAsk {

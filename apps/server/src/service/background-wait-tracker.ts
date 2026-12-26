@@ -8,6 +8,10 @@ interface StarterPosition {
   readonly byteOffset: number;
 }
 
+interface HumanStarterPosition extends StarterPosition {
+  readonly timestampMs: number | null;
+}
+
 interface AgentBackgroundHistory {
   lastStopActiveIds: ReadonlySet<string> | null;
   lastStopWaiting: boolean;
@@ -16,18 +20,78 @@ interface AgentBackgroundHistory {
   seenActiveIdsSinceLastStop: Set<string>;
   consumedStarter: StarterPosition | null;
   pendingHumanCheck: boolean;
+  sawEmptyTranscript: boolean;
+  lastRestingAtMs: number | null;
 }
 
 function posOf(obs: ClaudeTurnStarterObservation): StarterPosition {
   return { inode: obs.inode, byteOffset: obs.byteOffset };
 }
 
-function isNewStarter(
+function isPosNewer(candidate: StarterPosition, consumed: StarterPosition): boolean {
+  return candidate.inode !== consumed.inode || candidate.byteOffset > consumed.byteOffset;
+}
+
+function pickLaterPos(a: StarterPosition | null, b: StarterPosition | null): StarterPosition | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  if (a.inode !== b.inode) return a;
+  return b.byteOffset > a.byteOffset ? b : a;
+}
+
+function extractAnsweredHuman(obs: ClaudeTurnStarterObservation): HumanStarterPosition | null {
+  if (obs.answeredHumanByteOffset !== undefined) {
+    if (obs.answeredHumanByteOffset === null) return null;
+    return {
+      inode: obs.inode,
+      byteOffset: obs.answeredHumanByteOffset,
+      timestampMs: obs.answeredHumanTimestampMs ?? null,
+    };
+  }
+  return obs.starter === "human"
+    ? { inode: obs.inode, byteOffset: obs.byteOffset, timestampMs: obs.timestampMs ?? null }
+    : null;
+}
+
+function extractAnsweredNonHuman(obs: ClaudeTurnStarterObservation): StarterPosition | null {
+  if (obs.answeredNonHumanByteOffset !== undefined) {
+    return obs.answeredNonHumanByteOffset === null
+      ? null
+      : { inode: obs.inode, byteOffset: obs.answeredNonHumanByteOffset };
+  }
+  return obs.starter !== "human" ? posOf(obs) : null;
+}
+
+function extractAnyNonHuman(obs: ClaudeTurnStarterObservation): StarterPosition | null {
+  if (obs.lastNonHumanByteOffset !== undefined) {
+    return obs.lastNonHumanByteOffset === null
+      ? null
+      : { inode: obs.inode, byteOffset: obs.lastNonHumanByteOffset };
+  }
+  return obs.starter !== "human" ? posOf(obs) : null;
+}
+
+function safeAnsweredPosition(obs: ClaudeTurnStarterObservation): StarterPosition | null {
+  return pickLaterPos(extractAnsweredHuman(obs), extractAnsweredNonHuman(obs));
+}
+
+function advanceConsumedTo(history: AgentBackgroundHistory, pos: StarterPosition): void {
+  if (history.consumedStarter === null || isPosNewer(pos, history.consumedStarter)) {
+    history.consumedStarter = { inode: pos.inode, byteOffset: pos.byteOffset };
+    history.sawEmptyTranscript = false;
+  }
+}
+
+function hasCandidateStarter(
   obs: ClaudeTurnStarterObservation | null | undefined,
   consumed: StarterPosition | null,
 ): obs is ClaudeTurnStarterObservation {
-  if (obs === null || obs === undefined || consumed === null) return false;
-  return obs.inode !== consumed.inode || obs.byteOffset > consumed.byteOffset;
+  if (obs === null || obs === undefined) return false;
+  if (consumed === null) return true;
+  const answeredHuman = extractAnsweredHuman(obs);
+  if (answeredHuman !== null && isPosNewer(answeredHuman, consumed)) return true;
+  const anyNonHuman = extractAnyNonHuman(obs);
+  return anyNonHuman !== null && isPosNewer(anyNonHuman, consumed);
 }
 
 function hasAnyNew(current: ReadonlySet<string>, previous: ReadonlySet<string>): boolean {
@@ -77,15 +141,16 @@ function recordConsumedStarter(
   history: AgentBackgroundHistory,
   turnStarter: ClaudeTurnStarterObservation | null | undefined,
 ): void {
-  if (turnStarter !== null && turnStarter !== undefined) {
-    history.consumedStarter = posOf(turnStarter);
-  }
+  if (turnStarter === null || turnStarter === undefined) return;
+  const safe = safeAnsweredPosition(turnStarter);
+  if (safe !== null) advanceConsumedTo(history, safe);
 }
 
 function resetStopLedger(
   history: AgentBackgroundHistory,
   activeIds: ReadonlySet<string>,
   waiting: boolean,
+  statusMs: number | null | undefined,
 ): void {
   history.lastStopActiveIds = activeIds;
   history.lastStopWaiting = waiting;
@@ -93,21 +158,76 @@ function resetStopLedger(
   history.endedSinceLastStop = false;
   history.seenActiveIdsSinceLastStop.clear();
   history.pendingHumanCheck = false;
+  if (statusMs !== null && statusMs !== undefined) {
+    history.lastRestingAtMs = statusMs;
+  }
+}
+
+function resolveWithoutBaseline(
+  history: AgentBackgroundHistory,
+  turnStarter: ClaudeTurnStarterObservation,
+  prevRestingAtMs: number | null,
+): boolean {
+  const answeredHuman = extractAnsweredHuman(turnStarter);
+  const answeredNonHuman = extractAnsweredNonHuman(turnStarter);
+  const anyNonHuman = extractAnyNonHuman(turnStarter);
+  const humanIsAfterPrevStop =
+    answeredHuman !== null &&
+    (history.sawEmptyTranscript ||
+      (answeredHuman.timestampMs !== null &&
+        prevRestingAtMs !== null &&
+        answeredHuman.timestampMs >= prevRestingAtMs));
+  if (answeredHuman !== null && humanIsAfterPrevStop) {
+    const target = pickLaterPos(answeredHuman, answeredNonHuman);
+    if (target !== null) advanceConsumedTo(history, target);
+    history.pendingHumanCheck = false;
+    history.lastStopWaiting = false;
+    return false;
+  }
+  const seed = pickLaterPos(anyNonHuman, answeredHuman);
+  if (seed !== null) {
+    advanceConsumedTo(history, seed);
+    history.pendingHumanCheck = false;
+    history.lastStopWaiting = true;
+    return true;
+  }
+  history.lastStopWaiting = true;
+  history.pendingHumanCheck = true;
+  return true;
 }
 
 function resolveWaitingByTurnStarter(
   history: AgentBackgroundHistory,
   turnStarter: ClaudeTurnStarterObservation | null | undefined,
+  prevRestingAtMs: number | null,
 ): boolean {
-  if (isNewStarter(turnStarter, history.consumedStarter)) {
-    history.consumedStarter = posOf(turnStarter);
+  if (turnStarter === null || turnStarter === undefined) {
+    history.lastStopWaiting = true;
+    history.pendingHumanCheck = turnStarter !== undefined;
+    return true;
+  }
+  const consumed = history.consumedStarter;
+  if (consumed === null) {
+    return resolveWithoutBaseline(history, turnStarter, prevRestingAtMs);
+  }
+  const answeredHuman = extractAnsweredHuman(turnStarter);
+  const answeredNonHuman = extractAnsweredNonHuman(turnStarter);
+  if (answeredHuman !== null && isPosNewer(answeredHuman, consumed)) {
+    const target = pickLaterPos(answeredHuman, answeredNonHuman);
+    if (target !== null) advanceConsumedTo(history, target);
     history.pendingHumanCheck = false;
-    const waiting = turnStarter.starter !== "human";
-    history.lastStopWaiting = waiting;
-    return waiting;
+    history.lastStopWaiting = false;
+    return false;
+  }
+  const anyNonHuman = extractAnyNonHuman(turnStarter);
+  if (anyNonHuman !== null && isPosNewer(anyNonHuman, consumed)) {
+    advanceConsumedTo(history, anyNonHuman);
+    history.pendingHumanCheck = false;
+    history.lastStopWaiting = true;
+    return true;
   }
   history.lastStopWaiting = true;
-  history.pendingHumanCheck = turnStarter !== undefined;
+  history.pendingHumanCheck = true;
   return true;
 }
 
@@ -115,18 +235,20 @@ function evaluateResting(
   history: AgentBackgroundHistory,
   activeIds: ReadonlySet<string>,
   turnStarter: ClaudeTurnStarterObservation | null | undefined,
+  statusMs: number | null | undefined,
 ): boolean {
   if (activeIds.size === 0) {
-    resetStopLedger(history, activeIds, false);
+    resetStopLedger(history, activeIds, false, statusMs);
     recordConsumedStarter(history, turnStarter);
     return false;
   }
   if (history.lastStopActiveIds === null) {
     // Service just started or no prior stop history: treat active records as waiting.
-    resetStopLedger(history, activeIds, true);
+    resetStopLedger(history, activeIds, true, statusMs);
     recordConsumedStarter(history, turnStarter);
     return true;
   }
+  const prevRestingAtMs = history.lastRestingAtMs;
   const hasNew = hasAnyNew(activeIds, history.lastStopActiveIds);
   if (!history.workedSinceLastStop) {
     addAll(history.seenActiveIdsSinceLastStop, activeIds);
@@ -135,18 +257,18 @@ function evaluateResting(
       history.pendingHumanCheck = false;
       return true;
     }
-    if (history.pendingHumanCheck && isNewStarter(turnStarter, history.consumedStarter)) {
-      return resolveWaitingByTurnStarter(history, turnStarter);
+    if (history.pendingHumanCheck && hasCandidateStarter(turnStarter, history.consumedStarter)) {
+      return resolveWaitingByTurnStarter(history, turnStarter, prevRestingAtMs);
     }
     return history.lastStopWaiting;
   }
   const ended = history.endedSinceLastStop;
-  resetStopLedger(history, activeIds, false);
+  resetStopLedger(history, activeIds, false, statusMs);
   if (!hasNew && !ended) {
     recordConsumedStarter(history, turnStarter);
     return false;
   }
-  return resolveWaitingByTurnStarter(history, turnStarter);
+  return resolveWaitingByTurnStarter(history, turnStarter, prevRestingAtMs);
 }
 
 /**
@@ -159,10 +281,12 @@ function evaluateResting(
  * 2. Seeing a new record while resting counts as waiting.
  * 3. If any record ended since the last stop, remaining active records still count as waiting.
  * 4. After genuine `working` with no record added or ended, the terminal is released.
- * 5. (#1998) After genuine `working` with a new or ended record, if the transcript shows a
- *    newer turn starter from a human (excluding `<task-notification>` and `<hc from=...>`),
- *    the stop is released so the owner sees `new_reply` and gets notified. Unknown or older
- *    turn starters keep the strict waiting rule.
+ * 5. (#1998) After genuine `working` with a new or ended record, if the transcript shows an
+ *    answered human turn starter newer than the last consumed position (excluding
+ *    `<task-notification>` and `<hc from=...>`), the stop is released even if a background
+ *    notification arrived mid-turn. Unknown or unanswered turn starters keep the strict rule;
+ *    missing initial baselines are always seeded on the first recovered observation so an
+ *    agent never locks permanently in `working`.
  *
  * Only replaces the stop baseline on the first resting observation or on a real `working` ->
  * resting transition; repeated resting events (`done`/`idle`, delayed `turn`, returns from
@@ -175,7 +299,7 @@ export class BackgroundWaitTracker {
   /** Records a live terminal update and returns whether active records count as waiting at a stop. */
   evaluate(
     agentId: AgentId,
-    terminal: Pick<HerdrTerminal, "status" | "records">,
+    terminal: Pick<HerdrTerminal, "status" | "records" | "status_ms">,
     turnStarter?: ClaudeTurnStarterObservation | null,
   ): boolean {
     const activeIds = new Set(listActiveBackgroundRecords(terminal.records).map(([id]) => id));
@@ -193,10 +317,14 @@ export class BackgroundWaitTracker {
       return evaluateNonResting(history, activeIds, state);
     }
 
-    return evaluateResting(history, activeIds, turnStarter);
+    return evaluateResting(history, activeIds, turnStarter, terminal.status_ms);
   }
 
-  /** Seeds the baseline turn starter when the first async read lands while already resting. */
+  /**
+   * Advances the consumed baseline when an async read lands while already resting.
+   * Only consumes starters already followed by an assistant reply so a brand-new
+   * message typed before `working` fires is never swallowed.
+   */
   observeStarter(agentId: AgentId, turnStarter: ClaudeTurnStarterObservation | null): void {
     if (turnStarter === null) return;
     const history = this.historyByAgent.get(agentId);
@@ -204,12 +332,19 @@ export class BackgroundWaitTracker {
       history === undefined ||
       history.lastStopActiveIds === null ||
       history.workedSinceLastStop ||
-      history.pendingHumanCheck ||
-      history.consumedStarter !== null
+      history.pendingHumanCheck
     ) {
       return;
     }
-    history.consumedStarter = posOf(turnStarter);
+    const safe = safeAnsweredPosition(turnStarter);
+    if (safe !== null) advanceConsumedTo(history, safe);
+  }
+
+  /** Marks that a read confirmed no transcript existed yet before the first turn. */
+  observeNoTranscript(agentId: AgentId): void {
+    const history = this.historyByAgent.get(agentId);
+    if (history === undefined || history.consumedStarter !== null) return;
+    history.sawEmptyTranscript = true;
   }
 
   hasPendingHumanCheck(agentId: AgentId): boolean {
@@ -239,6 +374,8 @@ export class BackgroundWaitTracker {
       seenActiveIdsSinceLastStop: new Set(),
       consumedStarter: null,
       pendingHumanCheck: false,
+      sawEmptyTranscript: false,
+      lastRestingAtMs: null,
     };
     this.historyByAgent.set(agentId, created);
     return created;

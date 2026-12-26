@@ -51,16 +51,19 @@ export class BoardConversationRounds {
   private readonly files: BoardConversationActivityProbe;
   private readonly tracker: BoardActivityTracker;
   private readonly logger: ServerLogger;
-  private readonly onTurnStarter: ((agentId: AgentId, turnStarter: ClaudeTurnStarterObservation | null) => void) | undefined;
+  private readonly onTurnStarter:
+    | ((agentId: AgentId, turnStarter: ClaudeTurnStarterObservation | null, noTranscript?: boolean) => void)
+    | undefined;
   private readonly readsByAgent = new Map<AgentId, AgentReads>();
   private readonly busyLanes = new Set<string>();
+  private readonly rerunLanes = new Map<string, () => Promise<void>>();
   private lookupCount = 0;
   private stopped = false;
 
   constructor(
     options: BoardConversationActivityProbeOptions,
     tracker: BoardActivityTracker,
-    onTurnStarter?: (agentId: AgentId, turnStarter: ClaudeTurnStarterObservation | null) => void,
+    onTurnStarter?: (agentId: AgentId, turnStarter: ClaudeTurnStarterObservation | null, noTranscript?: boolean) => void,
   ) {
     this.files = new BoardConversationActivityProbe(options);
     this.tracker = tracker;
@@ -89,15 +92,39 @@ export class BoardConversationRounds {
   /** Reads under way are not waited for; whatever they bring back is dropped. */
   stop(): void {
     this.stopped = true;
+    this.rerunLanes.clear();
     this.readsByAgent.clear();
     this.files.clear();
   }
 
-  startRound(state: RoundBoardState): void {
+  /** Starts the lane unless its last round is still under way; optionally queues one rerun. */
+  private runLane(lane: string, work: () => Promise<void>, requeueIfBusy = false): boolean {
+    if (this.busyLanes.has(lane)) {
+      if (requeueIfBusy && !this.stopped) this.rerunLanes.set(lane, work);
+      return false;
+    }
+    this.busyLanes.add(lane);
+    work()
+      .catch((err: unknown) => {
+        this.logger.debug("board_conversation_round_failed", { reason: describeReadFailure(err) });
+      })
+      .finally(() => {
+        this.busyLanes.delete(lane);
+        const queued = this.rerunLanes.get(lane);
+        if (queued !== undefined && !this.stopped) {
+          this.rerunLanes.delete(lane);
+          this.runLane(lane, queued);
+        }
+      });
+    return true;
+  }
+
+  /** Starts a round, scheduling one follow-up if the lane is currently busy. */
+  startRound(state: RoundBoardState, requeueIfBusy = false): void {
     if (this.stopped) return;
     for (const [machineCode, items] of this.collectItems(state)) {
       if (machineCode === LOCAL_MACHINE_CODE) {
-        this.runLane("local", () => this.readLocalItems(state, items));
+        this.runLane("local", () => this.readLocalItems(state, items), requeueIfBusy);
         continue;
       }
       const info = items[0]?.target.machineInfo;
@@ -106,7 +133,7 @@ export class BoardConversationRounds {
         this.applyReadings(state, items, items.map(({ target }) => this.files.readStored(target, nowMs)));
         continue;
       }
-      this.startRemoteRound(state, { machineCode, machineName: info.hcMachineName }, items);
+      this.startRemoteRound(state, { machineCode, machineName: info.hcMachineName }, items, requeueIfBusy);
     }
   }
 
@@ -142,18 +169,7 @@ export class BoardConversationRounds {
     return byMachine;
   }
 
-  /** Starts the lane unless its last round is still under way. */
-  private runLane(lane: string, work: () => Promise<void>): boolean {
-    if (this.busyLanes.has(lane)) return false;
-    this.busyLanes.add(lane);
-    work()
-      .catch((err: unknown) => {
-        this.logger.debug("board_conversation_round_failed", { reason: describeReadFailure(err) });
-      })
-      .finally(() => { this.busyLanes.delete(lane); });
-    return true;
-  }
-
+  /** Reads one agent pool without holding up the board queue. */
   private async readLocalItems(state: RoundBoardState, items: readonly RoundItem[]): Promise<void> {
     const pending = [...items];
     const readNext = async (): Promise<void> => {
@@ -170,17 +186,24 @@ export class BoardConversationRounds {
    * one on a lane of their own, so at most one read and one lookup ever sit in the
    * per-machine queue that conversation pages share.
    */
-  private startRemoteRound(state: RoundBoardState, machine: RemoteMachine, items: readonly RoundItem[]): void {
+  private startRemoteRound(
+    state: RoundBoardState,
+    machine: RemoteMachine,
+    items: readonly RoundItem[],
+    requeueIfBusy = false,
+  ): void {
     const readable = this.withSessions(items);
-    const readStarted = readable.length > 0 && this.runLane(`${machine.machineCode}:read`, () => this.readRemote(state, machine, readable));
+    const readStarted =
+      readable.length > 0 &&
+      this.runLane(`${machine.machineCode}:read`, () => this.readRemote(state, machine, readable), requeueIfBusy);
     const unlocated = items.filter(({ target }) => this.files.sessions.peekSession(target) === null);
     if (unlocated.length === 0) return;
     this.runLane(`${machine.machineCode}:locate`, async () => {
       await this.locateRemote(state, unlocated);
       const found = this.withSessions(unlocated);
       if (readStarted || found.length === 0) return;
-      this.runLane(`${machine.machineCode}:read`, () => this.readRemote(state, machine, found));
-    });
+      this.runLane(`${machine.machineCode}:read`, () => this.readRemote(state, machine, found), requeueIfBusy);
+    }, requeueIfBusy);
   }
 
   private withSessions(items: readonly RoundItem[]): readonly (RoundItem & RemoteActivityItem)[] {
@@ -241,7 +264,11 @@ export class BoardConversationRounds {
     state: RoundBoardState, items: readonly RoundItem[], readings: readonly ConversationActivityReading[],
   ): void {
     const changes: { readonly agentId: AgentId; readonly times: ConversationTimes; readonly settles: boolean }[] = [];
-    const starterUpdates: { readonly agentId: AgentId; readonly turnStarter: ClaudeTurnStarterObservation | null }[] = [];
+    const starterUpdates: {
+      readonly agentId: AgentId;
+      readonly turnStarter: ClaudeTurnStarterObservation | null;
+      readonly noTranscript: boolean;
+    }[] = [];
     items.forEach((item, index) => {
       const reading = readings[index];
       const { agentId } = item.target;
@@ -256,9 +283,13 @@ export class BoardConversationRounds {
       const { lastActivityAt, storedAt } = reading;
       const standIn = unreadable && storedAt === undefined ? this.files.readStored(item.target, state.now().getTime()).storedAt : storedAt;
       item.reads.lastActivityAt = lastActivityAt ?? item.reads.lastActivityAt;
-      if (reading.kind === "read" && reading.turnStarter !== undefined) {
-        item.reads.lastTurnStarter = reading.turnStarter;
-        starterUpdates.push({ agentId, turnStarter: reading.turnStarter });
+      if (reading.kind === "read" && (reading.turnStarter !== undefined || reading.noTranscript === true)) {
+        if (reading.turnStarter !== undefined) item.reads.lastTurnStarter = reading.turnStarter;
+        starterUpdates.push({
+          agentId,
+          turnStarter: reading.turnStarter ?? null,
+          noTranscript: reading.noTranscript === true,
+        });
       }
       changes.push({ agentId, times: { lastActivityAt, storedAt: standIn }, settles: reading.kind === "read" || unreadable });
     });
@@ -271,8 +302,8 @@ export class BoardConversationRounds {
     }
     if (prev !== null) emitLiveDiff(state, prev, true);
     if (this.onTurnStarter !== undefined) {
-      for (const { agentId, turnStarter } of starterUpdates) {
-        this.onTurnStarter(agentId, turnStarter);
+      for (const { agentId, turnStarter, noTranscript } of starterUpdates) {
+        this.onTurnStarter(agentId, turnStarter, noTranscript);
       }
     }
   }

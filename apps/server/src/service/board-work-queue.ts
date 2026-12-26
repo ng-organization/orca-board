@@ -7,6 +7,7 @@ export type BoardWorkKind =
   | "machine_poll"
   | "project_resolved"
   | "status_clear"
+  | "turn_starter"
   | "rename"
   | "pin";
 

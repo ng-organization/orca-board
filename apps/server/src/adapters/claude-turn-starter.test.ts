@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  advanceTurnStarterCursor,
   classifyClaudeTurnStarterRecord,
+  createEmptyTurnStarterCursor,
   extractLastTurnStarterFromTail,
   isHcFromEnvelopeMessage,
+  observationFromTurnStarterCursor,
 } from "./claude-turn-starter.ts";
 
 describe("isHcFromEnvelopeMessage", () => {
@@ -128,5 +131,58 @@ describe("extractLastTurnStarterFromTail", () => {
       inode: "1:7",
       byteOffset: Buffer.byteLength(line1, "utf8"),
     });
+  });
+
+  it("线性外壳解析挡住属性值里的 from= 和大量未闭合引号", () => {
+    expect(isHcFromEnvelopeMessage('<hc note="from=fake">普通话</hc>')).toBe(false);
+    const startedMs = performance.now();
+    expect(isHcFromEnvelopeMessage("<hc a='".repeat(500))).toBe(false);
+    expect(performance.now() - startedMs).toBeLessThan(100);
+  });
+
+  it("增量游标保留未换行的半截记录，并在答到一半夹通知时记住已回答的人发话", () => {
+    const human = `${JSON.stringify({ type: "user", timestamp: "2026-12-26T00:00:01.000Z", message: { role: "user", content: "进度？" } })}\n`;
+    const notify = `${JSON.stringify({ type: "user", timestamp: "2026-12-26T00:00:02.000Z", message: { role: "user", content: "<task-notification><task-id>w1</task-id></task-notification>" } })}\n`;
+    const reply = `${JSON.stringify({ type: "assistant", timestamp: "2026-12-26T00:00:03.000Z", message: { role: "assistant", content: "顺利。" } })}\n`;
+    const half = '{"type":"user","message":{"role":"user","content":"未';
+    const part1 = Buffer.from(human + notify + reply + half, "utf8");
+
+    const c1 = advanceTurnStarterCursor(createEmptyTurnStarterCursor("1:5", 0), part1, 0);
+    expect(c1.scannedOffset).toBe(Buffer.byteLength(human + notify + reply, "utf8"));
+    expect(observationFromTurnStarterCursor(c1)).toMatchObject({
+      starter: "background",
+      inode: "1:5",
+      byteOffset: Buffer.byteLength(human, "utf8"),
+      hasAssistantAfter: true,
+      answeredHumanByteOffset: 0,
+      answeredNonHumanByteOffset: Buffer.byteLength(human, "utf8"),
+    });
+
+    const tailLine = Buffer.from(`${half}写完"}}\n`, "utf8");
+    const c2 = advanceTurnStarterCursor(c1, tailLine, c1.scannedOffset);
+    expect(c2.scannedOffset).toBe(c1.scannedOffset + tailLine.length);
+  });
+
+  it("未答复的新人话不更新 answeredHumanByteOffset，且不把 hasAssistantAfter 标为 true", () => {
+    const h1 = `${JSON.stringify({ type: "user", message: { role: "user", content: "第一问" } })}\n`;
+    const a1 = `${JSON.stringify({ type: "assistant", message: { role: "assistant", content: "第一答" } })}\n`;
+    const h2 = `${JSON.stringify({ type: "user", message: { role: "user", content: "第二问" } })}\n`;
+    const buf = Buffer.from(h1 + a1 + h2, "utf8");
+    const cursor = advanceTurnStarterCursor(createEmptyTurnStarterCursor("1:8", 0), buf, 0);
+    expect(observationFromTurnStarterCursor(cursor)).toMatchObject({
+      starter: "human",
+      byteOffset: Buffer.byteLength(h1 + a1, "utf8"),
+      hasAssistantAfter: false,
+      answeredHumanByteOffset: 0,
+    });
+  });
+
+  it("性质：任意长度未闭合 <hc ...> 输入在有限时间内完成", () => {
+    for (let n = 1; n <= 80; n += 1) {
+      const startedMs = performance.now();
+      expect(isHcFromEnvelopeMessage(`<hc from ${"a".repeat(n)}`)).toBe(false);
+      expect(isHcFromEnvelopeMessage(`<hc from="t1">${"x".repeat(n)} <hc ${"b".repeat(n)}' y</hc>`)).toBe(true);
+      expect(performance.now() - startedMs).toBeLessThan(100);
+    }
   });
 });
