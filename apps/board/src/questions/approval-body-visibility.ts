@@ -78,11 +78,11 @@ const MOBILE_SHELL_SIDE_PAD_PX = 8;
 const TABLET_SHELL_SIDE_PAD_PX = 12;
 const DESKTOP_SIDEBAR_AND_GAP_PX = 332;
 // 横屏估竖屏可用高度时宁少勿多：无法预知竖过来是主屏幕独立窗口还是带地址栏与底栏的浏览器，统一按更矮的浏览器竖屏扣减。
-// 16:9 非全面屏扣 20px 状态栏与 76px 精简浏览器栏位共 96px（如 667 高剩 563px，既不把带两个折行框的小屏误拦成回终端，又仍比 639px 的无栏竖屏保守 76px）；
-// 长宽比 >= 1.95 的全面屏再多扣 93px（合计 189px，如 844 高实得 647px，仍低于 664 高浏览器竖屏的 656px）。
-const PORTRAIT_BASE_STATUS_AND_BROWSER_BARS_PX = 96;
+// 16:9 非全面屏扣状态栏与浏览器栏位共 116px（如 667 高实得 543px）；
+// 长宽比 >= 1.95 的全面屏再多扣 73px（合计 189px，如 844 高实得 647px，仍低于 664 高浏览器竖屏的 656px）。
+const PORTRAIT_BASE_STATUS_AND_BROWSER_BARS_PX = 116;
 const ALL_SCREEN_PORTRAIT_ASPECT_RATIO = 1.95;
-const PORTRAIT_NOTCH_AND_HOME_BAR_EXTRA_PX = 93;
+const PORTRAIT_NOTCH_AND_HOME_BAR_EXTRA_PX = 73;
 const SUGGESTION_JOIN_SEP = "\u0001";
 const LIVE_BODY_BOX_SELECTOR = '[data-testid="question-command-text"], [data-testid="question-input-preview"]';
 const PROBE_BODY_BOX_SELECTOR = '[data-probe-box="true"]';
@@ -265,6 +265,43 @@ function collectBodyBoxes(cardEl: HTMLElement, selector: string): readonly HTMLE
   });
 }
 
+function computeBoxRequiredOuterHeight(boxEl: HTMLElement): number {
+  const win = boxEl.ownerDocument.defaultView;
+  const boxSt = win !== null ? win.getComputedStyle(boxEl) : null;
+  const borderTop = boxSt !== null ? parseCssPx(boxSt.borderTopWidth) : 0;
+  const borderBottom = boxSt !== null ? parseCssPx(boxSt.borderBottomWidth) : 0;
+  const padTop = boxSt !== null ? parseCssPx(boxSt.paddingTop) : 0;
+  const padBottom = boxSt !== null ? parseCssPx(boxSt.paddingBottom) : 0;
+  const lh = readLineHeightPx(boxEl);
+  const boxRect = boxEl.getBoundingClientRect();
+  const paddingBoxH = Math.max(0, boxRect.height - borderTop - borderBottom);
+  const horizScrollbarH = paddingBoxH - boxEl.clientHeight > 1 ? paddingBoxH - boxEl.clientHeight : 0;
+  const totalH = Math.max(0, boxEl.scrollHeight - padTop - padBottom);
+  const requiredContentH = Math.min(totalH, REQUIRED_BODY_LINES * lh);
+  return requiredContentH + borderTop + borderBottom + padTop + padBottom + horizScrollbarH;
+}
+
+function syncBodyBoxMinHeights(boxes: readonly HTMLElement[]): void {
+  if (boxes.length <= 1) {
+    for (const box of boxes) {
+      if (box.style.minHeight !== "") box.style.minHeight = "";
+    }
+    return;
+  }
+
+  for (const box of boxes) {
+    if (box.style.minHeight !== "") box.style.minHeight = "";
+  }
+  const minHeights = boxes.map((box) => {
+    const isLineBox = box.tagName === "PRE" || box.getAttribute("data-fields-box") === "true";
+    return isLineBox ? `${String(Math.round(computeBoxRequiredOuterHeight(box) * 100) / 100)}px` : "";
+  });
+  for (const [idx, box] of boxes.entries()) {
+    const nextMinH = minHeights[idx] ?? "";
+    if (box.style.minHeight !== nextMinH) box.style.minHeight = nextMinH;
+  }
+}
+
 function measureCardBodyBlocks(
   cardEl: HTMLElement,
   selector: string,
@@ -276,6 +313,7 @@ function measureCardBodyBlocks(
   if (boxes.length === 0) {
     return { hasBodyBoxes: false, meetsThreshold: true, canFitAtMaxBoxHeight: true };
   }
+  syncBodyBoxMinHeights(boxes);
   const outcomes = boxes.map((box) =>
     box.tagName === "PRE" || box.getAttribute("data-fields-box") === "true"
       ? measurePreElement(box, cardEl, boundaryEl, initialTop, initialBottom)
