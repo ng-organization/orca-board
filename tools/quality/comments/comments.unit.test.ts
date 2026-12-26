@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { checkFileComments, extractComments } from "../check-comments.ts";
+import {
+  checkFileComments,
+  extractComments,
+  parseCommentCliArgs,
+  parseFullDirsContent,
+  validateFullCheckDir,
+} from "../check-comments.ts";
 import { findTouchedSegments } from "./comment-diff.ts";
 import { groupCommentSegments } from "./comment-rules.ts";
 
@@ -139,5 +145,73 @@ describe("IPv4-mapped IPv6、边界地址与方括号截取", () => {
     "[http://[2001:db8::1]/]",
   ])("放行：%s", (text) => {
     expect(checkFileComments("src/ip.ts", `// ${text}\nexport const x = 1;\n`)).toEqual([]);
+  });
+});
+
+describe("名单文件、--full-dir 与单值 CLI 参数校验", () => {
+  it.each([
+    "./dir",
+    "dir/./sub",
+    "dir//sub",
+    "./.",
+    "/",
+    "///",
+    "/dir",
+    "C:/dir",
+    "dir\\sub",
+    "dir\0sub",
+    "tools/docs\n/\n",
+    "tools/docs\n///\n",
+  ])("名单文件拒绝非法路径：%j", (content) => {
+    expect(() => parseFullDirsContent(content)).toThrow(
+      /相对路径|反斜杠|绝对路径|空字符|无效|越界|空段/u,
+    );
+  });
+
+  it("名单文件兼容空行、前后空白与末尾斜杠", () => {
+    expect(parseFullDirsContent("\n   tools/docs/   \n\t\n  packages/foo  \n")).toEqual([
+      "tools/docs",
+      "packages/foo",
+    ]);
+  });
+
+  it.each([
+    "./dir",
+    "dir/./sub",
+    "dir//sub",
+    "./.",
+    "/",
+    "///",
+    "/dir",
+    "C:/dir",
+    "dir\\sub",
+    "dir\0sub",
+    "",
+  ])("--full-dir 拒绝非法路径：%j", (dirArg) => {
+    expect(() => validateFullCheckDir(dirArg, "--full-dir 参数")).toThrow(
+      /相对路径|反斜杠|绝对路径|空字符|无效|越界|不能为空|空段/u,
+    );
+    expect(() => parseCommentCliArgs(["--full-dir", dirArg])).toThrow(
+      /相对路径|反斜杠|绝对路径|空字符|无效|越界|不能为空|空段/u,
+    );
+  });
+
+  it("parseCommentCliArgs 兼容合法相对路径与末尾单个斜杠", () => {
+    expect(parseCommentCliArgs(["--full-dir", "tools/docs/", "--full-dir=dir"])).toMatchObject({
+      fullDirs: ["tools/docs", "dir"],
+    });
+  });
+
+  it.each([
+    ["--full-dirs-file", ["--full-dirs-file", "dirty-list.txt", "--full-dirs-file", "clean-list.txt"]],
+    ["--full-dirs-file", ["--full-dirs-file=dirty-list.txt", "--full-dirs-file", "clean-list.txt"]],
+    ["--full-dirs-file", ["--full-dirs-file=dirty-list.txt", "--full-dirs-file=clean-list.txt"]],
+    ["--repo-root", ["--repo-root", "a", "--repo-root", "b"]],
+    ["--repo-root", ["--repo-root=a", "--repo-root", "b"]],
+    ["--base", ["--base", "origin/main", "--base=origin/main"]],
+  ] as const)("拒绝重复传入单值参数 %s（%j）", (flag, args) => {
+    expect(() => parseCommentCliArgs(args)).toThrow(
+      new RegExp(`${flag}.*(不能重复|重复传入)`, "u"),
+    );
   });
 });

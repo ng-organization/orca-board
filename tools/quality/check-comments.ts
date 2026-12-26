@@ -42,40 +42,54 @@ interface DiffEntry {
   readonly newPath: string;
 }
 
-function normalizeDirPrefix(dir: string): string {
-  return dir.replace(/\\/gu, "/").replace(/^\/+|\/+$/gu, "");
+export function validateFullCheckDir(raw: string, sourceLabel: string): string {
+  if (raw.includes("\0")) {
+    throw new Error(`${sourceLabel}中的路径包含非法空字符：${JSON.stringify(raw)}`);
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    throw new Error(`${sourceLabel}中的路径不能为空`);
+  }
+  if (trimmed.includes("\\") || trimmed.startsWith("/") || /^[A-Za-z]:/u.test(trimmed)) {
+    throw new Error(`${sourceLabel}中的路径必须是相对路径，不能包含反斜杠或使用绝对路径：${trimmed}`);
+  }
+  const normalized = trimmed.replace(/\/+$/u, "");
+  if (normalized.length === 0) {
+    throw new Error(`${sourceLabel}中的路径无效：${trimmed}`);
+  }
+  if (normalized.split("/").some((segment) => segment.length === 0 || segment === "." || segment === "..")) {
+    throw new Error(`${sourceLabel}中的路径无效或越界（不能包含空段、. 或 ..）：${trimmed}`);
+  }
+  return normalized;
 }
 
 function isEnotdirError(err: unknown): boolean {
   return typeof err === "object" && err !== null && "code" in err && err.code === "ENOTDIR";
 }
 
-function parseFullDirsContent(content: string): readonly string[] {
+export function parseFullDirsContent(content: string): readonly string[] {
   return content
     .split(/\r?\n/u)
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
-    .map(normalizeDirPrefix)
-    .filter((dir) => dir.length > 0);
+    .map((line) => validateFullCheckDir(line, "整份查目录名单"));
 }
 
 async function assertRepoDirExists(repoRoot: string, dir: string): Promise<void> {
-  if (dir === "." || dir.split("/").includes("..")) {
-    throw new Error(`整份查目录名单中的路径无效或越界：${dir}`);
-  }
+  const validDir = validateFullCheckDir(dir, "整份查目录名单");
   let stats;
   try {
-    stats = await stat(join(repoRoot, dir));
+    stats = await stat(join(repoRoot, validDir));
   } catch (err: unknown) {
     if (isEnoentError(err) || isEnotdirError(err)) {
-      throw new Error(`整份查目录名单中的目录不存在：${dir}`, { cause: err });
+      throw new Error(`整份查目录名单中的目录不存在：${validDir}`, { cause: err });
     }
-    throw new Error(`无法读取整份查目录名单中的目录：${dir}（${formatUnknownError(err)}）`, {
+    throw new Error(`无法读取整份查目录名单中的目录：${validDir}（${formatUnknownError(err)}）`, {
       cause: err,
     });
   }
   if (!stats.isDirectory()) {
-    throw new Error(`整份查目录名单中的路径不是目录：${dir}`);
+    throw new Error(`整份查目录名单中的路径不是目录：${validDir}`);
   }
 }
 
@@ -246,9 +260,9 @@ export async function checkRepoComments(options: {
   readonly fullCheckDirs?: readonly string[];
 }): Promise<CommentCheckResult> {
   const baseRef = options.baseRef ?? "origin/main";
-  const normalizedDirs = (options.fullCheckDirs ?? [])
-    .map(normalizeDirPrefix)
-    .filter((dir) => dir.length > 0);
+  const normalizedDirs = (options.fullCheckDirs ?? []).map((dir) =>
+    validateFullCheckDir(dir, "整份查目录参数"),
+  );
   const trackedFiles = (await listGitTrackedFiles(options.repoRoot)).filter(isCheckedCommentFile);
   const trackedSet = new Set(trackedFiles);
   const fullCheckedSet = new Set<string>();
@@ -298,24 +312,54 @@ function formatViolations(violations: readonly CommentViolation[]): string {
     .join("\n");
 }
 
-async function runCli(): Promise<void> {
+function readSingleOption(
+  name: string,
+  list: readonly string[] | undefined,
+): string | undefined {
+  if (list === undefined || list.length === 0) {
+    return undefined;
+  }
+  if (list.length > 1) {
+    throw new Error(`参数 --${name} 不能重复传入（收到 ${String(list.length)} 次）`);
+  }
+  return list[0];
+}
+
+export function parseCommentCliArgs(args: readonly string[]): {
+  readonly baseRef: string;
+  readonly repoRoot: string;
+  readonly fullDirsFile: string | undefined;
+  readonly fullDirs: readonly string[];
+} {
   const { values } = parseArgs({
+    args: [...args],
     options: {
-      base: { type: "string" },
-      "repo-root": { type: "string" },
+      base: { type: "string", multiple: true },
+      "repo-root": { type: "string", multiple: true },
       "full-dir": { type: "string", multiple: true },
-      "full-dirs-file": { type: "string" },
+      "full-dirs-file": { type: "string", multiple: true },
     },
   });
-  const repoRoot = values["repo-root"] ?? process.cwd();
+  return {
+    baseRef: readSingleOption("base", values.base) ?? "origin/main",
+    repoRoot: readSingleOption("repo-root", values["repo-root"]) ?? process.cwd(),
+    fullDirsFile: readSingleOption("full-dirs-file", values["full-dirs-file"]),
+    fullDirs: (values["full-dir"] ?? []).map((dir) =>
+      validateFullCheckDir(dir, "--full-dir 参数"),
+    ),
+  };
+}
+
+async function runCli(): Promise<void> {
+  const cliArgs = parseCommentCliArgs(process.argv.slice(2));
   const fileDirs =
-    values["full-dirs-file"] !== undefined
-      ? await readFullDirsFile(repoRoot, values["full-dirs-file"])
+    cliArgs.fullDirsFile !== undefined
+      ? await readFullDirsFile(cliArgs.repoRoot, cliArgs.fullDirsFile)
       : [];
   const result = await checkRepoComments({
-    repoRoot,
-    baseRef: values.base ?? "origin/main",
-    fullCheckDirs: [...fileDirs, ...(values["full-dir"] ?? [])],
+    repoRoot: cliArgs.repoRoot,
+    baseRef: cliArgs.baseRef,
+    fullCheckDirs: [...fileDirs, ...cliArgs.fullDirs],
   });
   if (!result.ok) {
     process.stderr.write(
