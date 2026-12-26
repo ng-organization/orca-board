@@ -94,6 +94,14 @@ const CHECK_STEP_DEFINITIONS: readonly CheckStepDefinition[] = [
     },
   },
   {
+    label: "check:comments（注释）",
+    howToFix: "请按上方列出的文件与行号删掉未允许的注释；如有坑要记住，请写成一条会红的测试。",
+    async resolveInvocation(repoRoot) {
+      const entry = await resolveLocalRepoScript(repoRoot, "tools/quality/check-comments.ts");
+      return { entry, args: [] };
+    },
+  },
+  {
     label: "tsc（根类型检查）",
     howToFix: "请按上方 tsc 报出的文件与行号修好根工程（tsconfig.json）的类型不匹配。",
     async resolveInvocation(repoRoot) {
