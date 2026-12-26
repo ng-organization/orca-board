@@ -243,6 +243,7 @@ function checkRemoteLeadCwd(
   cwd: string | undefined,
   machineSpecified: boolean,
   target: ResolvedSpawnTargetMachine,
+  logger: Pick<ServerLogger, "getSanitizerContext">,
 ): WorkGroupServiceError | null {
   if (target.isLocal || cwd === undefined) return null;
   if (cwd === "~" || cwd.startsWith("~/")) {
@@ -252,7 +253,7 @@ function checkRemoteLeadCwd(
     );
   }
   if (!machineSpecified) {
-    const controllerHome = homedir().replace(/\/+$/u, "");
+    const controllerHome = (logger.getSanitizerContext?.().homeDir ?? homedir()).replace(/\/+$/u, "");
     if (controllerHome.length > 0 && (cwd === controllerHome || cwd.startsWith(`${controllerHome}/`))) {
       return invalidInput(
         "cwd",
@@ -276,7 +277,7 @@ export async function startWorkGroupWithDirectLead(
     deps, input, role: roleRes.role, program: roleRes.program, machines: listed.machines,
   });
   if (!targetRes.ok) return targetRes;
-  const cwdErr = checkRemoteLeadCwd(input.cwd, input.machine !== undefined, targetRes.target);
+  const cwdErr = checkRemoteLeadCwd(input.cwd, input.machine !== undefined, targetRes.target, deps.logger);
   if (cwdErr !== null) return cwdErr;
   const bindingRes = validateRoleAccountBinding({
     role: roleRes.role, program: roleRes.program, target: targetRes.target, accountBindings: deps.accountBindings, localCoreId: deps.localCoreId,
