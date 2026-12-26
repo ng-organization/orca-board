@@ -26,7 +26,8 @@ const recordWatchdogSessionEndProcedure = defineProcedure({
   description:
     "Owner-only endpoint called by AI SessionEnd hooks so patrol can distinguish owner-initiated exits or continuations (prompt_input_exit, logout, clear, resume) from unexpected crashes.",
   tags: ["watchdog"],
-  access: { auth: "bearer", allowedIdentities: ["owner"] },
+  access: { auth: "bearer", allowedIdentities: ["owner", "standalone_agent", "role"] },
+  scope: { owner: "all", role: "self_only", standaloneAgent: "self_only" },
   cli: { exposeToAiCli: false, exposeToOwnerCli: false },
 })
   .input(RecordWatchdogSessionEndInputSchema)

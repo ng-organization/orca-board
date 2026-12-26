@@ -56,6 +56,7 @@ export const part = defineServicePart({
     const judge = createBoardStallJudge({
       herdrClient: deps.herdrClient, boardService: deps.boardService, store: deps.store,
       knownCommands: deps.config.agents.known_commands, getOrchestration: deps.getOrchestration,
+      getSessionEndReason: (terminalId) => deps.workGroupService.getSessionEndReason?.(terminalId) ?? null,
       logger: deps.logger, now: deps.now,
     });
     const closed = new AbortController();

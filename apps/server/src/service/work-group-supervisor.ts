@@ -12,6 +12,7 @@ import {
   type WorkGroupDocGroupId,
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
+import type { KnownCommandRule } from "../adapters/config-schema.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
@@ -42,7 +43,7 @@ const MS_PER_SECOND = 1_000;
 export interface WorkGroupSupervisorOptions extends Pick<SupervisorScanDeps, "sessionLocator" | "activeSpawningAgentIds" | "desktopRegistryPath" | "projectResolver"> {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
-  readonly boardService: Pick<BoardService, "listMachineStates"> & Partial<Pick<BoardService, "listAgents">>;
+  readonly boardService: Pick<BoardService, "listMachineStates"> & Partial<Pick<BoardService, "listAgents" | "pollMachinesOnce">>;
   readonly store: Pick<StoragePort, "ensureMachineCode"> & Partial<Pick<StoragePort, "getAgentRecord">>;
   readonly roles: readonly RoleEntry[];
   readonly aiPrograms: readonly AiProgramEntry[];
@@ -60,6 +61,7 @@ export interface WorkGroupSupervisorOptions extends Pick<SupervisorScanDeps, "se
   readonly limits?: OrchestrationLimits;
   readonly mainAheadWatches?: readonly MainAheadWatchEntry[];
   readonly getLocalCoreId: () => string | null;
+  readonly knownCommands?: readonly KnownCommandRule[];
   readonly runGit?: GitRunner;
   readonly enablePeriodicPatrol?: boolean;
   readonly logger: ServerLogger;
@@ -114,6 +116,7 @@ export class WorkGroupSupervisor {
   private readonly scanDeps: SupervisorScanDeps;
   private readonly store: WorkGroupSupervisorOptions["store"];
   private readonly getOrchestration: WorkGroupSupervisorOptions["getOrchestration"];
+  private readonly knownCommands: readonly KnownCommandRule[] | undefined;
   private readonly logger: ServerLogger;
   private readonly marks: DeliveredReportMarks;
   private readonly seenNoticeKeys = new Set<string>();
@@ -137,6 +140,7 @@ export class WorkGroupSupervisor {
     this.logger = options.logger;
     this.store = options.store;
     this.getOrchestration = options.getOrchestration;
+    this.knownCommands = options.knownCommands;
     this.scanDeps = {
       herdrClient: options.herdrClient,
       herdrDispatch: options.herdrDispatch,
@@ -168,6 +172,7 @@ export class WorkGroupSupervisor {
       seenHeadByWatchId: new Map<string, string>(),
       backgroundWaitTracker: new BackgroundWaitTracker(),
       unavailableStopLogKeys: new Map<AgentId, string>(),
+      skipLegacyLeadHealthNotices: true,
       ...(options.runGit !== undefined ? { runGit: options.runGit } : {}),
       logger: options.logger,
       now,
@@ -246,6 +251,7 @@ export class WorkGroupSupervisor {
           herdrDispatch: this.scanDeps.herdrDispatch,
           boardService: this.scanDeps.boardService,
           store: this.store,
+          ...(this.knownCommands !== undefined ? { knownCommands: this.knownCommands } : {}),
           limits: this.scanDeps.limits,
           state: this.patrolState,
           sessionEndStore: this.sessionEndStore,
@@ -317,6 +323,14 @@ export class WorkGroupSupervisor {
 
   recordSessionEnd(terminalId: string, reason: WatchdogSessionEndReason): void {
     this.sessionEndStore.record(terminalId, reason);
+  }
+
+  getSessionEndReason(terminalId: string): WatchdogSessionEndReason | null {
+    return this.sessionEndStore.get(terminalId);
+  }
+
+  shouldSuppressHelperDialogPush(terminalId: string, waitingKind: string | null): boolean {
+    return waitingKind !== "login" && this.patrolState.suppressedHelperTerminalIds.has(terminalId);
   }
 
   setOwnerPush(push: (notice: WatchdogPushNotice) => Promise<boolean>): void {

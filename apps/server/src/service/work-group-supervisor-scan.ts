@@ -64,6 +64,7 @@ export interface SupervisorScanDeps extends QuotaScanDeps {
   readonly seenHeadByWatchId: Map<string, string>;
   readonly backgroundWaitTracker: BackgroundWaitTracker;
   readonly unavailableStopLogKeys?: Map<AgentId, string>;
+  readonly skipLegacyLeadHealthNotices?: boolean;
   readonly runGit?: GitRunner;
   readonly now: () => Date;
 }
@@ -339,15 +340,21 @@ async function collectScanNotices(
   // 趁收件箱刚读出来就算：查额度、重起负责人可能很久，等做完再问占位还等不等，正式那句可能已经到了，手里这份旧占位会被错报出去。
   const reports = collectReportNotices(deps.herdrClient, rosters, inboxes);
   const waitingBackgroundGroupIds = collectWaitingBackgroundGroupIds({ deps, rosters, terminals: listed.terminals, machineCtx, nowMs });
-  const quotaScan = await scanQuotaNotices({ deps, rosters, inboxes, terminals: listed.terminals, machineCtx, waitingBackgroundGroupIds, nowMs, nowIso });
-  const notices: SupervisorNotice[] = [
-    ...reports.notices,
-    ...quotaScan.notices,
-    ...collectHealthAndStallNotices({
+  const skipLegacy = deps.skipLegacyLeadHealthNotices === true;
+  const quotaScan = skipLegacy
+    ? { notices: [], handledQuotaGroupIds: new Set<string>(), relaunchedGroupIds: new Set<string>() }
+    : await scanQuotaNotices({ deps, rosters, inboxes, terminals: listed.terminals, machineCtx, waitingBackgroundGroupIds, nowMs, nowIso });
+  const legacyHealthNotices = skipLegacy
+    ? []
+    : collectHealthAndStallNotices({
       deps, rosters, terminals: listed.terminals, machineCtx, slots: slotsDoc.value?.scopes ?? [],
       handledQuotaGroupIds: quotaScan.handledQuotaGroupIds, relaunchedGroupIds: quotaScan.relaunchedGroupIds,
       waitingBackgroundGroupIds, nowMs, nowIso,
-    }),
+    });
+  const notices: SupervisorNotice[] = [
+    ...reports.notices,
+    ...quotaScan.notices,
+    ...legacyHealthNotices,
     ...(options.includeMainAhead ? await scanMainAheadNotices(deps, nowIso) : []),
   ];
   return { notices, terminals: listed.terminals, rosters, heldKeys: reports.heldKeys, machineCtx };
@@ -365,7 +372,7 @@ async function runMaintenanceSweeps(deps: SupervisorScanDeps, snap: ScanSnapshot
       machineCtx,
       {
         listTerminals: async () => (await deps.herdrClient.listTerminals(true)).terminals,
-        readRosters: () => readAllWorkGroupRosters(deps.herdrClient),
+        readRosters: () => readAllWorkGroupRosters(deps.herdrClient, deps.logger),
         stop: (address) => stopMemberTerminal(deps.herdrDispatch, address),
       },
     );
@@ -387,7 +394,7 @@ async function runMaintenanceSweeps(deps: SupervisorScanDeps, snap: ScanSnapshot
 
 export async function runSupervisorScan(deps: SupervisorScanDeps, options: { readonly includeMainAhead: boolean }): Promise<SupervisorScanOutput> {
   const nowDate = deps.now();
-  const rosters = await readAllWorkGroupRosters(deps.herdrClient);
+  const rosters = await readAllWorkGroupRosters(deps.herdrClient, deps.logger);
   // 先读组文档、后列终端：任何已登记的成员，其终端在这份列表里要么还在、要么确已退出。
   const listed = await deps.herdrClient.listTerminals(true);
   const snap: ScanSnapshot = { rosters, listed, nowMs: nowDate.getTime(), nowIso: nowDate.toISOString() };

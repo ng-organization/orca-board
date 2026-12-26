@@ -187,7 +187,6 @@ export const OrchestrationLimitsSchema = z.strictObject({
   stallMinutes: z.number().int().min(1).max(1440).default(DEFAULT_ORCHESTRATION_LIMITS.stallMinutes),
   /** How long a running background command may go without new output before the parent is woken. */
   backgroundWaitMinutes: z.number().int().min(1).max(1440).default(DEFAULT_ORCHESTRATION_LIMITS.backgroundWaitMinutes),
-  /** How long to wait after waking a liaison for its own background command before pushing the owner. */
   liaisonWaitMinutes: z.number().int().min(1).max(1440).default(DEFAULT_ORCHESTRATION_LIMITS.liaisonWaitMinutes),
   quotaRelaunchGapMinutes: z.number().int().min(1).max(1440).default(DEFAULT_ORCHESTRATION_LIMITS.quotaRelaunchGapMinutes),
   newGroupGraceSeconds: z.number().int().min(0).max(3600).default(DEFAULT_ORCHESTRATION_LIMITS.newGroupGraceSeconds),
