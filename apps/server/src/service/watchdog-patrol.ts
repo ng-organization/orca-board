@@ -49,6 +49,7 @@ export interface WatchdogPushNotice {
 export interface WatchdogPatrolState {
   readonly liaisonWakeAtMs: Map<string, number>;
   readonly helperParentWakeAtMs: Map<string, number>;
+  readonly firstSeenWaitingOrErrorAtMs: Map<string, number>;
   readonly pendingConfirmByAddress: Map<string, string>;
   readonly pendingWakeEvidenceByKey: Map<string, WatchdogJudgement["evidence"]["waitingOn"]>;
   readonly suppressedHelperTerminalIds: Set<string>;
@@ -58,6 +59,7 @@ export function createWatchdogPatrolState(): WatchdogPatrolState {
   return {
     liaisonWakeAtMs: new Map<string, number>(),
     helperParentWakeAtMs: new Map<string, number>(),
+    firstSeenWaitingOrErrorAtMs: new Map<string, number>(),
     pendingConfirmByAddress: new Map<string, string>(),
     pendingWakeEvidenceByKey: new Map<string, WatchdogJudgement["evidence"]["waitingOn"]>(),
     suppressedHelperTerminalIds: new Set<string>(),
@@ -496,6 +498,26 @@ async function sendWakeOnce(params: {
   }
 }
 
+function isSelfReportedWaitingOrError(statusState: string | null): boolean {
+  return statusState === "waiting" || statusState === "blocked" || statusState === "error";
+}
+
+function shouldDeferOwnerPush(timing: NotificationTiming, deps: WatchdogPatrolDeps): boolean {
+  if (!isSelfReportedWaitingOrError(timing.statusState)) return false;
+  const waitMs = (deps.limits.parentWaitMinutes ?? DEFAULT_PARENT_WAIT_MINUTES) * MS_PER_MINUTE;
+  let startMs = timing.statusMs;
+  if (startMs === null) {
+    const seenKey = `${timing.terminalId}\0${timing.statusState}`;
+    startMs = deps.state.firstSeenWaitingOrErrorAtMs.get(seenKey) ?? null;
+    if (startMs === null) {
+      startMs = deps.nowMs;
+      deps.state.firstSeenWaitingOrErrorAtMs.set(seenKey, startMs);
+      trimMap(deps.state.firstSeenWaitingOrErrorAtMs);
+    }
+  }
+  return deps.nowMs - startMs < waitMs;
+}
+
 async function pushOwnerOnce(params: {
   readonly terminal: HerdrTerminal;
   readonly eventKey: string;
@@ -522,6 +544,7 @@ async function pushOwnerOnce(params: {
   })) {
     return;
   }
+  if (shouldDeferOwnerPush(timing, deps)) return;
   const locale: Locale = deps.locale ?? "zh-CN";
   const agentName = displayName(terminal);
   const formatBody = (filteredName: string, loc: Locale, filteredParent?: string): string => {
@@ -553,6 +576,9 @@ async function pushOwnerOnce(params: {
       formatBody,
     });
     if (delivered) {
+      if (timing.statusState !== null) {
+        deps.state.firstSeenWaitingOrErrorAtMs.delete(`${timing.terminalId}\0${timing.statusState}`);
+      }
       ledger.markReported({
         terminalId: timing.terminalId,
         statusMs: timing.statusMs,
@@ -793,8 +819,14 @@ function toPatrolCandidate(params: {
   const machineCode = hcMachineName === null ? LOCAL_MACHINE_CODE : (maps.codeByName.get(hcMachineName) ?? null);
   const scoped = machineCode !== null ? buildScopedIds(machineCode, rawLocalId) : null;
   if (scoped !== null) {
-    deps.sessionEndStore?.observeStatus(scoped.terminalId, terminal.status?.state ?? null, terminal.status_ms ?? null);
-    if (terminal.status?.state === "working") {
+    const currentState = terminal.status?.state ?? null;
+    for (const st of ["waiting", "blocked", "error"] as const) {
+      if (st !== currentState) {
+        deps.state.firstSeenWaitingOrErrorAtMs.delete(`${scoped.terminalId}\0${st}`);
+      }
+    }
+    deps.sessionEndStore?.observeStatus(scoped.terminalId, currentState, terminal.status_ms ?? null);
+    if (currentState === "working") {
       ledger.observeWorking(scoped.terminalId, terminal.status_ms ?? null);
     }
   }
