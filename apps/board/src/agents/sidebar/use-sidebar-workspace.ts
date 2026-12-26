@@ -272,7 +272,6 @@ export function useMainSubpagesState(input: MainSubpagesHookInput): MainSubpages
   }, [onCloseDrawer]);
   const openIssueFromOverview = useCallback((target: SelectedIssueTarget): void => {
     onCloseDrawer();
-    setFilterProjectId(null);
     returnToOverviewRef.current = true;
     setRawSelectedIssue({ target, returnToOverview: true });
     onOpenMainPage?.("issues");
