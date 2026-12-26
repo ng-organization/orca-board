@@ -774,3 +774,17 @@ it("打回：总览接口回来的东西不成样子时，看板照常用，件�
   await screen.findByText(t("zh-CN", "work_overview.load_failed"));
   expect(readEntryCountText(within(pageBar()).getByTestId("overview-open-button"), "zh-CN")).toBe(t("zh-CN", "quota.account_unavailable"));
 });
+
+it("打回：AI 已经在等你之后问题才登记上来（只来 questions_changed），总览跟着写出那句话", async () => {
+  const row = (question: string | null) => overview({ waiting: found([waiting("agent/m1:t2", { question, agentName: "写取数的" })]) });
+  const board = mountBoard({ width: DESKTOP, initialOverview: row(null) });
+  board.push(makeSeg3BoardSnapshot());
+  await screen.findByTestId("sidebar-project-list");
+  await board.user.click(within(pageBar()).getByTestId("overview-open-button"));
+  await screen.findByRole("region", { name: t("zh-CN", "work_overview.waiting") });
+
+  board.setOverviewData(row("晚一步登记的问题"));
+  board.push({ kind: "questions_changed", seq: 1, serverTime: NOW_ISO, pendingCount: 1, changeKind: "registered", questionId: "q:aaa111222333" });
+
+  expect(await screen.findByText("晚一步登记的问题")).toBeTruthy();
+});
