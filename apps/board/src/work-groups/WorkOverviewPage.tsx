@@ -88,7 +88,8 @@ function OverviewContent(props: { readonly context: RowContext; readonly data: W
   const waitingAskCount = data.waiting.status === "ok"
     ? data.waiting.items.filter((item) => item.id.startsWith("report/") && !item.unrecorded).length
     : 0;
-  const showAskCount = data.waiting.status === "ok" && (waitingAskCount > 0 || data.waiting.gaps.length === 0);
+  const hasInboxGap = data.waiting.status === "ok" && data.waiting.gaps.some((gap) => gap.source === "inbox");
+  const showAskCount = data.waiting.status === "ok" && (waitingAskCount > 0 || !hasInboxGap);
   const waitingViewAll = onOpenAsks !== undefined ? (
     <button
       type="button"
