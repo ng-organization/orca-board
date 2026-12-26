@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  ALLOWED_PUSH_ENDPOINT_HOSTS, isAllowedPushEndpointUrl,
+  ALLOWED_PUSH_ENDPOINT_HOSTS, buildAlertNavigationUrl, isAllowedPushEndpointUrl,
   type AgentId, type BoardLocale, type ContractInputs, type ContractOutputs, type DeviceId, type DevicePushStatus,
   type GetPushConfigOutput, type PushClientKind, type ReportPresenceInput, type ReportPresenceOutput,
   type RotateVapidOutput, type SendTestPushInput, type SendTestPushOutput, type SubscribePushInput,
@@ -416,11 +416,23 @@ class AlertsServiceImpl implements AlertsService {
       : filtered.aiName;
     const agents = this.options.boardService.listAgents({ kind: "owner" }).projects.flatMap((p) => p.agents);
     const unreadCounts = computeAlertUnreadCounts(agents);
+    const matchedAgent = notice.agentId !== undefined
+      ? agents.find((agent) => agent.terminalId === notice.agentId || agent.id === notice.agentId)
+      : undefined;
+    const url = matchedAgent !== undefined
+      ? buildAlertNavigationUrl({
+          agentId: matchedAgent.id,
+          focus: notice.statusState === "error" || notice.reasonKind === "terminal_error" || notice.reasonKind === "unexpected_exit"
+            ? "error"
+            : "waiting",
+          questionId: this.questionLookup.findQuestionId(matchedAgent.id),
+        })
+      : "/";
     const serialized = JSON.stringify({
       title: notice.title,
       body,
       tag: notice.tag,
-      url: "/",
+      url,
       unreadCounts,
     });
     const sender = this.buildSender(this.currentVapid);
