@@ -1,6 +1,5 @@
 import type { Page } from "playwright-core";
 import { expect, it } from "vitest";
-import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import { readLeftColumnBox } from "./board-shell-test-fixture.ts";
 import { U15_SAFE_BOTTOM_PX, U15_SAFE_TOP_PX, assertViewportMetaUnlocked } from "./board-u15-test-fixture.ts";
 import {
@@ -74,9 +73,8 @@ async function trigger426ThroughReloadGuard(page: Page, locale: U16Locale): Prom
   await routePinError(page, 426, "CONTRACT_VERSION_MISMATCH");
   const firstItem = await openPinMenuItem(page, PIN_PATTERN[locale]);
   await Promise.all([page.waitForEvent("load", { timeout: 8_000 }), firstItem.click()]);
-  await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]')
-    .filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
-  await expandCollapsedProjects(page);
+  // 刷新后自动回到原对话，手机上这时看不见列表。
+  await page.getByTestId("conversation-view").waitFor({ state: "visible", timeout: 8_000 });
   await openU16Conversation(page, U16_IDLE_AGENT_ID);
   await triggerPinAction(page, locale);
   return waitFirstAlertBanner(page, "426 版本不符");
