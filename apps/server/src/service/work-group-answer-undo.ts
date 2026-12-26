@@ -8,6 +8,9 @@ export interface PendingTimerScheduler {
   schedule(groupId: InboxGroupId, entryId: string, sendAtIso: string): void;
   scheduleRetry(groupId: InboxGroupId, entryId: string, delayMs?: number): void;
   scheduleRecoveryRetry(delayMs?: number): void;
+  beginRecovery(): number;
+  scheduleFromRecovery(groupId: InboxGroupId, entryId: string, sendAtIso: string, sinceSeq: number): void;
+  endRecovery(): void;
   cancel(groupId: InboxGroupId, entryId: string): void;
   close(): void;
 }
@@ -20,13 +23,18 @@ export function createPendingTimerScheduler(params: {
 }): PendingTimerScheduler {
   const { now, onDue, onRecover, onError } = params;
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const touchedSeqByKey = new Map<string, number>();
   let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+  let activeRecoveries = 0;
+  let seq = 0;
   let closed = false;
 
   const keyOf = (groupId: InboxGroupId, entryId: string): string => `${groupId}\0${entryId}`;
+  const markTouched = (key: string): void => {
+    if (activeRecoveries > 0) touchedSeqByKey.set(key, ++seq);
+  };
 
-  const cancel = (groupId: InboxGroupId, entryId: string): void => {
-    const key = keyOf(groupId, entryId);
+  const clearTimer = (key: string): void => {
     const existing = timers.get(key);
     if (existing !== undefined) {
       clearTimeout(existing);
@@ -34,10 +42,17 @@ export function createPendingTimerScheduler(params: {
     }
   };
 
+  const cancel = (groupId: InboxGroupId, entryId: string): void => {
+    const key = keyOf(groupId, entryId);
+    markTouched(key);
+    clearTimer(key);
+  };
+
   const scheduleAfter = (groupId: InboxGroupId, entryId: string, rawDelayMs: number): void => {
     if (closed) return;
     const key = keyOf(groupId, entryId);
-    cancel(groupId, entryId);
+    markTouched(key);
+    clearTimer(key);
     const delayMs = Math.max(0, Math.min(rawDelayMs, 2_147_483_647));
     const timer = setTimeout(() => {
       timers.delete(key);
@@ -51,6 +66,22 @@ export function createPendingTimerScheduler(params: {
     const sendAtMs = Date.parse(sendAtIso);
     const delayMs = Number.isNaN(sendAtMs) ? 0 : Math.max(0, sendAtMs - now().getTime());
     scheduleAfter(groupId, entryId, delayMs);
+  };
+
+  const beginRecovery = (): number => {
+    activeRecoveries += 1;
+    return seq;
+  };
+
+  const scheduleFromRecovery = (groupId: InboxGroupId, entryId: string, sendAtIso: string, sinceSeq: number): void => {
+    if (closed) return;
+    if ((touchedSeqByKey.get(keyOf(groupId, entryId)) ?? 0) > sinceSeq) return;
+    schedule(groupId, entryId, sendAtIso);
+  };
+
+  const endRecovery = (): void => {
+    activeRecoveries = Math.max(0, activeRecoveries - 1);
+    if (activeRecoveries === 0) touchedSeqByKey.clear();
   };
 
   const scheduleRetry = (groupId: InboxGroupId, entryId: string, delayMs = RECOVERY_RETRY_DELAY_MS): void => {
@@ -69,6 +100,7 @@ export function createPendingTimerScheduler(params: {
 
   const close = (): void => {
     closed = true;
+    touchedSeqByKey.clear();
     if (recoveryTimer !== null) {
       clearTimeout(recoveryTimer);
       recoveryTimer = null;
@@ -82,6 +114,9 @@ export function createPendingTimerScheduler(params: {
     schedule,
     scheduleRetry,
     scheduleRecoveryRetry,
+    beginRecovery,
+    scheduleFromRecovery,
+    endRecovery,
     cancel,
     close,
   };
