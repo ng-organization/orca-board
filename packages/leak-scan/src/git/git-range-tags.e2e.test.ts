@@ -32,10 +32,10 @@ function git(args: readonly string[], input: string | Buffer = ""): string {
 }
 
 /** `git hash-object` 不收带空字节的提交，直接写成松散对象文件。 */
-function writeLooseCommit(content: Buffer): string {
+function writeLooseCommit(content: Buffer, repoDir = cwd): string {
   const object = Buffer.concat([Buffer.from(`commit ${String(content.length)}\0`), content]);
   const sha = createHash("sha1").update(object).digest("hex");
-  const dir = join(cwd, ".git", "objects", sha.slice(0, 2));
+  const dir = join(repoDir, ".git", "objects", sha.slice(0, 2));
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, sha.slice(2)), deflateSync(object));
   return sha;
@@ -181,14 +181,57 @@ const NARROW_ENCODINGS = [
   { encoding: "INIS-CYRILLIC", source: "ЗЕПХЫР ЯУАЫ ЛАНТЕРНС ТУРН БЛУЕ", shown: "zephyr quay lanterns turn blue", inNames: true },
 ];
 
+/** 实际让本机 git 转一次，不按操作系统名字猜能否转换。 */
+function canConvertNarrowEncoding(encoding: string, source: string, shown: string): boolean {
+  const probeDir = mkdtempSync(join(tmpdir(), "orca-range-probe-"));
+  const probeEnv: Record<string, string | undefined> = {
+    PATH: process.env["PATH"],
+    HOME: probeDir,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
+  const runProbeGit = (args: readonly string[]): string =>
+    execFileSync(gitBin, args, { cwd: probeDir, env: probeEnv, stdio: ["pipe", "pipe", "pipe"] }).toString("utf8").trim();
+  try {
+    runProbeGit(["init", "-q", "-b", "main"]);
+    const header = [
+      `tree ${runProbeGit(["mktree"])}`,
+      `author ${CLEAN} 1700000000 +0000`,
+      `committer ${CLEAN} 1700000000 +0000`,
+      "",
+      "",
+    ].join("\n");
+    const sha = writeLooseCommit(Buffer.concat([Buffer.from(header), Buffer.from(source)]), probeDir);
+    return runProbeGit(["-c", `i18n.logOutputEncoding=${encoding}`, "log", "-n", "1", "--format=%B", sha]).includes(shown);
+  } finally {
+    rmSync(probeDir, { recursive: true, force: true });
+  }
+}
+
+const PROBED_NARROW_ENCODINGS = NARROW_ENCODINGS.map((entry) => ({
+  ...entry,
+  converts: canConvertNarrowEncoding(entry.encoding, entry.source, entry.shown),
+}));
+const CONVERTIBLE_NARROW_ENCODINGS = PROBED_NARROW_ENCODINGS.filter((entry) => entry.converts);
+const UNCONVERTIBLE_NARROW_ENCODINGS = PROBED_NARROW_ENCODINGS.filter((entry) => !entry.converts);
+
 // 查密钥那条路的格式里有提交号和分隔用的空字节，多半整段转不成，主干也一样；
 // 没有父提交、名字也用这类字写时才转得成（盲文写不出分隔的空字节，还是转不成）。
-it.each(NARROW_ENCODINGS)("设成 $encoding：转出来的说明和名字照样查得到", async ({ encoding, source, shown, inNames }) => {
+it.each(CONVERTIBLE_NARROW_ENCODINGS)("设成 $encoding：转出来的说明和名字照样查得到", async ({ encoding, source, shown, inNames }) => {
   git(["config", "i18n.logOutputEncoding", encoding]);
   expect((await readBothPaths(writeCommit({ parent: base, message: source }))).quotes).toContain(shown);
   const person = `${source} <${source.slice(0, 3)}>`;
   const root = writeCommit({ message: source, author: person, committer: person });
   expect(await findInBothPaths(root, shown)).toEqual({ quotes: true, leaks: inNames });
+});
+
+// 本机字符集转换不认这几种生僻编码时，git 会把原样字节吐出来；断言两条路仍能查到 source，证明没有漏查。
+it.each(UNCONVERTIBLE_NARROW_ENCODINGS)("设成 $encoding：本机转不出时原样的说明和名字照样查得到", async ({ encoding, source, inNames }) => {
+  git(["config", "i18n.logOutputEncoding", encoding]);
+  expect((await readBothPaths(writeCommit({ parent: base, message: source }))).quotes).toContain(source);
+  const person = `${source} <${source.slice(0, 3)}>`;
+  const root = writeCommit({ message: source, author: person, committer: person });
+  expect(await findInBothPaths(root, source)).toEqual({ quotes: true, leaks: inNames });
 });
 
 it("git log 读到的和对象里读到的各算一份，不拼在一起", async () => {
