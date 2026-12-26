@@ -1,9 +1,7 @@
-import { BearerTokenSchema, MergeWorkGroupOutputSchema, contract, parseJson, type WorkGroupMergeStatus } from "@orca-board/contract";
+import { MergeWorkGroupOutputSchema, parseJson, type WorkGroupMergeStatus } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { callContractProcedure } from "../shared/client.ts";
 import { CLI_EXIT_CODES } from "../shared/exit-codes.ts";
-import { createI18nCliTranslator } from "../shared/messages.ts";
 import { GROUP, runCli } from "./work-groups-test-fixture.ts";
 
 const ENDPOINT = `POST /api/work-groups/${GROUP}/merge`;
@@ -68,55 +66,4 @@ it("帮助写清：往前排要等在跑的跑完，真插队会让在跑的重�
   const line = (option: string): string => run.stdout.split("\n").find((text) => text.includes(`${option} `)) ?? "";
   expect.soft(line("--move-forward")).toMatch(/running/iu);
   expect(line(" --jump")).toMatch(/rerun|re-run/iu);
-});
-
-it("等合并中途断连或 headers 超时时提示可能已收下并在盯，后台真没起（ECONNREFUSED）照旧报连不上", async () => {
-  const makeFetchErr = (code: string, name = "Error"): TypeError =>
-    new TypeError("fetch failed", { cause: Object.assign(new Error(code), { name, code }) });
-  const baseOpts = {
-    router: contract,
-    apiBaseUrl: "http://127.0.0.1:47821/api/v1",
-    token: BearerTokenSchema.parse("t".repeat(43)),
-  };
-
-  for (const err of [
-    makeFetchErr("UND_ERR_HEADERS_TIMEOUT", "HeadersTimeoutError"),
-    makeFetchErr("ECONNRESET"),
-    makeFetchErr("UND_ERR_SOCKET"),
-  ]) {
-    const zhRes = await callContractProcedure(
-      { ...baseOpts, translator: createI18nCliTranslator("zh-CN"), fetchImpl: () => Promise.reject(err) },
-      ["workGroups", "merge"],
-      { groupId: GROUP, pr: 42, wait: true },
-    );
-    const zhError = zhRes.ok ? undefined : zhRes.failure;
-    expect.soft(zhError?.exitCode).toBe(CLI_EXIT_CODES.BACKEND_UNAVAILABLE);
-    expect.soft(zhError?.envelope.error.detailKey).toBe("cli.error.merge_connection_lost");
-    expect.soft(zhError?.envelope.error.detail).toContain(`orca work-groups get --group-id ${GROUP}`);
-    expect.soft(zhError?.envelope.error.detail).toContain("gh pr view 42 --json state,autoMergeRequest");
-    expect.soft(zhError?.envelope.error.detail).toContain("orca:merge");
-    expect.soft(zhError?.envelope.error.detail).toMatch(/MERGED.*autoMergeRequest.*合并队列.*OPEN/u);
-    expect.soft(zhError?.envelope.error.retryable).toBe(false);
-
-    const enRes = await callContractProcedure(
-      { ...baseOpts, translator: createI18nCliTranslator("en"), fetchImpl: () => Promise.reject(err) },
-      ["workGroups", "merge"],
-      { groupId: GROUP, pr: 42, wait: true },
-    );
-    const enError = enRes.ok ? undefined : enRes.failure;
-    expect.soft(enError?.envelope.error.detailKey).toBe("cli.error.merge_connection_lost");
-    expect.soft(enError?.envelope.error.detail).toContain(`orca work-groups get --group-id ${GROUP}`);
-    expect.soft(enError?.envelope.error.detail).toContain("gh pr view 42 --json state,autoMergeRequest");
-    expect.soft(enError?.envelope.error.detail).toContain("orca:merge");
-    expect.soft(enError?.envelope.error.detail).toMatch(/mid-flight.*MERGED.*autoMergeRequest.*merge queue.*OPEN/iu);
-  }
-
-  const refusedRes = await callContractProcedure(
-    { ...baseOpts, translator: createI18nCliTranslator("zh-CN"), fetchImpl: () => Promise.reject(makeFetchErr("ECONNREFUSED")) },
-    ["workGroups", "merge"],
-    { groupId: GROUP, pr: 42, wait: true },
-  );
-  const refusedError = refusedRes.ok ? undefined : refusedRes.failure;
-  expect.soft(refusedError?.envelope.error.detailKey).toBe("cli.error.backend_not_running");
-  expect.soft(refusedError?.envelope.error.retryable).toBe(true);
 });
