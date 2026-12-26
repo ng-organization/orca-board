@@ -8,8 +8,8 @@ const DEFAULT_REAP_BASE_REF = `refs/remotes/${ORIGIN_REMOTE_NAME}/main`;
 const LOCAL_BRANCH_PREFIX = "refs/heads/";
 const SHORT_SHA_LENGTH = 12;
 const MAX_LISTED_COMMITS = 5;
-/** 这两种是明确没合入；合入判定的其余原因都是没查成。 */
-const NOT_MERGED_REASONS: ReadonlySet<string> = new Set(["no_merged_pr", "unmerged_commits"]);
+/** 这一种是明确没合入；合入判定的其余原因都是没查成。 */
+const NOT_MERGED_REASONS: ReadonlySet<string> = new Set(["unmerged_commits"]);
 
 export type WorktreeReapEvidence = "pr_head" | "git_cherry";
 
@@ -106,7 +106,6 @@ async function verifyMergePositiveEvidence(deps: GcRulesDeps, input: TreeCheckIn
   if (!head.ok) return head;
   const merged = await resolveMergedHeads(deps, input);
   if (!merged.ok) return { ok: false, reason: "merge_check_failed", detail: merged.detail };
-  if (merged.heads.length === 0) return { ok: false, reason: "no_merged_pr" };
   if (merged.heads.includes(head.sha)) return { ok: true, evidence: "pr_head", localHead: head.sha };
   return checkCherryMerged(deps, input, head.sha);
 }
