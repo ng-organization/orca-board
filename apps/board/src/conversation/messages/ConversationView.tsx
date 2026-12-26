@@ -4,6 +4,7 @@ import {
   type AgentId,
   type AgentSummary,
   type ConversationSessionId,
+  type GetConversationOutput,
   type TerminalId,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
@@ -29,6 +30,7 @@ import type { ConversationPageCache } from "../session/conversation-page-cache.t
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 import { ConversationStatusBanners } from "../session/ConversationStatusBanners.tsx";
 import { SessionSelector } from "../session/SessionSelector.tsx";
+import type { ConversationViewMode } from "../session/conversation-store-state.ts";
 import { useAgentQuota, type ScopedAgentQuotaFailure } from "../session/use-agent-quota.ts";
 import { useConversation } from "../session/use-conversation.ts";
 import { ConversationMessageList } from "./ConversationMessageList.tsx";
@@ -69,10 +71,15 @@ interface StagePanelProps {
 function ConversationStageBody(props: StagePanelProps): ReactElement {
   const { viewProps, conv, stage } = props;
   const { locale, apiBundle, agentId, agent, onUnauthorized, onVersionMismatch } = viewProps;
-  const isFallbackMode = conv.snapshot.mode === "terminal_fallback";
+  const showTerminal = isTerminalScreenVisible({
+    manualTerminalMode: stage.showManualTerminal,
+    sessionsOpen: stage.showSessionsList,
+    mode: conv.snapshot.mode,
+    fallbackTerminalId: stage.fallbackTerminalId,
+  });
 
-  if ((stage.showManualTerminal || isFallbackMode) && stage.fallbackTerminalId !== null) {
-    const fallbackNotice = !stage.showManualTerminal && isFallbackMode && conv.snapshot.fallbackReason !== null
+  if (showTerminal && stage.fallbackTerminalId !== null) {
+    const fallbackNotice = !stage.showManualTerminal && conv.snapshot.mode === "terminal_fallback" && conv.snapshot.fallbackReason !== null
       ? formatFallbackReasonLabel(locale, conv.snapshot.fallbackReason) : null;
     const titleName = agent !== null ? formatAgentDisplayName(locale, agent) : t(locale, "board.agent_exited_fallback_name");
     return (
@@ -121,15 +128,65 @@ function useAgentQuoteHandlers(agentId: AgentId, quotesController: QuoteDraftsCo
 
 const EMPTY_DECISION_RECORDS: readonly ApprovalDecisionRecord[] = [];
 
+export interface TerminalScreenVisibilityInput {
+  readonly manualTerminalMode: boolean;
+  readonly sessionsOpen: boolean;
+  readonly mode: ConversationViewMode;
+  readonly fallbackTerminalId: TerminalId | null;
+}
+
+export function isTerminalScreenVisible(state: TerminalScreenVisibilityInput): boolean {
+  const showManualTerminal = state.manualTerminalMode && state.fallbackTerminalId !== null;
+  const showSessionsList = !showManualTerminal && state.sessionsOpen;
+  return !showSessionsList && (showManualTerminal || state.mode === "terminal_fallback") && state.fallbackTerminalId !== null;
+}
+
+function resolveStateAfterShowLatest(params: {
+  readonly viewingSessionId: ConversationSessionId | null;
+  readonly currentMode: ConversationViewMode;
+  readonly currentFallbackTerminalId: TerminalId | null;
+  readonly agentOrLastTerminalId: TerminalId | null;
+  readonly cachedCurrentPage: GetConversationOutput | undefined;
+}): TerminalScreenVisibilityInput {
+  if (params.viewingSessionId === null) {
+    return {
+      manualTerminalMode: false,
+      sessionsOpen: false,
+      mode: params.currentMode,
+      fallbackTerminalId: params.currentFallbackTerminalId,
+    };
+  }
+  const cached = params.cachedCurrentPage;
+  if (cached === undefined) {
+    return {
+      manualTerminalMode: false,
+      sessionsOpen: false,
+      mode: "loading",
+      fallbackTerminalId: params.agentOrLastTerminalId,
+    };
+  }
+  return {
+    manualTerminalMode: false,
+    sessionsOpen: false,
+    mode: cached.mode,
+    fallbackTerminalId: cached.mode === "terminal_fallback" ? cached.terminalId : params.agentOrLastTerminalId,
+  };
+}
+
 function useStageLayoutState(agent: AgentSummary | null, conv: ReturnType<typeof useConversation>, manualTerminalMode: boolean) {
   const [lastTerminalId, setLastTerminalId] = useState<TerminalId | null>(agent?.terminalId ?? null);
   if (agent !== null && agent.terminalId !== lastTerminalId) setLastTerminalId(agent.terminalId);
   const fallbackTerminalId = conv.snapshot.fallbackTerminalId ?? agent?.terminalId ?? lastTerminalId;
   const showManualTerminal = manualTerminalMode && fallbackTerminalId !== null;
   const showSessionsList = !showManualTerminal && conv.sessionsOpen;
-  const isShowingTerminal = !showSessionsList && (showManualTerminal || conv.snapshot.mode === "terminal_fallback") && fallbackTerminalId !== null;
+  const isShowingTerminal = isTerminalScreenVisible({
+    manualTerminalMode,
+    sessionsOpen: conv.sessionsOpen,
+    mode: conv.snapshot.mode,
+    fallbackTerminalId,
+  });
   const viewedSession = conv.viewingSessionId !== null ? (conv.sessions.find((s) => s.sessionId === conv.viewingSessionId) ?? null) : null;
-  return { fallbackTerminalId, showManualTerminal, showSessionsList, isShowingTerminal, hideBottomDock: showManualTerminal || showSessionsList, viewedSession };
+  return { fallbackTerminalId, lastTerminalId, showManualTerminal, showSessionsList, isShowingTerminal, hideBottomDock: showManualTerminal || showSessionsList, viewedSession };
 }
 
 type StageLayoutState = ReturnType<typeof useStageLayoutState>;
@@ -279,15 +336,26 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   }, [agentId, conv.snapshot.blocks, conv.snapshot.mode, conv.snapshot.queuedMessages, conv.snapshot.refreshingCached, conv.viewingSessionId, props.quotesController.unsent, onQuotesSent]);
 
   const { closeSessions, sessionsOpen, viewingSessionId } = conv;
-  const isConversationReadable = conv.snapshot.mode === "conversation";
+  const { fallbackTerminalId, lastTerminalId } = stage;
+  const currentMode = conv.snapshot.mode;
+  const agentTerminalId = agent?.terminalId ?? null;
+  const conversationCache = props.conversationCache;
   useEffect(() => questionFocus.subscribeShowLatest((targetAgentId) => {
     if (targetAgentId !== agentId) return;
-    if (viewingSessionId !== null || isConversationReadable) discardHeldTerminalComposition();
+    const cachedCurrentPage = viewingSessionId !== null ? conversationCache?.get(agentId) : undefined;
+    const nextState = resolveStateAfterShowLatest({
+      viewingSessionId,
+      currentMode,
+      currentFallbackTerminalId: fallbackTerminalId,
+      agentOrLastTerminalId: agentTerminalId ?? lastTerminalId,
+      cachedCurrentPage,
+    });
+    if (!isTerminalScreenVisible(nextState)) discardHeldTerminalComposition();
     setManualTerminalMode(false);
     if (viewingSessionId !== null) selectSession(null);
     else if (sessionsOpen) closeSessions();
     setScrollNonce((n) => n + 1);
-  }), [agentId, closeSessions, isConversationReadable, selectSession, sessionsOpen, viewingSessionId]);
+  }), [agentId, agentTerminalId, closeSessions, conversationCache, currentMode, fallbackTerminalId, lastTerminalId, selectSession, sessionsOpen, viewingSessionId]);
   const openTerminal = (): void => { conv.closeSessions(); setManualTerminalMode(true); };
   const closeSessionsToChat = (): void => {
     if (conv.viewingSessionId !== null) selectSession(null);
