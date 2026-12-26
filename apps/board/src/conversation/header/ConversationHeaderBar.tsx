@@ -55,7 +55,8 @@ export interface ConversationHeaderBarProps {
 const META_SEP_CLASS = "inline-flex shrink-0 items-center justify-center font-latin leading-none text-tree-guide select-none";
 const SUBTITLE_SEP_CLASS = "inline-flex w-3 shrink-0 items-center justify-center font-latin leading-none text-tree-guide select-none lg:w-auto";
 const DESKTOP_ONLY_SEP_CLASS = "hidden shrink-0 items-center justify-center font-latin leading-none text-tree-guide select-none lg:inline-flex lg:w-auto";
-const SUBTITLE_ITEM_CLASS = "inline-flex min-w-0 max-w-full items-center lg:gap-1.5";
+const SUBTITLE_ITEM_CLASS = "inline-flex max-w-full shrink-0 items-center lg:gap-1.5";
+const SUBTITLE_SHRINK_ITEM_CLASS = "inline-flex min-w-0 max-w-full shrink items-center lg:gap-1.5";
 const SUBTITLE_FIRST_CLASS = "pl-3 lg:pl-0";
 const LONG_MACHINE_LABEL_THRESHOLD = 4;
 
@@ -136,12 +137,14 @@ function SubtitleSegment(props: {
   readonly isFirst: boolean;
   readonly separator: LocalizedText;
   readonly desktopOnlySep?: boolean;
+  readonly shrink?: boolean;
   readonly children: ReactElement;
 }): ReactElement {
   const showSep = !props.isFirst || props.desktopOnlySep === true;
   const sepClass = props.desktopOnlySep === true ? DESKTOP_ONLY_SEP_CLASS : SUBTITLE_SEP_CLASS;
+  const itemClass = props.shrink === true ? SUBTITLE_SHRINK_ITEM_CLASS : SUBTITLE_ITEM_CLASS;
   return (
-    <span className={mergeClassNames(SUBTITLE_ITEM_CLASS, props.isFirst ? SUBTITLE_FIRST_CLASS : undefined)}>
+    <span className={mergeClassNames(itemClass, props.isFirst ? SUBTITLE_FIRST_CLASS : undefined)}>
       {showSep ? <span className={sepClass}>{props.separator}</span> : null}
       {props.children}
     </span>
@@ -175,14 +178,18 @@ function ConversationHeaderSubtitle(props: {
       <div className="-ml-3 flex flex-wrap items-center gap-y-0.5 lg:ml-0 lg:flex-nowrap lg:gap-1.5">
         {parts.role !== null && parts.hideRoleTag ? <span className="sr-only">{t(locale, "board.terminal_role_aria", { value: parts.role })}</span> : null}
         {parts.visibleRoleText !== null ? (
-          <SubtitleSegment isFirst separator={separator}>
+          <SubtitleSegment isFirst separator={separator} shrink={isLongRoleLabel(parts.visibleRoleText)}>
             <span title={parts.visibleRoleText} className={isLongRoleLabel(parts.visibleRoleText) ? "meta-role-long truncate" : "shrink-0"}>
               {parts.visibleRoleText}
             </span>
           </SubtitleSegment>
         ) : null}
         {parts.machineLabel !== null ? (
-          <SubtitleSegment isFirst={!hasMobileBeforeMachine} separator={separator}>
+          <SubtitleSegment
+            isFirst={!hasMobileBeforeMachine}
+            separator={separator}
+            shrink={parts.machineLabel.length > LONG_MACHINE_LABEL_THRESHOLD}
+          >
             <span data-testid="conversation-header-machine" title={t(locale, "board.machine_label", { label: parts.machineLabel })} className={resolveMachineClass(parts.machineLabel)}>
               {t(locale, "board.machine_label", { label: parts.machineLabel })}
             </span>
@@ -202,7 +209,12 @@ function ConversationHeaderSubtitle(props: {
             <span className="shrink-0 text-text-secondary">{formatReasoningEffortLabel(locale, parts.effort)}</span>
           </SubtitleSegment>
         ) : null}
-        <SubtitleSegment isFirst={!hasMobileBeforeStatus} separator={separator} desktopOnlySep={!hasMobileBeforeStatus}>
+        <SubtitleSegment
+          isFirst={!hasMobileBeforeStatus}
+          separator={separator}
+          desktopOnlySep={!hasMobileBeforeStatus}
+          shrink={replacementMeta !== null}
+        >
           {replacementMeta !== null ? (
             <HeaderWaitingOrAnomalyMeta meta={replacementMeta} />
           ) : (
