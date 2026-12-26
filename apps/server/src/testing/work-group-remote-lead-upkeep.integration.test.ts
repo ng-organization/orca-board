@@ -20,9 +20,9 @@ afterEach(async () => {
   await runCleanups();
 });
 
-const remoteToml = (base: string): string => [
+const remoteToml = (base: string, accounts: readonly string[] = [LEAD_ACCOUNT, ...ALTERNATE_ACCOUNTS]): string => [
   base.replace("[roles.lead]", `[roles.lead]\nmachine = "${REMOTE}"`),
-  ...[LEAD_ACCOUNT, ...ALTERNATE_ACCOUNTS].flatMap((alias, index) => [
+  ...accounts.flatMap((alias, index) => [
     "[[account_bindings]]", `machine_id = "${REMOTE_ID}"`, `account_alias = "${alias}"`, 'adapter = "agy_swap"', `account_ref = "${String(index + 1)}"`,
   ]),
   "[roles.worker]", `machine = "${REMOTE}"`, `account_alias = "${LEAD_ACCOUNT}"`, "",
@@ -192,16 +192,46 @@ it("开发设备断开：不说负责人不见了；重连以后他真没了，�
   expect(await kindsNow(), "重连以后真没了，要提醒").toContain("lead_missing");
 });
 
-it("换号重起也先过那台设备的安全预检：没过就不往那台放东西，原来的负责人照旧在岗", async () => {
+it.each([
+  { what: "安全预检没过", breakDevice: (rig: RelaunchRig) => { rig.h.spawn.devices.profile(REMOTE).ghAuthed = false; } },
+  { what: "交办人原话的快照送不过去", breakDevice: (rig: RelaunchRig) => { rig.h.spawn.quote.device(REMOTE).faults.timedOut = true; } },
+])("换号重起跟第一次起一样先查那台设备：$what，就不往那台放东西，原来的负责人照旧在岗", async ({ breakDevice }) => {
   const rig = await bootRelaunch({ toml: remoteToml });
   const { groupId } = directOk(await startDirect(rig.server, { name: "lead-unsafe" }), "start on box2");
   const lead = leadAddressIn(rig, "lead-unsafe");
   const rosterOf = () => WorkGroupRosterDocSchema.parse(rig.h.core.readDoc(`owg-${groupId}`).value).leadTerminalId;
   const before = { runs: rig.h.spawn.started().length, writes: rig.h.spawn.writes.length, roster: rosterOf() };
-  rig.h.spawn.devices.profile(REMOTE).ghAuthed = false;
+  breakDevice(rig);
 
   await failToRelaunch(rig, lead);
   expect({ runs: rig.h.spawn.started().length, writes: rig.h.spawn.writes.length, roster: rosterOf() }).toEqual(before);
+});
+
+it.each([
+  { what: "没有别的号可换", accounts: [LEAD_ACCOUNT], ghAuthed: true, code: "no_alternate_account" },
+  { what: "刚换过一次、没起成", accounts: [LEAD_ACCOUNT, ...ALTERNATE_ACCOUNTS], ghAuthed: true, code: "launch_failed" },
+  { what: "那台的安全预检没过", accounts: [LEAD_ACCOUNT, ...ALTERNATE_ACCOUNTS], ghAuthed: false, code: "launch_failed" },
+])("负责人额度用完、$what：后面几轮巡检不再每轮都到那台设备上跑一遍预检", async ({ accounts, ghAuthed, code }) => {
+  const rig = await bootRelaunch({
+    toml: (base) => remoteToml(base, accounts),
+    wrap: (ports) => ({
+      ...ports,
+      dispatch: {
+        ...ports.dispatch,
+        runTerminal: (params) => (ALTERNATE_ACCOUNTS.includes(params.labels?.["orca.account"] ?? "")
+          ? Promise.reject(new Error("fake core refused terminal.run")) : ports.dispatch.runTerminal(params)),
+      },
+    }),
+  });
+  directOk(await startDirect(rig.server, { name: "lead-stuck" }), "start on box2");
+  rig.h.spawn.devices.profile(REMOTE).ghAuthed = ghAuthed;
+  rig.core.exhaust(leadAddressIn(rig, "lead-stuck"));
+  const preflights = (): number => rig.h.spawn.devices.execsWith(REMOTE, "auth", "status").length;
+
+  expect((await waitAll(rig.server)).notices.map((n) => n.meta?.["code"])).toContain(code);
+  const afterFirstRound = preflights();
+  for (let round = 0; round < 3; round += 1) await waitAll(rig.server);
+  expect(preflights()).toBe(afterFirstRound);
 });
 
 it("换号重起以后，花名册里新负责人写的是设备代号，不是真设备名", async () => {
@@ -229,4 +259,17 @@ it("没写设备、角色表把负责人放在开发设备上：~ 开头的目�
   await startDirect(rig.server, { name: "lead-home", cwd: "~/repo" }, roleToken(rig.server, "dispatcher", groupId));
   const cwds = rig.h.spawn.started().filter((run) => run.params.labels?.["orca.name"] === "lead-home").map((run) => run.params.cwd ?? "");
   expect(cwds.filter((cwd) => cwd.startsWith("~") || cwd.includes(rig.h.root)), "拒掉，或者按那台自己的家目录展开").toEqual([]);
+});
+
+it("两台设备的家目录同名：没写设备、给的是绝对路径，照样在开发设备上按原样用", async () => {
+  const rig = await bootRelaunch({ toml: remoteToml });
+  const { groupId } = directOk(await startDirect(rig.server, { name: "lead-first" }), "start on box2");
+  const dispatcher = roleToken(rig.server, "dispatcher", groupId);
+  const runOf = (name: string) => rig.h.spawn.started().find((run) => run.params.labels?.["orca.name"] === name)?.params;
+  directOk(await startDirect(rig.server, { name: "lead-hub", machine: "m1", cwd: "~/repo" }, dispatcher), "learn the controller's home");
+  const sameOnBoth = runOf("lead-hub")?.cwd ?? "";
+  expect(sameOnBoth).toMatch(/^\/.+\/repo$/u);
+
+  directOk(await startDirect(rig.server, { name: "lead-same-home", cwd: sameOnBoth }, dispatcher), "an absolute path that also exists on box2");
+  expect(runOf("lead-same-home")).toMatchObject({ on: REMOTE, cwd: sameOnBoth });
 });
