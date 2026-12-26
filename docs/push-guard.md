@@ -60,7 +60,7 @@
 
 ## 推送前先跑本机快速检查
 
-在 `orca-board` 仓库推代码之前，先在仓库或工作副本根目录直接运行 `node tools/quality/push/check-push.ts`（见决定第 181 条）。它会并发对跟 `origin/main` 分叉后改过且仍在盘上的代码文件跑 `eslint`，同时跑死代码（`knip`）、重复率（`check-dup`）、目录布局（`check-layout`）、词汇表（`check-glossary`）、模块依赖边界（`depcruise`）以及根工程与看板两遍 `tsc --noEmit` 类型检查；前面有步骤没过也会把其余步骤跑完，最后一次列出所有未通过的步骤、文件位置与修法。整套测试、全仓分批 `lint` 与其余检查不在本命令里，照旧留在 GitHub 上跑。请直接用 `node tools/quality/push/check-push.ts` 执行，不要经过 `pnpm` 启动（`package.json` 里的 `check:push` 只是简称）：`pnpm` 启动时可能改动依赖目录，工作副本借用别处的依赖时会把那份共享依赖写坏。
+在 `orca-board` 仓库推代码时，推送前的钩子（`.githooks/pre-push` 调 `tools/quality/push/pre-push-hook.ts`）会在防泄露检查通过后自动跑这套检查；想先看结果时，才在仓库或工作副本根目录手敲 `node tools/quality/push/check-push.ts`（见决定第 181 条）。检查跑不起来或超时（180 秒）会提示并放行，照样推，GitHub 上还会查；只有确实查出毛病才拦下。它会并发对跟 `origin/main` 分叉后改过且仍在盘上的代码文件跑 `eslint`，同时跑死代码（`knip`）、重复率（`check-dup`）、目录布局（`check-layout`）、词汇表（`check-glossary`）、模块依赖边界（`depcruise`）以及根工程与看板两遍 `tsc --noEmit` 类型检查；前面有步骤没过也会把其余步骤跑完，最后一次列出所有未通过的步骤、文件位置与修法。整套测试、全仓分批 `lint` 与其余检查不在本命令里，照旧留在 GitHub 上跑。请直接用 `node tools/quality/push/check-push.ts` 执行，不要经过 `pnpm` 启动（`package.json` 里的 `check:push` 只是简称）：`pnpm` 启动时可能改动依赖目录，工作副本借用别处的依赖时会把那份共享依赖写坏。
 
 ## 前置准备
 
