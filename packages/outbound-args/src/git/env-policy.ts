@@ -86,11 +86,25 @@ export const GIT_GUARD_ENV_WHITELIST: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Stricter environment whitelist used by the pure-bash fast-path shim launcher:
- * drops interactive editor, shell, and desktop keyring socket variables.
+ * Fast-path passthrough variables kept so downstream hooks or nested shim calls
+ * preserve role restrictions, local-only push markers, and conversation roots.
  */
-export const GIT_AI_ENV_WHITELIST: ReadonlySet<string> = new Set(
-  [...GIT_GUARD_ENV_WHITELIST].filter(
+const FAST_PATH_PASSTHROUGH_ENV_KEYS: readonly string[] = [
+  "ORCA_ROLE",
+  "ORCA_ROLE_BRANCH",
+  "ORCA_BOARD_PUSH_LOCAL_ONLY",
+  "CLAUDE_CONFIG_DIR",
+  "AGY_SWAP_HOME",
+  "AGY_SWAP_GEMINI_DIR",
+];
+
+/**
+ * Stricter environment whitelist used by the pure-bash fast-path shim launcher:
+ * drops interactive editor, shell, and desktop keyring socket variables, while
+ * preserving role/local-only markers and conversation directory pointers.
+ */
+export const GIT_AI_ENV_WHITELIST: ReadonlySet<string> = new Set([
+  ...[...GIT_GUARD_ENV_WHITELIST].filter(
     (key) =>
       key !== "EDITOR" &&
       key !== "VISUAL" &&
@@ -103,7 +117,8 @@ export const GIT_AI_ENV_WHITELIST: ReadonlySet<string> = new Set(
       key !== "WAYLAND_DISPLAY" &&
       key !== "XAUTHORITY",
   ),
-);
+  ...FAST_PATH_PASSTHROUGH_ENV_KEYS,
+]);
 
 /**
  * Behavior-changing / config-injecting / repo-switching environment variables
