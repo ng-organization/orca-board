@@ -71,10 +71,23 @@ const ALL_CACHE_STATES: readonly CacheState[] = ["miss", "empty", "conversation"
 const UNREACHABLE_REASON_LOADING_WITH_CACHE =
   "不在看旧会话时，useConversationLifecycle 会同步调用 hydrateOrResetCurrentConversation；只要当前对话缓存命中（empty/conversation/terminal_fallback），mode 会立刻水合成缓存状态，画面不可能停留在 loading。";
 
+const UNREACHABLE_REASON_OLD_SESSION_NO_MENU =
+  "看着旧会话时页头切成了「返回之前的对话」那一种，没有 conversation-menu-trigger，走不到手动打开终端画面；只有旧会话自身退成 terminal_fallback 时才会渲染终端输入框。";
+
+const OLD_SESSION_NON_TERMINAL_MODES: readonly ConversationViewMode[] = ["loading", "empty", "conversation"];
+
 const UNREACHABLE_CELLS: readonly UnreachableCell[] = [
   { mode: "loading", viewingOldSession: false, cacheState: "empty", reason: UNREACHABLE_REASON_LOADING_WITH_CACHE },
   { mode: "loading", viewingOldSession: false, cacheState: "conversation", reason: UNREACHABLE_REASON_LOADING_WITH_CACHE },
   { mode: "loading", viewingOldSession: false, cacheState: "terminal_fallback", reason: UNREACHABLE_REASON_LOADING_WITH_CACHE },
+  ...OLD_SESSION_NON_TERMINAL_MODES.flatMap((mode) =>
+    ALL_CACHE_STATES.map((cacheState) => ({
+      mode,
+      viewingOldSession: true,
+      cacheState,
+      reason: UNREACHABLE_REASON_OLD_SESSION_NO_MENU,
+    })),
+  ),
 ];
 
 function cellKey(cell: MatrixCell): string {
@@ -318,6 +331,7 @@ async function mountMatrixScene(cell: MatrixCell): Promise<{
     fireEvent.click(await screen.findByTestId("conversation-menu-trigger"));
     fireEvent.click(await screen.findByTestId("conversation-menu-sessions"));
     fireEvent.click(await screen.findByTestId(`session-item-${OLD_SESSION_ID}`));
+    await screen.findByTestId("conversation-subpage-back");
   }
 
   if (cell.mode !== "terminal_fallback") {
@@ -343,10 +357,10 @@ async function mountMatrixScene(cell: MatrixCell): Promise<{
   return { proxy, received: () => sentScreenInputs.map((item) => item.data) };
 }
 
-it("全表 32 格都有归属：29 格真渲染验证，3 格写明画面上到不了的原因", () => {
+it("全表 32 格都有归属：17 格真渲染验证，15 格写明画面上到不了的原因", () => {
   expect(ALL_CELLS).toHaveLength(32);
-  expect(REACHABLE_CELLS).toHaveLength(29);
-  expect(UNREACHABLE_CELLS).toHaveLength(3);
+  expect(REACHABLE_CELLS).toHaveLength(17);
+  expect(UNREACHABLE_CELLS).toHaveLength(15);
   for (const unreachable of UNREACHABLE_CELLS) {
     expect(unreachable.reason.length).toBeGreaterThan(0);
   }
