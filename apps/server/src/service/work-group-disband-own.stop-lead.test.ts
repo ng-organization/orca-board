@@ -26,12 +26,19 @@ async function listedGroupIds(env: MemorySpawn): Promise<readonly string[]> {
   return GroupListSchema.parse(parseJson(res.text, z.unknown())).workGroups.map((group) => group.groupId);
 }
 
-async function bootWithLeadKillFault(shouldFailLeadKill: () => boolean) {
+async function bootWithLeadKillFault(shouldFailLeadKill: () => boolean, afterList: () => Promise<void> = () => Promise.resolve()) {
   let leadAddress = "";
   let failedAttempts = 0;
   const env = await startMemorySpawn({
     wrap: ({ client, dispatch }) => ({
-      client,
+      client: {
+        ...client,
+        listTerminals: async (all) => {
+          const listed = await client.listTerminals(all);
+          await afterList();
+          return listed;
+        },
+      },
       dispatch: {
         ...dispatch,
         killTerminal: (params) => {
@@ -115,5 +122,25 @@ describe("解散时关自起负责人终端失败不永久留残", () => {
     env.core.writeDocDirect("owg-index", { groups: [] });
     expect((await env.send("POST", "/work-groups/wait-all", { timeoutSeconds: 0.01 })).status).toBe(200);
     expect(await liveAddresses(env)).toEqual(["t1"]);
+  });
+
+  it("巡检重试时，这一轮开头还没有的组刚用这个负责人终端起来：他已经是别组的负责人，不许关", async () => {
+    let down = true;
+    let armed = false;
+    let restarted = { status: 0, text: "" };
+    const { env, groupId, leadAddress } = await bootWithLeadKillFault(() => down, async () => {
+      if (!armed) return;
+      armed = false;
+      restarted = await env.send("POST", "/work-groups", { projectId: PROJECT, issueNumber: 102, leadTerminalId: `m1:${leadAddress}` });
+    });
+    expect((await env.send("POST", `/work-groups/${groupId}/disband`, {})).status).toBe(200);
+    expect(await liveAddresses(env), "前提：负责人还没关掉").toContain(leadAddress);
+
+    down = false;
+    armed = true;
+    expect((await env.send("POST", "/work-groups/wait-all", { timeoutSeconds: 0.01 })).status).toBe(200);
+    expect(restarted.status, restarted.text).toBe(200);
+    expect(await listedGroupIds(env), "前提：新组在").toHaveLength(1);
+    expect(await liveAddresses(env)).toContain(leadAddress);
   });
 });

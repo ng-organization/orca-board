@@ -1,8 +1,10 @@
 import {
   AgentIdSchema,
   OTHER_PROJECT_ID,
+  ProjectIdSchema,
   type AgentSummary,
   type ProjectSummary,
+  type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
@@ -161,5 +163,46 @@ describe("watchdog patrol owner push deferral and deep link", () => {
     expect(delivered).toHaveLength(2);
     expect(delivered[0]?.payload.url).toBe("/?agent=m1%3At-link&focus=waiting");
     expect(delivered[1]?.payload.url).toBe("/?agent=m1%3At-err&focus=error");
+  });
+});
+
+describe("terminals that report waiting or error without status_ms", () => {
+  const LEAD = makeTerminal("t-lead", {
+    status: { state: "working", app: "claude-code" },
+    labels: { "orca.role": "lead", "orca.name": "lead" },
+  });
+  const ROSTER: WorkGroupRosterDoc = {
+    groupId: "wg-1965-nullts",
+    projectId: ProjectIdSchema.parse("repo:0123456789abcdef"),
+    issueNumber: 1965,
+    issueQueue: [1965],
+    completedIssues: [],
+    leadTerminalId: "m1:t-lead",
+    configVersion: "a".repeat(64),
+    createdAt: new Date(NOW - 60 * MIN).toISOString(),
+    members: [],
+    worktrees: [],
+    scratchDirs: [],
+    pendingCleanupDirs: [],
+    isolatedSessions: [],
+  };
+
+  it.each([
+    { what: "helper of a product AI", parent: "t-lead", wakes: [0] },
+    { what: "self-opened AI", parent: null, wakes: [] },
+  ])("$what: the wait counts from the first sighting, one push at 5 minutes and none after", async ({ parent, wakes }) => {
+    const state = createWatchdogPatrolState();
+    const terminal = makeTerminal("t-null-ts", { parent, status_ms: null });
+    const pushedAt: number[] = [];
+    const wokenAt: number[] = [];
+    for (let minute = 0; minute <= 15; minute += 1) {
+      const pushes: WatchdogPushNotice[] = [];
+      await runWholeMachinePatrol({
+        ...makePatrolDeps({ nowMs: NOW + minute * MIN, state, pushes }),
+        herdrDispatch: { sendToTerminal: () => { wokenAt.push(minute); return Promise.resolve({ turn: 0 }); } },
+      }, [LEAD, terminal], [ROSTER]);
+      pushedAt.push(...pushes.map(() => minute));
+    }
+    expect({ pushedAt, wokenAt }).toEqual({ pushedAt: [5], wokenAt: wakes });
   });
 });

@@ -1,5 +1,5 @@
-import { AgentIdSchema, WorkGroupRosterDocSchema, workGroupRosterDocName } from "@orca-board/contract";
-import { afterEach, expect, it } from "vitest";
+import { AgentIdSchema, QuestionIdSchema, WorkGroupRosterDocSchema, workGroupRosterDocName } from "@orca-board/contract";
+import { afterEach, expect, it, vi } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createPushInbox } from "./alerts-push-inbox-test-fixture.ts";
@@ -162,4 +162,24 @@ it("第一次等你推送还在路上时切去干活又进入第二次等你：�
   await waitUntil(() => {
     expect(inbox.requests).toHaveLength(2);
   }, "等待第二次等你(乙)推到手机");
+});
+
+it("两个 AI 合成一条推、其中一个带题号：两个都算报过，满时限巡检不再推", async () => {
+  const askedId = AgentIdSchema.parse("m1:t-asked");
+  const rig = await bootPatrolRig({
+    toml: FAST_PATROL_TOML,
+    alerts: { rules: { holdMs: { waiting: 20, error: 20, new_reply: 20 }, mergeWindowMs: 300, workingResetMs: 1 } },
+    terminals: [claudeAt("t-asked", { labels: { "orca.name": "solo-asked" } }), claudeAt("t-plain", { labels: { "orca.name": "solo-plain" } })],
+    screens: { "t-asked": AGY_WORKING, "t-plain": AGY_WORKING },
+  });
+  vi.spyOn(rig.server.questionService, "findPendingQuestionIdForAgent")
+    .mockImplementation((agentId) => (agentId === askedId ? QuestionIdSchema.parse("q:hook-1965") : null));
+  for (const address of ["t-asked", "t-plain"]) {
+    await rig.scene.core.setStatus(address, herdrStatus("blocked", "claude-code", { msg: "Waiting for the owner" }), NOW);
+  }
+  await waitUntil(() => { expect(rig.inbox.requests).toHaveLength(1); }, "等待合成的那一条");
+  rig.advanceMinutes(10);
+  await waitNextPatrolRound(rig.server);
+  await waitNextPatrolRound(rig.server);
+  expect(rig.inbox.requests).toHaveLength(1);
 });
