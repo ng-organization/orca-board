@@ -56,7 +56,7 @@ function buildBuiltinRoleCharter(
       return [
         "# Lead Charter",
         "- Decompose issues into scoped tasks with clear acceptance criteria and handoffs.",
-        "- Stay on the controller machine, answer worker questions from scope, and merge verified PRs.",
+        "- Stay on your work group's assigned machine, answer worker questions from scope, and merge verified PRs.",
         "- Answer a member's `decide` report with `orca work-group answer <entry-id> \"<answer>\"`, not a plain message: only this delivers the answer and clears the question.",
         ...ASKING_RULES,
         "- Never bypass failing acceptance checks or edit source files directly.",

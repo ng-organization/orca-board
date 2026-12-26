@@ -71,7 +71,11 @@ function isReachableHttpsUrl(rawUrl: string): boolean {
 }
 
 export function resolveSpawnBackendUrl(
-  deps: SpawnWorkGroupDeps,
+  deps: {
+    readonly getApiBaseUrl: () => string;
+    readonly getRemoteApiBaseUrl?: (() => string | null) | undefined;
+    readonly allowInsecureRemoteSpawnUrl?: boolean | undefined;
+  },
   isLocal: boolean,
 ): { readonly ok: true; readonly url: string } | WorkGroupServiceError {
   if (isLocal) {

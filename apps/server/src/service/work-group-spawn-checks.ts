@@ -165,11 +165,11 @@ export function validateSpawnRoleAndTarget(params: {
     return invalidInput("role", `Role "${role.id}" invocation "${role.invocation}" does not match AI program "${program.id}" mode "${program.mode}".`);
   }
   if (isMasterPinnedRole(role) && params.input.machine !== undefined && params.input.machine !== LOCAL_MACHINE_CODE) {
-    return invalidInput("machine", `Role "${role.id}" is pinned to master machine m1 and cannot be spawned on remote machine "${params.input.machine}".`);
+    return invalidInput("machine", `Role "${role.id}" (liaison or layer 1 role with canSpawnChildren=true) is pinned to master machine m1 and cannot be spawned on remote machine "${params.input.machine}".`);
   }
   const effectiveRawMachine = params.input.machine ?? resolveRoleTargetMachine(role, program);
   if (isMasterPinnedRole(role) && effectiveRawMachine !== LOCAL_MACHINE_CODE) {
-    return invalidInput("machine", `Role "${role.id}" must run on master machine m1 (got "${effectiveRawMachine}").`);
+    return invalidInput("machine", `Role "${role.id}" (liaison or layer 1 role with canSpawnChildren=true) must run on master machine m1 (got "${effectiveRawMachine}").`);
   }
   const targetRes = resolveTargetMachineFromViews({
     rawMachine: effectiveRawMachine, machines: params.machines, boardService: params.boardService,

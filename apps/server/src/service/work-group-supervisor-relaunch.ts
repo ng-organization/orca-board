@@ -13,6 +13,7 @@ import {
   buildReplacementLabels, resolveLeadRelaunchDeps, resolveReplacementPlacement, type LeadRelaunchDeps, type LeadRelaunchWiring,
 } from "./work-group-lead-relaunch-launch.ts";
 import { buildLeadCharterText } from "./work-group-lead-takeover-prompt.ts";
+import type { ResolvedSpawnTargetMachine } from "./work-group-spawn-checks.ts";
 import { withGroupSpawnLock } from "./work-group-spawn-lock.ts";
 import { checkRoleAccountCommands } from "./work-group-spawn-wiring.ts";
 
@@ -54,6 +55,7 @@ interface RelaunchQuotaExhaustedLeadInput {
   readonly leadRole: RoleEntry;
   readonly aiProgram: AiProgramEntry;
   readonly machineId: string;
+  readonly target?: ResolvedSpawnTargetMachine;
   readonly accountBindings: readonly AccountBindingEntry[];
   readonly terminals: readonly HerdrTerminal[];
   readonly quotaOutput?: ListQuotaOutput;
@@ -90,6 +92,7 @@ function buildLaunchRequest(input: RelaunchQuotaExhaustedLeadInput, accountAlias
   return {
     groupId: roster.groupId, projectId: roster.projectId, issueNumber: roster.issueNumber,
     role: { ...leadRole, accountAlias }, program: input.aiProgram,
+    ...(input.target !== undefined ? { target: input.target } : {}),
     wrapCommand: (command) => resolveLaunchArgv(input, accountAlias, command),
     cwd: leadTerminal.cwd, prompt, labels: buildReplacementLabels(leadTerminal.labels, roster, accountAlias),
     ...resolveReplacementPlacement({ previous: leadTerminal, terminals: input.terminals, roleId: leadRole.id, issueNumber: roster.issueNumber }),
@@ -108,9 +111,10 @@ export function resolveRelaunchPool(input: RelaunchQuotaExhaustedLeadInput): rea
     { allRoles: input.allRoles ?? [input.leadRole], aiPrograms: input.aiPrograms ?? [input.aiProgram], bindings: input.accountBindings, localCoreId: input.localCoreId ?? null },
     { capturedAtMs: input.nowMs ?? Date.now(), terminals: input.terminals }, input.quotaOutput ?? null,
   );
+  const isLocalTarget = input.target?.isLocal ?? true;
   const bound = input.accountBindings
     .filter((entry) => !reserved.has(entry.accountAlias))
-    .filter((entry) => isLocalMachineBindingKey(entry.machineId, input.localCoreId) || entry.machineId === input.machineId)
+    .filter((entry) => (isLocalTarget && isLocalMachineBindingKey(entry.machineId, input.localCoreId)) || entry.machineId === input.machineId)
     .filter((entry) => isAccountBindingCompatibleWithProgram(entry, input.aiProgram))
     .map((entry) => entry.accountAlias);
   return [...new Set([...own, ...bound])];
@@ -125,7 +129,7 @@ export async function selectReplacementAccount(input: RelaunchQuotaExhaustedLead
   const currentAlias = input.leadTerminal.labels["orca.account"] ?? normalizeRoleAccountAliases(input.leadRole.accountAlias)[0];
   return selectAccountForRole({
     runtime, role: { ...input.leadRole, accountAlias: [...resolveRelaunchPool(withQuota)] }, aiProgram: input.aiProgram,
-    model: input.leadRole.model, targetMachineId: input.machineId, targetMachineKey: LOCAL_MACHINE_CODE,
+    model: input.leadRole.model, targetMachineId: input.machineId, targetMachineKey: input.target?.machineCode ?? LOCAL_MACHINE_CODE,
     localCoreId: input.localCoreId ?? null, bindings: input.accountBindings, aiPrograms: input.aiPrograms ?? [input.aiProgram],
     allRoles: input.allRoles ?? [input.leadRole], snapshot: { capturedAtMs: nowMs, terminals: input.terminals },
     ...(quotaOutput !== undefined ? { quotaOutput } : {}),

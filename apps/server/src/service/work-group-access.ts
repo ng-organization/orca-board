@@ -1,6 +1,5 @@
 import {
   LIAISON_ROLE_ID,
-  LOCAL_MACHINE_CODE,
   WorkGroupDocGroupIdSchema,
   WorkGroupRosterDocSchema,
   workGroupRosterDocName,
@@ -198,7 +197,7 @@ export function isValidMasterLeadTerminal(
   machineCtx: MachineLookupContext,
 ): boolean {
   const resolved = resolveTerminalRef(leadTerminalId, machineCtx);
-  if (!resolved.terminalId.startsWith(`${LOCAL_MACHINE_CODE}:`)) return false;
+  if (resolved.isOffline) return false;
   return terminals.some((t) => t.address === resolved.address);
 }
 
