@@ -180,6 +180,20 @@ function checkMaxBoxHeightCapacity(
   return maxPossibleVisH >= requiredH - BODY_THRESHOLD_EPSILON_PX;
 }
 
+function evaluateRequiredOffsetVisibility(
+  boxEl: HTMLElement,
+  clip: BoxContentClip,
+  bodyTop: number,
+  totalH: number,
+  requiredH: number,
+): BlockVisibilityOutcome {
+  const visH = Math.max(0, Math.min(bodyTop + totalH, clip.clipBottom) - Math.max(bodyTop, clip.clipTop));
+  return {
+    meetsThreshold: visH >= requiredH - BODY_THRESHOLD_EPSILON_PX,
+    canFitAtMaxBoxHeight: checkMaxBoxHeightCapacity(boxEl, clip, bodyTop, totalH, requiredH),
+  };
+}
+
 function evaluateSpanVisibility(
   boxEl: HTMLElement,
   clip: BoxContentClip,
@@ -188,12 +202,8 @@ function evaluateSpanVisibility(
   lineHeight: number,
 ): BlockVisibilityOutcome {
   const totalH = Math.max(0, bodyBottom - bodyTop);
-  const visH = Math.max(0, Math.min(bodyBottom, clip.clipBottom) - Math.max(bodyTop, clip.clipTop));
   const requiredH = Math.min(totalH, REQUIRED_BODY_LINES * lineHeight);
-  return {
-    meetsThreshold: visH >= requiredH - BODY_THRESHOLD_EPSILON_PX,
-    canFitAtMaxBoxHeight: checkMaxBoxHeightCapacity(boxEl, clip, bodyTop, totalH, requiredH),
-  };
+  return evaluateRequiredOffsetVisibility(boxEl, clip, bodyTop, totalH, requiredH);
 }
 
 function measurePreElement(
@@ -248,38 +258,38 @@ function measureScreenBoxElement(
   return evaluateSpanVisibility(cmdEl, clip, bodyTop, bodyBottom, lh);
 }
 
-interface FieldValueSpan {
-  readonly top: number;
-  readonly bottom: number;
-}
-
-function findFieldsBoxValueElements(boxEl: HTMLElement): readonly Element[] | null {
+function findFieldsBoxBodyFields(boxEl: HTMLElement): readonly HTMLElement[] | null {
   const fieldEls = [...boxEl.querySelectorAll<HTMLElement>(":scope > [data-field-key]")];
   const bodyFieldEls = fieldEls.filter((el) => el.getAttribute("data-field-key") !== "file_path");
-  const valueEls: Element[] = [];
+  return bodyFieldEls.length > 0 ? bodyFieldEls : null;
+}
+
+function computeFieldsRequiredContentHeight(boxEl: HTMLElement): number | null {
+  const bodyFieldEls = findFieldsBoxBodyFields(boxEl);
+  if (bodyFieldEls === null) return null;
+  const win = boxEl.ownerDocument.defaultView;
+  const boxSt = win !== null ? win.getComputedStyle(boxEl) : null;
+  const borderTop = boxSt !== null ? parseCssPx(boxSt.borderTopWidth) : 0;
+  const padTop = boxSt !== null ? parseCssPx(boxSt.paddingTop) : 0;
+  const boxContentTopRaw = boxEl.getBoundingClientRect().top + borderTop + padTop;
+  const scrollTop = boxEl.scrollTop;
+
+  let remainingLines = REQUIRED_BODY_LINES;
   for (const fieldEl of bodyFieldEls) {
     const valueEl = fieldEl.querySelector("[data-field-value='true']");
-    if (valueEl !== null) valueEls.push(valueEl);
+    if (valueEl === null) continue;
+    const lh = readLineHeightPx(valueEl);
+    const rect = valueEl.getBoundingClientRect();
+    const lines = Math.max(0, rect.height) / lh;
+    if (lines >= remainingLines) {
+      return rect.top + scrollTop - boxContentTopRaw + remainingLines * lh;
+    }
+    remainingLines -= lines;
   }
-  return valueEls.length > 0 ? valueEls : null;
-}
 
-function readFieldValueSpans(valueEls: readonly Element[], scrollOffsetTop: number): readonly FieldValueSpan[] {
-  return valueEls.map((el) => {
-    const rect = el.getBoundingClientRect();
-    return {
-      top: rect.top + scrollOffsetTop,
-      bottom: rect.bottom + scrollOffsetTop,
-    };
-  });
-}
-
-function sumSpanOverlap(spans: readonly FieldValueSpan[], clipTop: number, clipBottom: number): number {
-  let total = 0;
-  for (const span of spans) {
-    total += Math.max(0, Math.min(span.bottom, clipBottom) - Math.max(span.top, clipTop));
-  }
-  return total;
+  const lastField = bodyFieldEls.at(-1);
+  if (lastField === undefined) return null;
+  return Math.max(0, lastField.getBoundingClientRect().bottom + scrollTop - boxContentTopRaw);
 }
 
 function measureFieldsBoxElement(
@@ -289,35 +299,12 @@ function measureFieldsBoxElement(
   initialTop: number,
   initialBottom: number,
 ): BlockVisibilityOutcome {
-  const valueEls = findFieldsBoxValueElements(boxEl);
-  const firstValueEl = valueEls?.[0];
-  if (valueEls === null || firstValueEl === undefined) {
+  const requiredH = computeFieldsRequiredContentHeight(boxEl);
+  if (requiredH === null) {
     return measurePreElement(boxEl, cardEl, boundaryEl, initialTop, initialBottom);
   }
-  const lh = readLineHeightPx(firstValueEl);
   const clip = computeBoxContentClip(boxEl, cardEl, boundaryEl, initialTop, initialBottom);
-  const spans = readFieldValueSpans(valueEls, boxEl.scrollTop + clip.ancScrollSum);
-  const totalH = spans.reduce((sum, span) => sum + Math.max(0, span.bottom - span.top), 0);
-  const visH = sumSpanOverlap(spans, clip.clipTop, clip.clipBottom);
-  const requiredH = Math.min(totalH, REQUIRED_BODY_LINES * lh);
-  const win = boxEl.ownerDocument.defaultView;
-  const maxHeightPx = win !== null ? Number.parseFloat(win.getComputedStyle(boxEl).maxHeight) : Number.NaN;
-  const maxBoxContentH =
-    Number.isFinite(maxHeightPx) && maxHeightPx > 0
-      ? Math.max(
-          0,
-          maxHeightPx - clip.borderTop - clip.borderBottom - clip.horizScrollbarH - clip.padTop - clip.padBottom,
-        )
-      : null;
-  const canFitAtMaxBoxHeight =
-    maxBoxContentH === null
-      ? true
-      : sumSpanOverlap(spans, clip.boxContentTop, clip.boxContentTop + maxBoxContentH) >=
-        requiredH - BODY_THRESHOLD_EPSILON_PX;
-  return {
-    meetsThreshold: visH >= requiredH - BODY_THRESHOLD_EPSILON_PX,
-    canFitAtMaxBoxHeight,
-  };
+  return evaluateRequiredOffsetVisibility(boxEl, clip, clip.boxContentTop, requiredH, requiredH);
 }
 
 function isHiddenWithinCard(el: HTMLElement, cardEl: HTMLElement): boolean {
@@ -336,28 +323,6 @@ function collectBodyBoxes(cardEl: HTMLElement, selector: string): readonly HTMLE
   });
 }
 
-function computeFieldsRequiredContentHeight(
-  boxEl: HTMLElement,
-  valueEls: readonly Element[],
-  boxContentTop: number,
-): number {
-  const firstValueEl = valueEls[0];
-  if (firstValueEl === undefined) return 0;
-  const bodyLh = readLineHeightPx(firstValueEl);
-  const spans = readFieldValueSpans(valueEls, boxEl.scrollTop);
-  const totalH = spans.reduce((sum, span) => sum + Math.max(0, span.bottom - span.top), 0);
-  let remaining = Math.min(totalH, REQUIRED_BODY_LINES * bodyLh);
-  let requiredContentH = 0;
-  for (const span of spans) {
-    if (remaining <= 0) break;
-    const spanH = Math.max(0, span.bottom - span.top);
-    if (spanH === 0) continue;
-    requiredContentH = Math.max(requiredContentH, span.top - boxContentTop + Math.min(spanH, remaining));
-    remaining -= spanH;
-  }
-  return requiredContentH;
-}
-
 function computeBoxRequiredOuterHeight(boxEl: HTMLElement): number {
   const win = boxEl.ownerDocument.defaultView;
   const boxSt = win !== null ? win.getComputedStyle(boxEl) : null;
@@ -368,11 +333,10 @@ function computeBoxRequiredOuterHeight(boxEl: HTMLElement): number {
   const boxRect = boxEl.getBoundingClientRect();
   const paddingBoxH = Math.max(0, boxRect.height - borderTop - borderBottom);
   const horizScrollbarH = paddingBoxH - boxEl.clientHeight > 1 ? paddingBoxH - boxEl.clientHeight : 0;
-  const fieldValues = boxEl.getAttribute("data-fields-box") === "true" ? findFieldsBoxValueElements(boxEl) : null;
-  if (fieldValues !== null) {
-    const boxContentTop = boxRect.top + borderTop + padTop;
-    const requiredContentH = computeFieldsRequiredContentHeight(boxEl, fieldValues, boxContentTop);
-    return requiredContentH + borderTop + borderBottom + padTop + padBottom + horizScrollbarH;
+  const fieldsRequiredH =
+    boxEl.getAttribute("data-fields-box") === "true" ? computeFieldsRequiredContentHeight(boxEl) : null;
+  if (fieldsRequiredH !== null) {
+    return fieldsRequiredH + borderTop + borderBottom + padTop + padBottom + horizScrollbarH;
   }
   const lh = readLineHeightPx(boxEl);
   const totalH = Math.max(0, boxEl.scrollHeight - padTop - padBottom);
