@@ -19,7 +19,6 @@ const KNOWN_FIELD_LABEL_KEYS: Readonly<Record<KnownFieldKey, KnownFieldLabelKey>
 };
 
 const KNOWN_FIELD_SET: ReadonlySet<string> = new Set(KNOWN_FIELD_KEYS);
-const ApprovalFieldsRecordSchema = z.record(z.string(), z.unknown());
 
 const WRAPPED_BOX_CLASS =
   "m-0 max-h-(--size-code-pre-max-height) min-h-0 w-full max-w-full min-w-0 overflow-x-hidden overflow-y-auto rounded-lg border border-solid border-border-subtle bg-terminal-bg px-3 py-2 font-mono text-caption leading-body text-terminal-fg";
@@ -35,7 +34,7 @@ interface ParsedApprovalField {
 }
 
 type ParseApprovalFieldsOutcome =
-  | { readonly kind: "raw"; readonly reason: "not_json_record" | "no_known_fields" }
+  | { readonly kind: "raw"; readonly reason: "not_json_record" | "duplicate_key" | "no_known_fields" }
   | { readonly kind: "fields"; readonly fields: readonly ParsedApprovalField[] };
 
 function formatFieldValue(value: unknown): string {
@@ -43,30 +42,170 @@ function formatFieldValue(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
-function parseApprovalFields(rawText: string): ParseApprovalFieldsOutcome {
-  let parsed: Record<string, unknown>;
+function skipJsonWhitespace(raw: string, start: number): number {
+  let idx = start;
+  while (idx < raw.length) {
+    const ch = raw[idx];
+    if (ch !== " " && ch !== "\t" && ch !== "\n" && ch !== "\r") break;
+    idx += 1;
+  }
+  return idx;
+}
+
+function findJsonStringEnd(raw: string, start: number): number {
+  if (raw[start] !== '"') return -1;
+  let idx = start + 1;
+  while (idx < raw.length) {
+    const ch = raw[idx];
+    if (ch === "\\") {
+      idx += 2;
+      continue;
+    }
+    if (ch === '"') return idx + 1;
+    idx += 1;
+  }
+  return -1;
+}
+
+function skipJsonCompositeValue(raw: string, start: number): number {
+  let depth = 0;
+  let idx = start;
+  while (idx < raw.length) {
+    const ch = raw[idx];
+    if (ch === '"') {
+      idx = findJsonStringEnd(raw, idx);
+      if (idx === -1) return -1;
+      continue;
+    }
+    if (ch === "{" || ch === "[") depth += 1;
+    if (ch === "}" || ch === "]") {
+      depth -= 1;
+      if (depth === 0) return idx + 1;
+    }
+    idx += 1;
+  }
+  return -1;
+}
+
+function skipJsonValue(raw: string, start: number): number {
+  const ch = raw[start];
+  if (ch === '"') return findJsonStringEnd(raw, start);
+  if (ch === "{" || ch === "[") return skipJsonCompositeValue(raw, start);
+  let idx = start;
+  while (idx < raw.length) {
+    const cur = raw[idx];
+    if (cur === "," || cur === "}" || cur === " " || cur === "\t" || cur === "\n" || cur === "\r") {
+      return idx;
+    }
+    idx += 1;
+  }
+  return idx;
+}
+
+function decodeJsonKey(
+  raw: string,
+  start: number,
+):
+  | { readonly ok: true; readonly key: string; readonly end: number }
+  | { readonly ok: false; readonly reason: "invalid_key" } {
+  const end = findJsonStringEnd(raw, start);
+  if (end === -1) return { ok: false, reason: "invalid_key" };
   try {
-    parsed = parseJson(rawText, ApprovalFieldsRecordSchema);
+    return { ok: true, key: parseJson(raw.slice(start, end), z.string()), end };
+  } catch {
+    return { ok: false, reason: "invalid_key" };
+  }
+}
+
+function readObjectEntry(
+  raw: string,
+  start: number,
+): { readonly key: string; readonly nextIdx: number } | null {
+  const decoded = decodeJsonKey(raw, start);
+  if (!decoded.ok) return null;
+  const colonIdx = skipJsonWhitespace(raw, decoded.end);
+  if (raw[colonIdx] !== ":") return null;
+  const afterVal = skipJsonValue(raw, skipJsonWhitespace(raw, colonIdx + 1));
+  if (afterVal === -1) return null;
+  return { key: decoded.key, nextIdx: skipJsonWhitespace(raw, afterVal) };
+}
+
+function readTopLevelObjectKeys(raw: string): readonly string[] | null {
+  const openIdx = skipJsonWhitespace(raw, 0);
+  if (raw[openIdx] !== "{") return null;
+  let idx = skipJsonWhitespace(raw, openIdx + 1);
+  if (raw[idx] === "}") {
+    return skipJsonWhitespace(raw, idx + 1) === raw.length ? [] : null;
+  }
+  const keys: string[] = [];
+  while (idx < raw.length) {
+    const entry = readObjectEntry(raw, idx);
+    if (entry === null) return null;
+    keys.push(entry.key);
+    const sep = raw[entry.nextIdx];
+    if (sep === "}") {
+      return skipJsonWhitespace(raw, entry.nextIdx + 1) === raw.length ? keys : null;
+    }
+    if (sep !== ",") return null;
+    idx = skipJsonWhitespace(raw, entry.nextIdx + 1);
+  }
+  return null;
+}
+
+function isPlainJsonObject(value: unknown): value is object {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function buildFieldMap(rawText: string, parsed: object): { readonly map: ReadonlyMap<string, unknown> } | "duplicate" | "unsafe" {
+  const keys = readTopLevelObjectKeys(rawText);
+  if (keys === null) return "unsafe";
+  if (new Set(keys).size !== keys.length) return "duplicate";
+  const entries = Object.entries(parsed);
+  if (entries.length !== keys.length) return "unsafe";
+  const map = new Map<string, unknown>(entries);
+  if (map.size !== keys.length) return "unsafe";
+  for (const key of keys) {
+    if (!map.has(key)) return "unsafe";
+  }
+  return { map };
+}
+
+function parseApprovalFields(rawText: string): ParseApprovalFieldsOutcome {
+  let parsed: unknown;
+  try {
+    parsed = parseJson(rawText, z.unknown());
   } catch {
     return { kind: "raw", reason: "not_json_record" };
   }
+  if (!isPlainJsonObject(parsed)) {
+    return { kind: "raw", reason: "not_json_record" };
+  }
 
-  const hasKnownKey = KNOWN_FIELD_KEYS.some((key) => Object.hasOwn(parsed, key));
+  const built = buildFieldMap(rawText, parsed);
+  if (built === "duplicate") {
+    return { kind: "raw", reason: "duplicate_key" };
+  }
+  if (built === "unsafe") {
+    return { kind: "raw", reason: "not_json_record" };
+  }
+  const valueMap = built.map;
+
+  const hasKnownKey = KNOWN_FIELD_KEYS.some((key) => valueMap.has(key));
   if (!hasKnownKey) {
     return { kind: "raw", reason: "no_known_fields" };
   }
 
   const fields: ParsedApprovalField[] = [];
   for (const key of KNOWN_FIELD_KEYS) {
-    if (!Object.hasOwn(parsed, key)) continue;
+    if (!valueMap.has(key)) continue;
     fields.push({
       key,
       labelKey: KNOWN_FIELD_LABEL_KEYS[key],
       labelText: null,
-      valueText: formatFieldValue(parsed[key]),
+      valueText: formatFieldValue(valueMap.get(key)),
     });
   }
-  for (const [key, value] of Object.entries(parsed)) {
+  for (const [key, value] of valueMap.entries()) {
     if (KNOWN_FIELD_SET.has(key)) continue;
     fields.push({
       key,
