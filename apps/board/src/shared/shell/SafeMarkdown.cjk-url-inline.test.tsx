@@ -108,4 +108,83 @@ describe("裸网址停下以后，后面的字照平常排版", () => {
     splitPlainTextHttpUrls(text);
     expect(performance.now() - startedAt).toBeLessThan(1_000);
   });
+
+  // 永远成立：网址前面是什么排版位置，都不影响它停在哪；对话页认出来的跟答题卡一样。
+  it.each([
+    { name: "没配上的方括号", before: "[见 ", after: "" },
+    { name: "配上了但不是链接的方括号", before: "[见 ", after: "]" },
+    { name: "图片记号没写完", before: "![图 ", after: "" },
+    { name: "前面有写完的链接", before: `[说明](${URL_Y}) [另见 `, after: "]" },
+    { name: "待办条目", before: "- [ ] 看 ", after: "" },
+    { name: "引用", before: "> 看 ", after: "" },
+  ])("裸网址的位置是「$name」时，照样停在中文标点前", ({ before, after }) => {
+    for (const punct of ["。", "，", "）", "”"]) {
+      cleanup();
+      const root = renderSafeMarkdown(`${before}${URL_X}${punct}后文${after}`);
+      expect(readLinks(root).at(-1), punct).toEqual([URL_X, URL_X]);
+      expect(splitPlainTextHttpUrls(`${URL_X}${punct}后文${after}`)[0], punct).toEqual({ kind: "url", value: URL_X });
+      expect(root.textContent, punct).toContain(`${URL_X}${punct}后文${after}`);
+    }
+  });
+
+  it.each([
+    { name: "路径后直接跟汉字", sentence: `[参考 ${HTTPS}${HOST_A}/handbook阅读说明]` },
+    { name: "根斜杠后直接跟汉字", sentence: `[参考 ${["http", "://"].join("")}localhost:3000/看效果]` },
+    { name: "右方括号后跟中文标点", sentence: `[${URL_X}]，后文` },
+    { name: "网址里有隐藏字符", sentence: `[参考 ${HTTPS}${HOST_A}/\u200b/x]` },
+  ])("方括号里（$name），对话页认出来的跟答题卡一样", ({ sentence }) => {
+    const cardUrls = splitPlainTextHttpUrls(sentence).filter(({ kind }) => kind === "url").map(({ value }) => value);
+    const root = renderSafeMarkdown(sentence);
+    expect(readLinks(root)).toEqual(cardUrls.map((url) => [url, url]));
+    expect(root.textContent).toBe(sentence);
+  });
+
+  it("方括号里的 www 网址也停在中文标点前", () => {
+    const root = renderSafeMarkdown(`[见 ${HOST_WWW}/x，再点]`);
+    expect(readLinks(root).map(([, href]) => href)).not.toContainEqual(expect.stringMatching(/%|再点/u));
+    expect(root.textContent).toBe(`[见 ${HOST_WWW}/x，再点]`);
+  });
+
+  it("方括号还没写完就逐字追加时，已经停下的链接不跟着变长", () => {
+    const tail = "，再点这里";
+    for (let length = 1; length <= tail.length; length += 1) {
+      cleanup();
+      expect(readLinks(renderSafeMarkdown(`[见 ${URL_X}${tail.slice(0, length)}`))).toEqual([[URL_X, URL_X]]);
+    }
+  });
+
+  it.each([
+    { name: "带账号的网址", inner: `git clone ${HTTPS}user@${HOST_A}/x.git` },
+    { name: "只写协议", inner: HTTPS },
+    { name: "端口写错的网址", inner: `${HTTPS}${HOST_A}:99999/x` },
+  ])("不认的网址（$name）不吞掉后面收尾的排版记号", ({ inner }) => {
+    for (const [mark, selector] of [["**", "strong"], ["*", "em"], ["~~", "del"]] as const) {
+      cleanup();
+      const root = renderSafeMarkdown(`看 ${mark}${inner}${mark} 后文`);
+      expect(readTexts(root, selector), mark).toEqual([inner]);
+      expect(root.textContent, mark).toBe(`看 ${inner} 后文`);
+    }
+  });
+
+  it.each(["", "[见 "])("整条不认的网址在对话页也不切出半截链接（前面是「%s」）", (before) => {
+    const input = `${before}${HTTPS}user:pass@${HOST_A}/?next=${URL_Y} 好`;
+    const root = renderSafeMarkdown(input);
+    expect(readLinks(root).map(([, href]) => href)).not.toContain(URL_Y);
+    expect(root.textContent).toBe(input);
+  });
+
+  it("写明的链接拿网址当文字时照旧是一个链接，指向写明的地址", () => {
+    expect(readLinks(renderSafeMarkdown(`[${URL_X}](${URL_Y})。后文`))).toEqual([[URL_X, URL_Y]]);
+  });
+
+  it("协议前面紧贴英文字母时不算网址，对话页和答题卡一样", () => {
+    const text = `x${URL_X}，后文`;
+    expect(readLinks(renderSafeMarkdown(text))).toEqual([]);
+    expect(splitPlainTextHttpUrls(text)).toEqual([{ kind: "text", value: text }]);
+  });
+
+  it("网址在折行处断开、整条不认时，不把里面嵌着的网址切出来", () => {
+    const text = `${HTTPS}${HOST_A}/p/?u=${HTTPS}${HOST_A}/中文`;
+    expect(splitPlainTextHttpUrls(text, [text.length])).toEqual([{ kind: "text", value: text }]);
+  });
 });
