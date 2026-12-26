@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { findExecutableOnPath } from "../files/atomic-fs.ts";
+import { resolveExecutablePath } from "../paths/executable-paths.ts";
 import {
   CLAUDE_STATUSLINE_STATE_FILE_NAME,
   resolveClaudeConfigDir,
@@ -92,6 +92,7 @@ export interface InstallClaudeStatuslineOptions {
   readonly homeDir: string;
   readonly orcaHomeOverride?: string;
   readonly claudeConfigDirOverride?: string;
+  readonly configuredClaudePath?: string | undefined;
   readonly skip?: boolean;
   readonly confirmInstall?: () => Promise<boolean>;
 }
@@ -213,7 +214,14 @@ export async function installClaudeStatusline(options: InstallClaudeStatuslineOp
   if (!existsSync(join(options.installPaths.installRoot, "current"))) {
     return { status: "not_applicable", code: "no_current" };
   }
-  if (findExecutableOnPath("claude", options.env["PATH"]) === null && !existsSync(ctx.claudeConfigDir)) {
+  const claudeBin = resolveExecutablePath("claude", {
+    configuredPath: options.configuredClaudePath,
+    pathText: options.env["PATH"],
+    env: options.env,
+    homeDir: options.homeDir,
+    includeWellKnownDirs: true,
+  });
+  if (claudeBin === null && !existsSync(ctx.claudeConfigDir)) {
     return { status: "not_applicable", code: "no_claude" };
   }
   assertNotOwnerCopyInIsolatedRun({

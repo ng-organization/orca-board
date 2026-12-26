@@ -1,5 +1,6 @@
 import {
   AgentsSectionSchema,
+  AiProgramsSectionSchema,
   ArtifactsSectionSchema,
   BoardSectionSchema,
   HerdrSectionSchema,
@@ -197,6 +198,7 @@ export const RawConfigSchema = z
     providers: ProvidersSectionSchema.optional(),
     quota: QuotaSectionSchema.default(QUOTA_CONFIG_DEFAULTS),
     quota_tools: QuotaToolsSectionSchema.optional(),
+    ai_programs: AiProgramsSectionSchema.optional(),
     accounts: AccountsSectionSchema.optional(),
     agents: ServerAgentsSectionSchema,
     artifacts: ArtifactsSectionSchema,
@@ -218,6 +220,7 @@ export const PartialOverrideConfigSchema = z.strictObject({
   providers: ProvidersSectionSchema.partial().optional(),
   quota: PartialQuotaSectionSchema.optional(),
   quota_tools: QuotaToolsSectionSchema.optional(),
+  ai_programs: AiProgramsSectionSchema.optional(),
   accounts: AccountsSectionSchema.optional(),
   agents: AgentsSectionSchema.partial().optional(),
   artifacts: PartialArtifactsSectionSchema.optional(),

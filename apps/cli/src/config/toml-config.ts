@@ -36,7 +36,7 @@ function localizedReasonAndHintForZodIssue(
   issue: z.core.$ZodIssue,
   translate: CliTranslator,
 ): { readonly reason: string; readonly hint: string } {
-  if (Object.hasOwn(REMOVED_CONFIG_SECTION_SCHEMAS, field) || field.startsWith("ai_programs.")) {
+  if (Object.hasOwn(REMOVED_CONFIG_SECTION_SCHEMAS, field)) {
     return {
       reason: sanitizeConfigErrorText(issue.message),
       hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_CHECK_DEFAULTS),

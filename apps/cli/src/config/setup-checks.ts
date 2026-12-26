@@ -6,10 +6,10 @@ import {
   PINNED_GITLEAKS_VERSION,
   ensureLinuxLingerOrScript,
   evaluateHcVersionOutput,
-  findExecutableOnPath,
   installShimsForVersionDirectory,
   isNonRecoverableShimError,
   probeInstalledGitleaksVersion,
+  resolveHcExecutablePath,
   resolveInstallPaths,
   writeSudoHelperScript,
   type GitLauncherFastPathPolicy,
@@ -43,8 +43,22 @@ export async function runHcCheckStep(
   adapter: ServicePlatformAdapter,
   env: Readonly<Record<string, string | undefined>>,
   translator: CliTranslator,
+  options?: { readonly homeDir?: string; readonly configuredHcBin?: string },
 ): Promise<DiagnosticCheckItem> {
-  const hcBin = findExecutableOnPath("hc", env["PATH"]) ?? "hc";
+  const hcBin = resolveHcExecutablePath({
+    configuredPath: options?.configuredHcBin,
+    pathText: env["PATH"],
+    env,
+    homeDir: options?.homeDir,
+    includeWellKnownDirs: true,
+  });
+  if (hcBin === null) {
+    return {
+      id: "hc_version", status: "fail",
+      summary: translator(CLI_DETAIL_I18N_KEYS.SETUP_HC_MISSING, { minVersion: MIN_HC_VERSION_TEXT }),
+      fix: translator(CLI_DETAIL_I18N_KEYS.SETUP_HC_FIX_MISSING, { minVersion: MIN_HC_VERSION_TEXT }),
+    };
+  }
   const res = await adapter.runCommand(hcBin, ["--version"], HC_PROBE_TIMEOUT_MS);
   if (res.spawnErrorCode !== null || res.exitCode !== 0) {
     return {

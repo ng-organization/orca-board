@@ -8,7 +8,7 @@ import {
   DEFAULT_SERVER_PORT, LOOPBACK_HOST, MIN_HC_VERSION_TEXT, ORCHESTRATION_OVERRIDE_FILE_NAME,
   PINNED_GITLEAKS_VERSION, SHIM_BINS, checkGitleaksVersionOutput, computeSnapshotDigest,
   detectExternalPackageManager, evaluateHcVersionOutput, isExecutableRegularFile, loadOrchestrationConfig,
-  readInstallReceipt, resolveExecutablePath, resolveInstallPaths, resolveRuntimePaths, safeRealpath,
+  readInstallReceipt, resolveExecutablePath, resolveHcExecutablePath, resolveInstallPaths, resolveRuntimePaths, safeRealpath,
   validateShimLauncherContent, verifyShimManifestJson,
 } from "@orca-board/host-runtime";
 import { z } from "zod";
@@ -151,9 +151,12 @@ async function checkShimsAndDeps(params: {
   readonly translator: CliTranslator;
 }): Promise<readonly DiagnosticCheckItem[]> {
   const { translator } = params;
-  const hcBin = resolveExecutablePath("hc", { configuredPath: params.configuredHcBin, pathText: params.env["PATH"] }) ?? "hc";
-  const hcRes = await params.adapter.runCommand(hcBin, ["--version"], 3_000);
-  const hcEval = hcRes.exitCode === 0 ? evaluateHcVersionOutput(hcRes.stdout) : null;
+  const hcBin = resolveHcExecutablePath({
+    configuredPath: params.configuredHcBin,
+    pathText: params.env["PATH"],
+  });
+  const hcRes = hcBin === null ? null : await params.adapter.runCommand(hcBin, ["--version"], 3_000);
+  const hcEval = hcRes !== null && hcRes.exitCode === 0 ? evaluateHcVersionOutput(hcRes.stdout) : null;
   const hcCheck: DiagnosticCheckItem = hcEval?.ok === true
     ? { id: "hc_version", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_HC_OK, { version: hcEval.version, minVersion: MIN_HC_VERSION_TEXT }) }
     : { id: "hc_version", status: "fail", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_HC_BAD, { minVersion: MIN_HC_VERSION_TEXT }) };

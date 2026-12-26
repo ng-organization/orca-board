@@ -169,6 +169,7 @@ export {
 } from "./paths/tailscale-bin.ts";
 export {
   resolveExecutablePath,
+  resolveHcExecutablePath,
   resolveWellKnownBinDirs,
   type ResolveExecutablePathOptions,
   type WellKnownBinDirsOptions,
