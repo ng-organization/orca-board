@@ -15,6 +15,8 @@ export interface ReplayContext {
   readonly isProductExport: (nameOrDir: string, subpath: string) => boolean;
   /** 仅在「旧夹具留旧版」回放模式下置 true：识别注入到旧夹具里的缺导出桩抛出的错误。 */
   readonly checkMissingOldFixtureExport?: boolean;
+  /** 「旧夹具留旧版」回放里保留在旧版的夹具路径，用于在报错被截断时还原是哪份夹具。 */
+  readonly keptOldFixtures?: readonly string[];
 }
 
 export interface UncountedFailure {
@@ -110,8 +112,12 @@ function missingModules(context: ReplayContext, message: string): readonly Uncou
   return found.filter((item) => item !== null);
 }
 
-const MISSING_FIXTURE_EXPORT_PREFIX = "旧夹具缺导出：";
-const MISSING_FIXTURE_EXPORT_PATTERN = /旧夹具缺导出：([^\n]+?) 缺 ([A-Za-z_$][\w$]*|"[^"\n]+")/gu;
+const MISSING_FIXTURE_EXPORT_MARKER = "旧夹具缺导出";
+const MISSING_FIXTURE_EXPORT_PREFIX = `${MISSING_FIXTURE_EXPORT_MARKER}：`;
+const MISSING_FIXTURE_EXPORT_PATTERN =
+  /旧夹具缺导出：([^\n]+?) 缺 ([A-Za-z_$][\w$]*|"[^"\n]+")(?![\w$…]|\.{3})/gu;
+const TRUNCATED_FIXTURE_EXPORT_PATTERN = /旧夹具缺导出：([^\n'"]*)/u;
+const TRUNCATED_EXPORT_NOTE = "（报错被截断，导出名未完整显示）";
 const JS_IDENTIFIER = /^[A-Za-z_$][\w$]*$/u;
 
 export function formatMissingFixtureExportMessage(fixture: string, exportName: string): string {
@@ -119,11 +125,34 @@ export function formatMissingFixtureExportMessage(fixture: string, exportName: s
   return `${MISSING_FIXTURE_EXPORT_PREFIX}${fixture} 缺 ${formattedName}`;
 }
 
-function findMissingFixtureExportMessages(message: string): readonly UncountedFailure[] {
-  return [...message.matchAll(MISSING_FIXTURE_EXPORT_PATTERN)].map((match) => ({
-    kind: "missing_fixture_export" as const,
-    what: `${match[1] ?? ""} 缺 ${match[2] ?? ""}`,
-  }));
+function describeTruncatedMissingExport(message: string, keptOldFixtures: readonly string[]): string {
+  const snippet = TRUNCATED_FIXTURE_EXPORT_PATTERN.exec(message)?.[1]?.trim() ?? "";
+  const barePrefix = snippet.split(" 缺 ")[0]?.replace(/(?:…|\.{3})$/u, "").trim() ?? "";
+  const matched =
+    barePrefix.length > 0 ? keptOldFixtures.filter((path) => path.startsWith(barePrefix)) : [];
+  if (matched.length > 0) return `${matched.join("、")}${TRUNCATED_EXPORT_NOTE}`;
+  if (snippet.length > 0) {
+    if (keptOldFixtures.length === 0) return `${snippet}${TRUNCATED_EXPORT_NOTE}`;
+    return `${snippet}（报错被截断，导出名未完整显示；留旧版的夹具：${keptOldFixtures.join("、")}）`;
+  }
+  return keptOldFixtures.length > 0
+    ? `${keptOldFixtures.join("、")}${TRUNCATED_EXPORT_NOTE}`
+    : TRUNCATED_EXPORT_NOTE;
+}
+
+function findMissingFixtureExportMessages(
+  message: string,
+  keptOldFixtures: readonly string[],
+): readonly UncountedFailure[] {
+  const full = [...message.matchAll(MISSING_FIXTURE_EXPORT_PATTERN)].map(
+    (match) => `${match[1] ?? ""} 缺 ${match[2] ?? ""}`,
+  );
+  if (full.length > 0) {
+    return full.map((what) => ({ kind: "missing_fixture_export" as const, what }));
+  }
+  // 断言库（如 toThrow / rejects.toThrow）会把长说明截断；只要还留着开头记号就认。
+  if (!message.includes(MISSING_FIXTURE_EXPORT_MARKER)) return [];
+  return [{ kind: "missing_fixture_export" as const, what: describeTruncatedMissingExport(message, keptOldFixtures) }];
 }
 
 /** 返回这条错误不算复现的原因；空数组表示算复现。被包住的原因（Caused by）一起看。 */
@@ -136,7 +165,9 @@ export function findUncountedReasons(
   const syntax = message.split("\nCaused by: ").map(syntaxError).find((found) => found !== null);
   if (syntax !== undefined) return [syntax];
   const missingFixtureExports =
-    context.checkMissingOldFixtureExport === true ? findMissingFixtureExportMessages(message) : [];
+    context.checkMissingOldFixtureExport === true
+      ? findMissingFixtureExportMessages(message, context.keptOldFixtures ?? [])
+      : [];
   return [...missingFiles(context, message), ...missingModules(context, message), ...missingFixtureExports];
 }
 

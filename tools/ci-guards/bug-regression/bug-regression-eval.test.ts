@@ -15,6 +15,7 @@ import {
   isTestCode,
   isTestOnlyChange,
   selectFixtureFiles,
+  stripTopLevelHooks,
 } from "./replay-files.ts";
 import { findUncountedReasons, formatMissingFixtureExportMessage, type ReplayContext } from "./replay-failures.ts";
 
@@ -451,4 +452,87 @@ it("#1947 旧夹具缺导出无论发生在加载、钩子还是用例里都判�
   });
   expect(stdMd).toContain("回放方式：标准回放");
   expect(stdMd).not.toMatch(/留.{0,4}旧版|旧夹具/u);
+});
+
+it("#1947 截断的旧夹具缺导出报错仍认出夹具名并理顺提示文字", () => {
+  const fixturePath = "packages/contract/src/demo-replay/door-test-fixture.ts";
+  const otherPath = "packages/other/src/other-test-fixture.ts";
+  const truncatedMsg =
+    "AssertionError: expected [Function] to throw error including '没关' but got '旧夹具缺导出：packages/contract/src/demo-rep…'";
+  const ctxWithKept: ReplayContext = {
+    ...CONTEXT,
+    checkMissingOldFixtureExport: true,
+    keptOldFixtures: [fixturePath, otherPath],
+  };
+
+  const matchedEval = evaluateOldCodeTestRun({
+    testedFiles: ["packages/contract/src/demo-replay/door-throw.test.ts"],
+    exitCode: 1,
+    stdout: "",
+    stderr: "",
+    report: reportOf({
+      failedTests: [{ file: "door-throw.test.ts", testName: "开着门就报错", messages: [truncatedMsg] }],
+    }),
+    context: ctxWithKept,
+  });
+  expect(matchedEval.ok).toBe(false);
+  expect(matchedEval.failureKind).toBe("load_or_compile_failure");
+  expect(matchedEval.reason).toContain(fixturePath);
+  expect(matchedEval.reason).not.toContain(otherPath);
+  expect(matchedEval.reason).toContain("报错被截断");
+
+  // 截断在导出名中间时仍匹配到夹具路径
+  expect(
+    findUncountedReasons(
+      ctxWithKept,
+      "Error: got '旧夹具缺导出：packages/contract/src/demo-replay/door-test-fixture.ts 缺 assertClo…'",
+    ),
+  ).toEqual([{ kind: "missing_fixture_export", what: `${fixturePath}（报错被截断，导出名未完整显示）` }]);
+
+  // 连冒号也被截掉时，仍认出开头并列出留旧版夹具
+  expect(findUncountedReasons(ctxWithKept, "Error: '旧夹具缺导出…'")).toEqual([
+    { kind: "missing_fixture_export", what: `${fixturePath}、${otherPath}（报错被截断，导出名未完整显示）` },
+  ]);
+
+  // 标准回放不启用缺导出标记判定
+  expect(findUncountedReasons(CONTEXT, truncatedMsg)).toEqual([]);
+
+  // 没传 keptOldFixtures 时仍保留截断片段
+  expect(
+    findUncountedReasons({ ...CONTEXT, checkMissingOldFixtureExport: true }, truncatedMsg),
+  ).toEqual([
+    { kind: "missing_fixture_export", what: "packages/contract/src/demo-rep…（报错被截断，导出名未完整显示）" },
+  ]);
+});
+
+it("#1947 stripTopLevelHooks 去掉顶层登记的 Vitest 钩子且保留注释、导出与普通语句", () => {
+  const source = [
+    'import { afterAll, afterEach as cleanup, beforeAll } from "vitest";',
+    'import * as vitest from "vitest";',
+    "// 保留这段注释",
+    "export function leaveMark(): void {",
+    '  process.env["DEMO_MARK"] = "脏";',
+    "}",
+    "beforeAll(() => { leaveMark(); });",
+    "beforeEach(() => { leaveMark(); });",
+    "cleanup(() => { process.env[\"DEMO_MARK\"] = \"\"; });",
+    "vitest.afterEach(() => { process.env[\"DEMO_MARK\"] = \"\"; });",
+    "(afterAll(() => {}));",
+    "export function keepFn(): void {",
+    "  afterEach(() => {});",
+    "}",
+    'export const CLEAN_MARK = "";',
+    "",
+  ].join("\n");
+
+  const stripped = stripTopLevelHooks({ path: "mark-test-fixture.ts", text: source });
+  expect(stripped).toContain("// 保留这段注释");
+  expect(stripped).toContain("export function leaveMark(): void");
+  expect(stripped).toContain('export const CLEAN_MARK = "";');
+  expect(stripped).toContain("export function keepFn(): void {\n  afterEach(() => {});\n}");
+  expect(stripped).not.toContain("beforeAll(() =>");
+  expect(stripped).not.toContain("beforeEach(() =>");
+  expect(stripped).not.toContain("cleanup(() =>");
+  expect(stripped).not.toContain("vitest.afterEach(() =>");
+  expect(stripped).not.toContain("(afterAll(() =>");
 });

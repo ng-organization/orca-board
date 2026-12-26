@@ -224,6 +224,64 @@ export function buildMissingExportStub(params: {
   return `\n\n${lines.join("\n")}\n`;
 }
 
+const VITEST_HOOKS = new Set(["beforeAll", "beforeEach", "afterEach", "afterAll"]);
+
+interface VitestHookBindings {
+  readonly hookNames: Set<string>;
+  readonly namespaces: Set<string>;
+}
+
+function recordVitestImportClause(stmt: ts.Statement, out: VitestHookBindings): void {
+  if (!ts.isImportDeclaration(stmt) || stmt.importClause === undefined) return;
+  if (stmt.importClause.phaseModifier === ts.SyntaxKind.TypeKeyword) return;
+  if (!ts.isStringLiteral(stmt.moduleSpecifier) || stmt.moduleSpecifier.text !== "vitest") return;
+  const bindings = stmt.importClause.namedBindings;
+  if (bindings === undefined) return;
+  if (ts.isNamespaceImport(bindings)) {
+    out.namespaces.add(bindings.name.text);
+    return;
+  }
+  for (const el of bindings.elements) {
+    const importedName = el.propertyName?.text ?? el.name.text;
+    if (!el.isTypeOnly && VITEST_HOOKS.has(importedName)) out.hookNames.add(el.name.text);
+  }
+}
+
+function collectVitestHookBindings(statements: ts.NodeArray<ts.Statement>): VitestHookBindings {
+  const out: VitestHookBindings = { hookNames: new Set(), namespaces: new Set() };
+  for (const stmt of statements) recordVitestImportClause(stmt, out);
+  return out;
+}
+
+function isTopLevelVitestHookCall(stmt: ts.Statement, bindings: VitestHookBindings): boolean {
+  if (!ts.isExpressionStatement(stmt)) return false;
+  let expr: ts.Expression = stmt.expression;
+  while (ts.isParenthesizedExpression(expr)) expr = expr.expression;
+  if (!ts.isCallExpression(expr)) return false;
+  const callee = expr.expression;
+  if (ts.isIdentifier(callee)) {
+    return VITEST_HOOKS.has(callee.text) || bindings.hookNames.has(callee.text);
+  }
+  return (
+    ts.isPropertyAccessExpression(callee) &&
+    ts.isIdentifier(callee.expression) &&
+    bindings.namespaces.has(callee.expression.text) &&
+    VITEST_HOOKS.has(callee.name.text)
+  );
+}
+
+/** 去掉顶层登记的 Vitest 钩子：对照回放的新版副本只用来提供导出，不许替旧夹具收尾。 */
+export function stripTopLevelHooks(source: SourceText): string {
+  const ast = ts.createSourceFile(source.path, source.text, ts.ScriptTarget.Latest, false);
+  const bindings = collectVitestHookBindings(ast.statements);
+  let text = source.text;
+  for (const stmt of [...ast.statements].reverse()) {
+    if (!isTopLevelVitestHookCall(stmt, bindings)) continue;
+    text = `${text.slice(0, stmt.getStart(ast))}void 0;${text.slice(stmt.end)}`;
+  }
+  return text;
+}
+
 /** 改动里是否全是测试代码或认出的测试夹具（没有任何产品代码或配置改动）。 */
 export function isTestOnlyChange(
   changedFiles: readonly ChangedFileEntry[],

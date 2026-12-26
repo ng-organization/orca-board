@@ -21,6 +21,7 @@ import {
   isCodeFile,
   isTestCode,
   selectFixtureFiles,
+  stripTopLevelHooks,
   type FixtureSelection,
   type SourceText,
 } from "./replay-files.ts";
@@ -289,7 +290,7 @@ export async function supplyMissingOldFixtureExports(params: {
     ];
     planned.push({
       headPath: head.path,
-      headText: head.text,
+      headText: stripTopLevelHooks(head),
       copyPath,
       appendText: `\n\n${lines.join("\n")}\n`,
     });
@@ -332,6 +333,7 @@ export async function buildReplayContext(params: {
   readonly worktreeDir: string;
   readonly tree: HeadTree;
   readonly checkMissingOldFixtureExport?: boolean;
+  readonly keptOldFixtures?: readonly string[];
 }): Promise<ReplayContext> {
   const roots = [...new Set([params.worktreeDir, await realpath(params.worktreeDir)])];
   const isMissingRepoPath = (path: string): boolean =>
@@ -353,5 +355,8 @@ export async function buildReplayContext(params: {
       return exportTargets(found.exports, subpath).some((target) => isProductCode(posix.join(found.dir, target)));
     },
     ...(params.checkMissingOldFixtureExport === true ? { checkMissingOldFixtureExport: true } : {}),
+    ...(params.keptOldFixtures !== undefined && params.keptOldFixtures.length > 0
+      ? { keptOldFixtures: params.keptOldFixtures }
+      : {}),
   };
 }
