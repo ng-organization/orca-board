@@ -1,11 +1,3 @@
-// #2023（照 #1617）手机浏览器验收测试：390×844 与 320×568 触屏（hasTouch）。
-// 塞长名字设备（含超过 30 天没用、30 天没收到提醒），验证：
-// - 页面不横向滚动；
-// - 每台设备的「测试提醒」按钮和推送状态在同一行；
-// - 「撤掉」「测试提醒」「添加设备」「关闭」「配对」等按钮可点范围到 44×44；
-// - 字不被切断又没有省略号，省略以后至少剩三个字；
-// - 添加设备没有二维码时、配对页身份失效两处也量。
-// 只按 DOM 几何与可见文本测量，不读源码字符串，不加固定毫秒等待。
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,7 +31,13 @@ const DEVICES = {
   currentId: "dev:0194f0a1b2c30001",
   stalePushId: "dev:0194f0a1b2c30002",
   staleUnusedId: "dev:0194f0a1b2c30003",
+  reenableId: "dev:0194f0a1b2c30004",
 } as const;
+
+const PAIRING_EXPIRED_CHECKS: Readonly<Record<(typeof LOCALES)[number], { readonly mustMatch: RegExp; readonly mustNotContain: string }>> = {
+  "zh-CN": { mustMatch: /配对已失效，请重新配对/u, mustNotContain: "身份凭证缺失、无效或已过期。" },
+  "en-US": { mustMatch: /pair/iu, mustNotContain: "Credential is missing, invalid, or expired." },
+};
 
 const OverflowSchema = z.object({
   scrollWidth: z.number(),
@@ -119,6 +117,22 @@ function buildDevicesFixture() {
           lastSuccessAt: null,
           consecutiveFailures: 0,
           needsReenableAlert: false,
+          staleReminderSuggested: false,
+        },
+      },
+      {
+        id: DEVICES.reenableId,
+        name: "需重新开启提醒的长名称备用机 Google-Pixel-9-Pro-XL",
+        pairedAt: isoDaysAgo(70),
+        lastUsedAt: new Date(NOW_MS - (1 * 60 + 57) * 60_000).toISOString(),
+        push: {
+          subscribed: true,
+          vapidPublicKeyMatches: true,
+          lastPushStatus: "expired",
+          lastPushAt: isoDaysAgo(3),
+          lastSuccessAt: isoDaysAgo(20),
+          consecutiveFailures: 2,
+          needsReenableAlert: true,
           staleReminderSuggested: false,
         },
       },
@@ -226,6 +240,20 @@ async function expectSameRow(first: Locator, second: Locator, label: string): Pr
   expect(centerDiff, `${label} 垂直中心差 ${centerDiff.toFixed(1)}px，不在同一行`).toBeLessThanOrEqual(12);
 }
 
+async function expectInsideViewport(locator: Locator, viewportWidth: number, label: string): Promise<void> {
+  const box = await readBox(locator, label);
+  expect(box.left, `${label} 左沿 ${box.left.toFixed(1)}px 超出视口`).toBeGreaterThanOrEqual(-0.5);
+  expect(box.right, `${label} 右沿 ${box.right.toFixed(1)}px 超出视口 ${String(viewportWidth)}px`).toBeLessThanOrEqual(viewportWidth + 0.5);
+}
+
+async function expectNoOverlap(first: Locator, second: Locator, label: string): Promise<void> {
+  const a = await readBox(first, `${label}（前）`);
+  const b = await readBox(second, `${label}（后）`);
+  const separatedX = a.right <= b.left + 1 || b.right <= a.left + 1;
+  const separatedY = a.bottom <= b.top + 1 || b.bottom <= a.top + 1;
+  expect(separatedX || separatedY, `${label} 发生重叠（[${a.left.toFixed(1)},${a.right.toFixed(1)}]×[${a.top.toFixed(1)},${a.bottom.toFixed(1)}] 与 [${b.left.toFixed(1)},${b.right.toFixed(1)}]×[${b.top.toFixed(1)},${b.bottom.toFixed(1)}]）`).toBe(true);
+}
+
 async function findClipViolations(scopeSelector: string, page: Page): Promise<readonly z.infer<typeof ClipViolationSchema>[]> {
   const raw: unknown = await page.evaluate(`((selector) => {
     const root = document.querySelector(selector);
@@ -258,10 +286,10 @@ async function findClipViolations(scopeSelector: string, page: Page): Promise<re
 
 describe.each(VIEWPORTS)("#2023 手机浏览器 $label 触屏测量", (viewport) => {
   describe.each(LOCALES)("语言 %s", (locale) => {
-    it("设备页：按钮与状态同行、热区到 44×44、字不被切断且页面不横滚", LONG_TIMEOUT, async () => {
+    it("设备页：按钮与状态同行、不重叠、撤掉弹窗与页内按钮热区到 44×44、字不被切断且页面不横滚", LONG_TIMEOUT, async () => {
       await withMobileDevicesBoard(viewport, locale, async (page) => {
         await openBoardPage(page, "devices", { press: tapEntry });
-        await page.getByTestId(`device-row-${DEVICES.staleUnusedId}`).waitFor({ state: "visible", ...ACTION_TIMEOUT });
+        await page.getByTestId(`device-row-${DEVICES.reenableId}`).waitFor({ state: "visible", ...ACTION_TIMEOUT });
 
         await expectNoHorizontalScroll(page, `设备页 ${viewport.label} ${locale}`);
         expect(await findClipViolations('[data-testid="devices-view"]', page)).toEqual([]);
@@ -269,6 +297,7 @@ describe.each(VIEWPORTS)("#2023 手机浏览器 $label 触屏测量", (viewport)
         const currentRow = page.getByTestId(`device-row-${DEVICES.currentId}`);
         const stalePushRow = page.getByTestId(`device-row-${DEVICES.stalePushId}`);
         const staleUnusedRow = page.getByTestId(`device-row-${DEVICES.staleUnusedId}`);
+        const reenableRow = page.getByTestId(`device-row-${DEVICES.reenableId}`);
 
         await expectSameRow(
           currentRow.getByTestId(`device-push-status-${DEVICES.currentId}`),
@@ -286,6 +315,30 @@ describe.each(VIEWPORTS)("#2023 手机浏览器 $label 触屏测量", (viewport)
         await expectMinTapTarget(stalePushRow.getByTestId(`device-test-push-${DEVICES.stalePushId}`), "备用机测试提醒按钮");
         await expectMinTapTarget(stalePushRow.getByRole("button").last(), "备用机撤掉按钮");
         await expectMinTapTarget(staleUnusedRow.getByRole("button").first(), "久未用设备撤掉按钮");
+
+        const reenableStatus = reenableRow.getByTestId(`device-push-status-${DEVICES.reenableId}`);
+        const reenableTestPush = reenableRow.getByTestId(`device-test-push-${DEVICES.reenableId}`);
+        const reenableRevoke = reenableRow.getByRole("button").last();
+        await expectMinTapTarget(reenableTestPush, "需重开设备测试提醒按钮");
+        await expectMinTapTarget(reenableRevoke, "需重开设备撤掉按钮");
+        await expectInsideViewport(reenableTestPush, viewport.width, "需重开设备测试提醒按钮");
+        await expectInsideViewport(reenableRevoke, viewport.width, "需重开设备撤掉按钮");
+        await expectNoOverlap(reenableStatus, reenableTestPush, `需重开设备状态与测试按钮 ${viewport.label} ${locale}`);
+        await expectNoOverlap(reenableTestPush, reenableRevoke, `需重开设备测试提醒与撤掉按钮 ${viewport.label} ${locale}`);
+
+        await staleUnusedRow.getByRole("button").first().tap(ACTION_TIMEOUT);
+        const dialog = page.getByTestId("device-revoke-dialog");
+        await dialog.waitFor({ state: "visible", ...ACTION_TIMEOUT });
+        await expectNoHorizontalScroll(page, `撤掉确认弹窗 ${viewport.label} ${locale}`);
+        expect(await findClipViolations('[data-testid="device-revoke-dialog"]', page)).toEqual([]);
+        const dialogButtons = dialog.getByRole("button");
+        expect(await dialogButtons.count()).toBe(2);
+        await expectMinTapTarget(dialogButtons.nth(0), "撤掉弹窗取消按钮");
+        await expectMinTapTarget(dialogButtons.nth(1), "撤掉弹窗确认按钮");
+        await expectInsideViewport(dialogButtons.nth(0), viewport.width, "撤掉弹窗取消按钮");
+        await expectInsideViewport(dialogButtons.nth(1), viewport.width, "撤掉弹窗确认按钮");
+        await dialogButtons.nth(0).tap(ACTION_TIMEOUT);
+        await dialog.waitFor({ state: "hidden", ...ACTION_TIMEOUT });
       });
     });
 
@@ -306,41 +359,43 @@ describe.each(VIEWPORTS)("#2023 手机浏览器 $label 触屏测量", (viewport)
         expect(hintText).not.toContain("orca tailscale check");
       });
     });
-  });
 
-  it("配对页身份失效（中文）：不横滚、不被切断、提示已收短、提交按钮热区到 44×44", LONG_TIMEOUT, async () => {
-    await withMobileDevicesBoard(viewport, "zh-CN", async (page) => {
-      await page.unroute("**/api/devices");
-      await page.route("**/api/devices", (route) =>
-        route.fulfill({
-          status: 401,
-          contentType: "application/json",
-          body: JSON.stringify({ defined: true, code: "UNAUTHORIZED", status: 401, message: "UNAUTHORIZED" }),
-        }),
-      );
-      const drawer = page.getByTestId("mobile-drawer-content").filter({ visible: true }).first();
-      const more = page.getByTestId("more-open-button").filter({ visible: true });
-      const trigger = page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first();
-      await more.first().or(trigger).first().waitFor({ state: "visible", ...ACTION_TIMEOUT });
-      if ((await more.count()) === 0) {
-        await trigger.tap(ACTION_TIMEOUT);
-        await drawer.getByTestId("more-open-button").filter({ visible: true }).waitFor({ state: "visible", ...ACTION_TIMEOUT });
-      }
-      const scope = (await drawer.count()) > 0 ? drawer : page;
-      await scope.getByTestId("more-open-button").filter({ visible: true }).tap(ACTION_TIMEOUT);
-      const devicesEntry = page.getByTestId("more-menu-popup").getByTestId("devices-open-button").filter({ visible: true });
-      await devicesEntry.waitFor({ state: "visible", ...ACTION_TIMEOUT });
-      await devicesEntry.tap(ACTION_TIMEOUT);
+    it("配对页身份失效：不横滚、不被切断、提示已收短、按钮热区到 44×44", LONG_TIMEOUT, async () => {
+      const expected = PAIRING_EXPIRED_CHECKS[locale];
+      await withMobileDevicesBoard(viewport, locale, async (page) => {
+        await page.unroute("**/api/devices");
+        await page.route("**/api/devices", (route) =>
+          route.fulfill({
+            status: 401,
+            contentType: "application/json",
+            body: JSON.stringify({ defined: true, code: "UNAUTHORIZED", status: 401, message: "UNAUTHORIZED" }),
+          }),
+        );
+        const drawer = page.getByTestId("mobile-drawer-content").filter({ visible: true }).first();
+        const more = page.getByTestId("more-open-button").filter({ visible: true });
+        const trigger = page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first();
+        await more.first().or(trigger).first().waitFor({ state: "visible", ...ACTION_TIMEOUT });
+        if ((await more.count()) === 0) {
+          await trigger.tap(ACTION_TIMEOUT);
+          await drawer.getByTestId("more-open-button").filter({ visible: true }).waitFor({ state: "visible", ...ACTION_TIMEOUT });
+        }
+        const scope = (await drawer.count()) > 0 ? drawer : page;
+        await scope.getByTestId("more-open-button").filter({ visible: true }).tap(ACTION_TIMEOUT);
+        const devicesEntry = page.getByTestId("more-menu-popup").getByTestId("devices-open-button").filter({ visible: true });
+        await devicesEntry.waitFor({ state: "visible", ...ACTION_TIMEOUT });
+        await devicesEntry.tap(ACTION_TIMEOUT);
 
-      const alert = page.getByTestId("error-banner");
-      await alert.waitFor({ state: "visible", ...ACTION_TIMEOUT });
+        const alert = page.getByTestId("error-banner");
+        await alert.waitFor({ state: "visible", ...ACTION_TIMEOUT });
 
-      await expectNoHorizontalScroll(page, `配对页身份失效 ${viewport.label}`);
-      expect(await findClipViolations('[data-testid="auth-required"]', page)).toEqual([]);
-      const alertText = await alert.innerText();
-      expect(alertText).toContain("配对已失效，请重新配对");
-      expect(alertText).not.toContain("身份凭证缺失、无效或已过期。");
-      await expectMinTapTarget(page.locator('[data-testid="auth-required"] button[type="submit"]'), "配对提交按钮");
+        await expectNoHorizontalScroll(page, `配对页身份失效 ${viewport.label} ${locale}`);
+        expect(await findClipViolations('[data-testid="auth-required"]', page)).toEqual([]);
+        const alertText = await alert.innerText();
+        expect(alertText).toMatch(expected.mustMatch);
+        expect(alertText).not.toContain(expected.mustNotContain);
+        await expectMinTapTarget(page.locator('[data-testid="auth-required"] button[type="submit"]'), "配对提交按钮");
+        await expectMinTapTarget(page.getByTestId("locale-toggle"), "配对页切换语言按钮");
+      });
     });
   });
 });
