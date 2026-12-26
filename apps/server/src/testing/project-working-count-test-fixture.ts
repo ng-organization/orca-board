@@ -1,20 +1,19 @@
-// 浏览器测试夹具：项目标题处理中数量与「等你回应」颜色一致。
-// 复用真后台 + 假 herdr-core + 预打包看板，只用编造的项目名、机器名和假数据。
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deriveLocalProjectId, type ProjectSummary } from "@orca-board/contract";
 import type { Page } from "playwright-core";
 import { z } from "zod";
-import type { HerdrStatus } from "../adapters/herdr-types.ts";
+import type { HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { bootWithBoardClock } from "../board-browser-test-fixture.ts";
 import { startServer } from "../index.ts";
-import { MIN, NOW, terminal } from "../service/board-activity-1124-test-fixture.ts";
+import { MIN, NOW, REPO_PROJECT_ID, terminal } from "../service/board-activity-1124-test-fixture.ts";
 import { FakeHerdrClient } from "../service/board-service-agent-writes-test-fixture.ts";
 import { reportFakeTerminalStatus } from "./background-command-status-test-fixture.ts";
 import { openDesktopSidebar, openPhoneDrawer } from "./board-activity-waiting-1125-test-fixture.ts";
 import { bootStalledScene } from "./board-stalled-test-fixture.ts";
 import { withBoardTools } from "./project-other-group-board-test-fixture.ts";
-import { claudeAt, type WatchdogRig } from "./watchdog-1168-test-fixture.ts";
+import { claudeAt, WatchdogScene, type WatchdogRig } from "./watchdog-1168-test-fixture.ts";
 import { silentClaude } from "./watchdog-parked-wait-test-fixture.ts";
 
 const VIEW_CONFIG = {
@@ -30,6 +29,7 @@ const HeaderFactsSchema = z.object({
   hasSpinner: z.boolean(),
   spinnerAriaHidden: z.string().nullable(),
   waitingBadgeText: z.string().nullable(),
+  titleTruncated: z.boolean(),
   countWraps: z.boolean(),
   countClipped: z.boolean(),
   headerFits: z.boolean(),
@@ -83,6 +83,8 @@ const READ_HEADER_SCRIPT = `((scopeSelector, projectName) => {
     }
   }
   const lineTops = new Set(textRects.map((r) => Math.round(r.top / 6)));
+  const title = header.querySelector('h2');
+  const titleTruncated = title !== null && title.scrollWidth > title.clientWidth + 1;
   const countRect = countNode.getBoundingClientRect();
   const headerRect = header.getBoundingClientRect();
   const spinningRowCount = [...section.querySelectorAll('[role="treeitem"][data-terminal-id] [data-status-dot="working"] svg.animate-spin')].filter(
@@ -95,8 +97,9 @@ const READ_HEADER_SCRIPT = `((scopeSelector, projectName) => {
     hasSpinner: spinner !== null,
     spinnerAriaHidden: spinner ? spinner.getAttribute('aria-hidden') : null,
     waitingBadgeText: waitingBadge ? (waitingBadge.textContent ?? '').trim() : null,
+    titleTruncated,
     countWraps: lineTops.size > 1,
-    countClipped: countRect.right > headerRect.right + 1,
+    countClipped: countRect.left < headerRect.left - 1 || countRect.right > headerRect.right + 1,
     headerFits: header.scrollWidth <= header.clientWidth + 1,
     pageOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
     spinningRowCount,
@@ -176,6 +179,61 @@ export async function setProjectExpanded(
 interface WorkingCountSceneOptions {
   readonly stalledMinutes: number;
   readonly clockNowMs: number;
+  readonly projectName?: string;
+}
+
+const FAST_POLL_TOML = "[herdr]\nmachine_poll_interval_ms = 200\n";
+
+async function bootWorkingCountRig(
+  boardDistDir: string,
+  terminals: readonly HerdrTerminal[],
+  projectName: string,
+): Promise<WatchdogRig> {
+  if (projectName === "widgets") {
+    return bootStalledScene({ boardDistDir, terminals });
+  }
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-working-count-")));
+  const configDir = join(root, "orca-home", "config");
+  mkdirSync(configDir, { recursive: true });
+  writeFileSync(join(configDir, "config.toml"), FAST_POLL_TOML, "utf8");
+  const scene = new WatchdogScene(terminals, {});
+  const server = await bootWithBoardClock(
+    (now) =>
+      startServer({
+        configOptions: {
+          env: {
+            ORCA_HOME: join(root, "orca-home"),
+            ORCA_PORT: "0",
+            XDG_RUNTIME_DIR: join(root, "xdg-run"),
+            XDG_DATA_HOME: join(root, "xdg-data"),
+          },
+          homeDir: join(root, "home"),
+        },
+        herdrClient: scene.client,
+        herdrDispatch: scene.dispatch,
+        projectResolver: {
+          resolveProject: () =>
+            Promise.resolve({ kind: "remote_repo", id: REPO_PROJECT_ID, machineCode: null, name: projectName }),
+          lookupRemoteRepo: (id) => Promise.resolve(id === REPO_PROJECT_ID ? "github.com/acme/widgets" : null),
+          clearCache: () => undefined,
+        },
+        sessionLocator: { locate: () => Promise.resolve({ kind: "empty" }) },
+        boardDistDir,
+        now,
+      }),
+    () => new Date(scene.core.clock.nowMs),
+  );
+  let stopped = false;
+  const stop = async (): Promise<void> => {
+    if (stopped) return;
+    stopped = true;
+    try {
+      await server.stop();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+  return { server, scene, root, stop };
 }
 
 export async function withWorkingCountScene(
@@ -185,10 +243,11 @@ export async function withWorkingCountScene(
     readonly openPage: (mode: ViewMode, locale: "zh-CN" | "en") => Promise<Page>;
   }) => Promise<void>,
 ): Promise<void> {
+  const projectName = options.projectName ?? "widgets";
   await withBoardTools(async (tools) => {
-    const rig = await bootStalledScene({
-      boardDistDir: tools.distDir,
-      terminals: [
+    const rig = await bootWorkingCountRig(
+      tools.distDir,
+      [
         claudeAt("t1", { name: "worker-alpha" }),
         claudeAt("t2", { name: "worker-beta" }),
         silentClaude("t3", null, options.stalledMinutes, { name: "worker-gamma" }),
@@ -201,7 +260,8 @@ export async function withWorkingCountScene(
           status: { state: "idle", app: "claude-code", msg: "Ready" },
         }),
       ],
-    });
+      projectName,
+    );
     rig.scene.core.clock.nowMs = options.clockNowMs;
     try {
       await body({
@@ -287,8 +347,6 @@ export async function withBackgroundCommandScene(
     readonly openPage: (mode: ViewMode, locale: "zh-CN" | "en") => Promise<Page>;
   }) => Promise<void>,
 ): Promise<void> {
-  const { mkdtempSync, realpathSync, rmSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
   const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-bg-count-")));
   const workDir = join(root, "demo-harbor");
   const homeDir = join(root, "demo-home");
