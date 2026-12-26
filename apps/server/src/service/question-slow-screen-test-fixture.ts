@@ -33,8 +33,7 @@ async function pullAllUntilSettled(board: ObservedBoard, agentIds: readonly stri
   const origList = board.server.questionService.listQuestions.bind(board.server.questionService);
   const inFlight = new Map<number, Promise<unknown>>();
   let nextId = 0;
-  let listCalls = 0;
-  let allListsSettled = true;
+  const listSettled: boolean[] = [];
   const readSpy = vi.spyOn(board.server.boardService, "readTerminalScreen").mockImplementation((...args) => {
     nextId += 1;
     const id = nextId;
@@ -43,10 +42,9 @@ async function pullAllUntilSettled(board: ObservedBoard, agentIds: readonly stri
     return tracked;
   });
   const listSpy = vi.spyOn(board.server.questionService, "listQuestions").mockImplementation(async () => {
-    listCalls += 1;
     const startedWithInFlight = inFlight.size > 0;
     const output = await origList();
-    if (startedWithInFlight || inFlight.size > 0) allListsSettled = false;
+    listSettled.push(!startedWithInFlight && inFlight.size === 0);
     return output;
   });
   try {
@@ -55,10 +53,9 @@ async function pullAllUntilSettled(board: ObservedBoard, agentIds: readonly stri
         await Promise.allSettled([...inFlight.values()]);
         throw new Error("waiting for previous screen read to settle");
       }
-      listCalls = 0;
-      allListsSettled = true;
+      listSettled.length = 0;
       const shown = await pullAllCards(board);
-      if (listCalls === 0 || !allListsSettled || inFlight.size > 0) {
+      if (listSettled.length === 0 || listSettled.some((settled) => !settled) || inFlight.size > 0) {
         await Promise.allSettled([...inFlight.values()]);
         throw new Error("last pull left a screen read in flight");
       }

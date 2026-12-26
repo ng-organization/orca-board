@@ -19,9 +19,12 @@ const CHOICE = askCall("toolu_choice", {
   options: [{ label: "先停下", description: "什么都不做" }, { label: "继续", description: "只清本机缓存" }],
 });
 
-afterEach(() => {
-  runDeviceRevokeCleanups();
-  vi.restoreAllMocks();
+afterEach(async () => {
+  try {
+    await runDeviceRevokeCleanups();
+  } finally {
+    vi.restoreAllMocks();
+  }
 });
 
 interface Scene {
