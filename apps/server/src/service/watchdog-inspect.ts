@@ -142,6 +142,20 @@ interface CollectedTerminals {
   readonly notInspected: readonly NotInspected[];
 }
 
+/**
+ * Board's conclusion on whether a resting terminal (`done`/`idle`) is still waiting on active
+ * background records; returns `undefined` when the board has no agent or the terminal is not resting.
+ */
+export function resolveBoardWaitingForBackground(
+  agent: Pick<AgentSummary, "status"> | undefined,
+  terminal: Pick<HerdrTerminal, "status" | "records">,
+): boolean | undefined {
+  if (agent === undefined) return undefined;
+  const state = terminal.status?.state;
+  if (state !== "done" && state !== "idle") return undefined;
+  return agent.status === "working" && hasActiveBackgroundRecords(terminal.records);
+}
+
 async function collectAiTerminals(options: WatchdogInspectOptions): Promise<CollectedTerminals> {
   const { terminals, machines } = await listAllTerminals(options);
   const machineCodes = await resolveMachineCodes(options, terminals);
@@ -159,10 +173,7 @@ async function collectAiTerminals(options: WatchdogInspectOptions): Promise<Coll
     });
     if (provider === null) return [];
     const agent = boardAgents.get(terminalId);
-    const waitingForBackground =
-      agent !== undefined && (terminal.status?.state === "done" || terminal.status?.state === "idle")
-        ? agent.status === "working" && hasActiveBackgroundRecords(terminal.records)
-        : undefined;
+    const waitingForBackground = resolveBoardWaitingForBackground(agent, terminal);
     return [{
       terminalId,
       name: agent?.name ?? terminal.labels[ORCA_NAME_LABEL] ?? terminal.name ?? terminal.address,

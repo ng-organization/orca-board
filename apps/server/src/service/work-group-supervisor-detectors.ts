@@ -262,6 +262,7 @@ export async function detectLeadQuotaExhaustion(
 ): Promise<QuotaExhaustionVerdict> {
   const state = input.lead.status?.state;
   if (state !== "error" && state !== "done" && state !== "blocked") return NO_EXHAUSTION;
+  if (input.waitingForBackground === true) return NO_EXHAUSTION;
 
   let recentScreen: string | null = null;
   if (input.readScreen !== undefined) {
@@ -278,7 +279,7 @@ export async function detectLeadQuotaExhaustion(
     const matchedPrompt = matchScreenQuotaPrompt(recentScreen);
     if (matchedPrompt !== null) return { exhausted: true, source: "screen_prompt", reason: matchedPrompt };
   }
-  if (input.waitingForBackground !== true && !hasWorkingChild(input.terminals, input.lead.address)) {
+  if (!hasWorkingChild(input.terminals, input.lead.address)) {
     const alias = input.resolvedAccountAlias ?? input.lead.labels["orca.account"];
     const account = findQuotaAccountByAlias(input.quotaOutput, alias);
     if (account !== null && isAccountQuotaExhausted(account)) {

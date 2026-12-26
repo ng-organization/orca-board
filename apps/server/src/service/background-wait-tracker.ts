@@ -34,6 +34,24 @@ function addAll(target: Set<string>, source: ReadonlySet<string>): void {
   }
 }
 
+function evaluateNonResting(
+  history: AgentBackgroundHistory,
+  activeIds: ReadonlySet<string>,
+  state: string | undefined,
+): boolean {
+  if (state === "working") {
+    history.workedSinceLastStop = true;
+  }
+  addAll(history.seenActiveIdsSinceLastStop, activeIds);
+  if (activeIds.size === 0) return false;
+  if (state !== "error" && state !== "blocked") return true;
+  if (history.lastStopActiveIds === null) return true;
+  if (hasAnyNew(activeIds, history.lastStopActiveIds) || history.endedSinceLastStop) {
+    return true;
+  }
+  return history.lastStopWaiting;
+}
+
 /**
  * In-memory per-agent tracker deciding whether active background records still count as
  * "waiting" when the terminal stops (`done` or `idle`), so long-lived dev servers do not
@@ -67,11 +85,7 @@ export class BackgroundWaitTracker {
     }
 
     if (!isRestingState(state)) {
-      if (state === "working") {
-        history.workedSinceLastStop = true;
-      }
-      addAll(history.seenActiveIdsSinceLastStop, activeIds);
-      return activeIds.size > 0;
+      return evaluateNonResting(history, activeIds, state);
     }
 
     if (activeIds.size === 0) {
@@ -115,6 +129,14 @@ export class BackgroundWaitTracker {
 
   delete(agentId: AgentId): void {
     this.historyByAgent.delete(agentId);
+  }
+
+  prune(liveAgentIds: ReadonlySet<AgentId>): void {
+    for (const agentId of this.historyByAgent.keys()) {
+      if (!liveAgentIds.has(agentId)) {
+        this.historyByAgent.delete(agentId);
+      }
+    }
   }
 
   private getOrCreate(agentId: AgentId): AgentBackgroundHistory {

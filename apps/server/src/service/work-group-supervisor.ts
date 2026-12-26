@@ -1,6 +1,7 @@
 import {
   DEFAULT_ORCHESTRATION_LIMITS,
   type AccountBindingEntry,
+  type AgentId,
   type AiProgramEntry,
   type GetWatchdogStatusOutput,
   type MainAheadWatchEntry,
@@ -39,7 +40,7 @@ const MS_PER_SECOND = 1_000;
 export interface WorkGroupSupervisorOptions extends Pick<SupervisorScanDeps, "sessionLocator" | "activeSpawningAgentIds" | "desktopRegistryPath"> {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
-  readonly boardService: Pick<BoardService, "listMachineStates">;
+  readonly boardService: Pick<BoardService, "listMachineStates"> & Partial<Pick<BoardService, "listAgents">>;
   readonly store: Pick<StoragePort, "ensureMachineCode">;
   readonly roles: readonly RoleEntry[];
   readonly aiPrograms: readonly AiProgramEntry[];
@@ -158,6 +159,7 @@ export class WorkGroupSupervisor {
       }),
       seenHeadByWatchId: new Map<string, string>(),
       backgroundWaitTracker: new BackgroundWaitTracker(),
+      unavailableStopLogKeys: new Map<AgentId, string>(),
       ...(options.runGit !== undefined ? { runGit: options.runGit } : {}),
       logger: options.logger,
       now,

@@ -5,6 +5,8 @@ import {
   OrcaSlotsDocSchema,
   WorkGroupInboxDocSchema,
   workGroupInboxDocName,
+  type AgentId,
+  type AgentSummary,
   type MainAheadWatchEntry,
   type OrchestrationLimits,
   type SupervisorNotice,
@@ -17,9 +19,11 @@ import type { HerdrClientPort, HerdrListResult, HerdrTerminal } from "../adapter
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { GitRunner } from "../adapters/project-resolver-git.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
+import { recognizeAgentProvider } from "./agent-recognition.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BackgroundWaitTracker } from "./background-wait-tracker.ts";
 import type { BoardService } from "./board-service.ts";
+import { resolveBoardWaitingForBackground } from "./watchdog-inspect.ts";
 import { isAwaitingAnswer, tagEntryToAnswer } from "./work-group-asks.ts";
 import type { DesktopRegistryPath } from "./work-group-desktop-registry.ts";
 import { retryPendingLeadAndBaseStops } from "./work-group-disband-own.ts";
@@ -47,7 +51,7 @@ import {
 } from "./work-group-terminal-address.ts";
 
 export interface SupervisorScanDeps extends QuotaScanDeps {
-  readonly boardService: Pick<BoardService, "listMachineStates">;
+  readonly boardService: Pick<BoardService, "listMachineStates"> & Partial<Pick<BoardService, "listAgents">>;
   readonly store: Pick<StoragePort, "ensureMachineCode">;
   readonly authService?: AuthService;
   readonly sessionLocator?: SessionLocatorPort;
@@ -59,6 +63,7 @@ export interface SupervisorScanDeps extends QuotaScanDeps {
   readonly mainAheadWatches: readonly MainAheadWatchEntry[];
   readonly seenHeadByWatchId: Map<string, string>;
   readonly backgroundWaitTracker: BackgroundWaitTracker;
+  readonly unavailableStopLogKeys?: Map<AgentId, string>;
   readonly runGit?: GitRunner;
   readonly now: () => Date;
 }
@@ -121,6 +126,68 @@ function collectReportNotices(
   return { notices, heldKeys };
 }
 
+function readBoardAgentsByTerminalId(
+  boardService: SupervisorScanDeps["boardService"],
+): ReadonlyMap<string, AgentSummary> {
+  if (boardService.listAgents === undefined) return new Map();
+  const { projects } = boardService.listAgents({ kind: "owner" });
+  return new Map(
+    projects.flatMap((project) => project.agents.map((agent) => [agent.terminalId, agent] as const)),
+  );
+}
+
+function logUnavailableBackgroundOnce(params: {
+  readonly deps: SupervisorScanDeps;
+  readonly agentId: AgentId;
+  readonly groupId: WorkGroupRosterDoc["groupId"];
+  readonly leadTerminalId: string;
+  readonly lead: HerdrTerminal;
+}): void {
+  const state = params.lead.status?.state;
+  const keys = params.deps.unavailableStopLogKeys;
+  if (state !== "done" && state !== "error" && state !== "blocked") {
+    keys?.delete(params.agentId);
+    return;
+  }
+  const stopKey = `${state}:${String(params.lead.status_ms ?? params.lead.created_ms)}`;
+  if (keys?.get(params.agentId) === stopKey) return;
+  keys?.set(params.agentId, stopKey);
+  params.deps.logger.warn("supervisor_lead_background_records_unavailable", {
+    groupId: params.groupId,
+    leadTerminalId: params.leadTerminalId,
+    leadAddress: params.lead.address,
+  });
+}
+
+function pruneUnavailableStopLogKeys(
+  keys: Map<AgentId, string> | undefined,
+  liveLeadAgentIds: ReadonlySet<AgentId>,
+): void {
+  if (keys === undefined) return;
+  for (const agentId of keys.keys()) {
+    if (!liveLeadAgentIds.has(agentId)) keys.delete(agentId);
+  }
+}
+
+function shouldSkipUnavailableLead(params: {
+  readonly deps: SupervisorScanDeps;
+  readonly agentId: AgentId;
+  readonly roster: WorkGroupRosterDoc;
+  readonly lead: HerdrTerminal;
+}): boolean {
+  if (params.lead.records !== undefined) return false;
+  const provider = recognizeAgentProvider({ terminal: params.lead, persistedProvider: null });
+  if (provider === "claude_code") return false;
+  logUnavailableBackgroundOnce({
+    deps: params.deps,
+    agentId: params.agentId,
+    groupId: params.roster.groupId,
+    leadTerminalId: params.roster.leadTerminalId,
+    lead: params.lead,
+  });
+  return true;
+}
+
 function collectWaitingBackgroundGroupIds(params: {
   readonly deps: SupervisorScanDeps;
   readonly rosters: readonly WorkGroupRosterDoc[];
@@ -129,6 +196,8 @@ function collectWaitingBackgroundGroupIds(params: {
   readonly nowMs: number;
 }): ReadonlySet<string> {
   const waiting = new Set<string>();
+  const liveLeadAgentIds = new Set<AgentId>();
+  const boardAgents = readBoardAgentsByTerminalId(params.deps.boardService);
   const matchesRef = (address: string, leadTerminalId: string): boolean =>
     sameTerminalRef(address, leadTerminalId, params.machineCtx);
   for (const roster of params.rosters) {
@@ -137,27 +206,22 @@ function collectWaitingBackgroundGroupIds(params: {
     const resolved = resolveTerminalRef(roster.leadTerminalId, params.machineCtx);
     const parsedAgentId = AgentIdSchema.safeParse(resolved.terminalId);
     if (!parsedAgentId.success) continue;
-    if (lead.records === undefined) {
-      const state = lead.status?.state;
-      if (state === "done" || state === "error" || state === "blocked") {
-        params.deps.logger.warn("supervisor_lead_background_records_unavailable", {
-          groupId: roster.groupId,
-          leadTerminalId: roster.leadTerminalId,
-          leadAddress: lead.address,
-        });
-      }
-      continue;
-    }
-    const waitingByTracker = params.deps.backgroundWaitTracker.evaluate(parsedAgentId.data, lead);
+    liveLeadAgentIds.add(parsedAgentId.data);
+    if (shouldSkipUnavailableLead({ deps: params.deps, agentId: parsedAgentId.data, roster, lead })) continue;
+    params.deps.unavailableStopLogKeys?.delete(parsedAgentId.data);
+    const trackerWaiting = params.deps.backgroundWaitTracker.evaluate(parsedAgentId.data, lead);
+    const boardWaiting = resolveBoardWaitingForBackground(boardAgents.get(resolved.terminalId), lead);
     if (isLeadWaitingOnBackground({
       lead,
-      waitingByTracker,
+      waitingByTracker: boardWaiting ?? trackerWaiting,
       backgroundWaitMinutes: params.deps.limits.backgroundWaitMinutes,
       nowMs: params.nowMs,
     })) {
       waiting.add(roster.groupId);
     }
   }
+  params.deps.backgroundWaitTracker.prune(liveLeadAgentIds);
+  pruneUnavailableStopLogKeys(params.deps.unavailableStopLogKeys, liveLeadAgentIds);
   return waiting;
 }
 
