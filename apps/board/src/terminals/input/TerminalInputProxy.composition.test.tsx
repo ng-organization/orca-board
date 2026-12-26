@@ -273,3 +273,27 @@ it("sends committed text immediately when focus stays and preserves order before
   expect(h.sent).toEqual(["你好", "\r"]);
   expect(h.proxy.value).toBe("");
 });
+
+it("sends the same text typed again after a blur that came before compositionend", async () => {
+  vi.useFakeTimers();
+  const h = renderProxy();
+  fireEvent.compositionStart(h.proxy);
+  h.proxy.value = "y";
+  fireEvent.input(h.proxy);
+  act(() => {
+    h.proxy.blur();
+  });
+  fireEvent.compositionEnd(h.proxy, { data: "y" });
+  await flushMicrotasks();
+  act(() => {
+    vi.advanceTimersByTime(400);
+  });
+  expect(h.sent).toEqual(["y"]);
+
+  act(() => {
+    h.proxy.focus();
+  });
+  h.proxy.value = "y";
+  fireEvent.input(h.proxy);
+  expect(h.sent).toEqual(["y", "y"]);
+});

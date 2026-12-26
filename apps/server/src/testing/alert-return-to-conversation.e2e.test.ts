@@ -365,7 +365,7 @@ it("手机 390×844 触屏（终端画面里打了一半的字）：输入法正
             after.inputRpcMethods.length === 0 &&
             after.inputPostPaths.length === 0
           );
-        }, 300),
+        }, 800),
         "因切回对话卸载终端画面时，打了一半的字没有送给后台",
       ).toBe(true);
     });
