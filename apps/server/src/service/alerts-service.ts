@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   ALLOWED_PUSH_ENDPOINT_HOSTS, buildAlertNavigationUrl, isAllowedPushEndpointUrl,
-  type AgentId, type BoardLocale, type ContractInputs, type ContractOutputs, type DeviceId, type DevicePushStatus,
+  type AgentId, type AlertTriggeredItem, type BoardLocale, type ContractInputs, type ContractOutputs, type DeviceId, type DevicePushStatus,
   type GetPushConfigOutput, type PushClientKind, type ReportPresenceInput, type ReportPresenceOutput,
   type RotateVapidOutput, type SendTestPushInput, type SendTestPushOutput, type SubscribePushInput,
   type SubscribePushOutput, type UnsubscribePushOutput,
@@ -118,12 +118,14 @@ function parseIsoMs(raw: string | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function readAgentNotificationTiming(boardService: BoardService, agentId: AgentId): {
+interface AgentNotificationTiming {
   readonly terminalId: string;
   readonly statusMs: number | null;
   readonly statusState: string | null;
   readonly lastOutputMs: number | null;
-} {
+}
+
+function readAgentNotificationTiming(boardService: BoardService, agentId: AgentId): AgentNotificationTiming {
   const runtime = boardService.getAgentRuntime(agentId);
   const terminalId = runtime?.summary.terminalId ?? agentId;
   const terminal = runtime?.terminal;
@@ -139,6 +141,23 @@ function readAgentNotificationTiming(boardService: BoardService, agentId: AgentI
   }
   const statusMs = terminal?.status_ms ?? parseIsoMs(runtime?.summary.statusSince) ?? null;
   return { terminalId, statusMs, statusState, lastOutputMs };
+}
+
+function transferPendingPushTimings(
+  pendingTimings: WeakMap<AlertTriggeredItem, AgentNotificationTiming>,
+  original: AlertTriggeredDraft,
+  enriched: AlertTriggeredDraft,
+): void {
+  if (enriched === original) return;
+  for (let i = 0; i < enriched.items.length; i += 1) {
+    const originalItem = original.items[i];
+    const enrichedItem = enriched.items[i];
+    if (originalItem === undefined || enrichedItem === undefined || enrichedItem === originalItem) continue;
+    const timing = pendingTimings.get(originalItem);
+    if (timing === undefined) continue;
+    pendingTimings.set(enrichedItem, timing);
+    pendingTimings.delete(originalItem);
+  }
 }
 
 class AlertsServiceImpl implements AlertsService {
@@ -185,6 +204,7 @@ class AlertsServiceImpl implements AlertsService {
       getAgent: (agentId) => options.boardService.getAgentRuntime(agentId)?.summary ?? null,
       isPushWanted: () => selectEligibleMobileSubscriptions(options.store, this.currentVapid.publicKey).length > 0,
     });
+    const pendingPushTimings = new WeakMap<AlertTriggeredItem, AgentNotificationTiming>();
     this.pushQueue = createAlertsPushQueue({
       locale: this.locale,
       baseFilterPrivateText: buildFilterPrivateText(privacyFilter, this.locale),
@@ -192,11 +212,17 @@ class AlertsServiceImpl implements AlertsService {
       nowMs: () => this.now().getTime(),
       deliver: (job, cancelSignal) => this.buildSender(this.currentVapid, cancelSignal).deliver(job),
       selectEligibleTargets: () => selectEligibleMobileSubscriptions(options.store, this.currentVapid.publicKey),
-      enrichDraft: (draft) => enrichDraftWithQuestionIds(draft, (agentId) => this.questionLookup.findQuestionId(agentId)),
+      enrichDraft: (draft) => {
+        const enriched = enrichDraftWithQuestionIds(draft, (agentId) => this.questionLookup.findQuestionId(agentId));
+        transferPendingPushTimings(pendingPushTimings, draft, enriched);
+        return enriched;
+      },
       onDelivered: (items) => {
         const nowMs = this.now().getTime();
         for (const item of items) {
-          const timing = readAgentNotificationTiming(options.boardService, item.agentId);
+          const timing = pendingPushTimings.get(item);
+          pendingPushTimings.delete(item);
+          if (timing === undefined) continue;
           this.notificationLedger.markReported({
             terminalId: timing.terminalId,
             statusMs: timing.statusMs,
@@ -219,7 +245,7 @@ class AlertsServiceImpl implements AlertsService {
           return true;
         }
         const timing = readAgentNotificationTiming(options.boardService, item.agentId);
-        return this.notificationLedger.hasReported({
+        const suppressed = this.notificationLedger.hasReported({
           terminalId: timing.terminalId,
           statusMs: timing.statusMs,
           audience: "owner",
@@ -227,6 +253,10 @@ class AlertsServiceImpl implements AlertsService {
           statusState: timing.statusState,
           currentLastOutputMs: timing.lastOutputMs,
         });
+        if (!suppressed) {
+          pendingPushTimings.set(item, timing);
+        }
+        return suppressed;
       },
       emitSseAlert: (draft) => { this.emitSseAlert(draft); },
       sendWebPush: (draft) => { this.pushQueue.enqueue(draft); },
