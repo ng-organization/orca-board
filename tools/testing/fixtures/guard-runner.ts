@@ -10,6 +10,8 @@ export { writeExecutableScript };
 const DEFAULT_POSIX_TOOLS = ["bash", "env", "dirname", "readlink", "cat"] as const;
 const FALLBACK_SYSTEM_PATH = "/usr/bin:/bin";
 const SIGTERM_GRACE_MS = 1_000;
+const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+const IS_WINDOWS = process.platform === "win32";
 
 interface TrackedChild {
   readonly pid: number;
@@ -17,9 +19,36 @@ interface TrackedChild {
   readonly home: string | undefined;
   readonly exited: Promise<void>;
   readonly isExited: () => boolean;
+  readonly isLeaderExited: () => boolean;
 }
 
 const activeChildren = new Set<TrackedChild>();
+
+const signalHandlers = new Map<NodeJS.Signals, () => void>();
+
+function removeSignalForwarders(): void {
+  for (const [signal, handler] of signalHandlers) {
+    process.removeListener(signal, handler);
+  }
+  signalHandlers.clear();
+}
+
+function attachSignalForwarders(): void {
+  if (signalHandlers.size > 0) return;
+  for (const signal of FORWARDED_SIGNALS) {
+    const handler = (): void => {
+      for (const entry of activeChildren) {
+        if (!IS_WINDOWS || !entry.isLeaderExited()) {
+          signalProcessGroup(entry.pid, "SIGKILL");
+        }
+      }
+      removeSignalForwarders();
+      process.kill(process.pid, signal);
+    };
+    signalHandlers.set(signal, handler);
+    process.once(signal, handler);
+  }
+}
 
 function belongsToDir(targetDir: string, candidate: string | undefined): boolean {
   if (candidate === undefined || candidate.length === 0) return false;
@@ -27,12 +56,19 @@ function belongsToDir(targetDir: string, candidate: string | undefined): boolean
   return candidate === targetDir || candidate.startsWith(prefix);
 }
 
-function signalProcess(pid: number, signal: NodeJS.Signals): void {
+/**
+ * 向子进程组发信号（非 Windows 用 `-pid`，Windows 用 `pid`）。
+ * 忽略无效进程号（`<= 0`）与已退出（`ESRCH`），返回是否实际发出信号。
+ */
+function signalProcessGroup(pid: number, signal: NodeJS.Signals): boolean {
+  if (pid <= 0) return false;
+  const target = IS_WINDOWS ? pid : -pid;
   try {
-    process.kill(pid, signal);
+    process.kill(target, signal);
+    return true;
   } catch (err: unknown) {
     if (err instanceof Error && "code" in err && err.code === "ESRCH") {
-      return;
+      return false;
     }
     throw err;
   }
@@ -59,13 +95,15 @@ async function waitForExit(entry: TrackedChild, timeoutMs: number): Promise<bool
 
 async function stopTrackedChild(entry: TrackedChild): Promise<void> {
   if (entry.isExited()) return;
-  signalProcess(entry.pid, "SIGTERM");
+  if (IS_WINDOWS && entry.isLeaderExited()) return;
+  if (!signalProcessGroup(entry.pid, "SIGTERM")) return;
   if (await waitForExit(entry, SIGTERM_GRACE_MS)) return;
-  signalProcess(entry.pid, "SIGKILL");
+  if (IS_WINDOWS && entry.isLeaderExited()) return;
+  if (!signalProcessGroup(entry.pid, "SIGKILL")) return;
   await waitForExit(entry, SIGTERM_GRACE_MS);
 }
 
-/** 停掉 cwd 或 HOME 落在 `dir` 里、且仍未退出的子进程：先发 SIGTERM，超时未退再发 SIGKILL。 */
+/** 停掉 cwd 或 HOME 落在 `dir` 里、且仍未退出的子进程组：先发 SIGTERM，超时未退再发 SIGKILL。 */
 export async function stopGuardProcesses(dir: string): Promise<void> {
   const targets = [...activeChildren].filter(
     (entry) => belongsToDir(dir, entry.cwd) || belongsToDir(dir, entry.home),
@@ -183,10 +221,12 @@ export function spawnCommand(params: {
     const child = spawn(params.bin, params.args, {
       cwd: params.cwd,
       env: params.env,
+      detached: !IS_WINDOWS,
       stdio: [params.stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
     });
     let resolveExited: (() => void) | undefined;
     let exitedFlag = false;
+    let leaderExitedFlag = false;
     const tracked: TrackedChild | undefined =
       child.pid !== undefined
         ? {
@@ -197,15 +237,21 @@ export function spawnCommand(params: {
               resolveExited = done;
             }),
             isExited: () => exitedFlag,
+            isLeaderExited: () => leaderExitedFlag,
           }
         : undefined;
     if (tracked !== undefined) {
       activeChildren.add(tracked);
+      attachSignalForwarders();
     }
     const markExited = (): void => {
       if (tracked !== undefined && !exitedFlag) {
         exitedFlag = true;
+        leaderExitedFlag = true;
         activeChildren.delete(tracked);
+        if (activeChildren.size === 0) {
+          removeSignalForwarders();
+        }
         resolveExited?.();
       }
     };
@@ -213,6 +259,9 @@ export function spawnCommand(params: {
     const stderrChunks: Buffer[] = [];
     child.stdout?.on("data", (c: Buffer) => stdoutChunks.push(c));
     child.stderr?.on("data", (c: Buffer) => stderrChunks.push(c));
+    child.on("exit", () => {
+      leaderExitedFlag = true;
+    });
     child.on("error", (err) => {
       markExited();
       rejectPromise(err);
