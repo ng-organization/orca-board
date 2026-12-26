@@ -591,7 +591,7 @@ const INSPECT_APPROVAL_DOCK_JS = String.raw`(({ questionId, noticeTestId }) => {
   const blocks = [];
   let boxKind = "none";
 
-  if (cmdEl && cmdEl.tagName !== "PRE") {
+  if (cmdEl && cmdEl.tagName !== "PRE" && cmdEl.getAttribute("data-fields-box") !== "true") {
     boxKind = "screen_box";
     explanationVisualLines = 0;
     let rowContainer = cmdEl;
@@ -635,7 +635,9 @@ const INSPECT_APPROVAL_DOCK_JS = String.raw`(({ questionId, noticeTestId }) => {
   } else if (cmdEl) {
     boxKind = "pre_blocks";
     const preList = [
-      ...card.querySelectorAll('pre[data-testid="question-command-text"], pre[data-testid="question-input-preview"]'),
+      ...card.querySelectorAll(
+        'pre[data-testid="question-command-text"], pre[data-testid="question-input-preview"], [data-fields-box="true"][data-testid="question-command-text"], [data-fields-box="true"][data-testid="question-input-preview"]',
+      ),
     ].filter(isShown);
     for (const pre of preList) {
       const lh = Number.parseFloat(getComputedStyle(pre).lineHeight) || 20.8;

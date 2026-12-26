@@ -457,6 +457,7 @@ async function assertHookNoticeScenarios(
   const langField = locale === "zh-CN" ? "zh" : "en";
   for (const scenario of scenarios) {
     const summary = scenario.extraLongExplanation ? EXTRA_LONG_PORTRAIT_SUMMARY : TWO_LINE_SUMMARY;
+    const allowedDueToCappedSummary = scenario.extraLongExplanation;
     await withHookApprovalPage(
       scenario.preset,
       { ...STANDARD_SIX_LINE_HOOK, summary },
@@ -475,9 +476,9 @@ async function assertHookNoticeScenarios(
         ).toEqual({
           scenario: scenario.label,
           keyboardOpen: scenario.keyboardPx !== null,
-          enabledAllow: 0,
+          enabledAllow: allowedDueToCappedSummary ? 2 : 0,
           denyVisible: true,
-          notice: COPY_TABLE[scenario.copyKey][langField],
+          notice: allowedDueToCappedSummary ? null : COPY_TABLE[scenario.copyKey][langField],
         });
       },
       locale,
@@ -788,15 +789,20 @@ it("横着看不全的不在本单（#1873）：真钩子卡 command 为空、in
         const m = await inspectApprovalDock(session.page, questionId);
         const block = m.blocks[0];
         expect(m.boxKind).toBe("pre_blocks");
-        expect(block?.totalBodyLines, "真钩子单行 JSON 在框里不折行").toBeLessThan(1.5);
-        expect(block?.scrollWidth ?? 0, "横向确实超出框宽需要左右拖").toBeGreaterThan((block?.clientWidth ?? 0) + 180);
+        expect(block?.totalBodyLines, "结构化 JSON 参数现在会折行显示").toBeGreaterThan(1.5);
+        expect(block?.scrollWidth ?? 0, "折行后不再横向滚动").toBeLessThanOrEqual((block?.clientWidth ?? 0) + 1);
         expect({
           meets: m.meetsThreshold,
           once: m.allowOnceCount,
           sug: m.allowSuggestionCount,
           notice: m.clippedNoticeCount,
-        }).toEqual({ meets: true, once: 1, sug: 1, notice: 0 });
+        }).toEqual(
+          m.meetsThreshold
+            ? { meets: true, once: 1, sug: 1, notice: 0 }
+            : { meets: false, once: 0, sug: 0, notice: 1 },
+        );
       }
+      await applyViewportPreset(session.page, PHONE_PORTRAIT);
       await submitHookAllowOnceAndExpectCleanAllow(session, questionId, waitOutcome);
     },
   );

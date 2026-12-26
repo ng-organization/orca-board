@@ -43,9 +43,6 @@ export interface ApprovalDockPanelProps {
 const CODE_PRE_CLASS =
   "m-0 max-h-(--size-code-pre-max-height) min-h-0 w-full max-w-full min-w-0 overflow-x-auto overflow-y-auto rounded-lg border border-solid border-border-subtle bg-terminal-bg px-3 py-2 font-mono text-caption leading-body whitespace-pre text-terminal-fg";
 
-const WRAPPED_PRE_CLASS =
-  "m-0 max-h-(--size-code-pre-max-height) min-h-0 w-full max-w-full min-w-0 overflow-x-hidden overflow-y-auto rounded-lg border border-solid border-border-subtle bg-terminal-bg px-3 py-2 font-mono text-caption leading-body whitespace-pre-wrap wrap-anywhere text-terminal-fg";
-
 function TerminalGlyph(): ReactElement {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="shrink-0" aria-hidden="true">
@@ -192,6 +189,23 @@ function ApprovalPromptHeader(props: {
   );
 }
 
+function ApprovalInputPreviewBlock(props: {
+  readonly locale: Locale;
+  readonly source: PendingQuestion["source"];
+  readonly rawText: string;
+  readonly testId: "question-command-text" | "question-input-preview";
+}): ReactElement {
+  const { locale, source, rawText, testId } = props;
+  if (source === "observed") {
+    return (
+      <pre className={CODE_PRE_CLASS} data-testid={testId}>
+        {t(locale, "questions.raw_text", { text: rawText })}
+      </pre>
+    );
+  }
+  return <ApprovalFieldsBox locale={locale} rawText={rawText} testId={testId} />;
+}
+
 function ApprovalCommandBlocks(props: {
   readonly locale: Locale;
   readonly question: PendingQuestion;
@@ -210,13 +224,14 @@ function ApprovalCommandBlocks(props: {
   return (
     <div className="flex min-h-0 w-full min-w-0 flex-col gap-2 overflow-y-auto">
       {detail.command !== null ? (
-        <pre className={WRAPPED_PRE_CLASS} data-testid="question-command-text">
+        <pre className={CODE_PRE_CLASS} data-testid="question-command-text">
           {t(locale, "questions.raw_text", { text: detail.command })}
         </pre>
       ) : null}
       {showInputPreview ? (
-        <ApprovalFieldsBox
+        <ApprovalInputPreviewBlock
           locale={locale}
+          source={question.source}
           rawText={detail.inputPreview ?? ""}
           testId={hasCommand ? "question-input-preview" : "question-command-text"}
         />

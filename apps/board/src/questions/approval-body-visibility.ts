@@ -272,20 +272,14 @@ function measureCardBodyBlocks(
   initialBottom: number,
 ): CardVisibilityOutcome {
   const boxes = collectBodyBoxes(cardEl, selector);
-  const firstBox = boxes[0];
-  if (firstBox === undefined) {
+  if (boxes.length === 0) {
     return { hasBodyBoxes: false, meetsThreshold: true, canFitAtMaxBoxHeight: true };
   }
-  if (firstBox.tagName !== "PRE") {
-    const outcome =
-      firstBox.getAttribute("data-fields-box") === "true"
-        ? measurePreElement(firstBox, cardEl, boundaryEl, initialTop, initialBottom)
-        : measureScreenBoxElement(firstBox, cardEl, boundaryEl, initialTop, initialBottom);
-    return { hasBodyBoxes: true, ...outcome };
-  }
-  const outcomes = boxes
-    .filter((el) => el.tagName === "PRE")
-    .map((pre) => measurePreElement(pre, cardEl, boundaryEl, initialTop, initialBottom));
+  const outcomes = boxes.map((box) =>
+    box.tagName === "PRE" || box.getAttribute("data-fields-box") === "true"
+      ? measurePreElement(box, cardEl, boundaryEl, initialTop, initialBottom)
+      : measureScreenBoxElement(box, cardEl, boundaryEl, initialTop, initialBottom),
+  );
   return {
     hasBodyBoxes: true,
     meetsThreshold: outcomes.every((o) => o.meetsThreshold),
