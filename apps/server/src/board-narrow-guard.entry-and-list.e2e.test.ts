@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { withBoardBrowserContext } from "./board-browser-test-fixture.ts";
+import { expandCollapsedProjects, withBoardBrowserContext } from "./board-browser-test-fixture.ts";
 import {
   DEFAULT_NARROW_VIEWPORT,
   NARROW_GUARD_LOCALES,
@@ -10,9 +10,9 @@ import {
 } from "./testing/board-narrow-guard-test-fixture.ts";
 
 for (const locale of NARROW_GUARD_LOCALES) {
-  it(`窄屏检查 entry-and-list（${locale}）：390/320 配对页与对话列表页无横向溢出、切断无省略或新增小热区`, async () => {
+  it(`窄屏检查 entry-and-list（${locale}）：390/320 配对页与展开态对话列表页无横向溢出、切断无省略或新增小热区`, async () => {
     await withNarrowGuardBoard(`entry-${locale}`, async (env) => {
-      await withBoardBrowserContext({ locale, viewport: DEFAULT_NARROW_VIEWPORT }, async (context) => {
+      await withBoardBrowserContext({ locale, viewport: DEFAULT_NARROW_VIEWPORT, hasTouch: true }, async (context) => {
         const page = await context.newPage();
         for (const viewport of NARROW_GUARD_VIEWPORTS) {
           await page.setViewportSize(viewport);
@@ -26,6 +26,7 @@ for (const locale of NARROW_GUARD_LOCALES) {
         }
         await page.goto(new URL(`/#code=${encodeURIComponent(env.code)}`, env.server.baseUrl).href);
         await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
+        await expandCollapsedProjects(page);
         for (const viewport of NARROW_GUARD_VIEWPORTS) {
           await page.setViewportSize(viewport);
           const list = await measureNarrowPageViolations(page);
@@ -36,6 +37,21 @@ for (const locale of NARROW_GUARD_LOCALES) {
           expect(hitCheck.unexpected, `${locale} ${String(viewport.width)}px 列表页无新增小热区`).toEqual([]);
           expect(hitCheck.resolved, `${locale} ${String(viewport.width)}px 列表页已修小热区需从例外表删除`).toEqual([]);
         }
+        await page.evaluate(`(() => {
+          const probe = document.createElement("div");
+          probe.id = "narrow-guard-negative-probe";
+          probe.style.cssText = "position:fixed;top:0;left:0;z-index:9999;background:#fff;";
+          probe.innerHTML =
+            '<div style="width:80px;overflow:hidden;white-space:nowrap;font-size:14px"><span>被硬裁切且没有省略号的长文本测试内容</span></div>' +
+            '<div style="width:32px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px">非常长的省略标题文字内容</div>' +
+            '<button type="button" style="width:20px;height:20px;padding:0;border:0">小按钮</button>';
+          document.body.appendChild(probe);
+        })()`);
+        const negative = await measureNarrowPageViolations(page);
+        await page.evaluate(`document.getElementById("narrow-guard-negative-probe")?.remove()`);
+        expect(negative.clippedWithoutEllipsis.length, `${locale} 负向校验必须抓到切断无省略号`).toBeGreaterThan(0);
+        expect(negative.ellipsisUnderThreeChars.length, `${locale} 负向校验必须抓到省略后不足 3 字`).toBeGreaterThan(0);
+        expect(negative.tinyHitTarget.some((label) => label.includes("小按钮")), `${locale} 负向校验必须抓到新增小热区`).toBe(true);
       });
     });
   });

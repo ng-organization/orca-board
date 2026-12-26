@@ -20,7 +20,9 @@ import {
 } from "../layout/layout-rules.ts";
 import { checkUnusedI18nKeys } from "./key-scan.ts";
 import { parseDictionaryModule } from "./parser.ts";
+import { checkProgramNameDeadKeys } from "./ui-copy-program-names.ts";
 import { checkPairedUiCopyEntries } from "./ui-copy-rules.ts";
+import { checkSlotDeadKeys } from "./ui-copy-slot-limits.ts";
 
 export { GitTrackedFilesSchema, RepoRelativePathSchema, type I18nViolation };
 
@@ -129,6 +131,7 @@ async function checkPairedFeatureModule(
   enPath: string,
   source: I18nCheckSource,
   allZhKeys: Map<string, ParsedMessageEntry>,
+  allEnKeys: Map<string, ParsedMessageEntry>,
   violations: I18nViolation[],
 ): Promise<void> {
   const [zhRaw, enRaw] = await Promise.all([
@@ -159,6 +162,11 @@ async function checkPairedFeatureModule(
       });
     } else {
       allZhKeys.set(key, entry);
+    }
+  }
+  for (const [key, entry] of enMod.entries.entries()) {
+    if (!allEnKeys.has(key)) {
+      allEnKeys.set(key, entry);
     }
   }
 }
@@ -227,13 +235,16 @@ export async function checkI18n(source: I18nCheckSource): Promise<I18nCheckResul
 
   const pairedFeatures = pairFeatureNames(zhFeatures, enFeatures, violations);
   const allZhKeys = new Map<string, ParsedMessageEntry>();
+  const allEnKeys = new Map<string, ParsedMessageEntry>();
   for (const feature of pairedFeatures) {
     const zhPath = zhFeatures.get(feature);
     const enPath = enFeatures.get(feature);
     if (zhPath !== undefined && enPath !== undefined) {
-      await checkPairedFeatureModule(feature, zhPath, enPath, source, allZhKeys, violations);
+      await checkPairedFeatureModule(feature, zhPath, enPath, source, allZhKeys, allEnKeys, violations);
     }
   }
+  checkSlotDeadKeys(allZhKeys, allEnKeys, violations);
+  checkProgramNameDeadKeys(allZhKeys, allEnKeys, violations);
 
   const scannedSourceFiles = await checkUnusedI18nKeys(
     sortedFiles,

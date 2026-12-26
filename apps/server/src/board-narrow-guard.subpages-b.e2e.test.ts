@@ -1,7 +1,7 @@
-import { API_PREFIX } from "@orca-board/contract";
+import { API_PREFIX, ListQuotaOutputSchema } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { withBoardBrowserContext } from "./board-browser-test-fixture.ts";
-import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
+import { openBoardPage, tapEntry } from "./testing/board-open-page-test-fixture.ts";
 import {
   DEFAULT_NARROW_VIEWPORT,
   NARROW_GUARD_LOCALES,
@@ -13,11 +13,16 @@ import {
 } from "./testing/board-narrow-guard-test-fixture.ts";
 
 const STARTED_AT = "2026-12-09T09:30:00.000Z";
+const QUOTA_ACCOUNT_ZH = "用于窄屏回归检查的超长额度账号名称测试";
 
 for (const locale of NARROW_GUARD_LOCALES) {
-  it(`窄屏检查 subpages-b（${locale}）：390/320 CI 页与额度页无横向溢出、切断无省略或新增小热区`, async () => {
+  it(`窄屏检查 subpages-b（${locale}）：390/320 CI 页与长内容额度页无横向溢出、切断无省略或新增小热区`, async () => {
     await withNarrowGuardBoard(`sub-b-${locale}`, async (env) => {
-      await withBoardBrowserContext({ locale, viewport: DEFAULT_NARROW_VIEWPORT }, async (context) => {
+      await withBoardBrowserContext({ locale, viewport: DEFAULT_NARROW_VIEWPORT, hasTouch: true }, async (context) => {
+        const quotaAccount =
+          locale === "zh-CN"
+            ? QUOTA_ACCOUNT_ZH
+            : NARROW_GUARD_LONG_CONTENT.quotaAccountEn;
         await context.route((url) => url.pathname === `${API_PREFIX}/ci`, async (route) => {
           const payload = {
             projects: [
@@ -59,10 +64,45 @@ for (const locale of NARROW_GUARD_LOCALES) {
           };
           await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(payload) });
         });
+        await context.route((url) => url.pathname === `${API_PREFIX}/quota`, async (route) => {
+          const windowSpec = { status: "measured" as const, usedPct: 68, resetsAt: null };
+          const payload = ListQuotaOutputSchema.parse({
+            providers: [
+              {
+                provider: "claude_code",
+                status: "ok",
+                unavailableReason: null,
+                dataUpdatedAt: STARTED_AT,
+                accounts: [
+                  {
+                    accountId: "1",
+                    slotNumber: 1,
+                    shortName: quotaAccount,
+                    active: true,
+                    disabled: false,
+                    planLabel: null,
+                    fiveHour: windowSpec,
+                    sevenDay: windowSpec,
+                    extraPools: [],
+                    status: "unavailable",
+                    unavailableReason: "rate_limited",
+                    dataUpdatedAt: STARTED_AT,
+                    lastKnownAt: STARTED_AT,
+                    retryAt: null,
+                  },
+                ],
+              },
+            ],
+            fetchedAt: STARTED_AT,
+            cacheTtlSeconds: 180,
+            nextManualRefreshAt: null,
+          });
+          await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(payload) });
+        });
         const page = await context.newPage();
         await page.goto(new URL(`/#code=${encodeURIComponent(env.code)}`, env.server.baseUrl).href);
         await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
-        await openBoardPage(page, "ci", { triggerPressMs: 5_000 });
+        await openBoardPage(page, "ci", { press: tapEntry, triggerPressMs: 5_000 });
         await page.getByTestId("sidebar-ci-page").waitFor({ state: "visible", timeout: 5_000 });
         for (const viewport of NARROW_GUARD_VIEWPORTS) {
           await page.setViewportSize(viewport);
@@ -74,7 +114,8 @@ for (const locale of NARROW_GUARD_LOCALES) {
           expect(hitCheck.unexpected, `${locale} ${String(viewport.width)}px CI 页无新增小热区`).toEqual([]);
           expect(hitCheck.resolved, `${locale} ${String(viewport.width)}px CI 页已修小热区需从例外表删除`).toEqual([]);
         }
-        await openBoardPage(page, "quota", { triggerPressMs: 5_000 });
+        await openBoardPage(page, "quota", { press: tapEntry, triggerPressMs: 5_000 });
+        await page.getByText(quotaAccount).first().waitFor({ state: "visible", timeout: 5_000 });
         for (const viewport of NARROW_GUARD_VIEWPORTS) {
           await page.setViewportSize(viewport);
           const quota = await measureNarrowPageViolations(page);

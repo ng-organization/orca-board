@@ -30,7 +30,7 @@ const EXCLUDED_CLI_FILES: ReadonlySet<string> = new Set([
 const EXCLUDED_KEY_PREFIX = /^(?:cli|work_overview_cli|errors\.askpass)\./u;
 
 const FORBIDDEN_PROGRAM_PATTERN =
-  /\b(?:orca\s+(?:run|board|serve|pair|device|status|quota|side|journal|setup|uninstall|upgrade|watchdog|statusline|work|group|doctor|help)|orca-board|herdr-core|launchd|launchctl|systemd|systemctl)\b|mcp__/giu;
+  /\b(?:orca\s+(?:run|board|serve|pair|open|sudo|askpass|device|status|quota|side|journal|setup|uninstall|upgrade|watchdog|statusline|work|group|doctor|help)|orca-board|herdr-core|launchd|launchctl|systemd|systemctl)\b|mcp__/giu;
 
 export const PROGRAM_NAME_EXCEPTIONS: Readonly<Record<string, ProgramNameException>> = {
   "alerts.push.brand_title": {
@@ -78,6 +78,16 @@ export const PROGRAM_NAME_EXCEPTIONS: Readonly<Record<string, ProgramNameExcepti
     reason: "教用户在终端确认后台服务，仅放行该命令。",
     allowedCommands: ["orca serve"],
   },
+  "errors.hint.refresh_one_time_code": {
+    reasonKind: "intentional",
+    reason: "提示交办人在终端重新运行 orca open 生成一次性码，仅放行该命令。",
+    allowedCommands: ["orca open"],
+  },
+  "questions.error_board_device_required": {
+    reasonKind: "intentional",
+    reason: "提示使用 orca open 重新打开看板，仅放行该命令。",
+    allowedCommands: ["orca open"],
+  },
   "board.empty_body": {
     reasonKind: "pending_fix",
     reason: "空态正文露出内部程序名 herdr-core，归 #1621 改写。",
@@ -121,11 +131,15 @@ function isExcludedEntry(entry: ParsedMessageEntry): boolean {
   return EXCLUDED_CLI_FILES.has(baseName);
 }
 
+function normalizeToken(token: string): string {
+  return token.replace(/\s+/gu, " ").toLowerCase();
+}
+
 function findMatchedTokens(text: string): readonly string[] {
   const seen = new Set<string>();
   const matches: string[] = [];
   for (const match of text.matchAll(FORBIDDEN_PROGRAM_PATTERN)) {
-    const token = match[0].replace(/\s+/gu, " ").toLowerCase();
+    const token = normalizeToken(match[0]);
     if (!seen.has(token)) {
       seen.add(token);
       matches.push(match[0]);
@@ -136,7 +150,7 @@ function findMatchedTokens(text: string): readonly string[] {
 
 function buildAllowedSet(exception: ProgramNameException | undefined): ReadonlySet<string> {
   if (exception === undefined) return new Set();
-  return new Set(exception.allowedCommands.map((cmd) => cmd.replace(/\s+/gu, " ").toLowerCase()));
+  return new Set(exception.allowedCommands.map(normalizeToken));
 }
 
 function validateProgramException(
@@ -161,21 +175,17 @@ function validateProgramException(
   }
 }
 
-function checkEntryProgramNames(
+function inspectEntryTokens(
   entry: ParsedMessageEntry,
-  exceptions: Readonly<Record<string, ProgramNameException>>,
+  allowed: ReadonlySet<string>,
+  seenTokens: Set<string>,
   violations: I18nViolation[],
 ): void {
-  if (isExcludedEntry(entry)) return;
-  const exception = exceptions[entry.key];
-  if (exception !== undefined) {
-    validateProgramException(entry.key, entry, exception, violations);
-  }
-  const allowed = buildAllowedSet(exception);
   for (const branch of entry.branches) {
     const branchKey = entry.isPlural ? `${entry.key}.${branch.name}` : entry.key;
     for (const token of findMatchedTokens(branch.text)) {
-      const normalized = token.replace(/\s+/gu, " ").toLowerCase();
+      const normalized = normalizeToken(token);
+      seenTokens.add(normalized);
       if (!allowed.has(normalized)) {
         violations.push({
           file: entry.file,
@@ -187,6 +197,44 @@ function checkEntryProgramNames(
   }
 }
 
+function checkKeyProgramNames(
+  key: string,
+  zhEntry: ParsedMessageEntry | undefined,
+  enEntry: ParsedMessageEntry | undefined,
+  exceptions: Readonly<Record<string, ProgramNameException>>,
+  violations: I18nViolation[],
+): void {
+  const primary = zhEntry ?? enEntry;
+  if (primary === undefined || isExcludedEntry(primary)) return;
+  const exception = exceptions[key];
+  if (exception !== undefined) {
+    validateProgramException(key, primary, exception, violations);
+  }
+  const allowed = buildAllowedSet(exception);
+  const seenTokens = new Set<string>();
+  if (zhEntry !== undefined) {
+    inspectEntryTokens(zhEntry, allowed, seenTokens, violations);
+  }
+  if (enEntry !== undefined) {
+    inspectEntryTokens(enEntry, allowed, seenTokens, violations);
+  }
+  if (exception === undefined || exception.allowedCommands.length === 0) return;
+  const unusedCommands = exception.allowedCommands.filter((cmd) => !seenTokens.has(normalizeToken(cmd)));
+  if (seenTokens.size === 0) {
+    violations.push({
+      file: primary.file,
+      line: primary.line,
+      message: `词条 "${key}" 已不再包含任何内部程序名或命令，请删除多余的 PROGRAM_NAME_EXCEPTIONS 例外。`,
+    });
+  } else if (unusedCommands.length > 0) {
+    violations.push({
+      file: primary.file,
+      line: primary.line,
+      message: `词条 "${key}" 的程序名例外包含未命中的命令 [${unusedCommands.join(", ")}]，请收紧 allowedCommands。`,
+    });
+  }
+}
+
 export function checkForbiddenProgramNames(
   zhEntries: ReadonlyMap<string, ParsedMessageEntry>,
   enEntries: ReadonlyMap<string, ParsedMessageEntry>,
@@ -194,10 +242,26 @@ export function checkForbiddenProgramNames(
   options: ProgramNameCheckOptions = {},
 ): void {
   const exceptions = options.exceptions ?? PROGRAM_NAME_EXCEPTIONS;
-  for (const entry of zhEntries.values()) {
-    checkEntryProgramNames(entry, exceptions, violations);
+  const keys = new Set<string>([...zhEntries.keys(), ...enEntries.keys()]);
+  for (const key of keys) {
+    checkKeyProgramNames(key, zhEntries.get(key), enEntries.get(key), exceptions, violations);
   }
-  for (const entry of enEntries.values()) {
-    checkEntryProgramNames(entry, exceptions, violations);
+}
+
+export function checkProgramNameDeadKeys(
+  allZhEntries: ReadonlyMap<string, ParsedMessageEntry>,
+  allEnEntries: ReadonlyMap<string, ParsedMessageEntry>,
+  violations: I18nViolation[],
+  options: ProgramNameCheckOptions = {},
+): void {
+  const exceptions = options.exceptions ?? PROGRAM_NAME_EXCEPTIONS;
+  for (const key of Object.keys(exceptions)) {
+    if (!allZhEntries.has(key) && !allEnEntries.has(key)) {
+      violations.push({
+        file: "tools/i18n/ui-copy-program-names.ts",
+        line: 1,
+        message: `程序名例外表包含词典中已不存在的死键 "${key}"，请删除。`,
+      });
+    }
   }
 }

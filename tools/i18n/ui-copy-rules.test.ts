@@ -3,10 +3,12 @@ import type { I18nViolation, ParsedMessageEntry } from "./ast-inspect.ts";
 import {
   PROGRAM_NAME_EXCEPTIONS,
   checkForbiddenProgramNames,
+  checkProgramNameDeadKeys,
 } from "./ui-copy-program-names.ts";
 import { checkPairedUiCopyEntries } from "./ui-copy-rules.ts";
 import {
   SLOT_LENGTH_EXCEPTIONS,
+  checkSlotDeadKeys,
   checkSlotLengthLimits,
   type SlotCategory,
   type SlotLengthException,
@@ -215,6 +217,8 @@ it("字数例外理由类型：pending_fix 缺单号报红，intentional 允许�
       category: "button",
       reasonKind: "intentional",
       reason: "故意保留",
+      currentZhLen: 9,
+      currentEnLen: 22,
     },
   };
   const zhMap = new Map([
@@ -354,4 +358,50 @@ it("程序名禁入界面：拦下 orca open、禁词移除后残留例外报红
     },
   });
   expect(emptyAllowedViolations).toHaveLength(1);
+});
+
+it("死键检查、带名字词条与未命中 allowedCommands 双向棘轮均会报红", () => {
+  const zhMap = new Map([
+    ["board.pin_item_aria", makeSingleEntry("zh.ts", 1, "board.pin_item_aria", "置顶")],
+    ["board.unused_cmd_demo", makeSingleEntry("zh.ts", 2, "board.unused_cmd_demo", "请运行 orca pair")],
+  ]);
+  const enMap = new Map([
+    ["board.pin_item_aria", makeSingleEntry("en.ts", 1, "board.pin_item_aria", "Pin")],
+    ["board.unused_cmd_demo", makeSingleEntry("en.ts", 2, "board.unused_cmd_demo", "Run orca pair")],
+  ]);
+  const slotViolations: I18nViolation[] = [];
+  checkSlotLengthLimits(zhMap, enMap, slotViolations);
+  expect(slotViolations.map((v) => v.message).join("\n")).toContain("board.pin_item_aria");
+
+  const deadSlotViolations: I18nViolation[] = [];
+  checkSlotDeadKeys(new Map(), new Map(), deadSlotViolations, {
+    registeredSlots: { "ghost.key": "button" },
+    exceptions: {},
+    namedActionSlots: {},
+  });
+  expect(deadSlotViolations.map((v) => v.message).join("\n")).toContain("ghost.key");
+
+  const deadProgViolations: I18nViolation[] = [];
+  checkProgramNameDeadKeys(new Map(), new Map(), deadProgViolations, {
+    exceptions: {
+      "ghost.prog": {
+        reasonKind: "intentional",
+        reason: "测试死键",
+        allowedCommands: ["orca pair"],
+      },
+    },
+  });
+  expect(deadProgViolations.map((v) => v.message).join("\n")).toContain("ghost.prog");
+
+  const unusedCmdViolations: I18nViolation[] = [];
+  checkForbiddenProgramNames(zhMap, enMap, unusedCmdViolations, {
+    exceptions: {
+      "board.unused_cmd_demo": {
+        reasonKind: "intentional",
+        reason: "测试多余命令",
+        allowedCommands: ["orca pair", "orca serve"],
+      },
+    },
+  });
+  expect(unusedCmdViolations.map((v) => v.message).join("\n")).toContain("orca serve");
 });

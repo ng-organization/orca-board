@@ -10,7 +10,7 @@ import {
 } from "./board-narrow-guard-test-fixture.ts";
 
 it("窄屏豁免名单只许变短且每条都写明缺失的夹具", () => {
-  expect(NARROW_GUARD_EXEMPTIONS.length).toBeLessThanOrEqual(MAX_NARROW_GUARD_EXEMPTIONS);
+  expect(NARROW_GUARD_EXEMPTIONS.length).toBe(MAX_NARROW_GUARD_EXEMPTIONS);
   const seen = new Set<string>();
   for (const entry of NARROW_GUARD_EXEMPTIONS) {
     expect(entry.page.trim().length).toBeGreaterThan(0);
@@ -22,7 +22,7 @@ it("窄屏豁免名单只许变短且每条都写明缺失的夹具", () => {
 });
 
 it("小热区待修例外表只许变短，且每条都带真实 #数字 单号", () => {
-  expect(TINY_HIT_TARGET_EXCEPTIONS.length).toBeLessThanOrEqual(MAX_TINY_HIT_TARGET_EXCEPTIONS);
+  expect(TINY_HIT_TARGET_EXCEPTIONS.length).toBe(MAX_TINY_HIT_TARGET_EXCEPTIONS);
   for (const entry of TINY_HIT_TARGET_EXCEPTIONS) {
     expect(entry.reasonKind).toBe("pending_fix");
     expect(entry.issue).toMatch(/^#\d+$/u);
@@ -136,4 +136,25 @@ it("小热区例外按条消耗：同页出现第二个匹配同一正则的小�
   ]);
   expect(result.unexpected).toEqual(["Refresh (40x30)"]);
   expect(result.resolved).toEqual([]);
+});
+
+it("伪元素扩热区忽略 pointer-events: none 的装饰层", () => {
+  const expanded = computeExpandedHitBox(
+    { width: 20, height: 20 },
+    [
+      {
+        content: '""',
+        position: "absolute",
+        pointerEvents: "none",
+        top: -12,
+        right: -12,
+        bottom: -12,
+        left: -12,
+        width: 44,
+        height: 44,
+      },
+    ],
+  );
+  expect(expanded.width).toBe(20);
+  expect(expanded.height).toBe(20);
 });
