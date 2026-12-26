@@ -1,4 +1,4 @@
-import { AgentIdSchema, OutboundMessageIdSchema, type AgentId } from "@orca-board/contract";
+import { AgentIdSchema, AgentSummarySchema, OutboundMessageIdSchema, type AgentId, type AgentSummary } from "@orca-board/contract";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { createConversationStore } from "../session/conversation-store.ts";
@@ -104,4 +104,43 @@ it("the next agent under the same id starts with nothing from the one that left"
   expect(view.getSnapshot().retryingMessages).toEqual([]);
   expect(outbound.hasUnsent()).toBe(false);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+/** The one rule for a changed agent: both keys are known and they differ. Not knowing either is never a change. */
+const INSTANCE_KEYS = [undefined, "inst-old", "inst-new"] as const;
+const KEY_PAIRS = INSTANCE_KEYS.flatMap((sentTo) => INSTANCE_KEYS.map((listed) => ({
+  sentTo, listed, replaced: sentTo !== undefined && listed !== undefined && sentTo !== listed,
+})));
+
+function coderWith(instanceKey: string | undefined): AgentSummary {
+  return AgentSummarySchema.parse({
+    id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: "Local", projectId: "local:m1:0123456789abcdef",
+    name: "Coder", roleLabel: null, parentTerminalId: null, groupLabel: null, provider: "claude_code", status: "idle", waitingKind: null,
+    statusSince: "2026-12-25T10:00:00.000Z", activity: null, turnSeq: 1,
+    ...(instanceKey !== undefined ? { instanceKey } : {}),
+  });
+}
+
+it.each(KEY_PAIRS)("a message for $sentTo that failed is dropped on leaving the page only if the agent surely changed (listed: $listed)", async ({ sentTo, listed, replaced }) => {
+  let agent = coderWith(sentTo);
+  const outbound = new OutboundSendStore(() => agent);
+  outbound.enqueue(message(CODER, "msg:outbound0000008"), makeLink(404, "AGENT_NOT_FOUND").link);
+  await vi.advanceTimersByTimeAsync(1_000);
+  agent = coderWith(listed);
+  outbound.checkAgentInstances([agent]);
+  outbound.openPage(CODER)();
+  expect(outbound.hasUnsent()).toBe(!replaced);
+});
+
+it.each(KEY_PAIRS)("a message waiting for $sentTo keeps being sent unless the agent surely changed (listed: $listed)", async ({ sentTo, listed, replaced }) => {
+  let agent = coderWith(sentTo);
+  const outbound = new OutboundSendStore(() => agent);
+  const { link, calls } = makeLink(503, "TERMINAL_NOT_READY");
+  outbound.enqueue(message(CODER, "msg:outbound0000009"), link);
+  agent = coderWith(listed);
+  outbound.checkAgentInstances([agent]);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(calls.length > 0).toBe(!replaced);
+  expect(outbound.hasUnsent()).toBe(true);
+  outbound.clearAll();
 });
