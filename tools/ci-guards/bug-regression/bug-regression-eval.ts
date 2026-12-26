@@ -51,6 +51,8 @@ export interface BugRegressionEvaluation {
   readonly suiteLoadFailures: readonly SuiteLoadFailureDetail[];
 }
 
+type BugRegressionReplayMode = "standard" | "old_fixtures";
+
 export interface BugRegressionRunResult {
   readonly ok: boolean;
   readonly mergeBaseSha: string;
@@ -60,6 +62,10 @@ export interface BugRegressionRunResult {
   readonly carriedFiles: readonly string[];
   /** 测试写到了、但按产品代码处理没带过去的改动文件。 */
   readonly leftBehindFiles: readonly string[];
+  /** 回放方式：默认标准回放；全为测试代码改动且带新夹具全过时改跑旧夹具留旧版。 */
+  readonly replayMode?: BugRegressionReplayMode;
+  /** 「旧夹具留旧版」回放里保留在合并基准旧版的原有夹具。 */
+  readonly keptOldFixtures?: readonly string[];
   readonly evaluation: BugRegressionEvaluation;
   readonly rawStdout: string;
   readonly rawStderr: string;
@@ -99,8 +105,12 @@ type HookFailure = ReplayReport["hookFailures"][number];
  * 一处失败算不算数看它的第一条错误：后面的多半是它带出来的（读夹具失败，清理时接着报 undefined）。
  * 返回 null 表示算数。
  */
-function uncountedOf(context: ReplayContext, messages: readonly string[]): readonly UncountedFailure[] | null {
-  const reasons = findUncountedReasons(context, messages[0] ?? "");
+function uncountedOf(
+  context: ReplayContext,
+  messages: readonly string[],
+  options?: { readonly file?: string; readonly suiteLoad?: boolean },
+): readonly UncountedFailure[] | null {
+  const reasons = findUncountedReasons(context, messages[0] ?? "", options);
   return reasons.length === 0 ? null : reasons;
 }
 
@@ -118,7 +128,7 @@ function collectUncounted(context: ReplayContext, report: ReplayReport): readonl
   // 从里往外看：里层缺东西以后，外层收尾钩子的报错是连带的。
   for (const hook of [...report.hookFailures].sort((a, b) => b.scope.length - a.scope.length)) {
     const cascaded = spoiled.some((item) => item.file === hook.file && within(hook, item.name));
-    const reasons = uncountedOf(context, hook.messages);
+    const reasons = uncountedOf(context, hook.messages, { file: hook.file, suiteLoad: hook.scope === "" });
     if (reasons === null && !cascaded) return null;
     uncounted.push(...(reasons ?? []));
     spoiled.push({ file: hook.file, name: hook.scope });
@@ -157,6 +167,14 @@ function evaluateNonZeroReport(params: {
     })),
   };
   if (uncounted !== null) {
+    if (uncounted.some((item) => item.kind === "missing_fixture_export")) {
+      return {
+        ok: false,
+        failureKind: "load_or_compile_failure",
+        reason: `旧夹具缺少导出，测试套件整份加载失败，不算复现——${describeUncounted(uncounted)}。请补齐核对或拆出只针对旧夹具已有行为的回归测试。`,
+        ...details,
+      };
+    }
     return {
       ok: false,
       failureKind: "not_reproduced",
@@ -264,14 +282,22 @@ export function formatBugRegressionReport(
   const fileList =
     result.testedFiles.length > 0 ? result.testedFiles.join("、") : "（无）";
   const carriedList = result.carriedFiles.length > 0 ? result.carriedFiles.join("、") : "（无）";
+  const replayMode = result.replayMode ?? "standard";
+  const keptOldFixtures = result.keptOldFixtures ?? [];
   const lines: string[] = [
     `## 修 bug 旧代码失败验证（${result.ok ? "通过" : "未通过"}）`,
     `- 合并基准旧代码：\`${result.mergeBaseSha}\``,
     `- PR 最新提交：\`${result.headSha}\``,
+    `- 回放方式：${replayMode === "old_fixtures" ? "旧夹具留旧版" : "标准回放"}`,
     `- 回放测试文件（${String(result.testedFiles.length)} 个）：${fileList}`,
     `- 一起带过去的助手与夹具（${String(result.carriedFiles.length)} 个）：${carriedList}`,
-    `- 判定结论：${result.evaluation.reason}`,
   ];
+  if (keptOldFixtures.length > 0) {
+    lines.push(
+      `- 留旧版的原有夹具（${String(keptOldFixtures.length)} 个）：${keptOldFixtures.join("、")}`,
+    );
+  }
+  lines.push(`- 判定结论：${result.evaluation.reason}`);
   if (result.leftBehindFiles.length > 0) {
     lines.push(
       `- ⚠ 测试写到了、但没带到旧代码上的改动文件（按产品代码处理；若其实是夹具，请验收判为没复现）：${result.leftBehindFiles.join("、")}`,

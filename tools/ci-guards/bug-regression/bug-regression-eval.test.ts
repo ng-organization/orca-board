@@ -7,7 +7,15 @@ import {
   parseReplayReport,
   type ReplayReport,
 } from "./bug-regression-eval.ts";
-import { selectFixtureFiles, findFixtureCandidates, isTestCode } from "./replay-files.ts";
+import {
+  extractExportedNames,
+  extractImportedBindings,
+  findFixtureCandidates,
+  findKeptOldFixtures,
+  isTestCode,
+  isTestOnlyChange,
+  selectFixtureFiles,
+} from "./replay-files.ts";
 import { findUncountedReasons, type ReplayContext } from "./replay-failures.ts";
 
 const ROOT = "/tmp/old";
@@ -273,4 +281,135 @@ it("eslint.config.ts 认作测试代码的文件名，这里也认", () => {
     expect(isTestCode(`packages/a/src/${name}.ts`), name).toBe(true);
   }
   expect(isTestCode("packages/a/src/latest-utils.ts")).toBe(false);
+});
+
+it("#1947 isTestOnlyChange 与 findKeptOldFixtures 正确区分纯测试改动与新旧夹具", () => {
+  const testOnly = [
+    { path: "packages/a/src/old-test-fixture.ts", status: "modified" as const },
+    { path: "packages/a/src/new-test-fixture.ts", status: "added" as const },
+    { path: "packages/a/src/cases.json", status: "modified" as const },
+    { path: "packages/a/src/demo.test.ts", status: "modified" as const },
+  ];
+  expect(isTestOnlyChange(testOnly, ["packages/a/src/cases.json"])).toBe(true);
+  expect(isTestOnlyChange([], [])).toBe(false);
+  expect(
+    isTestOnlyChange(
+      [...testOnly, { path: "packages/a/src/product.ts", status: "modified" as const }],
+      ["packages/a/src/cases.json"],
+    ),
+  ).toBe(false);
+  expect(isTestOnlyChange(testOnly, [])).toBe(false);
+  expect(
+    findKeptOldFixtures(testOnly, [
+      "packages/a/src/new-test-fixture.ts",
+      "packages/a/src/old-test-fixture.ts",
+      "packages/a/src/cases.json",
+    ]),
+  ).toEqual(["packages/a/src/cases.json", "packages/a/src/old-test-fixture.ts"]);
+});
+
+it("#1947 extractExportedNames 与 extractImportedBindings 跳过纯类型并识别值绑定", () => {
+  const exports = extractExportedNames({
+    path: "a.ts",
+    text: [
+      "export type Foo = string;",
+      "export interface Bar { x: number }",
+      "export function listRunnable() {}",
+      "export const { a, b } = { a: 1, b: 2 };",
+      "export class Runner {}",
+      "export enum Mode { A }",
+      "export { helper as renamed, type Hidden };",
+      "export default function main() {}",
+    ].join("\n"),
+  });
+  expect(exports.hasStarExport).toBe(false);
+  expect([...exports.names].sort()).toEqual(["Mode", "Runner", "a", "b", "default", "listRunnable", "renamed"]);
+
+  const star = extractExportedNames({ path: "b.ts", text: 'export * from "./c.ts";\n' });
+  expect(star.hasStarExport).toBe(true);
+
+  const imports = extractImportedBindings({
+    path: "x.test.ts",
+    text: [
+      'import type { Foo } from "./a.ts";',
+      'import def, { listRunnable as run, type Bar } from "./a.ts";',
+      'import * as fx from "./b.ts";',
+    ].join("\n"),
+  });
+  expect(imports).toEqual([
+    { specifier: "./a.ts", importedName: "default", localName: "def", isNamespace: false },
+    { specifier: "./a.ts", importedName: "listRunnable", localName: "run", isNamespace: false },
+    { specifier: "./b.ts", importedName: "*", localName: "fx", isNamespace: true },
+  ]);
+});
+
+it("#1947 旧夹具缺导出导致的整份加载失败判 load_or_compile_failure 且不通过；有真实断言失败仍算复现", () => {
+  const ctx: ReplayContext = {
+    ...CONTEXT,
+    findMissingOldFixtureExport: (file, message) =>
+      file.endsWith(".test.ts") && message.includes("extraFilter")
+        ? [{ fixture: "packages/a/wish-test-fixture.ts", exportName: "extraFilter" }]
+        : [],
+  };
+  const ssrMsg = "TypeError: (0 , __vite_ssr_import_1__.extraFilter) is not a function";
+  const onlyMissing = evaluateOldCodeTestRun({
+    testedFiles: ["packages/a/wish.test.ts"],
+    exitCode: 1,
+    stdout: "",
+    stderr: "",
+    report: reportOf({ hookFailures: [{ file: "packages/a/wish.test.ts", scope: "", messages: [ssrMsg] }] }),
+    context: ctx,
+  });
+  expect(onlyMissing.ok).toBe(false);
+  expect(onlyMissing.failureKind).toBe("load_or_compile_failure");
+  expect(onlyMissing.reason).toContain("packages/a/wish-test-fixture.ts");
+  expect(onlyMissing.reason).toContain("extraFilter");
+
+  // 用例内（非整份加载失败）和真实断言失败不受影响
+  const withAssertion = evaluateOldCodeTestRun({
+    testedFiles: ["packages/a/wish.test.ts"],
+    exitCode: 1,
+    stdout: "",
+    stderr: "",
+    report: reportOf({
+      hookFailures: [{ file: "packages/a/wish.test.ts", scope: "", messages: [ssrMsg] }],
+      failedTests: [{ file: "packages/a/wish.test.ts", testName: "真实断言", messages: ["AssertionError: bad"] }],
+    }),
+    context: ctx,
+  });
+  expect(withAssertion.ok).toBe(true);
+  expect(withAssertion.failureKind).toBe("assertion_failure");
+
+  const oldFixtureMd = formatBugRegressionReport({
+    ok: false,
+    mergeBaseSha: "aaaa111",
+    headSha: "bbbb222",
+    testedFiles: ["packages/a/wish.test.ts"],
+    carriedFiles: ["packages/a/new-test-fixture.ts"],
+    leftBehindFiles: [],
+    replayMode: "old_fixtures",
+    keptOldFixtures: ["packages/a/wish-test-fixture.ts"],
+    evaluation: onlyMissing,
+    rawStdout: "",
+    rawStderr: "",
+  });
+  expect(oldFixtureMd).toContain("回放方式：旧夹具留旧版");
+  expect(oldFixtureMd).toContain("留旧版的原有夹具（1 个）：packages/a/wish-test-fixture.ts");
+  expect(oldFixtureMd).not.toContain("一起带过去的助手与夹具（1 个）：packages/a/wish-test-fixture.ts");
+
+  const stdMd = formatBugRegressionReport({
+    ok: true,
+    mergeBaseSha: "aaaa111",
+    headSha: "bbbb222",
+    testedFiles: ["packages/a/wish.test.ts"],
+    carriedFiles: [],
+    leftBehindFiles: [],
+    replayMode: "standard",
+    keptOldFixtures: [],
+    evaluation: withAssertion,
+    rawStdout: "",
+    rawStderr: "",
+  });
+  expect(stdMd).toContain("回放方式：标准回放");
+  expect(stdMd).not.toMatch(/留.{0,4}旧版|旧夹具/u);
 });
