@@ -187,9 +187,13 @@ it("flushes held composition before refocus, paste, or next typed input", async 
   fireEvent.compositionStart(h.proxy);
   h.proxy.value = "one";
   fireEvent.compositionEnd(h.proxy, { data: "one" });
-  fireEvent.blur(h.proxy);
+  act(() => {
+    h.proxy.blur();
+  });
   await flushMicrotasks();
-  h.proxy.focus();
+  act(() => {
+    h.proxy.focus();
+  });
   expect(h.sent).toEqual(["one"]);
 
   fireEvent.compositionStart(h.proxy);
