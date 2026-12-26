@@ -113,7 +113,6 @@ function buildQuickAlternationRegex(literals: readonly string[], flags: string):
 
 function buildAsciiAvoidQuickRegex(literals: readonly string[]): RegExp | null {
   if (literals.length === 0) return null;
-  // 独立 ASCII 词元两侧不得紧贴 [A-Za-z0-9_]；另放行字符串转义（如 \npane 掩码为空格后的场景），保证快筛是严格超集。
   const alternation = literals.map(escapeRegExp).join("|");
   return new RegExp(`(?:(?<![A-Za-z0-9_])|\\\\[bfnrtv0])(?:${alternation})(?![A-Za-z0-9_])`, "iu");
 }
@@ -140,7 +139,6 @@ function compileGlossaryMatcher(glossary: ParsedGlossary): CompiledGlossaryMatch
 
   const asciiQuickRe = buildAsciiAvoidQuickRegex(asciiAvoidLiterals);
   const nonAsciiQuickRe = buildQuickAlternationRegex(nonAsciiAvoidLiterals, "u");
-  // 转义/注释/标签掩码只会将部分字符替换为空格；不含空格的词不可能由空格拼出，因此可安全做原文快筛。
   const canPrefilterRawText = glossary.avoidTerms.every((entry) => !entry.avoid.includes(" "));
 
   return {

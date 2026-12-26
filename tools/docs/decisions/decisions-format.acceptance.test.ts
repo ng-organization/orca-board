@@ -1,7 +1,3 @@
-// #218 验收预写：第 1–6 条（纯函数 checkDecisions：规则 1–5 与现有文件），另带第 8 条「基准上没有文件」的纯函数一例。
-// 夹具以真的 docs/decisions.md 为底：现有标注（第 12、27、41、43 条）原文从真文件里取；
-// 新条编号接在真文件最后一条后面（N1、N2），清单以后加条也不用改测试。只断言到「哪一条 / 哪一行、哪条规则、改法非空」。
-// #753（check-adjustment）改第 3 条：「同意推荐」也能取代旧条，被取代的旧条照样按规则 4、5 查标注。
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
@@ -79,7 +75,6 @@ function hasAnnotation(line: string): boolean {
   return ANNOTATION_RE.test(line);
 }
 
-// 加一段标注：没有标注的加一对「（…）」，已有的在末尾加「；…」，原有的段一字不动。
 function annotate(line: string, segment: string): string {
   const match = ANNOTATION_RE.exec(line);
   if (match === null) {
@@ -110,7 +105,6 @@ interface Where {
   readonly line?: number;
 }
 
-// 判一组违规：报了该报的那条规则（在该在的那一条或那一行），并且每个违规都写了哪里不对和改法；对就返回 "ok"。
 function verdict(result: readonly Violation[], rule: Violation["rule"], where: Where): string {
   const hit = result.some(
     (v) => v.rule === rule && ((v.entry !== null && (where.entries ?? []).includes(v.entry)) || v.line === where.line),
@@ -126,7 +120,6 @@ function check(base: string | null, head: string): readonly Violation[] {
 
 const PLAIN = entryNumbers(REAL).find((n) => n < 66 && !hasAnnotation(entryLine(REAL, n))) ?? 1;
 
-// ---- 第 1 条：规则 1（编号连续、开头的标签格式、条目区每行都是条目）----
 
 it("第 1 条（规则 1）失败：新条没有标签，报在这一条", () => {
   const head = append(REAL, `${String(N1)}. ${DATE}：${BODY}`);
@@ -181,7 +174,6 @@ it("第 1 条（规则 1）通过：第 66 条以后被取代、开头带了标�
   expect(check(base, head)).toEqual([]);
 });
 
-// ---- 第 2 条：规则 2（正文不超过两个句号、不超过 250 字）----
 
 function withBody(body: string): readonly Violation[] {
   return checkDecisions({ base: REAL, head: append(REAL, tagged(N1, "交办人打字｜不取代", body)) });
@@ -207,7 +199,6 @@ it("第 2 条（规则 2）通过：字数按 Unicode 字符数算，含一个�
   expect(withBody(`𠀀${"字".repeat(248)}。`)).toEqual([]);
 });
 
-// ---- 第 3 条：规则 3（#753 起同意推荐也能取代旧条；被取代的旧条照样要带标注，规则 4、5 照查）----
 
 function recommendSupersedes(...targets: readonly number[]): string {
   return tagged(N1, `同意推荐｜取代第 ${targets.map(String).join("、")} 条`);
@@ -279,7 +270,6 @@ it("第 3 条（规则 4）失败：［同意推荐｜取代第 12 条］，第 
   expect(rule3Violations(result)).toEqual([]);
 });
 
-// ---- 第 4 条：规则 4（旧条不删不改，只许加标注）----
 
 it("第 4 条（规则 4）失败：删掉第 66 条以前的一条（第 30 条）", () => {
   expect(verdict(check(REAL, removeEntry(REAL, 30)), 4, { entries: [30] })).toBe("ok");
@@ -341,7 +331,6 @@ it("第 4 条（规则 4）通过：只改开头的说明文字", () => {
   expect(check(REAL, lines.join("\n"))).toEqual([]);
 });
 
-// ---- 第 5 条：规则 5（取代第 M 条的，第 M 条开头要有本条的标注）----
 
 it("第 5 条（规则 5）失败：新条写了取代第 41 条，第 41 条没加标注", () => {
   const head = append(REAL, tagged(N1, "交办人打字｜取代第 41 条"));
@@ -368,7 +357,6 @@ it("第 5 条（规则 5）通过：同一个改动里两边都改了（第 41 �
   expect(check(REAL, append(annotated, tagged(N1, "交办人打字｜取代第 41 条")))).toEqual([]);
 });
 
-// ---- 第 6 条：现有文件；第 8 条：基准上没有这个文件 ----
 
 it("第 6 条：主干现在的 docs/decisions.md 自己跟自己比，通过", () => {
   expect(check(REAL, REAL)).toEqual([]);

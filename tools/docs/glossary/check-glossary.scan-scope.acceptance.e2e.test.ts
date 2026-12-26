@@ -1,11 +1,3 @@
-// #248（#239 拆出的 239-1）验收预写：标准 2「扫的范围不缩」，词汇表检查这一份。
-// 在真实仓库上跑词汇表检查的命令行入口（pnpm run check:glossary 跑的同一个文件），它报的
-// 「读入 N 个正式词、M 个『别说』词，扫描 K 个文件」，要跟这里独立算出来的三个数一模一样：
-// - 文件：git ls-files 列出的已跟踪和未跟踪（不含被忽略）的文件，按下面抄写的扫描规则筛，再去掉读不到、不是普通文件、含 NUL 字节的；
-// - 正式词、「别说」词：按词汇表的写法（`**正式词**：`、`_别说_：词1、词2`，跳过代码块）数 GLOSSARY.md。
-// 扫描规则是照 #248 开工时（a6d0708）tools/docs/glossary/parser.ts 的 classifyScanTarget 另写的一份，不引被测代码。
-// 这条在主干上就该过：它守的是「改快了以后扫的范围跟原来一样」，不是「先写成跑不过」。
-// 放在 e2e：它真跑一遍全仓扫描，慢机器上耗时跟被提速的那条测试同量级。
 import { execFile } from "node:child_process";
 import { lstat, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -37,7 +29,6 @@ function run(command: string, args: readonly string[]): Promise<Run> {
   });
 }
 
-// ---- 扫描规则（a6d0708 的 classifyScanTarget，按同样的先后次序另写）----
 
 function isCharterTarget(path: string): boolean | null {
   if (!path.startsWith("packages/charters/")) return null;
@@ -86,7 +77,6 @@ async function isReadableTextFile(path: string): Promise<boolean> {
   try {
     isFile = (await lstat(join(REPO_ROOT, path))).isFile();
   } catch (err: unknown) {
-    // git ls-files 列出了、但工作区里已经删掉的文件，词汇表检查也跳过。
     if (err instanceof Error && "code" in err && err.code === "ENOENT") return false;
     throw err;
   }
@@ -101,14 +91,12 @@ async function expectedScannedFiles(): Promise<number> {
   return readable.filter(Boolean).length;
 }
 
-// ---- 词汇表条目（`**正式词**：` 每个算一个，重复的不算；`_别说_：` 每个词算一个，每个正式词只认第一行）----
 
 interface Fence {
   readonly char: string;
   readonly length: number;
 }
 
-// 代码块（``` 或 ~~~ 围起来的）里的行不算词条。返回处理完这一行之后的代码块状态，和这一行要不要跳过。
 function stepFence(line: string, fence: Fence | null): { readonly fence: Fence | null; readonly skip: boolean } {
   if (fence !== null) {
     const close = (fence.char === "`" ? /^ {0,3}(`{3,})[ \t]*$/u : /^ {0,3}(~{3,})[ \t]*$/u).exec(line)?.[1];

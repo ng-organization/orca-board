@@ -29,9 +29,6 @@ export type ClassifiedMarkdownLine =
       readonly rawLine: string;
     };
 
-/**
- * 按 CommonMark ATX 标题规则剥离行首尾空白与可选的尾随关闭井号序列。
- */
 export function stripAtxClosingHashes(rawTitle: string): string {
   const trimmed = rawTitle.trim();
   if (trimmed.length === 0 || /^#+$/u.test(trimmed)) {
@@ -63,9 +60,6 @@ export function isFenceClose(line: string, activeFence: FenceState): boolean {
   return marks !== undefined && marks.length >= activeFence.length;
 }
 
-/**
- * 按 CommonMark 围栏代码块与 ATX 标题规则对每行分类。
- */
 export function classifyMarkdownLines(
   lines: readonly string[],
 ): readonly ClassifiedMarkdownLine[] {
@@ -114,9 +108,6 @@ export function classifyMarkdownLines(
   return result;
 }
 
-/**
- * 剥离 UTF-8 BOM 并按行切分文本；末尾单独的换行符不计作额外空行。
- */
 export function splitMarkdownLines(content: string): readonly string[] {
   const clean = content.startsWith("\uFEFF") ? content.slice(1) : content;
   if (clean.length === 0) return [];
@@ -125,9 +116,6 @@ export function splitMarkdownLines(content: string): readonly string[] {
   return lines;
 }
 
-/**
- * 将单行 Markdown 中的反引号行内代码替换成等长空格，便于扫描正文而不误中代码片段。
- */
 export function maskInlineCodeSpans(line: string): string {
   const spans = findBacktickCodeSpans(line);
   if (spans.length === 0) return line;

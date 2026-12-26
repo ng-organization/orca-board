@@ -1,7 +1,3 @@
-// #232 验收预写：决定清单格式检查的两处小口子（纯函数 checkDecisions）。
-// 「成功 1」拆成三块：例 1（旧条新加的标注段前缀里夹条号，规则 4）、例 2（新条自带指向别条却没有对应取代的标注，规则 5）、
-// 照样通过（第 12、27、37、41、43 条那几种旧标注）。夹具以真的 docs/decisions.md 为底，旧条标注原文从真文件里取；
-// 新条编号接在真文件最后一条后面（N1、N2），清单以后加条也不用改测试。只断言到「哪一条、哪条规则、改法非空」。
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
@@ -52,7 +48,6 @@ function hasAnnotation(line: string): boolean {
   return ANNOTATION_RE.test(line);
 }
 
-// 加一段标注：没有标注的加一对「（…）」，已有的在末尾加「；…」，原有的段一字不动。
 function annotate(line: string, segment: string): string {
   const match = ANNOTATION_RE.exec(line);
   if (match === null) {
@@ -78,7 +73,6 @@ function check(base: string | null, head: string): readonly Violation[] {
   return checkDecisions({ base, head });
 }
 
-// 判一组违规：在该在的那一条上报了该报的规则，且这条违规写了改法；对就返回 "ok"，不对就把实际结果带出来。
 function verdict(result: readonly Violation[], rule: Violation["rule"], entries: readonly number[]): string {
   const hit = result.find((v) => v.rule === rule && v.entry !== null && entries.includes(v.entry));
   if (hit === undefined) {
@@ -89,9 +83,7 @@ function verdict(result: readonly Violation[], rule: Violation["rule"], entries:
 
 const PLAIN = entryNumbers(REAL).find((n) => n < 66 && !hasAnnotation(entryLine(REAL, n))) ?? 1;
 
-// ---- 例 1：旧条新加的标注段前缀里夹了别的条号（规则 4）----
 
-// 第 N1 条写了取代第 n 条，第 n 条新加一段 segment（extra 是同一改动里另外新加的条目）。
 function example1(n: number, segment: string, ...extra: readonly string[]): readonly Violation[] {
   return check(REAL, append(annotateEntry(REAL, n, segment), supersedes(N1, n), ...extra));
 }
@@ -126,7 +118,6 @@ it("#232 成功 1：例 1 变体（前缀夹的是本次新加、但标签不取
   expect(verdict(result, 4, [12])).toBe("ok");
 });
 
-// ---- 例 2：新条自己开头带指向别条、却没有对应取代的标注（规则 5 反方向）----
 
 function newEntryWithAnnotation(n: number, segment: string, tag: string = "交办人打字｜不取代"): string {
   return annotate(tagged(n, tag), segment);
@@ -151,7 +142,6 @@ it("#232 成功 1：例 2 变体（新条第 N1 条标注「已被第 N2 条改�
   expect(verdict(check(REAL, head), 5, [N1, N2])).toBe("ok");
 });
 
-// ---- 照样通过：第 12、27、37、41、43 条那几种旧标注 ----
 
 it("#232 成功 1：照样通过①（主干的 docs/decisions.md 原样作基准和改动后）零违规", () => {
   for (const n of [12, 27, 37, 41, 43]) expect(hasAnnotation(entryLine(REAL, n))).toBe(true);

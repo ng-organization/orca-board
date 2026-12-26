@@ -54,9 +54,6 @@ function classifyCharterTarget(filePath: string): ScanTargetKind | null {
   return null;
 }
 
-/**
- * 判定仓库文件是否纳入词汇表检查及采用哪种扫描方式。
- */
 export function classifyScanTarget(
   filePath: string,
   glossaryPath = DEFAULT_GLOSSARY_PATH,
@@ -244,9 +241,6 @@ function processGlossaryLine(glossaryPath: string, lineNum: number, line: string
   }
 }
 
-/**
- * 解析 `GLOSSARY.md`：提取全部 `**正式词**：` 与 `_别说_：` 映射，并校验词汇表自身格式与冲突。
- */
 export function parseGlossary(glossaryPath: string, rawContent: string): ParsedGlossary {
   const content = rawContent.startsWith("\uFEFF") ? rawContent.slice(1) : rawContent;
   const lines = content.split(/\r?\n/u);
