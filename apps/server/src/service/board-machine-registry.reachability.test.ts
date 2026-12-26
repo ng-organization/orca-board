@@ -9,10 +9,10 @@ const REVIEWER = AgentSummarySchema.parse({
   parentTerminalId: "m1:t1", roleLabel: "reviewer", groupLabel: "wg-1",
   provider: "agy", status: "working", waitingKind: null, statusSince: "2026-12-21T11:00:00.000Z",
   activity: "读这次的差别", turnSeq: 3, conversationSeq: 2, lastActivityAt: "2026-12-21T11:30:00.000Z",
-  waitingOn: null, anomaly: null,
+  waitingOn: null, anomaly: null, instanceKey: "inst:reviewer-01",
 });
 
-it("远端电脑断开又连上：看板上这一行除了连不连得上，别的一样不丢（置顶、同家审查的标都在）", () => {
+it("远端电脑断开又连上：看板上这一行除了连不连得上，别的一样不丢（置顶、同家审查的标、认人用的 instanceKey 都在）", () => {
   const offline = withAgentMachineReachability(REVIEWER, false, REVIEWER.activity);
   expect(offline).toEqual({ ...REVIEWER, machineReachable: false });
   expect(withAgentMachineReachability(offline, true, REVIEWER.activity)).toMatchObject(REVIEWER);

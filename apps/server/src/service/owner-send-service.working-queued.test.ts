@@ -2,6 +2,7 @@ import {
   AgentIdSchema,
   LOCAL_MACHINE_CODE,
   RemoteRepoProjectIdSchema,
+  SendAgentMessageInputSchema,
   TerminalIdSchema,
   type SendableAgentStatus,
 } from "@orca-board/contract";
@@ -9,6 +10,7 @@ import { expect, it, vi } from "vitest";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
+import { computeAgentInstanceKey } from "./agent-instance-key.ts";
 import type { AgentRuntimeTarget, BoardService } from "./board-service.ts";
 import type { ConversationService } from "./conversation-service.ts";
 import { createOwnerSendService } from "./owner-send-service.ts";
@@ -73,8 +75,9 @@ function makeOwnerSendHarness(status: SendableAgentStatus, sendStarted: boolean,
     putTerminalFile: vi.fn(), interruptTerminal: vi.fn(), execOnMachine: vi.fn(),
     isConnected: () => true, close: vi.fn(),
   };
+  const sendToTerminal = vi.fn().mockResolvedValue({ started: sendStarted, status: "working", turn: 2 });
   const herdrDispatch: HerdrDispatchPort = {
-    sendToTerminal: vi.fn().mockResolvedValue({ started: sendStarted, status: "working", turn: 2 }),
+    sendToTerminal,
     runTerminal: vi.fn(),
   };
   const boardService: BoardService = {
@@ -106,7 +109,7 @@ function makeOwnerSendHarness(status: SendableAgentStatus, sendStarted: boolean,
     inspectLocalProcess: () => Promise.resolve({ alive: true, comm: "claude", argv: ["claude"] }),
     now: () => new Date("2026-12-06T10:10:00.000Z"),
   });
-  return { ownerSend, stagedImages };
+  return { ownerSend, stagedImages, sendToTerminal, boardService };
 }
 
 it("[AC-4] returns deliveryState='queued' when working (even with started=true) and 'delivered' when idle or new_reply", async () => {
@@ -145,6 +148,45 @@ it("终端已停在提示符、只是后台命令还在跑（看板算处理中�
   try {
     const res = await h.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "working", text: "status?" });
     expect(res).toMatchObject({ ok: true, output: { deliveryState: "delivered" } });
+  } finally {
+    h.stagedImages.close();
+  }
+});
+
+/** 名单里这个 AI 的值照后台自己的算法从终端算，算不出就不带。 */
+function withInstanceKey(runtime: AgentRuntimeTarget): AgentRuntimeTarget {
+  const key: string | undefined = runtime.terminal === null ? undefined : computeAgentInstanceKey(runtime.terminal);
+  return key === undefined ? runtime : { ...runtime, summary: { ...runtime.summary, instanceKey: key } };
+}
+
+const SEAT = withInstanceKey(makeRuntime("idle"));
+const NEXT_IN_SEAT = withInstanceKey(makeRuntime("idle", {
+  foreground: { name: "claude", pid: 200, argv: ["claude"], cwd: "/workspace/demo" },
+}));
+const UNKNOWN_IN_SEAT = makeRuntime("idle", { foreground: null });
+
+it.each([
+  { name: "一直是发话时那个 AI", seen: [SEAT], expectsKey: true, sent: true },
+  { name: "收到请求时终端里已经换了人", seen: [NEXT_IN_SEAT], expectsKey: true, sent: false },
+  { name: "核对到一半才换了人", seen: [SEAT, NEXT_IN_SEAT], expectsKey: true, sent: false },
+  { name: "后台不知道现在是谁，不判换人", seen: [UNKNOWN_IN_SEAT], expectsKey: true, sent: true },
+  { name: "旧页面没带这个值，照旧送", seen: [NEXT_IN_SEAT], expectsKey: false, sent: true },
+])("送之前核对 expectedInstanceKey：$name", async ({ seen, expectsKey, sent }) => {
+  const h = makeOwnerSendHarness("idle", true);
+  let reads = 0;
+  h.boardService.getAgentRuntime = () => {
+    const current = seen[Math.min(reads, seen.length - 1)] ?? null;
+    reads += 1;
+    return current;
+  };
+  try {
+    const input = SendAgentMessageInputSchema.parse({
+      agentId: AGENT_1, expectedStatus: "idle", text: "接着改刚才那一处",
+      ...(expectsKey ? { expectedInstanceKey: SEAT.summary.instanceKey } : {}),
+    });
+    const res = await h.ownerSend.sendMessage(input);
+    expect(res.ok).toBe(sent);
+    expect(h.sendToTerminal).toHaveBeenCalledTimes(sent ? 1 : 0);
   } finally {
     h.stagedImages.close();
   }
