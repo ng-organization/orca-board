@@ -28,8 +28,10 @@ interface CheckResult {
   readonly leftoverTempDirs: readonly string[];
 }
 
-/** 跑检查前弄坏该分支里某份文件的 git 对象：整个删掉，或只留开头几个字节。 */
+/** 跑检查前弄坏某份文件的 git 对象：整个删掉，或只留开头几个字节。 */
 export interface DemoDamage {
+  /** 弄坏哪一边的文件：默认是假改动分支，`base` 是旧代码。 */
+  readonly side?: "base";
   /** 写法同 `DemoBranch.files` 的路径。 */
   readonly path: string;
   readonly how: "missing" | "truncated";
@@ -114,7 +116,7 @@ export async function createDemoRepo(
       // 每次跑用自己的一份裸仓，免得临时工作树的登记互相撞名。
       const runDir = await mkdtemp(join(root, "run-"));
       await cp(repoDir, runDir, { recursive: true });
-      if (damage !== undefined) await damageObject(runDir, branch, damage);
+      if (damage !== undefined) await damageObject(runDir, damage.side === "base" ? BASE_BRANCH : branch, damage);
       const tempDir = await mkdtemp(join(root, "tmp-"));
       const res = await spawnCommand({
         bin: process.execPath,
