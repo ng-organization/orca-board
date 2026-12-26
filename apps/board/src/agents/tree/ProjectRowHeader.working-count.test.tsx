@@ -431,7 +431,7 @@ describe("验收标准第 2、3、4 条：不刷新实时跟着变、停住减�
     pushEvent(
       BoardEventSchema.parse({
         kind: "agent_activity",
-        seq: 2,
+        seq: 1,
         serverTime: NOW_ISO,
         agentId: "m1:live-1",
         activity: "Still quiet",
@@ -447,14 +447,21 @@ describe("验收标准第 2、3、4 条：不刷新实时跟着变、停住减�
 
     pushEvent(
       BoardEventSchema.parse({
-        kind: "agent_status",
-        seq: 3,
+        kind: "agent_upserted",
+        seq: 2,
         serverTime: NOW_ISO,
-        agentId: "m1:live-2",
-        status: "idle",
-        waitingKind: null,
-        statusSince: NOW_ISO,
-        turnSeq: 3,
+        project: {
+          kind: "local",
+          id: PROJECT_ID,
+          machineCode: "m1",
+          name: PROJECT_NAME,
+        },
+        agent: makeAgent("live-2", {
+          status: "idle",
+          waitingKind: null,
+          statusSince: NOW_ISO,
+          turnSeq: 3,
+        }),
       }),
     );
 

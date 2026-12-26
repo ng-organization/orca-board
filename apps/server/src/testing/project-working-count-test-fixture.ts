@@ -194,7 +194,7 @@ export async function withWorkingCountScene(
         silentClaude("t3", null, options.stalledMinutes, { name: "worker-gamma" }),
         claudeAt("t4", {
           name: "worker-delta",
-          status: { state: "blocked", app: "claude-code", kind: "permission", msg: "Waiting for approval" },
+          status: { state: "blocked", app: "claude-code", kind: "question", msg: "Waiting for answer" },
         }),
         claudeAt("t5", {
           name: "worker-epsilon",
