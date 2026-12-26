@@ -1,4 +1,13 @@
+import { once } from "node:events";
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type OutgoingHttpHeaders,
+  type Server,
+  type ServerResponse,
+} from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -62,6 +71,10 @@ export interface ReturnSceneOptions {
   readonly ais: readonly ReturnAi[];
   readonly windows: AlertWindows;
   readonly device?: BoardDevice;
+  readonly onBrowserPost?: (
+    record: { readonly receivedAtMs: number; readonly path: string },
+    deliver: () => void,
+  ) => void;
 }
 
 interface TimestampedAttachChunk {
@@ -72,6 +85,7 @@ interface TimestampedAttachChunk {
 interface TimestampedPostRequest {
   readonly atMs: number;
   readonly path: string;
+  bodyBytes: number;
 }
 
 interface InputBaselineMark {
@@ -86,6 +100,7 @@ interface RecordedInputSince {
   readonly attachHex: string;
   readonly inputRpcMethods: readonly string[];
   readonly inputPostPaths: readonly string[];
+  readonly inputPostBodyBytes: readonly number[];
   readonly firstAttachByteAtMs: number | null;
   readonly firstInputRpcAtMs: number | null;
   readonly firstInputPostAtMs: number | null;
@@ -345,6 +360,7 @@ function createReturnBackendHandle(params: {
         attachHex: attachBuffer.toString("hex"),
         inputRpcMethods,
         inputPostPaths: matchedPosts.map((req) => req.path),
+        inputPostBodyBytes: matchedPosts.map((req) => req.bodyBytes),
         firstAttachByteAtMs: chunks.find((chunk) => chunk.bytes.byteLength > 0)?.atMs ?? null,
         firstInputRpcAtMs,
         firstInputPostAtMs: matchedPosts[0]?.atMs ?? null,
@@ -442,6 +458,86 @@ export async function withUncommittedImeComposition(
   }
 }
 
+interface PostRecordingProxyHandle {
+  readonly origin: string;
+  readonly close: () => Promise<void>;
+}
+
+function forwardWithPostRecording(
+  req: IncomingMessage,
+  res: ServerResponse,
+  target: URL,
+  postRequests: TimestampedPostRequest[],
+  aborters: Set<() => void>,
+): void {
+  const pathname = decodeURIComponent(new URL(req.url ?? "/", target.origin).pathname);
+  const postRecord: TimestampedPostRequest | null =
+    req.method === "POST"
+      ? { atMs: monotonicWallMs(), path: pathname, bodyBytes: 0 }
+      : null;
+  if (postRecord !== null) {
+    postRequests.push(postRecord);
+    req.on("data", (chunk: Buffer | string) => {
+      postRecord.bodyBytes += typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.byteLength;
+    });
+  }
+  const headers: IncomingMessage["headers"] = { ...req.headers, host: target.host };
+  const upstream = httpRequest(
+    {
+      hostname: target.hostname,
+      port: target.port,
+      method: req.method ?? "GET",
+      path: req.url ?? "/",
+      headers,
+    },
+    (upstreamRes) => {
+      const outHeaders: OutgoingHttpHeaders = { ...upstreamRes.headers };
+      res.writeHead(upstreamRes.statusCode ?? 502, outHeaders);
+      upstreamRes.pipe(res);
+    },
+  );
+  const abortBoth = (): void => {
+    aborters.delete(abortBoth);
+    if (!upstream.destroyed) upstream.destroy();
+    if (!res.destroyed) res.destroy();
+  };
+  aborters.add(abortBoth);
+  res.once("close", abortBoth);
+  req.once("error", abortBoth);
+  upstream.once("error", abortBoth);
+  req.pipe(upstream);
+}
+
+async function startPostRecordingProxy(
+  targetBaseUrl: string,
+  postRequests: TimestampedPostRequest[],
+): Promise<PostRecordingProxyHandle> {
+  const target = new URL(targetBaseUrl);
+  const aborters = new Set<() => void>();
+  const proxyServer: Server = createServer((req, res) => {
+    forwardWithPostRecording(req, res, target, postRequests, aborters);
+  });
+  proxyServer.listen({ port: 0, host: target.hostname });
+  await once(proxyServer, "listening");
+  const bound = proxyServer.address();
+  if (bound === null || typeof bound === "string") {
+    throw new Error("post recording proxy did not bind");
+  }
+  const origin = `${target.protocol}//${target.hostname}:${String(bound.port)}`;
+  return {
+    origin,
+    async close(): Promise<void> {
+      for (const abortFn of [...aborters]) abortFn();
+      proxyServer.closeAllConnections();
+      await new Promise<void>((resolveClose) => {
+        proxyServer.close(() => {
+          resolveClose();
+        });
+      });
+    },
+  };
+}
+
 export async function withReturnBoard(
   options: ReturnSceneOptions,
   run: (board: ReturnBoardHandle, backend: ReturnAlertBackend) => Promise<void>,
@@ -457,6 +553,7 @@ export async function withReturnBoard(
   const dist = await resolvePrebuiltBoardDist();
   let fakeHerdr: FakeHerdrServerHandle | null = null;
   let server: RunningServer | null = null;
+  let proxy: PostRecordingProxyHandle | null = null;
   try {
     fakeHerdr = await startFakeHerdrServer({
       framed: true,
@@ -516,6 +613,8 @@ export async function withReturnBoard(
       ),
     );
     server = running;
+    proxy = await startPostRecordingProxy(running.baseUrl, postRequests);
+    const activeProxy = proxy;
     seedStoredSessions(running, clock, root, options.ais);
     const pairedPhone = await pairNamedDevice(running, clock, "iPhone");
     const sub = await subscribeMobilePush(running, pairedPhone.token);
@@ -533,19 +632,22 @@ export async function withReturnBoard(
     });
     await withBoardBrowserContext(device.context, async (context) => {
       context.setDefaultTimeout(8_000);
-      const worker = bootPackedServiceWorker(dist.distDir, running.baseUrl);
+      const worker = bootPackedServiceWorker(dist.distDir, activeProxy.origin);
       const page = await context.newPage();
       const pageErrors: string[] = [];
       page.on("pageerror", (err) => {
         pageErrors.push(err.message);
       });
-      page.on("request", (req) => {
-        if (req.method() === "POST") {
-          postRequests.push({ atMs: monotonicWallMs(), path: decodeURIComponent(new URL(req.url()).pathname) });
-        }
-      });
+      const onBrowserPost = options.onBrowserPost;
+      if (onBrowserPost !== undefined) {
+        page.on("request", (req) => {
+          if (req.method() !== "POST") return;
+          const record = { receivedAtMs: monotonicWallMs(), path: decodeURIComponent(new URL(req.url()).pathname) };
+          onBrowserPost(record, () => undefined);
+        });
+      }
       clock.advance(EXCHANGE_GAP_MS);
-      await page.goto(`${running.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(running))}`);
+      await page.goto(`${activeProxy.origin}/#code=${encodeURIComponent(await mintBoardPairingCode(running))}`);
       await page
         .locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]')
         .filter({ visible: true })
@@ -567,6 +669,7 @@ export async function withReturnBoard(
       );
     });
   } finally {
+    await proxy?.close();
     await server?.stop();
     await fakeHerdr?.close();
     rmSync(root, { recursive: true, force: true });

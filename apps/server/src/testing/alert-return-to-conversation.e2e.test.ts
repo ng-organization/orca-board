@@ -406,7 +406,7 @@ function buildSortedTimeline(
       relMs: recorded.firstInputPostAtMs - startAtMs,
       source: "node",
       kind: "backend_first_input_post",
-      detail: `paths=${JSON.stringify(recorded.inputPostPaths)}`,
+      detail: `paths=${JSON.stringify(recorded.inputPostPaths)} bodyBytes=${JSON.stringify(recorded.inputPostBodyBytes)}`,
     });
   }
   if (recorded.firstInputRpcAtMs !== null) {
@@ -431,6 +431,7 @@ function formatRecordedDiagnostic(
     attachText: recorded.attachBytes,
     inputRpcMethods: recorded.inputRpcMethods,
     inputPostPaths: recorded.inputPostPaths,
+    inputPostBodyBytes: recorded.inputPostBodyBytes,
     timeline,
   });
 }
@@ -514,8 +515,17 @@ it("手机 390×844 触屏（问题已找不到，正开着终端画面）：后
   });
 });
 
-it("手机 390×844 触屏（终端画面里打了一半的字）：输入法正在拼字尚未上屏时点提醒切走，回到对话停在那个问题上且后台收不到任何输入", async () => {
-  await withReturnBoard(sceneOptions(IPHONE), async (board, backend) => {
+async function verifyUncommittedImeDoesNotLeakOnAlertTap(
+  options: ReturnType<typeof sceneOptions> & {
+    readonly onBrowserPost?: (
+      record: { readonly receivedAtMs: number; readonly path: string },
+      deliver: () => void,
+    ) => void;
+  },
+  afterTap?: () => void,
+): Promise<readonly string[]> {
+  let finalPageErrors: readonly string[] = [];
+  await withReturnBoard(options, async (board, backend) => {
     await board.openConversation(PUBLISHER);
     await board.openSurface(PUBLISHER, "terminal");
     await focusTerminalInputOnPage(IPHONE, board.page);
@@ -561,6 +571,7 @@ it("手机 390×844 触屏（终端画面里打了一半的字）：输入法正
         nodeEvents.push({ atMs: nowMs(), kind: "tap_while_open_start", detail: "payload" });
         await board.tapWhileOpen(payload);
         nodeEvents.push({ atMs: nowMs(), kind: "tap_while_open_done", detail: "payload" });
+        afterTap?.();
 
         const view = await expectStoppedAtAlertedQuestion(board.page, questionId, earlierId);
         await expectWhollyOnScreen(IPHONE, view.getByText(ASK_TITLE), "问题标题");
@@ -585,13 +596,45 @@ it("手机 390×844 触屏（终端画面里打了一半的字）：输入法正
         inputRpcMethods: [],
         inputPostPaths: [],
       });
-      expect(board.pageErrors).toEqual([]);
+      finalPageErrors = board.pageErrors;
     } finally {
       if (!board.page.isClosed()) {
         await board.page.evaluate(CLEANUP_IME_TIMELINE_SCRIPT);
       }
     }
   });
+  return finalPageErrors;
+}
+
+it("手机 390×844 触屏（终端画面里打了一半的字）：输入法正在拼字尚未上屏时点提醒切走，回到对话停在那个问题上且后台收不到任何输入", async () => {
+  expect(await verifyUncommittedImeDoesNotLeakOnAlertTap(sceneOptions(IPHONE))).toEqual([]);
+});
+
+it("手机 390×844 触屏（回归 #2095）：浏览器 request 事件晚于 markInput 到达时，离开前打的 ok 不会被算成离开时送出的输入", async () => {
+  const heldDeliveries: Array<{ readonly path: string; readonly deliver: () => void }> = [];
+  const deliveredAfterMark: string[] = [];
+  const pageErrors = await verifyUncommittedImeDoesNotLeakOnAlertTap(
+    {
+      ...sceneOptions(IPHONE),
+      onBrowserPost: (record, deliver) => {
+        heldDeliveries.push({
+          path: record.path,
+          deliver: () => {
+            deliveredAfterMark.push(record.path);
+            deliver();
+          },
+        });
+      },
+    },
+    () => {
+      for (const item of heldDeliveries.splice(0)) item.deliver();
+    },
+  );
+  expect(
+    deliveredAfterMark.some((path) => /\/screen\/input$/u.test(path)),
+    "被扣住的浏览器 /screen/input 请求事件确在 markInput 之后才投递",
+  ).toBe(true);
+  expect(pageErrors).toEqual([]);
 });
 
 it("电脑 1280×800 鼠标：开着同一个 AI 的终端画面时收到「等你批准」提醒，切回当前对话停在要批准的那个问题上", async () => {
