@@ -5,6 +5,7 @@ import { settleFrames } from "./board-composer-test-fixture.ts";
 import { NARROW, withConversationBoard } from "./board-conversation-style-test-fixture.ts";
 import { boxOf, withShellBoard, type ShellTerminal } from "./board-shell-test-fixture.ts";
 import { readMoreMenu, switchBoardLocale } from "./testing/board-open-page-test-fixture.ts";
+import { readBarLabels } from "./testing/board-bottom-bar-test-fixture.ts";
 
 // #641 验收标准（手机 390×844）：满屏列表、三条杠抽屉交互、滚动不穿透、琥珀点，以及 #613 安全区与视口锁定。
 
@@ -159,7 +160,7 @@ async function waitForDialogClosed(page: Page): Promise<void> {
   ).toBe(0);
 }
 
-it("#641 验收 2（手机 390×844 满屏列表）：没置顶没打开对话时满屏显示列表，无全局顶栏与连接小标，列表顶有对话与等待数，列表底有「对话、工单、更多」，设备与语言在「更多」里", async () => {
+it("#641 验收 2（手机 390×844 满屏列表）：没置顶没打开对话时满屏显示列表，无全局顶栏与连接小标，列表顶有对话与等待数，列表底有「对话、总览、工单、更多」，设备与语言在「更多」里", async () => {
   await withShellBoard(HOME_TERMINALS, async ({ openBoard }) => {
     const page = await openBoard({ viewport: MOBILE, locale: "zh-CN", waitForList: false });
     await waitForListVisible(page);
@@ -180,7 +181,7 @@ it("#641 验收 2（手机 390×844 满屏列表）：没置顶没打开对话�
 
     const bottomEntries = page.getByTestId("sidebar-bottom-entries").filter({ visible: true });
     await bottomEntries.waitFor({ state: "visible", timeout: 5_000 });
-    expect.soft((await bottomEntries.getByRole("button").allInnerTexts()).map((text) => text.trim()), "列表底是「对话、工单、更多」").toEqual(["对话", "工单", "更多"]);
+    expect.soft(await readBarLabels(bottomEntries), "列表底是「对话、总览、工单、更多」").toEqual(["对话", "总览", "工单", "更多"]);
     expect.soft(await readMoreMenu(page), "「更多」里有「设备」和「中/EN」入口").toEqual(["CI", "额度", "设备", "切换界面语言 中/EN"]);
 
     const viewport = await readViewportMetrics(page);
@@ -247,23 +248,29 @@ it("#641 验收 2（手机 390×844 三条杠抽屉）：词典 aria-label、rol
   });
 });
 
-it("#641 验收 3（琥珀点）：别的 AI 等你时三条杠右上显示琥珀点，切到唯一正在等你的对话后消失", async () => {
+it("#641 验收 3（按 #1843 更新）：对话页三条杠右边带「等你定」的件数，跟总览入口一样；切到等你的那个对话后还是这个数，不再另显示琥珀点", async () => {
   await withShellBoard(HOME_TERMINALS, async ({ openBoard }) => {
     const page = await openBoard({ viewport: MOBILE, locale: "zh-CN", waitForList: false });
     await waitForListVisible(page);
+    const badge = page.getByTestId("overview-waiting-badge").filter({ visible: true });
+    await badge.waitFor({ state: "visible", timeout: 5_000 });
+    const onEntry = (await badge.innerText()).trim();
+    expect(onEntry, "有一个 AI 在等，件数里有它").toMatch(/^(?:至少 )?1$/u);
+
     const firstToggle = page.locator('[data-testid="project-list"] [data-testid^="project-section-"][data-project-name="alpha-repo"] [data-testid^="project-row-"] [aria-expanded="false"]').first();
     if ((await firstToggle.count()) > 0) await firstToggle.click();
     await page.getByText("alpha-working", { exact: true }).filter({ visible: true }).first().click();
     await page.getByTestId("conversation-view").waitFor({ state: "visible", timeout: 5_000 });
 
     const trigger = page.getByTestId("mobile-drawer-trigger").filter({ visible: true });
-    const dot = page.getByTestId("mobile-drawer-waiting-dot").filter({ visible: true });
-    await dot.waitFor({ state: "visible", timeout: 5_000 });
+    const count = page.getByTestId("mobile-drawer-waiting-count").filter({ visible: true });
+    await count.waitFor({ state: "visible", timeout: 5_000 });
+    expect((await count.innerText()).trim(), "三条杠上的件数跟总览入口一样").toBe(onEntry);
 
     const triggerBox = await boxOf(trigger);
-    const dotBox = await boxOf(dot);
-    expect.soft(dotBox.left + dotBox.width / 2, "琥珀点位于三条杠按钮右半边").toBeGreaterThanOrEqual(triggerBox.left + triggerBox.width / 2);
-    expect.soft(dotBox.top + dotBox.height / 2, "琥珀点位于三条杠按钮上半边").toBeLessThanOrEqual(triggerBox.top + triggerBox.height / 2);
+    const countBox = await boxOf(count);
+    expect.soft(countBox.left + countBox.width / 2, "件数在三条杠按钮右半边").toBeGreaterThanOrEqual(triggerBox.left + triggerBox.width / 2);
+    expect.soft(countBox.right, "件数不超出三条杠按钮").toBeLessThanOrEqual(triggerBox.right + 0.5);
 
     await trigger.click();
     const dialog = page.locator('[role="dialog"]').filter({ visible: true }).first();
@@ -275,10 +282,8 @@ it("#641 验收 3（琥珀点）：别的 AI 等你时三条杠右上显示琥�
       { timeout: 5_000 },
     ).toBe(true);
 
-    expect(
-      await page.getByTestId("mobile-drawer-waiting-dot").filter({ visible: true }).count(),
-      "切换到唯一等你的对话后不再显示琥珀点",
-    ).toBe(0);
+    expect((await count.innerText()).trim(), "切过去以后件数不变").toBe(onEntry);
+    expect(await page.getByTestId("mobile-drawer-waiting-dot").filter({ visible: true }).count(), "有件数时不另显示琥珀点").toBe(0);
   });
 });
 

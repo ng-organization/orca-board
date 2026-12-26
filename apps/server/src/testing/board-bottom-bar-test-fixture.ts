@@ -309,3 +309,13 @@ export async function tapInMore(bar: Locator, testId: string): Promise<void> {
   await popupOf(page).waitFor({ state: "detached" });
   await settleMotion(page);
 }
+
+/** 一条底栏上各按钮的叫法，空白并成一个；「总览」上另带的件数不算。 */
+export async function readBarLabels(bar: Locator): Promise<readonly string[]> {
+  const buttons = await bar.locator("button").filter({ visible: true }).all();
+  return Promise.all(buttons.map(async (button) => {
+    const badges = await button.locator('[data-testid$="-waiting-badge"]').allTextContents();
+    const text = badges.reduce((left, badge) => left.replace(badge, ""), (await button.textContent()) ?? "");
+    return text.replace(/\s+/gu, " ").trim();
+  }));
+}

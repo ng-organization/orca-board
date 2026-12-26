@@ -190,6 +190,14 @@ export function textOf(el: Element): string {
   return el.textContent.trim();
 }
 
+/** 底栏按钮上的叫法：「总览」上另带的件数不算。 */
+export function labelOf(button: Element): string {
+  const copy = document.createElement("div");
+  copy.innerHTML = button.innerHTML;
+  for (const badge of copy.querySelectorAll('[data-testid$="-waiting-badge"]')) badge.remove();
+  return textOf(copy);
+}
+
 export interface FilterState {
   readonly options: string[];
   readonly selected: string | null;

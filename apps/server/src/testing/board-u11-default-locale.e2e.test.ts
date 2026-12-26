@@ -12,6 +12,7 @@ import { DESKTOP_VIEWPORT, waitForBoardReady } from "./board-u10-project-cards-t
 import { withBoardTools } from "./project-other-group-board-test-fixture.ts";
 import { makeRepo } from "./project-other-group-test-fixture.ts";
 import { readMoreMenu, switchBoardLocale } from "./board-open-page-test-fixture.ts";
+import { readBarLabels } from "./board-bottom-bar-test-fixture.ts";
 
 // #648（界面重做 U11）默认语言验收测试：
 // 验证 config.toml [board].default_locale、环境变量 ORCA_DEFAULT_LOCALE、浏览器回退及手动切换后刷新持久化。
@@ -86,8 +87,7 @@ async function readLocaleCheck(page: Page, expected: "zh-CN" | "en"): Promise<Lo
   await header.waitFor({ state: "visible", timeout: 6_000 });
   await nav.waitFor({ state: "visible", timeout: 6_000 });
   const headerText = (await header.innerText()).replace(/\s+/gu, " ").trim();
-  const rawEntries = await nav.locator("button").filter({ visible: true }).allInnerTexts();
-  const entries = rawEntries.map((text) => text.replace(/\s+/gu, " ").trim());
+  const entries = await readBarLabels(nav);
   return {
     headerOk:
       expected === "zh-CN"
@@ -99,12 +99,12 @@ async function readLocaleCheck(page: Page, expected: "zh-CN" | "en"): Promise<Lo
 
 const EXPECTED_ZH: LocaleCheckResult = {
   headerOk: true,
-  entries: ["工单", "更多"],
+  entries: ["总览", "工单", "更多"],
 };
 
 const EXPECTED_EN: LocaleCheckResult = {
   headerOk: true,
-  entries: ["Issues", "More"],
+  entries: ["Work", "Issues", "More"],
 };
 
 const MORE_MENU = {
@@ -130,7 +130,7 @@ it("#648 验收（默认语言 1 · config.toml）：安装设 [board].default_l
     const page = await openDesktop("en-US");
     await waitForBoardReady(page);
 
-    expect(await readMoreOnceIn(page, "zh-CN", "安装设了中文时，即使浏览器是 en-US 也应默认显示中文（对话、工单、更多）", 6_000), "「更多」里的入口").toEqual(MORE_MENU["zh-CN"]);
+    expect(await readMoreOnceIn(page, "zh-CN", "安装设了中文时，即使浏览器是 en-US 也应默认显示中文（对话、总览、工单、更多）", 6_000), "「更多」里的入口").toEqual(MORE_MENU["zh-CN"]);
   });
 });
 
@@ -139,7 +139,7 @@ it("#648 验收（默认语言 2 · 未配置回退浏览器）：安装未设 d
     const page = await openDesktop("en-US");
     await waitForBoardReady(page);
 
-    expect(await readMoreOnceIn(page, "en", "安装未设 default_locale 时，浏览器 en-US 应默认显示英文（Conversations、Issues、More）", 6_000), "「更多」里的入口").toEqual(MORE_MENU.en);
+    expect(await readMoreOnceIn(page, "en", "安装未设 default_locale 时，浏览器 en-US 应默认显示英文（Conversations、Work、Issues、More）", 6_000), "「更多」里的入口").toEqual(MORE_MENU.en);
   });
 });
 

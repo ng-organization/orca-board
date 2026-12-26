@@ -11,8 +11,9 @@ import {
   type U10TerminalSpec,
 } from "./board-u10-project-cards-test-fixture.ts";
 import { openBoardPage, readMoreMenu, switchBoardLocale } from "./board-open-page-test-fixture.ts";
+import { readBarLabels } from "./board-bottom-bar-test-fixture.ts";
 
-// #648（界面重做 U11，按 #771 更新）验收测试：列表底部入口行（工单、更多，手机多一个对话）代替页签、电脑与手机主区打开工单/CI、
+// #648（界面重做 U11，按 #771 更新）验收测试：列表底部入口行（总览、工单、更多，手机多一个对话）代替页签、电脑与手机主区打开工单/CI、
 // 以及 #613 390×844 安全区视口与 1280×800 不回归。
 
 const SIDEBAR_SCOPE = "aside.board-sidebar";
@@ -55,8 +56,7 @@ const UNPINNED_SPECS: readonly U10TerminalSpec[] = [
 async function readBottomEntryLabels(page: Page, scope: string): Promise<readonly string[]> {
   const nav = page.locator(`${scope} [data-testid="sidebar-bottom-entries"]`).filter({ visible: true }).first();
   await nav.waitFor({ state: "visible", timeout: 6_000 });
-  const texts = await nav.locator("button").filter({ visible: true }).allInnerTexts();
-  return texts.map((text) => text.replace(/\s+/gu, " ").trim());
+  return readBarLabels(nav);
 }
 
 async function countTabRoleElements(page: Page): Promise<{ readonly tablists: number; readonly tabs: number }> {
@@ -84,7 +84,7 @@ async function expectBarWithoutTrigger(page: Page, where: string): Promise<void>
   expect(await page.getByTestId("mobile-drawer-trigger").count(), `${where}：没有左上角三条杠`).toBe(0);
 }
 
-it("#648 验收 1（底部入口词典文字、无 tablist/tab 页签，电脑）：桌面底部是「工单、更多」，「更多」里有 CI、额度、设备、中/EN，切语言后同步切为英文词典，且页面无 role=tablist/tab", async () => {
+it("#648 验收 1（底部入口词典文字、无 tablist/tab 页签，电脑）：桌面底部是「总览、工单、更多」，「更多」里有 CI、额度、设备、中/EN，切语言后同步切为英文词典，且页面无 role=tablist/tab", async () => {
   await withU10Board(PINNED_SPECS, async ({ openDesktop }) => {
     const desktop = await openDesktop("zh-CN");
     await waitForBoardReady(desktop);
@@ -93,30 +93,30 @@ it("#648 验收 1（底部入口词典文字、无 tablist/tab 页签，电脑�
       tablists: 0,
       tabs: 0,
     });
-    expect(await readBottomEntryLabels(desktop, SIDEBAR_SCOPE), "桌面中文底部入口应为 工单、更多").toEqual(["工单", "更多"]);
+    expect(await readBottomEntryLabels(desktop, SIDEBAR_SCOPE), "桌面中文底部入口应为 总览、工单、更多").toEqual(["总览", "工单", "更多"]);
     expect(await readMoreMenu(desktop), "桌面中文「更多」里的入口").toEqual(ZH_MORE);
     await switchBoardLocale(desktop);
 
     await expect
       .poll(() => readBottomEntryLabels(desktop, SIDEBAR_SCOPE), { message: "桌面切英文后底部入口应从英文词典取值", timeout: 5_000 })
-      .toEqual(["Issues", "More"]);
+      .toEqual(["Work", "Issues", "More"]);
     expect(await readMoreMenu(desktop), "桌面切英文后「更多」里的入口").toEqual(EN_MORE);
     expect(await countTabRoleElements(desktop), "切英文后桌面仍不应存在 tablist/tab").toEqual({ tablists: 0, tabs: 0 });
   });
 });
 
-it("#648 验收 1（底部入口词典文字、无 tablist/tab 页签，手机）：手机抽屉底部是「对话、工单、更多」，「更多」里有 CI、额度、设备、中/EN，切语言后同步切为英文词典，且抽屉无 role=tablist/tab", async () => {
+it("#648 验收 1（底部入口词典文字、无 tablist/tab 页签，手机）：手机抽屉底部是「对话、总览、工单、更多」，「更多」里有 CI、额度、设备、中/EN，切语言后同步切为英文词典，且抽屉无 role=tablist/tab", async () => {
   await withU10Board(PINNED_SPECS, async ({ openMobile }) => {
     const mobile = await openMobile("zh-CN");
     await waitOpenDetail(mobile, "agent", "pinned-lead");
     await openMobileDrawer(mobile);
     expect(await countTabRoleElements(mobile), "手机抽屉内不应存在 role=tablist 或 role=tab").toEqual({ tablists: 0, tabs: 0 });
-    expect(await readBottomEntryLabels(mobile, MOBILE_DRAWER_SCOPE), "手机抽屉中文底部入口应为 对话、工单、更多").toEqual(["对话", "工单", "更多"]);
+    expect(await readBottomEntryLabels(mobile, MOBILE_DRAWER_SCOPE), "手机抽屉中文底部入口应为 对话、总览、工单、更多").toEqual(["对话", "总览", "工单", "更多"]);
     expect(await readMoreMenu(mobile), "手机抽屉中文「更多」里的入口").toEqual(ZH_MORE);
     await switchBoardLocale(mobile);
     await expect
       .poll(() => readBottomEntryLabels(mobile, MOBILE_DRAWER_SCOPE), { message: "手机抽屉切英文后底部入口应切为英文词典", timeout: 5_000 })
-      .toEqual(["Conversations", "Issues", "More"]);
+      .toEqual(["Conversations", "Work", "Issues", "More"]);
     expect(await readMoreMenu(mobile), "手机抽屉切英文后「更多」里的入口").toEqual(EN_MORE);
   });
 });
