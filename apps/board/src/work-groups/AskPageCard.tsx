@@ -1,17 +1,20 @@
 import { t, type Locale } from "@orca-board/i18n";
-import { useState, type ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { formatStatusDuration } from "../shared/store/duration.ts";
 import {
+  COLLAPSE_GUARD_MS,
   computeRemainingSeconds,
   formatDeviceLabel,
   formatOptionRisks,
   formatUnsentReason,
   optionNeedsConfirm,
   orderAskOptions,
+  resolveAskSenderLabel,
   type AskItemView,
   type OrderedOption,
 } from "./ask-page-view.ts";
+import type { AskPickResult } from "./AskPage.tsx";
 import { AskPageOther } from "./AskPageOther.tsx";
 
 export interface AskPageCardProps {
@@ -19,20 +22,27 @@ export interface AskPageCardProps {
   readonly item: AskItemView;
   readonly serverNowMs: number;
   readonly isSubmitting: boolean;
-  readonly onPickAnswer: (text: string, toLiaison?: boolean) => void;
+  readonly agentNames?: Readonly<Record<string, string>> | undefined;
+  readonly onPickAnswer: (text: string, toLiaison?: boolean) => Promise<AskPickResult>;
   readonly onUndo: () => void;
   readonly onCheck: () => void;
 }
 
 const FOCUS_RING = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
 
-function CardMeta(props: { readonly locale: Locale; readonly item: AskItemView; readonly serverNowMs: number }): ReactElement {
-  const { locale, item, serverNowMs } = props;
+function CardMeta(props: {
+  readonly locale: Locale;
+  readonly item: AskItemView;
+  readonly serverNowMs: number;
+  readonly agentNames?: Readonly<Record<string, string>> | undefined;
+}): ReactElement {
+  const { locale, item, serverNowMs, agentNames } = props;
   const waited = formatStatusDuration(locale, item.since, serverNowMs);
   const deviceLabel = formatDeviceLabel(locale, item.device);
+  const senderLabel = resolveAskSenderLabel(item.from, agentNames);
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-text-muted">
-      <span className="truncate font-medium text-text-secondary">{t(locale, "work_overview.verbatim", { text: item.from })}</span>
+      <span className="truncate font-medium text-text-secondary">{t(locale, "work_overview.verbatim", { text: senderLabel })}</span>
       <span className="tabular-nums">{t(locale, "ask_page.waiting_duration", { v: waited })}</span>
       {deviceLabel === null ? null : (
         <span className="rounded-md bg-bg-raised px-2 py-0.5 text-compact text-text-secondary">{deviceLabel}</span>
@@ -57,12 +67,14 @@ function PendingRow(props: {
       data-testid="ask-card-pending"
       className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-bg-surface px-3 py-2"
     >
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-2">
-        <span className="truncate text-agent font-medium text-text-primary">{t(locale, "work_overview.verbatim", { text: item.question })}</span>
-        <span className="truncate text-caption text-text-secondary">{t(locale, "work_overview.verbatim", { text: pending.text })}</span>
-        <span className="shrink-0 text-caption text-status-waiting-fg tabular-nums">
-          {t(locale, "ask_page.sending_in", { v: secondsLeft })}
-        </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="min-w-0 truncate text-agent font-medium text-text-primary">{t(locale, "work_overview.verbatim", { text: item.question })}</span>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="min-w-0 break-words text-caption text-text-secondary">{t(locale, "work_overview.verbatim", { text: pending.text })}</span>
+          <span className="shrink-0 text-caption text-status-waiting-fg tabular-nums">
+            {t(locale, "ask_page.sending_in", { v: secondsLeft })}
+          </span>
+        </div>
       </div>
       <button
         type="button"
@@ -91,9 +103,9 @@ function DeliveredRow(props: {
       data-testid="ask-card-delivered"
       className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-bg-surface px-3 py-2"
     >
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-2">
-        <span className="truncate text-agent font-medium text-text-primary">{t(locale, "work_overview.verbatim", { text: item.question })}</span>
-        <span className="truncate text-caption text-text-secondary">{t(locale, "work_overview.verbatim", { text: delivered.text })}</span>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="min-w-0 truncate text-agent font-medium text-text-primary">{t(locale, "work_overview.verbatim", { text: item.question })}</span>
+        <span className="min-w-0 break-words text-caption text-text-secondary">{t(locale, "work_overview.verbatim", { text: delivered.text })}</span>
       </div>
       <span className="shrink-0 text-caption font-medium text-status-done-fg">
         {t(locale, "conversation.delivery_delivered")}
@@ -184,7 +196,7 @@ function OptionButton(props: {
         disabled={disabled}
         onClick={isConfirming ? onConfirm : onPress}
         className={mergeClassNames(
-          "flex min-h-11 min-w-0 flex-1 cursor-pointer flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-agent transition-colors disabled:opacity-50",
+          "flex min-h-11 min-w-0 max-w-full flex-1 cursor-pointer flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-agent transition-colors disabled:opacity-50",
           isConfirming
             ? "border-warning-border bg-status-waiting-bg font-semibold text-status-waiting-fg"
             : option.isRecommended
@@ -193,18 +205,18 @@ function OptionButton(props: {
           FOCUS_RING,
         )}
       >
-        <span className="min-w-0 break-words">
+        <span className="min-w-0 max-w-full break-words">
           {isConfirming ? <span>{t(locale, "ask_page.confirm_option")}</span> : null}
           {t(locale, "work_overview.verbatim", { text: option.text })}
         </span>
-        <span className="flex shrink-0 flex-wrap items-center gap-1">
+        <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
           {option.isRecommended ? (
-            <span className="rounded-md bg-bg-raised px-2 py-0.5 text-compact font-medium text-accent">
+            <span className="max-w-full rounded-md bg-bg-raised px-2 py-0.5 text-compact font-medium whitespace-normal break-words text-accent">
               {t(locale, "questions.ask_recommended_badge")}
             </span>
           ) : null}
           {riskLabels.map((risk) => (
-            <span key={risk} className="rounded-md bg-warning-badge-bg px-2 py-0.5 text-compact font-medium text-status-waiting-fg">
+            <span key={risk} className="max-w-full rounded-md bg-warning-badge-bg px-2 py-0.5 text-compact font-medium whitespace-normal break-words text-status-waiting-fg">
               {risk}
             </span>
           ))}
@@ -227,15 +239,27 @@ function OptionButton(props: {
 }
 
 export function AskPageCard(props: AskPageCardProps): ReactElement {
-  const { locale, item, serverNowMs, isSubmitting, onPickAnswer, onUndo, onCheck } = props;
+  const { locale, item, serverNowMs, isSubmitting, agentNames, onPickAnswer, onUndo, onCheck } = props;
   const [confirmingText, setConfirmingText] = useState<string | null>(null);
+  const [confirmLocked, setConfirmLocked] = useState(false);
   const [trackedVersion, setTrackedVersion] = useState<number>(item.version);
   const [showReport, setShowReport] = useState(false);
 
   if (item.version !== trackedVersion) {
     setTrackedVersion(item.version);
     setConfirmingText(null);
+    setConfirmLocked(false);
   }
+
+  useEffect(() => {
+    if (confirmingText === null) return undefined;
+    const timer = globalThis.setTimeout(() => {
+      setConfirmLocked(false);
+    }, COLLAPSE_GUARD_MS);
+    return () => {
+      globalThis.clearTimeout(timer);
+    };
+  }, [confirmingText]);
 
   if (item.delivered !== undefined) {
     return <DeliveredRow locale={locale} item={item} />;
@@ -249,13 +273,39 @@ export function AskPageCard(props: AskPageCardProps): ReactElement {
   const impactLabel = item.needs === "act" ? t(locale, "ask_page.impact_not_done") : t(locale, "ask_page.impact_unanswered");
   const isAct = item.needs === "act";
 
+  const firePick = (text: string, toLiaison?: boolean): void => {
+    onPickAnswer(text, toLiaison).catch((error: unknown) => {
+      throw new Error("ask_page_card_pick_failed", { cause: error });
+    });
+  };
+
   const handleOptionPress = (option: OrderedOption): void => {
     if (optionNeedsConfirm(option.effect)) {
+      setConfirmLocked(true);
       setConfirmingText(option.text);
       return;
     }
     setConfirmingText(null);
-    onPickAnswer(option.text);
+    firePick(option.text);
+  };
+
+  const handleOptionConfirm = (option: OrderedOption): void => {
+    if (confirmLocked) return;
+    setConfirmingText(null);
+    setConfirmLocked(false);
+    firePick(option.text);
+  };
+
+  const handleReportSubmit = async (text: string): Promise<AskPickResult> => {
+    setConfirmingText(null);
+    const result = await onPickAnswer(`${t(locale, "ask_page.report_prefix")}${text}`);
+    if (result.ok) setShowReport(false);
+    return result;
+  };
+
+  const handleOtherSubmit = (text: string): Promise<AskPickResult> => {
+    setConfirmingText(null);
+    return onPickAnswer(text);
   };
 
   return (
@@ -264,7 +314,7 @@ export function AskPageCard(props: AskPageCardProps): ReactElement {
       className="flex min-w-0 flex-col gap-3 rounded-xl border border-border-subtle bg-bg-surface p-3"
     >
       <div className="flex min-w-0 flex-col gap-1">
-        <CardMeta locale={locale} item={item} serverNowMs={serverNowMs} />
+        <CardMeta locale={locale} item={item} serverNowMs={serverNowMs} agentNames={agentNames} />
         <p className="m-0 text-body font-medium leading-compact text-text-primary break-words">
           {t(locale, "work_overview.verbatim", { text: item.question })}
         </p>
@@ -291,11 +341,11 @@ export function AskPageCard(props: AskPageCardProps): ReactElement {
           disabled={isSubmitting}
           onRetry={() => {
             setConfirmingText(null);
-            onPickAnswer(item.unsent?.text ?? "");
+            firePick(item.unsent?.text ?? "");
           }}
           onForward={() => {
             setConfirmingText(null);
-            onPickAnswer(item.unsent?.text ?? "", true);
+            firePick(item.unsent?.text ?? "", true);
           }}
         />
       )}
@@ -310,7 +360,7 @@ export function AskPageCard(props: AskPageCardProps): ReactElement {
               disabled={isSubmitting}
               onClick={() => {
                 setConfirmingText(null);
-                onPickAnswer(t(locale, "ask_page.mark_done"));
+                firePick(t(locale, "ask_page.mark_done"));
               }}
               className={mergeClassNames(
                 "min-h-11 flex-1 cursor-pointer rounded-lg border border-accent-border bg-accent-bg px-4 text-agent font-medium text-text-primary hover:bg-accent-bg-hover disabled:opacity-50",
@@ -341,11 +391,7 @@ export function AskPageCard(props: AskPageCardProps): ReactElement {
               ariaLabel={t(locale, "ask_page.report")}
               submitLabel={t(locale, "questions.ask_submit_button")}
               disabled={isSubmitting}
-              onSubmit={(text) => {
-                setConfirmingText(null);
-                setShowReport(false);
-                onPickAnswer(`${t(locale, "ask_page.report_prefix")}${text}`);
-              }}
+              onSubmit={handleReportSubmit}
             />
           ) : null}
         </div>
@@ -359,11 +405,11 @@ export function AskPageCard(props: AskPageCardProps): ReactElement {
               isConfirming={confirmingText === option.text}
               disabled={isSubmitting}
               onPress={() => { handleOptionPress(option); }}
-              onConfirm={() => {
+              onConfirm={() => { handleOptionConfirm(option); }}
+              onCancel={() => {
                 setConfirmingText(null);
-                onPickAnswer(option.text);
+                setConfirmLocked(false);
               }}
-              onCancel={() => { setConfirmingText(null); }}
             />
           ))}
           <AskPageOther
@@ -372,10 +418,7 @@ export function AskPageCard(props: AskPageCardProps): ReactElement {
             ariaLabel={t(locale, "questions.ask_other_input_aria")}
             submitLabel={t(locale, "questions.ask_submit_button")}
             disabled={isSubmitting}
-            onSubmit={(text) => {
-              setConfirmingText(null);
-              onPickAnswer(text);
-            }}
+            onSubmit={handleOtherSubmit}
           />
           <div className="flex justify-end">
             <button

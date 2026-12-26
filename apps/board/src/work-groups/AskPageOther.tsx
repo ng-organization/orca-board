@@ -1,6 +1,7 @@
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import { useState, type ReactElement, type SyntheticEvent } from "react";
+import { useEffect, useRef, useState, type ReactElement, type SyntheticEvent } from "react";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
+import type { AskPickResult } from "./AskPage.tsx";
 
 export interface AskPageOtherProps {
   readonly locale: Locale;
@@ -8,20 +9,33 @@ export interface AskPageOtherProps {
   readonly ariaLabel: LocalizedText;
   readonly submitLabel: LocalizedText;
   readonly disabled?: boolean;
-  readonly onSubmit: (text: string) => void;
+  readonly onSubmit: (text: string) => Promise<AskPickResult>;
 }
 
 export function AskPageOther(props: AskPageOtherProps): ReactElement {
   const { locale, placeholder, ariaLabel, submitLabel, disabled = false, onSubmit } = props;
   const [draft, setDraft] = useState("");
+  const mountedRef = useRef(true);
   const trimmed = draft.trim();
   const canSubmit = !disabled && trimmed.length > 0;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const handleSubmit = (event: SyntheticEvent<HTMLFormElement>): void => {
     event.preventDefault();
     if (!canSubmit) return;
-    onSubmit(trimmed);
-    setDraft("");
+    onSubmit(trimmed)
+      .then((result) => {
+        if (result.ok && mountedRef.current) setDraft("");
+      })
+      .catch((error: unknown) => {
+        throw new Error("ask_page_other_submit_failed", { cause: error });
+      });
   };
 
   return (

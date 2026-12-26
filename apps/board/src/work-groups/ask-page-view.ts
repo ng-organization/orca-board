@@ -8,6 +8,13 @@ export interface OptionEffect {
   readonly irreversible: boolean;
 }
 
+export type AskUnsentReason =
+  | "question_changed"
+  | "nobody_left"
+  | "send_failed"
+  | "machine_offline"
+  | "read_failed";
+
 export interface AskItemView {
   readonly groupId: string;
   readonly entryId: string;
@@ -26,7 +33,7 @@ export interface AskItemView {
   readonly delivered?: { readonly text: string };
   readonly unsent?: {
     readonly text: string;
-    readonly reason: "question_changed" | "nobody_left" | "send_failed";
+    readonly reason: AskUnsentReason;
     readonly acceptedAt?: string;
   };
   readonly check?: { readonly askedAt: string; readonly notFoundAt: string | null; readonly notFoundText?: string | null };
@@ -51,6 +58,7 @@ export interface AskPageProps {
   readonly items: readonly AskItemView[];
   readonly unreadable: readonly string[];
   readonly approvalsCount: number;
+  readonly agentNames?: Readonly<Record<string, string>> | undefined;
   readonly onAnswer: (input: AskAnswerInput) => Promise<void>;
   readonly onUndo: (input: AskEntryRef) => Promise<void>;
   readonly onCheck: (input: AskEntryRef) => Promise<void>;
@@ -65,6 +73,22 @@ export interface OrderedOption {
 
 export function askItemKey(item: Pick<AskItemView, "groupId" | "entryId">): string {
   return `${item.groupId}:${item.entryId}`;
+}
+
+export function resolveAskSenderLabel(
+  from: string,
+  agentNames?: Readonly<Record<string, string>>,
+): string {
+  if (agentNames === undefined) return from;
+  const direct = agentNames[from];
+  if (direct !== undefined && direct.length > 0) return direct;
+  const colonIdx = from.indexOf(":");
+  if (colonIdx >= 0) {
+    const suffix = from.slice(colonIdx + 1);
+    const bySuffix = agentNames[suffix];
+    if (bySuffix !== undefined && bySuffix.length > 0) return bySuffix;
+  }
+  return from;
 }
 
 export function orderAskOptions(item: AskItemView): readonly OrderedOption[] {
@@ -131,6 +155,16 @@ export function formatUnsentReason(
       return {
         title: t(locale, "conversation.delivery_failed"),
         body: t(locale, "ask_page.failed_body", { v: unsent.text }),
+      };
+    case "machine_offline":
+      return {
+        title: t(locale, "conversation.delivery_failed"),
+        body: t(locale, "ask_page.machine_offline_body", { v: unsent.text }),
+      };
+    case "read_failed":
+      return {
+        title: t(locale, "conversation.delivery_failed"),
+        body: t(locale, "ask_page.unavailable_body", { v: unsent.text }),
       };
     case "send_failed":
       return {

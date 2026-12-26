@@ -11,40 +11,80 @@ import { AskPageCard } from "./AskPageCard.tsx";
 
 export type { AskPageProps } from "./ask-page-view.ts";
 
+type ActionKind = "answer" | "undo" | "check";
+
+interface ActionFailureState {
+  readonly action: ActionKind;
+  readonly entryKey: string;
+}
+
+export type AskPickResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: "blocked" | "failed" };
+
 function useServerNowMs(serverNow: string): number {
-  const [nowState, setNowState] = useState<{ readonly serverNow: string; readonly offsetMs: number; readonly nowMs: number }>(() => {
+  const [clock, setClock] = useState<{
+    readonly serverNow: string;
+    readonly offsetMs: number;
+    readonly localNowMs: number;
+  }>(() => {
     const localNow = Date.now();
     const baseMs = Date.parse(serverNow);
-    const offsetMs = Number.isFinite(baseMs) ? baseMs - localNow : 0;
-    return { serverNow, offsetMs, nowMs: localNow + offsetMs };
+    return {
+      serverNow,
+      offsetMs: Number.isFinite(baseMs) ? baseMs - localNow : 0,
+      localNowMs: localNow,
+    };
   });
 
   useEffect(() => {
-    const sync = (): void => {
+    const syncOffset = (): void => {
       const localNow = Date.now();
       const baseMs = Date.parse(serverNow);
-      const offsetMs = Number.isFinite(baseMs) ? baseMs - localNow : 0;
-      setNowState((previous) => {
-        const nextOffset = previous.serverNow === serverNow ? previous.offsetMs : offsetMs;
-        return { serverNow, offsetMs: nextOffset, nowMs: localNow + nextOffset };
+      setClock({
+        serverNow,
+        offsetMs: Number.isFinite(baseMs) ? baseMs - localNow : 0,
+        localNowMs: localNow,
       });
     };
-    const timer = globalThis.setInterval(sync, 1_000);
+    syncOffset();
+    const syncTick = (): void => {
+      const localNow = Date.now();
+      setClock((previous) => ({ ...previous, localNowMs: localNow }));
+    };
+    const timer = globalThis.setInterval(syncTick, 1_000);
     if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", sync);
+      document.addEventListener("visibilitychange", syncTick);
     }
     return () => {
       globalThis.clearInterval(timer);
       if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", sync);
+        document.removeEventListener("visibilitychange", syncTick);
       }
     };
   }, [serverNow]);
 
-  const parsedServerNow = Date.parse(serverNow);
-  return nowState.serverNow === serverNow
-    ? nowState.nowMs
-    : (Number.isFinite(parsedServerNow) ? parsedServerNow : nowState.nowMs);
+  if (clock.serverNow !== serverNow) {
+    const parsed = Date.parse(serverNow);
+    return Number.isFinite(parsed) ? parsed : clock.localNowMs + clock.offsetMs;
+  }
+  return clock.localNowMs + clock.offsetMs;
+}
+
+function formatActionFailure(locale: Locale, failure: ActionFailureState): LocalizedText {
+  switch (failure.action) {
+    case "undo": return t(locale, "ask_page.undo_failed");
+    case "check": return t(locale, "ask_page.check_failed");
+    case "answer": return t(locale, "conversation.delivery_failed");
+  }
+}
+
+function isActionFailureResolved(failure: ActionFailureState, items: readonly AskItemView[]): boolean {
+  const item = items.find((candidate) => askItemKey(candidate) === failure.entryKey);
+  if (item === undefined) return true;
+  if (failure.action === "undo") return item.pending === undefined;
+  if (failure.action === "check") return item.check !== undefined;
+  return item.pending !== undefined || item.delivered !== undefined;
 }
 
 function AskSection(props: {
@@ -53,17 +93,19 @@ function AskSection(props: {
   readonly items: readonly AskItemView[];
   readonly serverNowMs: number;
   readonly inFlightKeys: ReadonlySet<string>;
-  readonly onPickAnswer: (item: AskItemView, text: string, toLiaison?: boolean) => void;
+  readonly agentNames?: Readonly<Record<string, string>> | undefined;
+  readonly onPickAnswer: (item: AskItemView, text: string, toLiaison?: boolean) => Promise<AskPickResult>;
   readonly onUndo: (item: AskItemView) => void;
   readonly onCheck: (item: AskItemView) => void;
 }): ReactElement {
-  const { locale, heading, items, serverNowMs, inFlightKeys, onPickAnswer, onUndo, onCheck } = props;
+  const { locale, heading, items, serverNowMs, inFlightKeys, agentNames, onPickAnswer, onUndo, onCheck } = props;
+  const remainingCount = items.filter((item) => item.delivered === undefined).length;
   return (
     <section className="flex min-w-0 flex-col gap-2">
       <h2 className="m-0 flex items-center gap-2 px-1 text-project font-semibold text-text-primary">
         <span>{heading}</span>
         <span className="text-caption font-medium text-text-muted tabular-nums">
-          {t(locale, "work_overview.count", { count: items.length })}
+          {t(locale, "work_overview.count", { count: remainingCount })}
         </span>
       </h2>
       {items.map((item) => {
@@ -75,7 +117,8 @@ function AskSection(props: {
             item={item}
             serverNowMs={serverNowMs}
             isSubmitting={inFlightKeys.has(key)}
-            onPickAnswer={(text, toLiaison) => { onPickAnswer(item, text, toLiaison); }}
+            agentNames={agentNames}
+            onPickAnswer={(text, toLiaison) => onPickAnswer(item, text, toLiaison)}
             onUndo={() => { onUndo(item); }}
             onCheck={() => { onCheck(item); }}
           />
@@ -86,13 +129,13 @@ function AskSection(props: {
 }
 
 export function AskPage(props: AskPageProps): ReactElement {
-  const { locale, serverNow, items, unreadable, approvalsCount, onAnswer, onUndo, onCheck, onOpenApprovals } = props;
+  const { locale, serverNow, items, unreadable, approvalsCount, agentNames, onAnswer, onUndo, onCheck, onOpenApprovals } = props;
   const serverNowMs = useServerNowMs(serverNow);
   const guardRef = useRef<{ until: number; key: string | null }>({ until: 0, key: null });
   const prevPendingKeysRef = useRef<Set<string> | null>(null);
   const inFlightRef = useRef<Set<string>>(new Set());
   const [inFlightKeys, setInFlightKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const [actionFailed, setActionFailed] = useState(false);
+  const [actionFailure, setActionFailure] = useState<ActionFailureState | null>(null);
 
   useEffect(() => {
     const prevPendingKeys = prevPendingKeysRef.current;
@@ -113,6 +156,10 @@ export function AskPage(props: AskPageProps): ReactElement {
     }
   }, [items]);
 
+  const activeFailure = actionFailure !== null && !isActionFailureResolved(actionFailure, items)
+    ? actionFailure
+    : null;
+
   const decideItems = items.filter((item) => item.needs === "decide");
   const actItems = items.filter((item) => item.needs === "act");
   const isEmpty = items.length === 0 && unreadable.length === 0;
@@ -123,24 +170,32 @@ export function AskPage(props: AskPageProps): ReactElement {
     setInFlightKeys(new Set(inFlightRef.current));
   };
 
-  const handleActionFailure = (action: "answer" | "undo" | "check", entryId: string, error: unknown): void => {
-    setActionFailed(true);
+  const handleActionFailure = (action: ActionKind, entryKey: string, entryId: string, error: unknown): void => {
+    setActionFailure({ action, entryKey });
     console.warn("ask_page_action_failed", { action, entryId, error });
   };
 
-  const handlePickAnswer = (item: AskItemView, text: string, toLiaison?: boolean): void => {
+  const handlePickAnswer = async (item: AskItemView, text: string, toLiaison?: boolean): Promise<AskPickResult> => {
     const key = askItemKey(item);
-    if (Date.now() < guardRef.current.until || inFlightRef.current.has(key)) return;
+    if (Date.now() < guardRef.current.until || inFlightRef.current.has(key)) {
+      return { ok: false, reason: "blocked" };
+    }
     updateInFlight(key, true);
-    setActionFailed(false);
+    setActionFailure(null);
 
     const payload: AskAnswerInput = toLiaison === true
       ? { groupId: item.groupId, entryId: item.entryId, version: item.version, text, toLiaison: true }
       : { groupId: item.groupId, entryId: item.entryId, version: item.version, text };
 
-    onAnswer(payload)
-      .catch((error: unknown) => { handleActionFailure("answer", item.entryId, error); })
-      .finally(() => { updateInFlight(key, false); });
+    try {
+      await onAnswer(payload);
+      return { ok: true };
+    } catch (error: unknown) {
+      handleActionFailure("answer", key, item.entryId, error);
+      return { ok: false, reason: "failed" };
+    } finally {
+      updateInFlight(key, false);
+    }
   };
 
   const handleUndo = (item: AskItemView): void => {
@@ -150,9 +205,9 @@ export function AskPage(props: AskPageProps): ReactElement {
       guardRef.current = { until: 0, key: null };
     }
     updateInFlight(key, true);
-    setActionFailed(false);
+    setActionFailure(null);
     onUndo({ groupId: item.groupId, entryId: item.entryId })
-      .catch((error: unknown) => { handleActionFailure("undo", item.entryId, error); })
+      .catch((error: unknown) => { handleActionFailure("undo", key, item.entryId, error); })
       .finally(() => { updateInFlight(key, false); });
   };
 
@@ -160,9 +215,9 @@ export function AskPage(props: AskPageProps): ReactElement {
     const key = askItemKey(item);
     if (inFlightRef.current.has(key)) return;
     updateInFlight(key, true);
-    setActionFailed(false);
+    setActionFailure(null);
     onCheck({ groupId: item.groupId, entryId: item.entryId })
-      .catch((error: unknown) => { handleActionFailure("check", item.entryId, error); })
+      .catch((error: unknown) => { handleActionFailure("check", key, item.entryId, error); })
       .finally(() => { updateInFlight(key, false); });
   };
 
@@ -172,9 +227,9 @@ export function AskPage(props: AskPageProps): ReactElement {
         {t(locale, "board.issues_group_waiting_on_owner")}
       </h1>
 
-      {actionFailed ? (
+      {activeFailure !== null ? (
         <p role="alert" className="m-0 rounded-xl border border-danger-border bg-danger-bg px-3 py-2 text-subhead text-danger-fg">
-          {t(locale, "conversation.delivery_failed")}
+          {formatActionFailure(locale, activeFailure)}
         </p>
       ) : null}
 
@@ -200,6 +255,7 @@ export function AskPage(props: AskPageProps): ReactElement {
             items={decideItems}
             serverNowMs={serverNowMs}
             inFlightKeys={inFlightKeys}
+            agentNames={agentNames}
             onPickAnswer={handlePickAnswer}
             onUndo={handleUndo}
             onCheck={handleCheck}
@@ -210,6 +266,7 @@ export function AskPage(props: AskPageProps): ReactElement {
             items={actItems}
             serverNowMs={serverNowMs}
             inFlightKeys={inFlightKeys}
+            agentNames={agentNames}
             onPickAnswer={handlePickAnswer}
             onUndo={handleUndo}
             onCheck={handleCheck}
