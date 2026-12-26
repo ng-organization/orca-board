@@ -310,16 +310,17 @@ const INSTALL_IME_TIMELINE_SCRIPT = `(() => {
       record("input_removed", "selector=" + inputSelector);
     }
   });
+  const sw = navigator.serviceWorker;
   document.addEventListener("blur", onBlur, true);
   document.addEventListener("compositionend", onCompositionEnd, true);
-  window.addEventListener("message", onMessage);
+  if (sw) sw.addEventListener("message", onMessage);
   observer.observe(document.documentElement, { childList: true, subtree: true });
   globalThis.__orca2068Timeline = {
     read: () => events.slice(),
     cleanup: () => {
       document.removeEventListener("blur", onBlur, true);
       document.removeEventListener("compositionend", onCompositionEnd, true);
-      window.removeEventListener("message", onMessage);
+      if (sw) sw.removeEventListener("message", onMessage);
       observer.disconnect();
     },
   };
