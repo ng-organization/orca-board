@@ -2,17 +2,15 @@
 // 永远成立的不变量：一句话发出去时认定的是哪一个 AI，就只会送给那一个；
 // 只要同一个终端编号下换了人，哪怕只是断线重连或整页重开，旧话也绝不送给新来的 AI，
 // 原文留着显示「未送出」、看得见也抄得走。
-import {
-  Segment5BoardEventSchema,
-  parseJson,
-  type Segment5BoardEvent,
-} from "@orca-board/contract";
+// 假后台照真后台办：发话请求带着 expectedInstanceKey、跟终端里现在那个 AI 对不上就拒绝；没带就照收。
+import { parseJson, type Segment5BoardEvent } from "@orca-board/contract";
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { flushCrossThreadMessages } from "../board-alerts/board-alerts-browser-test-fixture.ts";
 import {
+  agentStatusEvent,
   boardSnapshot,
   type AgentSpec,
   type ProjectSpec,
@@ -59,17 +57,23 @@ const INSTANCE_NEW = "inst-new-2002";
 const SendBodySchema = z.object({
   text: z.string(),
   messageId: z.string(),
+  expectedInstanceKey: z.string().optional(),
 });
 
 interface RecordedAttempt {
   readonly agentId: string;
   readonly messageId: string;
   readonly text: string;
+  readonly expectedInstanceKey: string | undefined;
 }
 
 interface RosterServer extends AlertsFakeServer {
   sendMode: "ok" | "retryable_error";
   sessionId: string;
+  /** 值守终端里现在这个 AI 的 instanceKey；旧版后台没有，是 undefined。 */
+  seatKey: string | undefined;
+  /** 下一次发话先挂着没回音，调用返回的函数才报断网。 */
+  hangNextSend(): () => void;
   readonly attempts: readonly RecordedAttempt[];
   deliveredTexts(agentId?: string): readonly string[];
   attemptsForText(text: string): readonly RecordedAttempt[];
@@ -115,11 +119,18 @@ function createRosterServer(): RosterServer {
   base.setConversationReply(OTHER_AGENT.id, SEED_REPLY);
   const attempts: RecordedAttempt[] = [];
   const delivered: Array<RecordedAttempt & { readonly sentAt: string }> = [];
+  let hanging: Promise<Response> | null = null;
 
   const server: RosterServer = {
     ...base,
     sendMode: "ok",
     sessionId: "sess-initial",
+    seatKey: INSTANCE_OLD,
+    hangNextSend: () => {
+      let fail = (): void => undefined;
+      hanging = new Promise<void>((resolve) => { fail = resolve; }).then(() => { throw new TypeError("Failed to fetch"); });
+      return () => { fail(); };
+    },
     attempts,
     deliveredTexts: (agentId = DUTY_AGENT.id) =>
       delivered.filter((item) => item.agentId === agentId).map((item) => item.text),
@@ -131,7 +142,11 @@ function createRosterServer(): RosterServer {
       if (sendMatch !== null) {
         const agentId = sendMatch[1] ?? "";
         const body = parseJson(await req.clone().text(), SendBodySchema);
-        attempts.push({ agentId, messageId: body.messageId, text: body.text });
+        const { expectedInstanceKey } = body;
+        attempts.push({ agentId, messageId: body.messageId, text: body.text, expectedInstanceKey });
+        const held = hanging;
+        hanging = null;
+        if (held !== null) return held;
         if (server.sendMode === "retryable_error") {
           return jsonResponse(
             {
@@ -144,12 +159,19 @@ function createRosterServer(): RosterServer {
             503,
           );
         }
+        const isReplaced = agentId === DUTY_AGENT.id && server.seatKey !== undefined && server.seatKey !== expectedInstanceKey;
+        if (expectedInstanceKey !== undefined && isReplaced) {
+          return jsonResponse(
+            { defined: true, status: 404, code: "AGENT_NOT_FOUND", message: "AGENT_NOT_FOUND", data: { params: { agentId } } },
+            404,
+          );
+        }
         const already = delivered.find(
           (item) => item.agentId === agentId && item.messageId === body.messageId,
         );
         const sentAt = already?.sentAt ?? new Date().toISOString();
         if (already === undefined) {
-          delivered.push({ agentId, messageId: body.messageId, text: body.text, sentAt });
+          delivered.push({ agentId, messageId: body.messageId, text: body.text, expectedInstanceKey, sentAt });
         }
         return jsonResponse({
           messageId: body.messageId,
@@ -207,72 +229,13 @@ function createRosterServer(): RosterServer {
   return server;
 }
 
-function stripInstanceKeys(
-  raw: unknown,
-): { readonly stripped: unknown; readonly keys: ReadonlyMap<string, string> } {
-  const keys = new Map<string, string>();
-  if (typeof raw !== "object" || raw === null || Reflect.get(raw, "kind") !== "snapshot") {
-    return { stripped: raw, keys };
-  }
-  const rawProjects: unknown = Reflect.get(raw, "projects");
-  if (!Array.isArray(rawProjects)) return { stripped: raw, keys };
-  const projects = rawProjects.map((project: unknown) => {
-    if (typeof project !== "object" || project === null) return project;
-    const rawAgents: unknown = Reflect.get(project, "agents");
-    if (!Array.isArray(rawAgents)) return project;
-    return {
-      ...project,
-      agents: rawAgents.map((agent: unknown) => {
-        if (typeof agent !== "object" || agent === null) return agent;
-        const id: unknown = Reflect.get(agent, "id");
-        const key: unknown = Reflect.get(agent, "instanceKey");
-        if (typeof id !== "string" || typeof key !== "string") return agent;
-        keys.set(id, key);
-        const copy: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(agent)) {
-          if (k !== "instanceKey") copy[k] = v;
-        }
-        return copy;
-      }),
-    };
-  });
-  return { stripped: { ...raw, projects }, keys };
-}
-
-let restoreParseSpy: (() => void) | null = null;
-
-// 当前契约里的 AgentSummarySchema 仍是 strictObject，尚未声明可选的 instanceKey。
-// 只在本测试里临时让 event-stream.ts 透传该字段，确保换人用例能真正走到业务断言。
-function installInstanceKeyPassthrough(): void {
-  const originalParse = Segment5BoardEventSchema.parse.bind(Segment5BoardEventSchema);
-  const spy = vi.spyOn(Segment5BoardEventSchema, "parse").mockImplementation((raw: unknown) => {
-    const { stripped, keys } = stripInstanceKeys(raw);
-    const parsed = originalParse(stripped);
-    if (keys.size === 0 || parsed.kind !== "snapshot") return parsed;
-    return {
-      ...parsed,
-      projects: parsed.projects.map((project) => ({
-        ...project,
-        agents: project.agents.map((agent) => {
-          const key = keys.get(agent.id);
-          return key === undefined ? agent : Object.assign({ ...agent }, { instanceKey: key });
-        }),
-      })),
-    };
-  });
-  restoreParseSpy = () => { spy.mockRestore(); };
-}
-
 resetBoardBetweenTests();
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  installInstanceKeyPassthrough();
 });
 
 afterEach(() => {
-  restoreParseSpy?.();
-  restoreParseSpy = null;
   cleanup();
   vi.useRealTimers();
 });
@@ -336,6 +299,7 @@ it.each(["同名同类", "换了程序"])(
     };
     act(() => { scene.feed().dropNetwork(); });
     await settleSwAndTimers();
+    server.seatKey = INSTANCE_NEW;
     act(() => {
       scene.feed().restore();
       scene.feed().push(makeRosterSnapshot(replacement, INSTANCE_NEW));
@@ -375,12 +339,16 @@ it.each(["同名同类", "换了程序"])(
       ...(kind === "换了程序" ? { provider: "codex" as const } : {}),
     };
     currentRoster = makeRosterSnapshot(replacement, INSTANCE_NEW);
+    server.seatKey = INSTANCE_NEW;
     server.sendMode = "ok";
     scene.reopenAtUrl("/");
     await settleSwAndTimers();
     await settleSwAndTimers(10_000);
 
     expect(server.deliveredTexts(), "整页重开时若已换人，旧话绝不能送到新 AI").toEqual([]);
+    await tapSwitchAgent(replacement);
+    expect(findMessageArticles(oldMessage), "重开以后原文要能看到一次").toHaveLength(1);
+    expect(screen.getByTestId("conversation-view").textContent).toMatch(UNSENT_OR_MISSING_RE);
   },
 );
 
@@ -440,9 +408,10 @@ it("后台重启、AI 都没变（instanceKey 相同）：不误认成换了人�
   expect(new Set(server.attemptsForText(msg).map((a) => a.messageId)).size).toBe(1);
 });
 
-it("后台是旧版本、名单里没有 instanceKey：照现在的样子办，不报错", async () => {
+it("后台是旧版本、名单里没有 instanceKey：照现在的样子办，请求里不带它，不报错", async () => {
   const user = setupTouchUser();
   const server = createRosterServer();
+  server.seatKey = undefined;
   const scene = await mountConnectedAlertScene({
     device: "iphone_standalone",
     server,
@@ -465,6 +434,7 @@ it("后台是旧版本、名单里没有 instanceKey：照现在的样子办，�
   await settleSwAndTimers(10_000);
 
   expect(server.deliveredTexts()).toEqual([msg]);
+  expect(server.attempts.filter((a) => a.expectedInstanceKey !== undefined), "旧后台不认识这个字段").toEqual([]);
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -490,4 +460,150 @@ it("同一个 AI 清空对话（对话编号变了、instanceKey 没变）：不
 
   expect(server.deliveredTexts()).toEqual([msg]);
   expect(new Set(server.attemptsForText(msg).map((a) => a.messageId)).size).toBe(1);
+});
+
+async function mountDutyScene(server: RosterServer) {
+  const scene = await mountConnectedAlertScene({
+    device: "iphone_standalone",
+    server,
+    snapshot: makeRosterSnapshot(DUTY_AGENT, INSTANCE_OLD),
+  });
+  onTestFinished(() => { scene.unmount(); });
+  await tapSwitchAgent(DUTY_AGENT);
+  return scene;
+}
+
+function dutyUpsert(instanceKey: string): Segment5BoardEvent {
+  const event = agentStatusEvent(DUTY_AGENT, "idle");
+  if (event.kind !== "agent_upserted") throw new Error("expected agent_upserted");
+  return { ...event, agent: { ...event.agent, instanceKey } };
+}
+
+function lastUnsentFlag(messages: readonly unknown[]): unknown {
+  const flags = messages.filter(
+    (m): m is object => typeof m === "object" && m !== null && Reflect.get(m, "type") === "orca:unsent-draft",
+  );
+  const last = flags.at(-1);
+  return last === undefined ? undefined : Reflect.get(last, "hasUnsentDraft");
+}
+
+it("按下发送和之后每次重试，请求里都带着发话时那个 AI 的 instanceKey", async () => {
+  const user = setupTouchUser();
+  const server = createRosterServer();
+  await mountDutyScene(server);
+  const msg = "认准老助手再送";
+  server.sendMode = "retryable_error";
+  await queueMessageInDuty(user, msg);
+  await settleSwAndTimers(1_000);
+  const keys = server.attemptsForText(msg).map((a) => a.expectedInstanceKey);
+  expect(keys.length).toBeGreaterThan(1);
+  expect(new Set(keys)).toEqual(new Set([INSTANCE_OLD]));
+});
+
+it("断线期间名单没有任何变化，重连后后台只补发一模一样的动态：旧话照旧接着送，只送到一次", async () => {
+  const user = setupTouchUser();
+  const server = createRosterServer();
+  const scene = await mountDutyScene(server);
+  const msg = "名单没变也要接着送";
+  server.sendMode = "retryable_error";
+  await queueMessageInDuty(user, msg);
+  act(() => { scene.feed().dropNetwork(); });
+  await settleSwAndTimers(3_000);
+  server.sendMode = "ok";
+  act(() => {
+    scene.feed().restore();
+    for (const { id } of [DUTY_AGENT, OTHER_AGENT]) {
+      scene.feed().push({ kind: "agent_activity", seq: 1, serverTime: new Date().toISOString(), agentId: id, activity: null });
+    }
+  });
+  await settleSwAndTimers(30_000);
+  expect(scene.feed().connectCount, "确实断过又连上了").toBeGreaterThan(1);
+  expect(server.deliveredTexts()).toEqual([msg]);
+});
+
+it("重连后后台逐条补发，别的 AI 的变化先到、换人那条后到：旧话不送给新 AI", async () => {
+  const user = setupTouchUser();
+  const server = createRosterServer();
+  const scene = await mountDutyScene(server);
+  const msg = "补发到一半也不许抢着送";
+  server.sendMode = "retryable_error";
+  await queueMessageInDuty(user, msg);
+  act(() => { scene.feed().dropNetwork(); });
+  await settleSwAndTimers(8_000);
+  server.seatKey = INSTANCE_NEW;
+  server.sendMode = "ok";
+  act(() => {
+    scene.feed().restore();
+    scene.feed().push(agentStatusEvent(OTHER_AGENT, "working"));
+    scene.feed().push(dutyUpsert(INSTANCE_NEW));
+  });
+  await settleSwAndTimers(30_000);
+  expect(scene.feed().connectCount, "确实断过又连上了").toBeGreaterThan(1);
+  expect(server.deliveredTexts()).toEqual([]);
+  expect(findMessageArticles(msg)).toHaveLength(1);
+});
+
+it("远端电脑重连等情形，终端里已经换了人、名单还没更新到页面：旧话不送给新 AI，标未送出", async () => {
+  const user = setupTouchUser();
+  const server = createRosterServer();
+  await mountDutyScene(server);
+  const msg = "名单还没更新时也不许送错人";
+  server.sendMode = "retryable_error";
+  await queueMessageInDuty(user, msg);
+  server.seatKey = INSTANCE_NEW;
+  server.sendMode = "ok";
+  await settleSwAndTimers(10_000);
+  expect(server.deliveredTexts()).toEqual([]);
+  const [bubble] = findMessageArticles(msg);
+  expect(bubble?.textContent).toMatch(UNSENT_OR_MISSING_RE);
+  expect(bubble?.textContent).not.toMatch(RETRYING_STATUS_RE);
+});
+
+it("第一次发送还没回音就断线换人，之后才报断网：旧话不送给新 AI", async () => {
+  const user = setupTouchUser();
+  const server = createRosterServer();
+  const scene = await mountDutyScene(server);
+  const msg = "第一次发送挂着时换了人";
+  const failFirst = server.hangNextSend();
+  await typeAndFlushComposer(msg);
+  await tap(user, screen.getByTestId("composer-send-button"));
+  await waitFor(() => { expect(server.attemptsForText(msg)).toHaveLength(1); });
+  act(() => { scene.feed().dropNetwork(); });
+  await settleSwAndTimers();
+  server.seatKey = INSTANCE_NEW;
+  act(() => {
+    scene.feed().restore();
+    scene.feed().push(makeRosterSnapshot(DUTY_AGENT, INSTANCE_NEW));
+  });
+  await settleSwAndTimers(3_000);
+  act(() => { failFirst(); });
+  await settleSwAndTimers(10_000);
+  expect(server.deliveredTexts()).toEqual([]);
+});
+
+it("人在看别的 AI 时换了人：切回来原文还看得到，看过离开才删，之后不挡自动换新版", async () => {
+  const user = setupTouchUser();
+  const server = createRosterServer();
+  const scene = await mountDutyScene(server);
+  const msg = "切回来还要能抄走的话";
+  server.sendMode = "retryable_error";
+  await queueMessageInDuty(user, msg);
+  await tapSwitchAgent(OTHER_AGENT);
+  server.seatKey = INSTANCE_NEW;
+  server.sendMode = "ok";
+  act(() => { scene.feed().push(dutyUpsert(INSTANCE_NEW)); });
+  await settleSwAndTimers(10_000);
+  expect(server.deliveredTexts()).toEqual([]);
+
+  await tapSwitchAgent(DUTY_AGENT);
+  await settleSwAndTimers();
+  expect(findMessageArticles(msg), "没看过之前不许删").toHaveLength(1);
+  expect(screen.getByTestId("conversation-view").textContent).toMatch(UNSENT_OR_MISSING_RE);
+
+  await tapSwitchAgent(OTHER_AGENT);
+  await settleSwAndTimers();
+  expect(lastUnsentFlag(scene.pageToSwMessages), "看过离开以后没有东西挡着换新版").toBe(false);
+  await tapSwitchAgent(DUTY_AGENT);
+  await settleSwAndTimers();
+  expect(findMessageArticles(msg), "看过离开以后就删").toHaveLength(0);
 });
