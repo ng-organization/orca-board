@@ -250,3 +250,14 @@ it("标准 6：原因码和处理提示照旧看得到", () => {
   expect(sanitizeAiOutput(codes, CONTEXT)).toEqual(codes);
   expect(readAt(sanitizeAiOutputError(buildInputError("INVALID_INPUT", codes), CONTEXT).data, ["params"])).toEqual(codes);
 });
+
+it("标准 2：报错原有的 cause 不会原样带过去", () => {
+  const error = new ORPCError("INVALID_INPUT", {
+    status: 400,
+    message: "INVALID_INPUT",
+    data: { params: {}, retryable: false, aiHint: "fix_input" },
+    cause: new Error(`inner ${EMAIL} ${EXTRA_SECRET} /srv/people/alice/secret`),
+  });
+  const out = sanitizeAiOutputError(error, CONTEXT);
+  expect(out.cause).toBeUndefined();
+});

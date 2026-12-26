@@ -7,6 +7,7 @@ import { inspect } from "node:util";
 import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { DescribedError, atStep, failureReason } from "./failure-code.ts";
 import { createHerdrClient } from "./herdr-client.ts";
 import { HerdrRpcError, type HerdrConnection, type HerdrConnectionOptions } from "./herdr-connection.ts";
 import { HerdrFramedClient } from "./herdr-framed-client.ts";
@@ -230,4 +231,20 @@ it("标准 5：调用方收到的错误类型和错误码不变", async () => {
   const { client, started } = startClient(logger, failing("terminal.list", failure), CALM);
   await started;
   await expect(client.listTerminals()).rejects.toBe(failure);
+});
+
+it("failureReason 和 atStep 只放行 DescribedError 原文，其余只留步骤名与原因码", async () => {
+  expect(failureReason(new DescribedError("safe step detail"))).toBe("safe step detail");
+  expect(failureReason(plain())).toBe("call_failed");
+  expect(failureReason(Object.assign(plain(), { code: "ENOENT" }))).toBe("ENOENT");
+
+  await expect(
+    atStep("probe_step", () => Promise.reject(Object.assign(plain(), { code: "EPIPE" }))),
+  ).rejects.toMatchObject({ name: "Error", message: "probe_step failed: EPIPE" });
+  await expect(
+    atStep("probe_step", () => Promise.reject(new DescribedError("safe inner"))),
+  ).rejects.toMatchObject({ message: "safe inner" });
+  const caught = await atStep("probe_step", () => Promise.reject(plain())).catch((err: unknown) => err);
+  expect(caught).toBeInstanceOf(DescribedError);
+  expect(String(caught)).not.toContain("raw-text");
 });
