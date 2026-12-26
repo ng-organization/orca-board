@@ -12,6 +12,7 @@ import { resolveRowWaitingText } from "../state/activity-waiting.ts";
 import type { AgentRowText } from "../state/labels.ts";
 import { AnomalyBadge } from "./AgentRowParts.tsx";
 import type { ResolvedRowActivity } from "./approval-activity.ts";
+import { isAgentWorkingRingSpinning } from "./terminal-tree.ts";
 
 const ROLE_SEPARATOR = "\uFF1A";
 const ICON_SLOT_CLASS = "mr-1.5 flex w-5 shrink-0 justify-center";
@@ -142,7 +143,7 @@ export function PhoneAgentRow(props: PhoneAgentRowProps): ReactElement {
         <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
           <span className="flex min-w-0 items-center">
             <span className={ICON_SLOT_CLASS}>
-              <SidebarStatusDot locale={locale} kind={resolveAgentDotKind(agent.status)} name={text.displayName} paused={props.anomaly !== null} />
+              <SidebarStatusDot locale={locale} kind={resolveAgentDotKind(agent.status)} name={text.displayName} paused={!isAgentWorkingRingSpinning(agent)} />
             </span>
             <span className="flex min-w-0 flex-1 items-center gap-1">
               <span className="agent-name-main min-w-0 shrink truncate text-agent leading-tight font-medium" title={t(locale, "board.agent_name", { name: text.displayName })}>

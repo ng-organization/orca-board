@@ -55,7 +55,7 @@ export interface ProjectTreeSection {
   readonly plainCount: number;
 }
 
-function isAgentWorkingRingSpinning(agent: AgentSummary): boolean {
+export function isAgentWorkingRingSpinning(agent: AgentSummary): boolean {
   return agent.status === "working" && (agent.anomaly ?? null) === null;
 }
 

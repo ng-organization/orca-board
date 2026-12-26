@@ -22,6 +22,7 @@ import {
   type ResolvedRowActivity,
 } from "./approval-activity.ts";
 import { PhoneAgentRow } from "./PhoneAgentRow.tsx";
+import { isAgentWorkingRingSpinning } from "./terminal-tree.ts";
 
 export interface AgentRowProps {
   readonly locale: Locale;
@@ -110,6 +111,10 @@ function AgentRowPrimaryLine(props: {
   );
 }
 
+function waitingTextColorClass(status: AgentSummary["status"]): string {
+  return status === "waiting" ? "text-status-waiting-fg" : "text-text-secondary";
+}
+
 function AgentRowSecondaryLine(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
@@ -138,7 +143,7 @@ function AgentRowSecondaryLine(props: {
         <span className="flex w-full min-w-0 flex-wrap items-center gap-1 leading-none">
           {badgeNode}
           {waitingText !== null ? (
-            <span className="min-w-0 text-caption leading-tight break-words text-text-secondary" title={waitingText}>
+            <span className={mergeClassNames("min-w-0 text-caption leading-tight break-words", waitingTextColorClass(agent.status))} title={waitingText}>
               {waitingText}
             </span>
           ) : null}
@@ -195,7 +200,7 @@ function AgentRowView(props: AgentRowProps): ReactElement {
         <RenamableAgentRowBody
           locale={locale} agent={agent} displayName={text.displayName} isSidebar={isSidebar}
           guides={guides} rowTitle={text.rowTitle} openAriaLabel={text.openAriaLabel}
-          dotKind={dotKind} dotPaused={anomaly !== null} canRename={onRenameAgent !== undefined} rename={rename}
+          dotKind={dotKind} dotPaused={!isAgentWorkingRingSpinning(agent)} canRename={onRenameAgent !== undefined} rename={rename}
           onFocusRow={onFocusRow} onSelectAgent={onSelectAgent} onMarkReadAgent={onMarkReadAgent}
           {...(onTogglePin !== undefined ? { onTogglePin } : {})}
           cells={
