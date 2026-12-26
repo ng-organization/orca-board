@@ -297,6 +297,7 @@ export class OutboundSendStore {
   private readonly readAgent: (agentId: AgentId) => AgentSummary | null;
   private readonly isAgentMissing: (agentId: AgentId) => boolean;
   private readonly isRosterLoaded: () => boolean;
+  private readonly isRosterFresh: () => boolean;
   private readonly outboxes = new Map<AgentId, AgentOutbox>();
   private readonly controllers = new Map<AgentId, OutboundSendRetryController>();
   private readonly leftAgents = new Set<AgentId>();
@@ -309,10 +310,12 @@ export class OutboundSendStore {
     readAgent: (agentId: AgentId) => AgentSummary | null,
     isAgentMissing: (agentId: AgentId) => boolean = () => false,
     isRosterLoaded: () => boolean = () => true,
+    isRosterFresh: () => boolean = () => true,
   ) {
     this.readAgent = readAgent;
     this.isAgentMissing = isAgentMissing;
     this.isRosterLoaded = isRosterLoaded;
+    this.isRosterFresh = isRosterFresh;
   }
 
   subscribe(listener: () => void): () => void {
@@ -372,15 +375,21 @@ export class OutboundSendStore {
     if (this.leftAgents.delete(agentId)) this.outboxOf(agentId).clear();
   }
 
+  private markAgentReplaced(agentId: AgentId): void {
+    const outbox = this.outboxes.get(agentId);
+    if (outbox === undefined) return;
+    this.controllers.get(agentId)?.dispose();
+    this.controllers.delete(agentId);
+    if (this.openAgentId === agentId) outbox.markAllRetryingOutboundMessagesFailed("AGENT_NOT_FOUND");
+    else outbox.clear();
+  }
+
   /** Stops retries for any agent whose `instanceKey` changed from the one recorded at send time. */
   checkAgentInstances(agents: readonly AgentSummary[]): void {
     for (const agent of agents) {
       const outbox = this.outboxes.get(agent.id);
       if (outbox === undefined || !outbox.hasInstanceMismatch(agent.instanceKey)) continue;
-      this.controllers.get(agent.id)?.dispose();
-      this.controllers.delete(agent.id);
-      if (this.openAgentId === agent.id) outbox.markAllRetryingOutboundMessagesFailed("AGENT_NOT_FOUND");
-      else outbox.clear();
+      this.markAgentReplaced(agent.id);
     }
   }
 
@@ -496,7 +505,10 @@ export class OutboundSendStore {
     for (const [agentId, outbox] of this.outboxes) {
       for (const record of outbox.retryingRecords()) {
         const controller = this.controllerOf(agentId, link);
-        if (controller.getStartedAtMs(record.message.messageId) !== null) continue;
+        if (controller.getStartedAtMs(record.message.messageId) !== null) {
+          controller.pumpIfReady();
+          continue;
+        }
         controller.enqueue(toPendingRetryInput(agentId, record));
       }
     }
@@ -510,6 +522,8 @@ export class OutboundSendStore {
         agentId,
         store: this.outboxOf(agentId),
         getAgent: () => this.readAgent(agentId),
+        isRosterFresh: () => this.isRosterFresh(),
+        onAgentReplaced: () => { this.markAgentReplaced(agentId); },
       });
       this.controllers.set(agentId, controller);
     }
