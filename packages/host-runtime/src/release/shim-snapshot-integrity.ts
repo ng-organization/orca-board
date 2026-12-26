@@ -68,6 +68,21 @@ interface CollectState {
   totalBytes: number;
 }
 
+function checkAndRecordFileEntry(rel: string, fileSize: number, state: CollectState): string | null {
+  if (state.limits?.maxFiles !== undefined && state.files.length >= state.limits.maxFiles) {
+    return formatLimitExceeded(state.messages, `file count > ${String(state.limits.maxFiles)}`);
+  }
+  if (state.limits?.maxFileBytes !== undefined && fileSize > state.limits.maxFileBytes) {
+    return formatLimitExceeded(state.messages, `${rel} size > ${String(state.limits.maxFileBytes)} bytes`);
+  }
+  state.totalBytes += fileSize;
+  if (state.limits?.maxTotalBytes !== undefined && state.totalBytes > state.limits.maxTotalBytes) {
+    return formatLimitExceeded(state.messages, `total size > ${String(state.limits.maxTotalBytes)} bytes`);
+  }
+  state.files.push(rel);
+  return null;
+}
+
 async function collectSnapshotEntries(
   rootDir: string,
   relPrefix: string,
@@ -79,28 +94,17 @@ async function collectSnapshotEntries(
   for (const name of entries.sort(compareCodeUnits)) {
     state.signal?.throwIfAborted();
     const rel = relPrefix.length > 0 ? `${relPrefix}/${name}` : name;
-    const fullPath = join(rootDir, rel);
-    const info = await lstat(fullPath);
+    const info = await lstat(join(rootDir, rel));
     if (info.isSymbolicLink()) return state.messages.disallowedSymlink(rel);
     if (info.isDirectory()) {
       state.dirs.push(rel);
       const err = await collectSnapshotEntries(rootDir, rel, state);
       if (err !== null) return err;
-    } else if (info.isFile()) {
-      if (state.limits?.maxFiles !== undefined && state.files.length >= state.limits.maxFiles) {
-        return formatLimitExceeded(state.messages, `file count > ${String(state.limits.maxFiles)}`);
-      }
-      if (state.limits?.maxFileBytes !== undefined && info.size > state.limits.maxFileBytes) {
-        return formatLimitExceeded(state.messages, `${rel} size > ${String(state.limits.maxFileBytes)} bytes`);
-      }
-      state.totalBytes += info.size;
-      if (state.limits?.maxTotalBytes !== undefined && state.totalBytes > state.limits.maxTotalBytes) {
-        return formatLimitExceeded(state.messages, `total size > ${String(state.limits.maxTotalBytes)} bytes`);
-      }
-      state.files.push(rel);
-    } else {
-      return state.messages.disallowedFileType(rel);
+      continue;
     }
+    if (!info.isFile()) return state.messages.disallowedFileType(rel);
+    const limitErr = checkAndRecordFileEntry(rel, info.size, state);
+    if (limitErr !== null) return limitErr;
   }
   return null;
 }
@@ -138,6 +142,42 @@ async function hashFileStreaming(params: {
   } finally {
     await handle.close();
   }
+}
+
+async function hashAllSnapshotFiles(params: {
+  readonly releaseDir: string;
+  readonly sortedFiles: readonly string[];
+  readonly messages: SnapshotIntegrityMessages;
+  readonly limits: SnapshotDigestLimits | undefined;
+  readonly signal: AbortSignal | undefined;
+}): Promise<SnapshotDigestResult> {
+  const hash = createHash("sha256");
+  const buffer = Buffer.alloc(HASH_CHUNK_BYTES);
+  const readBudget = { totalBytes: 0 };
+  try {
+    for (const rel of params.sortedFiles) {
+      params.signal?.throwIfAborted();
+      hash.update(rel);
+      hash.update("\0");
+      const limitErr = await hashFileStreaming({
+        filePath: join(params.releaseDir, rel),
+        rel,
+        hash,
+        buffer,
+        messages: params.messages,
+        limits: params.limits,
+        signal: params.signal,
+        readBudget,
+      });
+      if (limitErr !== null) return { ok: false, reason: limitErr };
+      hash.update("\0");
+    }
+  } catch (err: unknown) {
+    if (isAbortError(err)) throw err;
+    const detail = err instanceof Error ? err.message : String(err);
+    return { ok: false, reason: params.messages.readFailed(detail) };
+  }
+  return { ok: true, digest: hash.digest("hex"), files: params.sortedFiles };
 }
 
 export async function computeSnapshotDigest(
@@ -183,34 +223,13 @@ export async function computeSnapshotDigest(
     }
   }
 
-  const sortedFiles = [...state.files].sort(compareCodeUnits);
-  const hash = createHash("sha256");
-  const buffer = Buffer.alloc(HASH_CHUNK_BYTES);
-  const readBudget = { totalBytes: 0 };
-  try {
-    for (const rel of sortedFiles) {
-      options?.signal?.throwIfAborted();
-      hash.update(rel);
-      hash.update("\0");
-      const limitErr = await hashFileStreaming({
-        filePath: join(releaseDir, rel),
-        rel,
-        hash,
-        buffer,
-        messages,
-        limits: options?.limits,
-        signal: options?.signal,
-        readBudget,
-      });
-      if (limitErr !== null) return { ok: false, reason: limitErr };
-      hash.update("\0");
-    }
-  } catch (err: unknown) {
-    if (isAbortError(err)) throw err;
-    const detail = err instanceof Error ? err.message : String(err);
-    return { ok: false, reason: messages.readFailed(detail) };
-  }
-  return { ok: true, digest: hash.digest("hex"), files: sortedFiles };
+  return hashAllSnapshotFiles({
+    releaseDir,
+    sortedFiles: [...state.files].sort(compareCodeUnits),
+    messages,
+    limits: options?.limits,
+    signal: options?.signal,
+  });
 }
 
 export async function lockSnapshotReadonly(

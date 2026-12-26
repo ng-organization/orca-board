@@ -95,14 +95,23 @@ it("installs full bash fast-path shims bound to standalone <shimsDir>/runtime/no
   expect(readFileSync(second.gitShimPath, "utf8")).toBe(gitShim);
 
   const record = await readShimInstallRecord(shimsDir);
-  expect(record.ok).toBe(true);
-  if (record.ok) {
-    expect(record.record.shims.git.path).toBe(first.gitShimPath);
-    expect(record.record.shims.git.sha256).toBe(computeLauncherSha256(gitShim));
-    expect(record.record.shims.git.digest).toBe(first.digest);
-    expect(record.record.shims.gh.path).toBe(first.ghShimPath);
-    expect(record.record.shims.gh.sha256).toBe(computeLauncherSha256(readFileSync(first.ghShimPath, "utf8")));
-  }
+  expect(record).toMatchObject({
+    ok: true,
+    record: {
+      version: 1,
+      shims: {
+        git: {
+          path: first.gitShimPath,
+          sha256: computeLauncherSha256(gitShim),
+          digest: first.digest,
+        },
+        gh: {
+          path: first.ghShimPath,
+          sha256: computeLauncherSha256(readFileSync(first.ghShimPath, "utf8")),
+        },
+      },
+    },
+  });
 
   rmSync(resolveShimInstallRecordPath(shimsDir));
   const repaired = await installShimsFromSnapshot({

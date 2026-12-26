@@ -7,7 +7,6 @@ import {
   isValidShimReleaseVersion,
   readShimInstallRecord,
   resolveShimInstallRecordPath,
-  shimInstallRecordsEqual,
   writeShimInstallRecordAtomic,
   type ShimInstallRecord,
 } from "./shim-install-record.ts";
@@ -67,10 +66,7 @@ describe("shim-install-record", () => {
     expect(recordPath).toBe(resolveShimInstallRecordPath(shimsDir));
     expect(statSync(recordPath).mode & 0o777).toBe(0o644);
     const loaded = await readShimInstallRecord(shimsDir);
-    expect(loaded.ok).toBe(true);
-    if (loaded.ok) {
-      expect(shimInstallRecordsEqual(loaded.record, record)).toBe(true);
-    }
+    expect(loaded).toMatchObject({ ok: true, record });
   });
 
   it("reports missing, invalid, symlink, and oversized records without throwing", async () => {
