@@ -24,7 +24,7 @@ const TAIL_PROBE_BYTES = 16_384;
 /** Asked for only when the short tail holds no timed record, as when the last one is very long. */
 const LONG_TAIL_PROBE_BYTES = 65_536;
 const STARTER_SCAN_CHUNK_BYTES = 262_144;
-const MAX_STARTER_LINE_BYTES = 1_048_576;
+const MAX_STARTER_LINE_BYTES = 8_388_608;
 const MAX_INITIAL_STARTER_SCAN_BYTES = 2_097_152;
 const MAX_STARTER_SCAN_BYTES_PER_ROUND = 4_194_304;
 const MAX_REMOTE_STARTER_TAIL_BYTES = 262_144;
@@ -170,6 +170,24 @@ function fileKeyOf(machineCode: MachineCode, filePath: string): string {
 
 function sessionFilesOf(session: LocatedSession): readonly string[] {
   return session.fullFilePath === null ? [session.filePath] : [session.filePath, session.fullFilePath];
+}
+
+function nextRemoteStarterTailBytes(params: {
+  readonly provider: LocatedSession["provider"] | null;
+  readonly known: CachedFileActivity | undefined;
+  readonly inode: string;
+  readonly sizeBytes: number;
+  readonly tailBytes: number;
+  readonly updated: { readonly cursor: ClaudeTurnStarterCursor | null; readonly gapBytes: number };
+}): number | null {
+  if (params.provider !== "claude_code" || params.updated.gapBytes <= 0) return null;
+  if (params.tailBytes >= MAX_REMOTE_STARTER_TAIL_BYTES || params.sizeBytes <= params.tailBytes) return null;
+  const sameInodeGap = params.known?.starterCursor?.inode === params.inode;
+  const initialNoStarterGap = params.updated.cursor?.lastStarter === null;
+  if (!sameInodeGap && !initialNoStarterGap) return null;
+  const desired = sameInodeGap ? params.updated.gapBytes + 1024 : params.tailBytes * 2;
+  const next = Math.min(MAX_REMOTE_STARTER_TAIL_BYTES, Math.max(LONG_TAIL_PROBE_BYTES, desired));
+  return next > params.tailBytes ? next : null;
 }
 
 /** Names the failure without the message, which may carry a full file path. */
@@ -325,18 +343,24 @@ export class BoardConversationActivityProbe {
     prevCursor: ClaudeTurnStarterCursor | null,
     inode: string,
     sizeBytes: number,
-  ): Promise<{ readonly cursor: ClaudeTurnStarterCursor | null; readonly inode: string; readonly sizeBytes: number } | null> {
+  ): Promise<{
+    readonly cursor: ClaudeTurnStarterCursor | null;
+    readonly inode: string;
+    readonly sizeBytes: number;
+    readonly scanComplete: boolean;
+  } | null> {
     let cursor = this.resolveInitialCursor(prevCursor, inode, sizeBytes);
-    if (cursor.scannedOffset >= sizeBytes) return { cursor, inode, sizeBytes };
+    if (cursor.scannedOffset >= sizeBytes) return { cursor, inode, sizeBytes, scanComplete: true };
     let latest = { inode, sizeBytes };
     let scannedTotal = 0;
     let chunkBytes = STARTER_SCAN_CHUNK_BYTES;
     let resetOnce = false;
+    let scanComplete = false;
     while (scannedTotal < MAX_STARTER_SCAN_BYTES_PER_ROUND) {
       const step = await this.readAndStepLocalRange(filePath, cursor, chunkBytes);
       if (step.action === "missing") return null;
       latest = { inode: step.inode, sizeBytes: step.sizeBytes };
-      if (step.action === "stop") break;
+      if (step.action === "stop") { scanComplete = true; break; }
       if (step.action === "grow") { chunkBytes = step.chunkBytes; continue; }
       if (step.action === "reset") {
         if (resetOnce) break;
@@ -348,9 +372,9 @@ export class BoardConversationActivityProbe {
       scannedTotal += step.bytes;
       cursor = step.cursor;
       chunkBytes = STARTER_SCAN_CHUNK_BYTES;
-      if (step.eof) break;
+      if (step.eof) { scanComplete = true; break; }
     }
-    return { cursor, ...latest };
+    return { cursor, ...latest, scanComplete };
   }
 
   private async resolveLocalStarterCursor(params: {
@@ -361,9 +385,14 @@ export class BoardConversationActivityProbe {
     readonly sizeBytes: number;
     readonly tailBytes: Buffer;
     readonly tailOffsetBytes: number;
-  }): Promise<{ readonly cursor: ClaudeTurnStarterCursor | null; readonly inode: string; readonly sizeBytes: number } | null> {
+  }): Promise<{
+    readonly cursor: ClaudeTurnStarterCursor | null;
+    readonly inode: string;
+    readonly sizeBytes: number;
+    readonly scanComplete: boolean;
+  } | null> {
     if (params.provider !== "claude_code") {
-      return { cursor: null, inode: params.inode, sizeBytes: params.sizeBytes };
+      return { cursor: null, inode: params.inode, sizeBytes: params.sizeBytes, scanComplete: true };
     }
     const prevCursor = params.prev?.starterCursor ?? null;
     const tailCoversCursor =
@@ -380,7 +409,7 @@ export class BoardConversationActivityProbe {
         offsetBytes: params.tailOffsetBytes,
         prev: params.prev,
       });
-      return { cursor, inode: params.inode, sizeBytes: params.sizeBytes };
+      return { cursor, inode: params.inode, sizeBytes: params.sizeBytes, scanComplete: true };
     }
     return this.scanLocalTurnStarters(params.filePath, prevCursor, params.inode, params.sizeBytes);
   }
@@ -397,7 +426,12 @@ export class BoardConversationActivityProbe {
       return { kind: "missing" };
     }
     const prev = this.fileCache.get(cacheKey);
-    if (prev?.inode === stat.inode && prev.sizeBytes === stat.sizeBytes && prev.mtimeMs === stat.mtimeMs) {
+    if (
+      prev?.scanComplete !== false &&
+      prev?.inode === stat.inode &&
+      prev.sizeBytes === stat.sizeBytes &&
+      prev.mtimeMs === stat.mtimeMs
+    ) {
       return readingOf(prev, nowMs);
     }
     let lastRecordIso: string | null = null;
@@ -429,7 +463,7 @@ export class BoardConversationActivityProbe {
       this.fileCache.evict(cacheKey);
       return { kind: "missing" };
     }
-    const lastTurnStarter = observationFromTurnStarterCursor(resolved.cursor);
+    const lastTurnStarter = observationFromTurnStarterCursor(resolved.cursor, { scanComplete: resolved.scanComplete });
     this.fileCache.set(cacheKey, {
       inode: resolved.inode,
       sizeBytes: resolved.sizeBytes,
@@ -438,6 +472,7 @@ export class BoardConversationActivityProbe {
       skippedRecordMs,
       lastTurnStarter,
       starterCursor: resolved.cursor,
+      scanComplete: resolved.scanComplete,
     });
     return { kind: "read", lastRecordIso, mtimeMs: stat.mtimeMs, lastTurnStarter };
   }
@@ -550,26 +585,22 @@ export class BoardConversationActivityProbe {
       offsetBytes: tailOffsetBytes,
       prev: known,
     });
-    if (
-      provider === "claude_code" &&
-      updated.gapBytes > 0 &&
-      known?.starterCursor?.inode === fingerprint.inode &&
-      tailBytes < MAX_REMOTE_STARTER_TAIL_BYTES &&
-      fingerprint.sizeBytes > tailBytes
-    ) {
-      const nextTailBytes = Math.min(MAX_REMOTE_STARTER_TAIL_BYTES, Math.max(LONG_TAIL_PROBE_BYTES, updated.gapBytes + 1024));
-      if (nextTailBytes > tailBytes) {
-        this.fileCache.oweTail(cacheKey, nextTailBytes);
-        return { kind: "pending" };
-      }
+    const nextTailBytes = nextRemoteStarterTailBytes({
+      provider, known, inode: fingerprint.inode, sizeBytes: fingerprint.sizeBytes, tailBytes, updated,
+    });
+    if (nextTailBytes !== null) {
+      this.fileCache.oweTail(cacheKey, nextTailBytes);
+      return { kind: "pending" };
     }
-    const lastTurnStarter = observationFromTurnStarterCursor(updated.cursor);
+    const scanComplete = provider !== "claude_code" || updated.gapBytes === 0;
+    const lastTurnStarter = observationFromTurnStarterCursor(updated.cursor, { scanComplete });
     this.fileCache.set(cacheKey, {
       ...fingerprint,
       lastRecordIso,
       skippedRecordMs,
       lastTurnStarter,
       starterCursor: updated.cursor,
+      scanComplete,
     });
     return { kind: "read", lastRecordIso, mtimeMs: fingerprint.mtimeMs, lastTurnStarter };
   }

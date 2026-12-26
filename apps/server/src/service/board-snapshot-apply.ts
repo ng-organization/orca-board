@@ -150,6 +150,7 @@ function applyPreparedOnBoard(state: BoardRuntimeState, prepared: PreparedTermin
           input.agentId,
           input.terminal,
           state.conversationActivityProbe.peekTurnStarter(input.agentId),
+          state.conversationActivityProbe.peekReadSeq(),
         ),
         ...(state.options.extraKnownCommands !== undefined ? { extraKnownCommands: state.options.extraKnownCommands } : {}),
       }),

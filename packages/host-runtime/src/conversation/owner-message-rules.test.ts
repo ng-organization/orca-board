@@ -156,6 +156,24 @@ describe("Claude Code slash-command and skill-load rules", () => {
     });
   });
 
+  it("scans long consecutive command blocks without exponential backtracking", () => {
+    for (const count of [24, 60, 200]) {
+      const text = `${"<command-name>/x</command-name> ".repeat(count)}trailing`;
+      const startedMs = performance.now();
+      expect(extractClaudeOwnerTextFromContent(text)).toBe(text);
+      expect(extractClaudeConversationOwnerFromContent(text)).toEqual({ text, isSlashCommand: false });
+      expect(performance.now() - startedMs).toBeLessThan(100);
+    }
+    expect(
+      extractClaudeOwnerTextFromContent("<LOCAL-COMMAND-STDOUT>a <local-command-stdout>b</local-command-stdout> c</LOCAL-COMMAND-STDOUT>"),
+    ).toBeNull();
+    expect(
+      extractClaudeOwnerTextFromContent("<command-name>/a</command-name>\n<local-command-stdout>ok</local-command-stdout>"),
+    ).toBeNull();
+    expect(extractClaudeOwnerTextFromContent("<command-name>/a</command-name>")).toBeNull();
+    expect(extractClaudeOwnerTextFromContent("  \n\t  ")).toBeNull();
+  });
+
   it("extracts only the skill name from Claude skill-load meta content", () => {
     expect(
       extractClaudeSkillLoadNameFromContent("Base directory for this skill: /home/example/.claude/skills/grilling\n\n# grilling\nbody"),

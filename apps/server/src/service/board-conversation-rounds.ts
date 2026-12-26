@@ -24,7 +24,8 @@ type RoundBoardState = BoardActivityEventState & { readonly machines: MachineReg
 interface AgentReads {
   /** Without the store's time: this goes in with every terminal listing as activity really seen. */
   lastActivityAt: string | null;
-  lastTurnStarter: ClaudeTurnStarterObservation | null;
+  isClaude: boolean;
+  lastTurnStarter: ClaudeTurnStarterObservation | null | undefined;
   failedInARow: number;
   /** Which lookup this was, counting up; 0 when never looked up. */
   lookedUpAs: number;
@@ -58,6 +59,7 @@ export class BoardConversationRounds {
   private readonly busyLanes = new Set<string>();
   private readonly rerunLanes = new Map<string, () => Promise<void>>();
   private lookupCount = 0;
+  private nextReadSeq = 0;
   private stopped = false;
 
   constructor(
@@ -79,9 +81,16 @@ export class BoardConversationRounds {
     return lastActivityAt;
   }
 
-  /** Last Claude turn starter observed without blocking; null if unread or non-Claude. */
-  peekTurnStarter(agentId: AgentId): ClaudeTurnStarterObservation | null {
-    return this.readsByAgent.get(agentId)?.lastTurnStarter ?? null;
+  /** Last Claude turn starter observed without blocking; undefined for non-Claude, null when unread. */
+  peekTurnStarter(agentId: AgentId): ClaudeTurnStarterObservation | null | undefined {
+    const reads = this.readsByAgent.get(agentId);
+    if (reads === undefined || !reads.isClaude) return undefined;
+    return reads.lastTurnStarter ?? null;
+  }
+
+  /** Monotonic ID of the latest transcript read started so far. */
+  peekReadSeq(): number {
+    return this.nextReadSeq;
   }
 
   delete(agentId: AgentId): void {
@@ -138,11 +147,16 @@ export class BoardConversationRounds {
   }
 
   private readsOf(target: ConversationActivityTarget): AgentReads {
+    const isClaude = target.provider === "claude_code";
     const existing = this.readsByAgent.get(target.agentId);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined) {
+      existing.isClaude = isClaude;
+      return existing;
+    }
     const created: AgentReads = {
       lastActivityAt: null,
-      lastTurnStarter: null,
+      isClaude,
+      lastTurnStarter: isClaude ? null : undefined,
       failedInARow: 0,
       lookedUpAs: 0,
       fallbackSession: null,
@@ -174,8 +188,9 @@ export class BoardConversationRounds {
     const pending = [...items];
     const readNext = async (): Promise<void> => {
       for (let item = pending.shift(); item !== undefined && !this.stopped; item = pending.shift()) {
+        const readSeq = ++this.nextReadSeq;
         const reading = await this.files.readLocal(item.target, () => state.now().getTime());
-        this.applyReadings(state, [item], [reading]);
+        this.applyReadings(state, [item], [reading], readSeq);
       }
     };
     await Promise.all(Array.from({ length: LOCAL_READ_CONCURRENCY }, readNext));
@@ -235,13 +250,19 @@ export class BoardConversationRounds {
       }
       item.reads.fallbackSession = lookup.kind === "found" ? lookup.session : null;
       if (lookup.kind === "found") continue;
-      this.applyReadings(state, [item], [{ kind: lookup.kind === "none" ? "read" : "failed", lastActivityAt: null }]);
+      const noTranscript = lookup.kind === "none" && item.target.provider === "claude_code";
+      this.applyReadings(state, [item], [{
+        kind: lookup.kind === "none" ? "read" : "failed",
+        lastActivityAt: null,
+        ...(noTranscript ? { noTranscript: true } : {}),
+      }]);
     }
   }
 
   private async readRemote(
     state: RoundBoardState, machine: RemoteMachine, items: readonly (RoundItem & RemoteActivityItem)[],
   ): Promise<void> {
+    const readSeq = ++this.nextReadSeq;
     let readings: readonly ConversationActivityReading[];
     try {
       readings = await this.files.readRemoteBatch(machine, items, () => state.now().getTime());
@@ -252,7 +273,7 @@ export class BoardConversationRounds {
       });
       readings = items.map(() => ({ kind: "failed", lastActivityAt: null }));
     }
-    this.applyReadings(state, items, readings);
+    this.applyReadings(state, items, readings, readSeq);
   }
 
   private isCurrent({ target, reads }: RoundItem): boolean {
@@ -261,7 +282,10 @@ export class BoardConversationRounds {
 
   /** Synchronous on purpose. Takes back nothing but the time from the store; status and name are not touched. */
   private applyReadings(
-    state: RoundBoardState, items: readonly RoundItem[], readings: readonly ConversationActivityReading[],
+    state: RoundBoardState,
+    items: readonly RoundItem[],
+    readings: readonly ConversationActivityReading[],
+    readSeq?: number,
   ): void {
     const changes: { readonly agentId: AgentId; readonly times: ConversationTimes; readonly settles: boolean }[] = [];
     const starterUpdates: {
@@ -284,10 +308,14 @@ export class BoardConversationRounds {
       const standIn = unreadable && storedAt === undefined ? this.files.readStored(item.target, state.now().getTime()).storedAt : storedAt;
       item.reads.lastActivityAt = lastActivityAt ?? item.reads.lastActivityAt;
       if (reading.kind === "read" && (reading.turnStarter !== undefined || reading.noTranscript === true)) {
-        if (reading.turnStarter !== undefined) item.reads.lastTurnStarter = reading.turnStarter;
+        const stampedStarter =
+          reading.turnStarter !== undefined && reading.turnStarter !== null && readSeq !== undefined
+            ? { ...reading.turnStarter, readSeq }
+            : reading.turnStarter;
+        if (stampedStarter !== undefined) item.reads.lastTurnStarter = stampedStarter;
         starterUpdates.push({
           agentId,
-          turnStarter: reading.turnStarter ?? null,
+          turnStarter: stampedStarter ?? null,
           noTranscript: reading.noTranscript === true,
         });
       }

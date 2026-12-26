@@ -1,11 +1,12 @@
 import { unwrapOutermostClaudePastedContent } from "./claude-pasted-content.ts";
 
-const CLAUDE_LOCAL_COMMAND_BLOCK_RE =
-  /^\s*<(local-command-[a-z0-9-]+|command-name|command-message|command-args)\b[^>]*>[\s\S]*<\/\1>\s*$/iu;
-const CLAUDE_LOCAL_COMMAND_MULTI_BLOCK_RE =
-  /^(?:\s*<(local-command-[a-z0-9-]+|command-name|command-message|command-args)\b[^>]*>[\s\S]*?<\/\1>\s*)+$/iu;
-const CLAUDE_SLASH_COMMAND_WRAPPER_RE =
-  /^(?:\s*<(command-name|command-message|command-args)\b[^>]*>[\s\S]*?<\/\1>\s*)+$/iu;
+const WS_CHAR_RE = /\s/u;
+const SLASH_COMMAND_TAGS: ReadonlySet<string> = new Set([
+  "command-name",
+  "command-message",
+  "command-args",
+]);
+const LOCAL_COMMAND_TAG_PREFIX = "local-command-";
 const CLAUDE_COMMAND_NAME_RE =
   /<command-name\b[^>]*>([\s\S]*?)<\/command-name>/iu;
 const CLAUDE_COMMAND_ARGS_RE =
@@ -55,10 +56,68 @@ interface AgyOwnerStepLike {
   readonly content?: string | undefined;
 }
 
+function skipWs(text: string, start: number): number {
+  let pos = start;
+  while (pos < text.length && WS_CHAR_RE.test(text[pos] ?? "")) pos += 1;
+  return pos;
+}
+
+function isCommandTagNameChar(code: number): boolean {
+  return (code >= 0x61 && code <= 0x7a) || (code >= 0x30 && code <= 0x39) || code === 0x2d;
+}
+
+function isAllowedClaudeCommandTag(tagName: string, allowLocalCommand: boolean): boolean {
+  if (SLASH_COMMAND_TAGS.has(tagName)) return true;
+  if (!allowLocalCommand || !tagName.startsWith(LOCAL_COMMAND_TAG_PREFIX)) return false;
+  return tagName.length > LOCAL_COMMAND_TAG_PREFIX.length;
+}
+
+function scanCommandBlockTag(
+  lower: string,
+  pos: number,
+  allowLocalCommand: boolean,
+): { readonly openEnd: number; readonly closeTag: string } | null {
+  if (lower[pos] !== "<") return null;
+  let nameEnd = pos + 1;
+  while (nameEnd < lower.length && isCommandTagNameChar(lower.charCodeAt(nameEnd))) nameEnd += 1;
+  const tagName = lower.slice(pos + 1, nameEnd);
+  if (!isAllowedClaudeCommandTag(tagName, allowLocalCommand)) return null;
+  const boundary = lower[nameEnd];
+  if (boundary !== ">" && (boundary === undefined || !WS_CHAR_RE.test(boundary))) return null;
+  const openEnd = lower.indexOf(">", nameEnd);
+  if (openEnd === -1) return null;
+  return { openEnd, closeTag: `</${tagName}>` };
+}
+
+/**
+ * Linear, non-backtracking matcher verifying that `text` consists exclusively of
+ * one or more Claude command wrapper blocks (plus surrounding whitespace).
+ */
+function matchesOnlyClaudeCommandBlocks(text: string, allowLocalCommand: boolean): boolean {
+  const lower = text.toLowerCase();
+  let pos = skipWs(text, 0);
+  if (pos >= text.length) return false;
+  let firstBlock: { readonly openEnd: number; readonly closeTag: string } | null = null;
+  let matchedAny = false;
+
+  while (pos < text.length) {
+    const tag = scanCommandBlockTag(lower, pos, allowLocalCommand);
+    if (tag === null) break;
+    if (firstBlock === null && allowLocalCommand) firstBlock = tag;
+    const closePos = lower.indexOf(tag.closeTag, tag.openEnd + 1);
+    if (closePos === -1) break;
+    matchedAny = true;
+    pos = skipWs(text, closePos + tag.closeTag.length);
+  }
+  if (matchedAny && pos === text.length) return true;
+  if (firstBlock === null) return false;
+  const lastClose = lower.lastIndexOf(firstBlock.closeTag);
+  return lastClose >= firstBlock.openEnd + 1 && skipWs(text, lastClose + firstBlock.closeTag.length) === text.length;
+}
+
 function isClaudeNonHumanWrapper(text: string): boolean {
   return (
-    CLAUDE_LOCAL_COMMAND_BLOCK_RE.test(text) ||
-    CLAUDE_LOCAL_COMMAND_MULTI_BLOCK_RE.test(text) ||
+    matchesOnlyClaudeCommandBlocks(text, true) ||
     CLAUDE_TASK_NOTIFICATION_PREFIX_RE.test(text)
   );
 }
@@ -69,7 +128,7 @@ function cleanClaudeOwnerBodyText(text: string): string {
 }
 
 function extractClaudeSlashCommandText(rawText: string): string | null {
-  if (!CLAUDE_SLASH_COMMAND_WRAPPER_RE.test(rawText)) {
+  if (!matchesOnlyClaudeCommandBlocks(rawText, false)) {
     return null;
   }
   const rawName = CLAUDE_COMMAND_NAME_RE.exec(rawText)?.[1]?.trim() ?? "";
@@ -117,7 +176,7 @@ function extractClaudeOwnerFromArray(
   if (
     includeSlashCommands &&
     rawTexts.length > 0 &&
-    rawTexts.every((raw) => CLAUDE_SLASH_COMMAND_WRAPPER_RE.test(raw))
+    rawTexts.every((raw) => matchesOnlyClaudeCommandBlocks(raw, false))
   ) {
     const joinedCommand = extractClaudeSlashCommandText(rawTexts.join("\n"));
     if (joinedCommand !== null) {

@@ -13,6 +13,8 @@ export interface CachedFileActivity extends FileFingerprint {
   readonly lastTurnStarter: ClaudeTurnStarterObservation | null;
   /** Incremental forward-scan cursor for Claude Code turn starters. */
   readonly starterCursor?: ClaudeTurnStarterCursor | null;
+  /** False when the last starter scan stopped before reaching EOF and must continue next round. */
+  readonly scanComplete?: boolean;
 }
 
 export interface FileToAsk {

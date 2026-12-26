@@ -1,10 +1,11 @@
 import { parseJson } from "@orca-board/contract";
 import {
-  extractClaudeConversationOwnerFromContent,
+  extractClaudeOwnerTextFromContent,
   getClaudeRecordContent,
   isClaudeIgnoredMetaOrSidechain,
   isClaudeOwnerRecord,
 } from "@orca-board/host-runtime";
+import { isRoleMarkerOwnerMessage } from "@orca-board/leak-scan";
 import { z } from "zod";
 import { isClaudeHumanQueuedCommandAttachment } from "./claude-reader-queue.ts";
 
@@ -20,6 +21,12 @@ export interface ClaudeTurnStarterObservation {
   readonly answeredHumanTimestampMs?: number | null;
   readonly answeredNonHumanByteOffset?: number | null;
   readonly lastNonHumanByteOffset?: number | null;
+  /** Sorted, deduplicated timestamps (ms) of genuine human messages observed so far. */
+  readonly humanTimestampsMs?: readonly number[];
+  /** False when scanning stopped before reaching EOF (e.g. per-round cap or remote tail gap). */
+  readonly scanComplete?: boolean;
+  /** Monotonic ID assigned when the read that produced this observation started. */
+  readonly readSeq?: number;
 }
 
 interface StarterMark {
@@ -38,9 +45,13 @@ export interface ClaudeTurnStarterCursor {
   readonly lastNonHumanByteOffset: number | null;
   readonly answeredHuman: StarterMark | null;
   readonly answeredNonHumanByteOffset: number | null;
+  /** Sorted, deduplicated timestamps (ms) of genuine human messages observed so far. */
+  readonly humanTimestampsMs: readonly number[];
 }
 
 const CLAUDE_TASK_NOTIFICATION_PREFIX_RE = /^\s*<task-notification\b/iu;
+const CLAUDE_USER_INTERRUPT_RE = /^\[Request interrupted by user(?:\s+for\s+tool\s+use)?\]$/iu;
+const MAX_HUMAN_TIMESTAMPS = 512;
 const HC_CLOSE_TAG = "</hc>";
 const HC_OPEN_PREFIX = "<hc";
 
@@ -232,10 +243,20 @@ function isImageOnlyHumanContent(content: unknown): boolean {
   return hasImage;
 }
 
+function isClaudeUserInterruptMessage(text: string): boolean {
+  return CLAUDE_USER_INTERRUPT_RE.test(text.trim());
+}
+
 function classifyClaudeMessageContent(content: unknown): ClaudeTurnStarter | null {
-  const extracted = extractClaudeConversationOwnerFromContent(content);
+  const extracted = extractClaudeOwnerTextFromContent(content);
   if (extracted !== null) {
-    return isHcFromEnvelopeMessage(extracted.text) ? "relayed" : "human";
+    if (isHcFromEnvelopeMessage(extracted) || isRoleMarkerOwnerMessage(extracted)) {
+      return "relayed";
+    }
+    if (isClaudeUserInterruptMessage(extracted)) {
+      return null;
+    }
+    return "human";
   }
   if (hasTaskNotificationWrapper(content)) {
     return "background";
@@ -291,7 +312,21 @@ function classifyTurnStarterLine(
   }
   const starter = classifyClaudeTurnStarterRecord(parsed);
   if (starter === null) return null;
-  return { kind: "starter", starter, timestampMs: parseRecordTimestampMs(parsed.timestamp) };
+  const outerTs = parseRecordTimestampMs(parsed.timestamp);
+  const timestampMs =
+    outerTs ?? (parsed.type === "attachment" ? parseRecordTimestampMs(parsed.attachment?.["timestamp"]) : null);
+  return { kind: "starter", starter, timestampMs };
+}
+
+function insertTimestampSorted(existing: readonly number[], ts: number): readonly number[] {
+  const last = existing[existing.length - 1];
+  if (last === undefined || ts > last) {
+    const next = [...existing, ts];
+    return next.length > MAX_HUMAN_TIMESTAMPS ? next.slice(next.length - MAX_HUMAN_TIMESTAMPS) : next;
+  }
+  if (existing.includes(ts)) return existing;
+  const next = [...existing, ts].sort((a, b) => a - b);
+  return next.length > MAX_HUMAN_TIMESTAMPS ? next.slice(next.length - MAX_HUMAN_TIMESTAMPS) : next;
 }
 
 export function createEmptyTurnStarterCursor(
@@ -308,6 +343,7 @@ export function createEmptyTurnStarterCursor(
     lastNonHumanByteOffset: null,
     answeredHuman: null,
     answeredNonHumanByteOffset: null,
+    humanTimestampsMs: [],
   };
 }
 
@@ -330,9 +366,19 @@ function applyLineToCursorState(
     byteOffset: lineByteOffset,
     timestampMs: classified.timestampMs,
   };
-  return classified.starter === "human"
-    ? { ...cursor, lastStarter, lastHuman: { byteOffset: lineByteOffset, timestampMs: classified.timestampMs } }
-    : { ...cursor, lastStarter, lastNonHumanByteOffset: lineByteOffset };
+  if (classified.starter === "human") {
+    const humanTimestampsMs =
+      classified.timestampMs !== null
+        ? insertTimestampSorted(cursor.humanTimestampsMs, classified.timestampMs)
+        : cursor.humanTimestampsMs;
+    return {
+      ...cursor,
+      lastStarter,
+      lastHuman: { byteOffset: lineByteOffset, timestampMs: classified.timestampMs },
+      humanTimestampsMs,
+    };
+  }
+  return { ...cursor, lastStarter, lastNonHumanByteOffset: lineByteOffset };
 }
 
 /**
@@ -370,6 +416,7 @@ export function advanceTurnStarterCursor(
 
 export function observationFromTurnStarterCursor(
   cursor: ClaudeTurnStarterCursor | null,
+  options?: { readonly scanComplete?: boolean },
 ): ClaudeTurnStarterObservation | null {
   if (cursor === null || cursor.lastStarter === null) return null;
   const hasAssistantAfter =
@@ -386,36 +433,7 @@ export function observationFromTurnStarterCursor(
     answeredHumanTimestampMs: cursor.answeredHuman?.timestampMs ?? null,
     answeredNonHumanByteOffset: cursor.answeredNonHumanByteOffset,
     lastNonHumanByteOffset: cursor.lastNonHumanByteOffset,
+    humanTimestampsMs: cursor.humanTimestampsMs,
+    ...(options?.scanComplete !== undefined ? { scanComplete: options.scanComplete } : {}),
   };
-}
-
-/**
- * Scans a raw tail buffer of a Claude Code JSONL transcript from the end backwards
- * and returns the most recent turn-starting record with its exact file byte offset.
- */
-export function extractLastTurnStarterFromTail(
-  tail: Buffer,
-  meta: { readonly inode: string; readonly sizeBytes: number; readonly offsetBytes?: number },
-): ClaudeTurnStarterObservation | null {
-  const tailStartOffset = meta.offsetBytes ?? Math.max(0, meta.sizeBytes - tail.length);
-  const isTruncatedHead = tailStartOffset > 0;
-  let lineEnd = tail.length;
-  while (lineEnd > 0) {
-    const nl = tail.lastIndexOf(0x0a, lineEnd - 1);
-    const lineStart = nl === -1 ? 0 : nl + 1;
-    if (isTruncatedHead && lineStart === 0) break;
-    if (lineEnd > lineStart) {
-      const classified = classifyTurnStarterLine(tail.subarray(lineStart, lineEnd));
-      if (classified?.kind === "starter") {
-        return {
-          starter: classified.starter,
-          inode: meta.inode,
-          byteOffset: tailStartOffset + lineStart,
-          ...(classified.timestampMs !== null ? { timestampMs: classified.timestampMs } : {}),
-        };
-      }
-    }
-    lineEnd = nl;
-  }
-  return null;
 }

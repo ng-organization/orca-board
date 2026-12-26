@@ -12,6 +12,12 @@ interface HumanStarterPosition extends StarterPosition {
   readonly timestampMs: number | null;
 }
 
+interface StopWindow {
+  readonly prevStopAtMs: number;
+  readonly stopAtMs: number;
+  readonly stopReadSeq: number;
+}
+
 interface AgentBackgroundHistory {
   lastStopActiveIds: ReadonlySet<string> | null;
   lastStopWaiting: boolean;
@@ -20,8 +26,46 @@ interface AgentBackgroundHistory {
   seenActiveIdsSinceLastStop: Set<string>;
   consumedStarter: StarterPosition | null;
   pendingHumanCheck: boolean;
+  pendingStopWindow: StopWindow | null;
+  pendingCheckPrevRestingAtMs: number | null;
   sawEmptyTranscript: boolean;
   lastRestingAtMs: number | null;
+}
+
+function hasHumanInWindow(
+  humanTimestampsMs: readonly number[],
+  window: Pick<StopWindow, "prevStopAtMs" | "stopAtMs">,
+): boolean {
+  return humanTimestampsMs.some(
+    (ts) => ts > window.prevStopAtMs && ts <= window.stopAtMs,
+  );
+}
+
+function resolveByTimeWindow(
+  history: AgentBackgroundHistory,
+  turnStarter: ClaudeTurnStarterObservation,
+  window: StopWindow,
+): boolean {
+  const timestamps = turnStarter.humanTimestampsMs ?? [];
+  if (hasHumanInWindow(timestamps, window)) {
+    history.pendingStopWindow = null;
+    history.pendingHumanCheck = false;
+    history.pendingCheckPrevRestingAtMs = null;
+    history.lastStopWaiting = false;
+    return false;
+  }
+  const isFreshRead = turnStarter.readSeq === undefined || turnStarter.readSeq > window.stopReadSeq;
+  const isAuthoritativeNo = turnStarter.scanComplete !== false && isFreshRead;
+  history.lastStopWaiting = true;
+  if (isAuthoritativeNo) {
+    history.pendingStopWindow = null;
+    history.pendingHumanCheck = false;
+    history.pendingCheckPrevRestingAtMs = null;
+  } else {
+    history.pendingStopWindow = window;
+    history.pendingHumanCheck = true;
+  }
+  return true;
 }
 
 function posOf(obs: ClaudeTurnStarterObservation): StarterPosition {
@@ -62,15 +106,6 @@ function extractAnsweredNonHuman(obs: ClaudeTurnStarterObservation): StarterPosi
   return obs.starter !== "human" ? posOf(obs) : null;
 }
 
-function extractAnyNonHuman(obs: ClaudeTurnStarterObservation): StarterPosition | null {
-  if (obs.lastNonHumanByteOffset !== undefined) {
-    return obs.lastNonHumanByteOffset === null
-      ? null
-      : { inode: obs.inode, byteOffset: obs.lastNonHumanByteOffset };
-  }
-  return obs.starter !== "human" ? posOf(obs) : null;
-}
-
 function safeAnsweredPosition(obs: ClaudeTurnStarterObservation): StarterPosition | null {
   return pickLaterPos(extractAnsweredHuman(obs), extractAnsweredNonHuman(obs));
 }
@@ -87,11 +122,12 @@ function hasCandidateStarter(
   consumed: StarterPosition | null,
 ): obs is ClaudeTurnStarterObservation {
   if (obs === null || obs === undefined) return false;
+  if (obs.humanTimestampsMs !== undefined) return true;
   if (consumed === null) return true;
   const answeredHuman = extractAnsweredHuman(obs);
   if (answeredHuman !== null && isPosNewer(answeredHuman, consumed)) return true;
-  const anyNonHuman = extractAnyNonHuman(obs);
-  return anyNonHuman !== null && isPosNewer(anyNonHuman, consumed);
+  const answeredNonHuman = extractAnsweredNonHuman(obs);
+  return answeredNonHuman !== null && isPosNewer(answeredNonHuman, consumed);
 }
 
 function hasAnyNew(current: ReadonlySet<string>, previous: ReadonlySet<string>): boolean {
@@ -151,6 +187,7 @@ function resetStopLedger(
   activeIds: ReadonlySet<string>,
   waiting: boolean,
   statusMs: number | null | undefined,
+  clearEmptyFlag = false,
 ): void {
   history.lastStopActiveIds = activeIds;
   history.lastStopWaiting = waiting;
@@ -158,6 +195,9 @@ function resetStopLedger(
   history.endedSinceLastStop = false;
   history.seenActiveIdsSinceLastStop.clear();
   history.pendingHumanCheck = false;
+  history.pendingStopWindow = null;
+  history.pendingCheckPrevRestingAtMs = null;
+  if (clearEmptyFlag) history.sawEmptyTranscript = false;
   if (statusMs !== null && statusMs !== undefined) {
     history.lastRestingAtMs = statusMs;
   }
@@ -167,13 +207,13 @@ function resolveWithoutBaseline(
   history: AgentBackgroundHistory,
   turnStarter: ClaudeTurnStarterObservation,
   prevRestingAtMs: number | null,
+  sawEmptyTranscript: boolean,
 ): boolean {
   const answeredHuman = extractAnsweredHuman(turnStarter);
   const answeredNonHuman = extractAnsweredNonHuman(turnStarter);
-  const anyNonHuman = extractAnyNonHuman(turnStarter);
   const humanIsAfterPrevStop =
     answeredHuman !== null &&
-    (history.sawEmptyTranscript ||
+    (sawEmptyTranscript ||
       (answeredHuman.timestampMs !== null &&
         prevRestingAtMs !== null &&
         answeredHuman.timestampMs >= prevRestingAtMs));
@@ -181,34 +221,33 @@ function resolveWithoutBaseline(
     const target = pickLaterPos(answeredHuman, answeredNonHuman);
     if (target !== null) advanceConsumedTo(history, target);
     history.pendingHumanCheck = false;
+    history.pendingCheckPrevRestingAtMs = null;
     history.lastStopWaiting = false;
     return false;
   }
-  const seed = pickLaterPos(anyNonHuman, answeredHuman);
+  const seed = pickLaterPos(answeredNonHuman, answeredHuman);
   if (seed !== null) {
     advanceConsumedTo(history, seed);
     history.pendingHumanCheck = false;
+    history.pendingCheckPrevRestingAtMs = null;
     history.lastStopWaiting = true;
     return true;
   }
   history.lastStopWaiting = true;
   history.pendingHumanCheck = true;
+  history.pendingCheckPrevRestingAtMs = prevRestingAtMs;
   return true;
 }
 
-function resolveWaitingByTurnStarter(
+function resolveByLegacyCursor(
   history: AgentBackgroundHistory,
-  turnStarter: ClaudeTurnStarterObservation | null | undefined,
+  turnStarter: ClaudeTurnStarterObservation,
   prevRestingAtMs: number | null,
+  sawEmptyTranscript: boolean,
 ): boolean {
-  if (turnStarter === null || turnStarter === undefined) {
-    history.lastStopWaiting = true;
-    history.pendingHumanCheck = turnStarter !== undefined;
-    return true;
-  }
   const consumed = history.consumedStarter;
   if (consumed === null) {
-    return resolveWithoutBaseline(history, turnStarter, prevRestingAtMs);
+    return resolveWithoutBaseline(history, turnStarter, prevRestingAtMs, sawEmptyTranscript);
   }
   const answeredHuman = extractAnsweredHuman(turnStarter);
   const answeredNonHuman = extractAnsweredNonHuman(turnStarter);
@@ -216,19 +255,63 @@ function resolveWaitingByTurnStarter(
     const target = pickLaterPos(answeredHuman, answeredNonHuman);
     if (target !== null) advanceConsumedTo(history, target);
     history.pendingHumanCheck = false;
+    history.pendingCheckPrevRestingAtMs = null;
     history.lastStopWaiting = false;
     return false;
   }
-  const anyNonHuman = extractAnyNonHuman(turnStarter);
-  if (anyNonHuman !== null && isPosNewer(anyNonHuman, consumed)) {
-    advanceConsumedTo(history, anyNonHuman);
+  if (answeredNonHuman !== null && isPosNewer(answeredNonHuman, consumed)) {
+    advanceConsumedTo(history, answeredNonHuman);
     history.pendingHumanCheck = false;
+    history.pendingCheckPrevRestingAtMs = null;
     history.lastStopWaiting = true;
     return true;
   }
   history.lastStopWaiting = true;
   history.pendingHumanCheck = true;
+  history.pendingCheckPrevRestingAtMs = prevRestingAtMs;
   return true;
+}
+
+function resolveWaitingByTurnStarter(
+  history: AgentBackgroundHistory,
+  turnStarter: ClaudeTurnStarterObservation | null | undefined,
+  prevRestingAtMs: number | null,
+  stopAtMs: number | null,
+  currentReadSeq: number,
+  sawEmptyTranscript = history.sawEmptyTranscript,
+): boolean {
+  if (turnStarter === undefined) {
+    history.lastStopWaiting = true;
+    history.pendingHumanCheck = false;
+    history.pendingStopWindow = null;
+    history.pendingCheckPrevRestingAtMs = null;
+    return true;
+  }
+  if (turnStarter === null) {
+    history.lastStopWaiting = true;
+    history.pendingHumanCheck = true;
+    history.pendingCheckPrevRestingAtMs = prevRestingAtMs;
+    history.pendingStopWindow =
+      prevRestingAtMs !== null && stopAtMs !== null
+        ? { prevStopAtMs: prevRestingAtMs, stopAtMs, stopReadSeq: currentReadSeq }
+        : null;
+    return true;
+  }
+  if (turnStarter.humanTimestampsMs !== undefined) {
+    if (prevRestingAtMs !== null && stopAtMs !== null) {
+      return resolveByTimeWindow(history, turnStarter, {
+        prevStopAtMs: prevRestingAtMs,
+        stopAtMs,
+        stopReadSeq: currentReadSeq,
+      });
+    }
+    history.lastStopWaiting = true;
+    history.pendingHumanCheck = false;
+    history.pendingStopWindow = null;
+    history.pendingCheckPrevRestingAtMs = null;
+    return true;
+  }
+  return resolveByLegacyCursor(history, turnStarter, prevRestingAtMs, sawEmptyTranscript);
 }
 
 function evaluateResting(
@@ -236,9 +319,11 @@ function evaluateResting(
   activeIds: ReadonlySet<string>,
   turnStarter: ClaudeTurnStarterObservation | null | undefined,
   statusMs: number | null | undefined,
+  currentReadSeq: number,
 ): boolean {
   if (activeIds.size === 0) {
-    resetStopLedger(history, activeIds, false, statusMs);
+    const clearEmpty = history.workedSinceLastStop;
+    resetStopLedger(history, activeIds, false, statusMs, clearEmpty);
     recordConsumedStarter(history, turnStarter);
     return false;
   }
@@ -255,20 +340,34 @@ function evaluateResting(
     if (hasNew || history.endedSinceLastStop) {
       history.lastStopWaiting = true;
       history.pendingHumanCheck = false;
+      history.pendingStopWindow = null;
+      history.pendingCheckPrevRestingAtMs = null;
       return true;
     }
     if (history.pendingHumanCheck && hasCandidateStarter(turnStarter, history.consumedStarter)) {
-      return resolveWaitingByTurnStarter(history, turnStarter, prevRestingAtMs);
+      if (history.pendingStopWindow !== null && turnStarter.humanTimestampsMs !== undefined) {
+        return resolveByTimeWindow(history, turnStarter, history.pendingStopWindow);
+      }
+      const savedPrev = history.pendingCheckPrevRestingAtMs ?? prevRestingAtMs;
+      return resolveWaitingByTurnStarter(history, turnStarter, savedPrev, statusMs ?? null, currentReadSeq);
     }
     return history.lastStopWaiting;
   }
   const ended = history.endedSinceLastStop;
-  resetStopLedger(history, activeIds, false, statusMs);
+  const sawEmptyBeforeTurn = history.sawEmptyTranscript;
+  resetStopLedger(history, activeIds, false, statusMs, true);
   if (!hasNew && !ended) {
     recordConsumedStarter(history, turnStarter);
     return false;
   }
-  return resolveWaitingByTurnStarter(history, turnStarter, prevRestingAtMs);
+  return resolveWaitingByTurnStarter(
+    history,
+    turnStarter,
+    prevRestingAtMs,
+    statusMs ?? null,
+    currentReadSeq,
+    sawEmptyBeforeTurn,
+  );
 }
 
 /**
@@ -301,6 +400,7 @@ export class BackgroundWaitTracker {
     agentId: AgentId,
     terminal: Pick<HerdrTerminal, "status" | "records" | "status_ms">,
     turnStarter?: ClaudeTurnStarterObservation | null,
+    currentReadSeq = 0,
   ): boolean {
     const activeIds = new Set(listActiveBackgroundRecords(terminal.records).map(([id]) => id));
     const history = this.getOrCreate(agentId);
@@ -317,7 +417,7 @@ export class BackgroundWaitTracker {
       return evaluateNonResting(history, activeIds, state);
     }
 
-    return evaluateResting(history, activeIds, turnStarter, terminal.status_ms);
+    return evaluateResting(history, activeIds, turnStarter, terminal.status_ms, currentReadSeq);
   }
 
   /**
@@ -374,6 +474,8 @@ export class BackgroundWaitTracker {
       seenActiveIdsSinceLastStop: new Set(),
       consumedStarter: null,
       pendingHumanCheck: false,
+      pendingStopWindow: null,
+      pendingCheckPrevRestingAtMs: null,
       sawEmptyTranscript: false,
       lastRestingAtMs: null,
     };

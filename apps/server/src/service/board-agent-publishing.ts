@@ -243,7 +243,12 @@ function reconcileTurnStarterOnBoard(
     state.backgroundWaitTracker.observeStarter(agentId, turnStarter);
     return;
   }
-  const waitingForBackground = state.backgroundWaitTracker.evaluate(agentId, terminal, turnStarter);
+  const waitingForBackground = state.backgroundWaitTracker.evaluate(
+    agentId,
+    terminal,
+    turnStarter,
+    state.conversationActivityProbe.peekReadSeq(),
+  );
   if (waitingForBackground) return;
   const machineInfo = state.machines.resolveForAddress(terminal.address);
   if (machineInfo === null) return;
