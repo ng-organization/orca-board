@@ -12,7 +12,7 @@ import type { RunningServer } from "../index.ts";
 import { addDirectoryDialog, apiKeyDialog, trustDialog, type Dialog, type TrustDialogOptions } from "./claude-startup-dialogs-test-fixture.ts";
 import { call, runCleanups } from "./work-groups-805-test-fixture.ts";
 import {
-  DISPATCH_ROUTE, FOREIGN_REPO, LEAD_ROUTE, MEMBER_ROUTE, PROMPT, REMOTE_HOME, REPO, SECOND_CLONE,
+  DISPATCH_ROUTE, FOREIGN_REPO, LEAD_ROUTE, MEMBER_ROUTE, PROMPT, REMOTE_HOME, REMOTE_LEAD_ROUTE, REPO, SECOND_CLONE,
   bootClaude, createTrustHarness, launchedRole, leftoversOf, readLogs, type AnyRoute, type TrustHarness,
 } from "./work-groups-first-trust-test-fixture.ts";
 import { runTimed } from "./work-groups-spawn-delivery-test-fixture.ts";
@@ -145,6 +145,7 @@ describe("性质：只要按了同意键，屏上目录与 worktree 三样必全
       label: `标准 2：${NAMES[route.role]}在 git worktree 里起，三样都对且不是主目录`,
       route, isWorktree: true, dialog: worktreeDialog(REPO, CWD),
     })),
+    { label: "起负责人到开发设备，在 git worktree 里起，三样都对且不是主目录", route: REMOTE_LEAD_ROUTE, isWorktree: true, dialog: worktreeDialog(REPO, CWD) },
   ];
 
   for (const sample of confirmSamples) it(`正例样本（${sample.label}）：按同意时屏上正是该框，只确认一次，写明范围`, async () => {

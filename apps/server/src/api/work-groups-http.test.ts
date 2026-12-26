@@ -88,7 +88,7 @@ it("文档一直写不进去时，汇报和占名额都回 503 BACKEND_UNAVAILAB
   }
 });
 
-it("起组的负责人终端必须在主控机上且存在；角色只能在自己的项目里起组，只看得见、管得了自己的组；汇报人必须是组里的", async () => {
+it("起组的负责人终端必须存在，在主控机或连着的开发设备上都行；角色只能在自己的项目里起组，只看得见、管得了自己的组；汇报人必须是组里的", async () => {
   const core = await memoryCore("m1:t2", "m2:t9", "m1:t88");
   const wg = await startMemoryWorkGroups(core);
   const app = mountMemoryApp(wg);
@@ -108,7 +108,7 @@ it("起组的负责人终端必须在主控机上且存在；角色只能在自�
     app.send("POST", `/work-groups/${groupId}/report`, { from, seq: 1, report: doneReport("5") }, token);
 
   await step("负责人终端不存在", 400, start(PROJECT, "m1:missing"));
-  await step("负责人终端在远端设备上", 400, start(PROJECT, "m2:t9"));
+  await step("负责人终端在连着的开发设备上", 200, start(PROJECT, "m2:t9"));
   await step("worker 起组", 403, start(PROJECT, LEAD, workerA));
   await step("liaison 在别的项目起组", 403, start(OTHER_PROJECT, LEAD, liaison));
   await step("lead 在别的项目起组", 403, start(OTHER_PROJECT, LEAD, leadA));

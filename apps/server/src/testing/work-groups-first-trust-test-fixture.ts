@@ -268,6 +268,14 @@ export const LEAD_ROUTE: Route<"lead"> = {
   prepare: (server, cwd) => Promise.resolve(() => LEAD_ROUTE.start(server, cwd)),
 };
 
+/** 负责人起在开发设备上。 */
+export const REMOTE_LEAD_ROUTE: Route<"lead"> = {
+  role: "lead",
+  machine: REMOTE,
+  start: (server, cwd) => call(server, "POST", "/work-groups", { projectId: PROJECT_ID, issueNumber: 1127, name: "lead-trust", machine: REMOTE, cwd, prompt: PROMPT }),
+  prepare: (server, cwd) => Promise.resolve(() => REMOTE_LEAD_ROUTE.start(server, cwd)),
+};
+
 export const DISPATCH_ROUTE: Route<"dispatcher"> = {
   role: "dispatcher",
   machine: LOCAL_MACHINE_CODE,
