@@ -110,6 +110,23 @@ async function loadCheckedPush(): Promise<LoadedCheckedPush> {
   }
 }
 
+const CONVERSATION_DIR_ENV_KEYS = [
+  "CLAUDE_CONFIG_DIR",
+  "AGY_SWAP_HOME",
+  "AGY_SWAP_GEMINI_DIR",
+] as const;
+
+function conversationDirEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of CONVERSATION_DIR_ENV_KEYS) {
+    const val = env[key];
+    if (val !== undefined && val !== "") out[key] = val;
+  }
+  return out;
+}
+
 export async function runGitWrapper(
   args: readonly string[],
   options?: RunOptions,
@@ -145,6 +162,7 @@ export async function runGitWrapper(
       ...sanitizeGitEnv(ctx.env, "guard"),
       ...roleEnv(ctx.env),
       ...localOnlyPushEnv(ctx.env),
+      ...conversationDirEnv(ctx.env),
       ORCA_BOARD_GIT_DEPTH: depthCheck.nextDepth,
     });
   }

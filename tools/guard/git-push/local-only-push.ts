@@ -415,6 +415,15 @@ async function resolveConfiguredRemotePushUrls(
   return urls.length > 0 ? urls : null;
 }
 
+function isBareNameMatchingRewritePrefix(
+  target: string,
+  snapshot: PushConfigSnapshot,
+): boolean {
+  if (target.includes("/")) return false;
+  const groups = [...snapshot.pushInsteadOfGroups, ...snapshot.insteadOfGroups];
+  return groups.some((group) => group.prefixes.includes(target));
+}
+
 async function resolveAllPushTargetUrls(
   plan: PushPlan,
   runGit: ReadOnlyGitRunner,
@@ -439,6 +448,7 @@ async function resolveAllPushTargetUrls(
   if (configured !== undefined) {
     return resolveConfiguredRemotePushUrls(target, configured, plan.globalArgs, runGit);
   }
+  if (isBareNameMatchingRewritePrefix(target, snapshot)) return null;
   const rewritten =
     applyLongestUrlRewrite(target, snapshot.pushInsteadOfGroups) ??
     applyLongestUrlRewrite(target, snapshot.insteadOfGroups) ??
