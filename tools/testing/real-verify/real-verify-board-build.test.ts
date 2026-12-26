@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,6 +39,7 @@ afterEach(async () => {
 
 it("skips the second build when inputs are unchanged", async () => {
   expect(await run()).toBe(true);
+  expect(existsSync(join(distDir, ".build-fingerprint"))).toBe(true);
   expect(await run()).toBe(false);
   expect(builds).toBe(1);
 });

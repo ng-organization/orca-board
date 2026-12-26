@@ -104,17 +104,31 @@ it.for(KNOWN)("#1265 第 2 条：真仓库 --project $project 列出已知会读
 const PLAIN_TEST = 'import { expect, it } from "vitest";\n\nit("adds", () => { expect(1 + 1).toBe(2); });\n';
 const MARKED_TEST = `${MARKER_LINE}\n${PLAIN_TEST}`;
 /** unit 一个都不读；integration 两个写了标记、一个没写；e2e 一个写了标记，另一个文件读不了。 */
+const FILE_URL_READER_TEST = [
+  'import { readFileSync } from "node:fs";',
+  'import { dirname, resolve } from "node:path";',
+  'import { fileURLToPath } from "node:url";',
+  'import { expect, it } from "vitest";',
+  'const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");',
+  'it("reads", () => { expect(readFileSync(resolve(repoRoot, "docs/decisions.md"), "utf8").length).toBeGreaterThan(0); });',
+  "",
+].join("\n");
 const DEMO_FILES: Readonly<Record<string, string>> = {
   "docs/decisions.md": "# 已定的事\n",
   "README.md": "# demo\n",
   "tools/demo/plain.test.ts": PLAIN_TEST,
   "tools/demo/zeta.integration.test.ts": MARKED_TEST,
+  "tools/demo/file-url.integration.test.ts": FILE_URL_READER_TEST,
   "packages/demo/src/alpha.integration.test.ts": MARKED_TEST,
   "tools/demo/plain.integration.test.ts": PLAIN_TEST,
   "tools/demo/marked.e2e.test.ts": MARKED_TEST,
   "tools/demo/unreadable.e2e.test.ts": PLAIN_TEST,
 };
-const DEMO_MARKED = ["packages/demo/src/alpha.integration.test.ts", "tools/demo/zeta.integration.test.ts"];
+const DEMO_MARKED = [
+  "packages/demo/src/alpha.integration.test.ts",
+  "tools/demo/file-url.integration.test.ts",
+  "tools/demo/zeta.integration.test.ts",
+];
 
 let demoRoot = "";
 /** 还没有 node_modules 时，单独加载 real-docs-paths.ts 判两个路径的结果。 */
