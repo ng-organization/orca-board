@@ -653,6 +653,19 @@ it("GitHub 没有推送：按默认 60 秒间隔重查，30 秒时不盲目重�
   expect(readEntryCountText(within(pageBar()).getByTestId("overview-open-button"), "zh-CN")).toBe("1");
 });
 
+it("GitHub 重查照后台下发的间隔：配成 300 秒时，61 秒不查，过了 300 秒才查", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+  const board = mountBoard({ width: DESKTOP, initialOverview: { ...overview({}), githubRefreshSeconds: 300 } });
+  board.push(makeSeg3BoardSnapshot());
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+
+  const callsBefore = board.getOverviewCalls();
+  await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_GITHUB_REFRESH_MS + 1_000); });
+  expect(board.getOverviewCalls(), "配的间隔没到不该查").toBe(callsBefore);
+  await act(async () => { await vi.advanceTimersByTimeAsync(240_000); });
+  expect(board.getOverviewCalls(), "到了配的间隔要查").toBe(callsBefore + 1);
+});
+
 // ---- 打回的测试 ----
 
 const FAKE_TIMERS = ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] as const;
