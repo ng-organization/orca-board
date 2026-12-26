@@ -104,6 +104,13 @@ describe("判定表：done", () => {
     expect(tracker.evaluate(AGENT, term("done", A_ONLY))).toBe(true);
   });
 
+  it("done_first_stop_after_work_stays_waiting_on_repeat", () => {
+    const tracker = new BackgroundWaitTracker();
+    tracker.evaluate(AGENT, term("working", A_ONLY));
+    expect(tracker.evaluate(AGENT, term("done", A_ONLY))).toBe(true);
+    expect(tracker.evaluate(AGENT, term("done", A_ONLY)), "同一次停下又来一条事件").toBe(true);
+  });
+
   it("done_new_record_waits", () => {
     const tracker = seedAtStop(A_ONLY, "released");
     expect(tracker.evaluate(AGENT, term("done", AB))).toBe(true);
@@ -297,6 +304,21 @@ describe("判定表：补来的停下快照（与未干过活的停下一致，�
   it("missed_snapshot_added_and_removed_waits", () => {
     const tracker = seedAtStop(AB, "released");
     expect(tracker.evaluate(AGENT, term("done", AC))).toBe(true);
+  });
+});
+
+// 单子第 4 条：有命令结束过，只让紧跟着的那次停下算在等；之后又干完一轮、没新挂也没结束的，常驻服务照常放行。
+describe("有命令结束过只管到下一次停下，不让常驻服务永远算在等", () => {
+  it.each<{ readonly label: string; readonly before: readonly Pick<HerdrTerminal, "status" | "records">[] }>([
+    { label: "停着时结束的", before: [term("done", AB), term("done", A_ONLY), term("working", A_ONLY)] },
+    { label: "干活时挂上又结束的", before: [term("done", A_ONLY), term("working", AB), term("working", A_ONLY)] },
+    { label: "第一次停下之前就结束的", before: [term("working", AB), term("working", A_ONLY)] },
+  ])("$label", ({ before }) => {
+    const tracker = new BackgroundWaitTracker();
+    for (const step of before) tracker.evaluate(AGENT, step);
+    expect(tracker.evaluate(AGENT, term("done", A_ONLY)), "紧跟着的这次停下").toBe(true);
+    tracker.evaluate(AGENT, term("working", A_ONLY));
+    expect(tracker.evaluate(AGENT, term("done", A_ONLY)), "又干完一轮").toBe(false);
   });
 });
 
