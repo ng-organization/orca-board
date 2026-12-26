@@ -1,4 +1,3 @@
-// 预写用例之外的同类写法：路径和 readFileSync 绕了弯也要认得，能证明不是仓库源码的要放过。
 import { runOrcaRuleTest } from "../../testing/fixtures/rule-tester.ts";
 import { noSourceTextReadInTestRule } from "./no-source-text-read-in-test.ts";
 
@@ -18,7 +17,6 @@ function bad(name: string, ...lines: readonly string[]) {
   return { ...sample(name, ...lines), errors: [{ messageId: "noSourceTextReadInTest" as const }] };
 }
 
-/** 列 SRC 目录、用 callback 挑出文件，再逐个读。 */
 function readPicked(callback: string): readonly string[] {
   return [`for (const file of readdirSync(SRC).filter(${callback})) readFileSync(join(SRC, file), "utf8");`];
 }

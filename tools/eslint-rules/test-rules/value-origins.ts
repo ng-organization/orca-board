@@ -16,11 +16,9 @@ import {
   type OriginKey,
 } from "./value-origin-syntax.ts";
 
-/** 一个表达式的值追到头的来处：追不下去的节点，加上还没用掉的成员名。 */
 export interface ValueOrigin {
   readonly node: TSESTree.Node;
   readonly keys: readonly OriginKey[];
-  /** 经过 `.filter`、`.find` 挑选，条件里写明的结尾，如 ".md"、".ts"。 */
   readonly ending?: string;
 }
 
@@ -38,7 +36,6 @@ const SELECT_METHODS: ReadonlySet<string> = new Set(["filter", "find", "findLast
 const ADD_ELEMENT_METHODS: ReadonlySet<string> = new Set(["add", "push", "unshift"]);
 const SINGLE_ELEMENT_METHODS: ReadonlySet<string> = new Set(["at", "find", "findLast", "pop", "shift"]);
 
-/** Promise.all、Object.values 这类调用的结果取某个成员，等于对第一个参数取哪个成员；不认识的给 null。 */
 function staticHelperKeys(name: string, keys: readonly OriginKey[]): readonly OriginKey[] | null {
   if (["Promise.all", "Object.freeze", "Array.from"].includes(name)) return keys;
   const [first, second, ...rest] = keys;
@@ -76,7 +73,6 @@ class Tracer {
     return origins.length === 0 ? [{ node, keys }] : origins;
   }
 
-  /** 往前追一步；空数组表示到头了。 */
   private step(node: TSESTree.Node, keys: readonly OriginKey[]): readonly ValueOrigin[] {
     if (node.type === AST_NODE_TYPES.Identifier) return this.traceIdentifier(node, keys);
     if (node.type === AST_NODE_TYPES.MemberExpression) return this.trace(node.object, [memberKey(node), ...keys]);
@@ -138,7 +134,6 @@ class Tracer {
     return [];
   }
 
-  /** 声明之后的赋值：`dir = await mkdtemp(...)`、`({ dir } = await setup())`、`world.dir = ...`。 */
   private traceWrites(variable: TSESLint.Scope.Variable, keys: readonly OriginKey[]): readonly ValueOrigin[] {
     return variable.references.flatMap((ref) => {
       if (ref.isWrite() && ref.init !== true && ref.writeExpr !== undefined && ref.writeExpr !== null) {
@@ -158,7 +153,6 @@ class Tracer {
     });
   }
 
-  /** 函数参数：到本文件里每个调用处看传了什么；还可能从别处传进来时，另记一个「不知道」。 */
   private traceParameter(fn: FunctionNode, name: TSESTree.Node, keys: readonly OriginKey[]): readonly ValueOrigin[] {
     const unknown: ValueOrigin = { node: name, keys };
     for (const [index, param] of fn.params.entries()) {
@@ -196,7 +190,6 @@ class Tracer {
     return this.traceCallbackArgument(ref.identifier, index, keys) ?? [unknown];
   }
 
-  /** 当回调传给数组方法或 it.each 时，参数就是那个数组的元素；不是这种用法给 null。 */
   private traceCallbackArgument(
     callback: TSESTree.Node, index: number, keys: readonly OriginKey[],
   ): readonly ValueOrigin[] | null {
@@ -252,7 +245,6 @@ class Tracer {
     });
   }
 
-  /** `new Set([...])` 的元素就是传进去的那些。 */
   private traceNewCollection(node: TSESTree.NewExpression, keys: readonly OriginKey[]): readonly ValueOrigin[] {
     const [items] = node.arguments;
     const isSet = node.callee.type === AST_NODE_TYPES.Identifier && node.callee.name === "Set";
@@ -268,12 +260,10 @@ class Tracer {
     return this.traceResults(functions.flatMap(returnedExpressions), keys);
   }
 
-  /** 几种可能的结果都追；直接写着 `[]` 的那种一个元素也没有，跳过（存进变量再 push 的不在此列）。 */
   private traceResults(results: readonly TSESTree.Node[], keys: readonly OriginKey[]): readonly ValueOrigin[] {
     return results.filter((result) => !isEmptyArray(result)).flatMap((result) => this.trace(result, keys));
   }
 
-  /** 数组方法和 Object.values、Promise.all 这类只搬运元素的调用；不是这类给 null。 */
   private traceCollectionCall(node: TSESTree.CallExpression, keys: readonly OriginKey[]): readonly ValueOrigin[] | null {
     if (node.callee.type !== AST_NODE_TYPES.MemberExpression) return null;
     const method = getStaticMemberName(node.callee);
@@ -293,7 +283,6 @@ class Tracer {
     return returnedExpressions(arg).flatMap((result) => this.trace(result, resultKeys));
   }
 
-  /** 从 target 里挑出来的元素；挑选条件写明了结尾的，一并记下。 */
   private tracePicked(
     node: TSESTree.CallExpression, target: TSESTree.Node, method: string, elementKeys: readonly OriginKey[],
   ): readonly ValueOrigin[] {
@@ -303,7 +292,6 @@ class Tracer {
   }
 }
 
-/** 只看语法树和作用域，把表达式追到它的来处：常量、导入、解构、赋值、push 进数组的元素、本文件里的函数返回值和实参都跟。 */
 export function createOriginTracer(scopeManager: TSESLint.Scope.ScopeManager): OriginTracer {
   const tracer = new Tracer(scopeManager);
   return (node) => tracer.run(node);

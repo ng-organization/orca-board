@@ -21,7 +21,6 @@ function isFileReadExport(origin: ValueOrigin): boolean {
 function isFileReadOrigin(origin: ValueOrigin, trace: OriginTracer): boolean {
   if (isFileReadExport(origin)) return true;
   const { node, keys } = origin;
-  // promisify(readFile)：包了一层还是读文件。
   if (node.type !== AST_NODE_TYPES.CallExpression || keys.length > 0) return false;
   const [wrapped] = node.arguments;
   const isPromisify = trace(node.callee).some((callee) => {
@@ -34,7 +33,6 @@ function isFileReadOrigin(origin: ValueOrigin, trace: OriginTracer): boolean {
 function isFileReadCallee(callee: TSESTree.Expression, trace: OriginTracer): boolean {
   const origins = trace(callee);
   if (origins.some((origin) => isFileReadOrigin(origin, trace))) return true;
-  // 看不出对象从哪来、但方法就叫 readFileSync：这名字只有 fs 有，按读文件算。
   if (callee.type !== AST_NODE_TYPES.MemberExpression || getStaticMemberName(callee) !== "readFileSync") return false;
   return origins.some((origin) => origin.keys.includes("readFileSync"));
 }

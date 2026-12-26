@@ -281,7 +281,6 @@ runOrcaRuleTest({
 
 const ruleTester = createRuleTester();
 
-// 不管怎么包都该成立：外层 catch 不读错误时，只要有一条出路没写原因代号，就要拦。
 const UNREASONED_EXITS = ["return value;", "return { ok: true };", "continue;", "break;"];
 
 const EXIT_WRAPPERS: readonly ((exit: string) => string)[] = [
@@ -301,26 +300,21 @@ ruleTester.run("no-swallowed-error：没写原因的出路怎么包都拦", noSw
           `for (const item of items) { try { work(item); } catch { ${wrap(exit)} return { kind: "unreachable" }; } }`,
       ),
     ),
-    // 后面展开的值把原因代号抹掉了
     'try { work(); } catch { return { kind: "unreachable", ...{ kind: undefined } }; }',
-    // 带标签语句里的 break 跳出的是 switch，这条出路掉出了 catch
     'function run() { try { work(); } catch { switch (mode) { default: bail: if (other()) break; return { kind: "unreachable" }; } } }',
   ].map(discardedErrorCase),
 });
 
-// 不管外面套什么都该成立：单独写会被拦的里层 catch，整段放进外层处理块里还得照样拦、一层不少。
 const LEAVING_CATCHES: readonly (readonly [body: string, swallowers: number])[] = [
   ['for (const step of steps) { try { step(); } catch { if (other()) continue; return { kind: "step" }; } }', 1],
   ['while (next()) { try { step(); } catch { if (other()) break; return { kind: "step" }; } }', 1],
   ['switch (mode) { case "a": try { step(); } catch { if (other()) break; return { kind: "step" }; } }', 1],
-  // 最里层的 break 把两层 catch 一起跳过去了
   ['for (const step of steps) { try { step(); } catch { try { undo(); } catch { if (other()) break; return { kind: "undo" }; } return { kind: "step" }; } }', 2],
 ];
 
 const AROUND_CATCHES: readonly (readonly [around: (body: string) => string, ownErrors: number])[] = [
   [(body) => body, 0],
   [(body) => `try { work(); } catch { ${body} return { kind: "unreachable" }; }`, 0],
-  // 回调自己也没用 err，多报一处
   [(body) => `const outcome = run().catch(() => { ${body} return { kind: "unreachable" }; });`, 1],
 ];
 
@@ -334,7 +328,6 @@ ruleTester.run("no-swallowed-error：里层 catch 用跳转丢错，套在外层
   ),
 });
 
-// 不管怎么丢都该成立：丢掉回调返回值时，写了原因代号和没写原因代号结论一样，都要按丢错拦下。
 const DISCARDED_CALL_SHAPES: readonly ((call: string) => string)[] = [
   (call) => `${call};`,
   (call) => `void ${call};`,
@@ -377,7 +370,6 @@ ruleTester.run("no-swallowed-error：带标签跳转、穿过 switch 的 continu
 
 const REASONED_CALL = 'run().catch(() => ({ kind: "x" }))';
 
-// 返回值最后没人接就该拦：中间接着传、或夹在逻辑、三元里，都不算有人接。
 ruleTester.run("no-swallowed-error：返回值传下去以后丢掉，写了原因也照旧拦", noSwallowedErrorRule, {
   valid: [],
   invalid: [
@@ -399,7 +391,6 @@ ruleTester.run("no-swallowed-error：返回值传下去以后丢掉，写了原�
   ].map(discardedErrorCase),
 });
 
-// 里层 try/catch 的返回就是这个回调的返回值：回调的返回值没人接，里层写的原因同样没人看得到。
 const NESTED_TRY = 'try { cleanup(); } catch { return { kind: "y" }; }';
 
 ruleTester.run("no-swallowed-error：丢掉返回值的回调里套 try，里层写了原因也照旧拦", noSwallowedErrorRule, {

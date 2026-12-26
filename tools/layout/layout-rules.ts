@@ -101,12 +101,6 @@ const EntryTargetSchema = z
     return !segments.some((seg) => seg.length === 0 || seg === "." || seg === "..");
   }, '入口路径必须是 "./src/..." 且不含通配符或越界段');
 
-/**
- * 按子包目录精准白名单放行的额外子路径导出（照决定第 70 条，带 check-adjustment）：
- * - packages/contract 允许 "./session-quota-leaf" -> "./src/quota/session-quota-record.ts"，
- *   专用于无 zod 冷启动的状态栏桥接（#972 / #974）。
- * 其他所有子包仍严格限制只能暴露单一入口 "."。
- */
 const ALLOWED_EXTRA_EXPORT_SUBPATHS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "packages/contract": {
     "./session-quota-leaf": "./src/quota/session-quota-record.ts",

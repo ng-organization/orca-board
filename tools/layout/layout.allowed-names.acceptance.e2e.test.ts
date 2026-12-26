@@ -1,6 +1,3 @@
-// #195 验收预写：第 3 条不误拦。在小的临时工作区里（根配置 + 真的 packages/host-runtime + 其余工作区包空壳）
-// 放进项目自己的正式用语起名的文件，进程内用仓库真实规则跑 checkLayout 和 dependency-cruiser，必须照样绿。
-// 看板和单功能包本单不打开：测试里照 host-runtime 那行在清单里加一行打开它们，并放一个必红的文件证明真的在查。
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";

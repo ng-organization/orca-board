@@ -19,10 +19,6 @@ interface LayerEntryRegistration {
   readonly usedBy: string;
 }
 
-/**
- * 功能词表（ADR 0012「程序内部」）：程序与包的 src/ 下（后台在 api/、service/ 下）
- * 第一层功能文件夹名必须出自本表；每个词注明对应 GLOSSARY.md 的中文正式词（无则 null）。
- */
 export const FEATURE_VOCABULARY: readonly FeatureTerm[] = [
   { name: "agents", glossaryTerm: null, description: "AI 实例清单、运行状态与动作控制" },
   { name: "alerts", glossaryTerm: "提醒", description: "提醒规则、网页推送订阅、VAPID 密钥与设备推送状态" },
@@ -49,9 +45,6 @@ export const FEATURE_VOCABULARY: readonly FeatureTerm[] = [
   { name: "work-groups", glossaryTerm: "工作组", description: "工作组编排、名额排队、跨设备派活与上报对账" },
 ];
 
-/**
- * 外部系统词表：后台外部适配层（apps/server/src/adapters/）下第一层目录名必须出自本表。
- */
 export const EXTERNAL_SYSTEM_VOCABULARY: readonly VocabularyEntry[] = [
   { name: "agy", description: "Antigravity CLI 与本地集成" },
   { name: "claude", description: "Claude Code CLI 与权限钩子" },
@@ -66,9 +59,6 @@ export const EXTERNAL_SYSTEM_VOCABULARY: readonly VocabularyEntry[] = [
   { name: "tailscale", description: "Tailscale 远程访问配置与检查" },
 ];
 
-/**
- * 检查主题词表：tools/ 下第一层目录名必须出自本表。
- */
 export const CHECK_TOPIC_VOCABULARY: readonly VocabularyEntry[] = [
   { name: "ci-guards", description: "CI 守卫与受保护文件检查" },
   { name: "docs", description: "文档、ADR 与词汇表检查" },
@@ -81,9 +71,6 @@ export const CHECK_TOPIC_VOCABULARY: readonly VocabularyEntry[] = [
   { name: "workflows", description: "GitHub Actions 工作流安全策略检查" },
 ];
 
-/**
- * 测试工具子目录词表：tools/testing/ 下第一层子目录名必须出自本表。
- */
 export const TESTING_SUBDIR_VOCABULARY: readonly VocabularyEntry[] = [
   { name: "apps-tree", description: "看板与命令工具 src/ 根入口清单与目录检查验收测试" },
   { name: "boundary-rules", description: "跨包依赖边界与宿主运行时能力边界验收测试" },
@@ -98,9 +85,6 @@ export const TESTING_SUBDIR_VOCABULARY: readonly VocabularyEntry[] = [
   { name: "tools-tree", description: "tools/ 目录结构、根入口名、工具路径与布局检查验收测试" },
 ];
 
-/**
- * 禁止按技术分类命名的文件夹（ADR 0012）。
- */
 export const DISALLOWED_TECH_DIRS: ReadonlySet<string> = new Set([
   "components",
   "handlers",
@@ -112,9 +96,6 @@ export const DISALLOWED_TECH_DIRS: ReadonlySet<string> = new Set([
   "utils",
 ]);
 
-/**
- * 登记为单功能包的清单：src/ 下允许直接放模块与紧挨被测文件的测试，不强制再拆一层功能目录。
- */
 export const SINGLE_FEATURE_PACKAGES: readonly SingleFeaturePackageEntry[] = [
   {
     packagePath: "packages/charters",
@@ -126,10 +107,6 @@ export const SINGLE_FEATURE_PACKAGES: readonly SingleFeaturePackageEntry[] = [
   },
 ];
 
-/**
- * 有子文件夹的那一层允许保留的入口文件清单（逐个注明直接调用方）。
- * 各共用包 src/ 根固定只允许 index.ts；应用 src/ 根与 tools 随各块打开逐步定死。
- */
 export const LAYER_ENTRY_FILES: Readonly<Record<string, readonly LayerEntryRegistration[]>> = {
   "apps/board/src": [
     { file: "index.ts", usedBy: 'apps/board/package.json exports["."] 与 apps/board/index.html' },
@@ -189,9 +166,6 @@ export const LAYER_ENTRY_FILES: Readonly<Record<string, readonly LayerEntryRegis
   ],
 };
 
-/**
- * tools/ 根上除检查主题外的受控入口目录（逐个注明直接调用方）。
- */
 const TOOLS_ROOT_ENTRY_DIRS: readonly LayerEntryRegistration[] = [
   {
     file: "git-push-hooks",

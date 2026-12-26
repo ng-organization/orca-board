@@ -1,7 +1,3 @@
-// #210 验收预写：第 5 条后半。contract、leak-scan 搬进功能文件夹以后，「约定只在一处定」检查（#194）照样管得住：
-// 在 contract 外写 "/api"、在 leak-scan 外写检查调整标签、在定它的 host-runtime 外写私人词文件名（包括写在 leak-scan 搬过的功能文件夹里），照样报；
-// 写在定它的那个包搬过的功能文件夹里，照样不报。哪些规则算这条检查，沿用 #194 验收夹具的认定（同一路径下违规写法比对照写法多报出来的规则）。
-// 「搬过的功能文件夹」按文件找：contract 取 procedure-validate.ts 所在文件夹（单子定它放 api-definition/），leak-scan 取 gitleaks-runner.ts 所在文件夹。
 import { readdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { beforeAll, expect, it } from "vitest";

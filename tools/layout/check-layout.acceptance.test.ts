@@ -1,6 +1,3 @@
-// #189 验收预写：第 2、3 条，查仓库里受跟踪的文件。
-// 第 2 条：两个验收测试挪到被测文件旁、按新格式改名，用例条数和断言个数跟挪之前一样（挪前：serve 3 条 / 8 个 expect，staging 3 条 / 5 个 expect）。
-// 第 3 条：受跟踪的路径里没有 acceptance/ 目录。单元测试不起子进程，所以直接读 git 索引文件（等同 git ls-files）。
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { classifyProtectedPath } from "@orca-board/leak-scan";

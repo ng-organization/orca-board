@@ -142,7 +142,6 @@ function isInsideRejectedCallback(node: TSESTree.CatchClause): boolean {
   );
 }
 
-/** 只在改前要报 discardedError 时才问：这个 catch 的每条出路都写明了原因，返回值又不归失败回调，就放过。 */
 export function isReasonedCatch(
   sourceCode: Readonly<TSESLint.SourceCode>,
   node: TSESTree.CatchClause,
