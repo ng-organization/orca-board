@@ -78,12 +78,10 @@ export function PairingInlineAlert(props: {
         <line x1="12" y1="16" x2="12.01" y2="16" />
       </svg>
       <span className="min-w-0 wrap-anywhere">
-        {props.errorCode === "UNAUTHORIZED"
-          ? t(props.locale, "board.pairing_expired")
-          : formatBoardApiError(props.locale, props.errorCode, {
-              retryAfterSeconds: props.rateLimitRetrySeconds,
-              suppressTailscaleHint,
-            })}
+        {formatBoardApiError(props.locale, props.errorCode, {
+          retryAfterSeconds: props.rateLimitRetrySeconds,
+          suppressTailscaleHint,
+        })}
       </span>
     </div>
   );

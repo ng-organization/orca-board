@@ -48,7 +48,7 @@ export function DeviceRevokeDialog(props: DeviceRevokeDialogProps): ReactElement
             <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
               <AlertDialogPrimitive.Close
                 disabled={props.isSubmitting}
-                className="cursor-pointer rounded-lg border border-border-subtle bg-bg-subtle px-3 py-1.5 text-caption leading-body font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg border border-border-subtle bg-bg-subtle px-3 py-1.5 text-caption leading-body font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-0 lg:min-w-0"
               >
                 {props.cancelLabel}
               </AlertDialogPrimitive.Close>
@@ -56,7 +56,7 @@ export function DeviceRevokeDialog(props: DeviceRevokeDialogProps): ReactElement
                 type="button"
                 disabled={props.isSubmitting}
                 onClick={props.onConfirm}
-                className="cursor-pointer rounded-lg border-0 bg-danger-solid px-3 py-1.5 text-caption leading-body font-semibold whitespace-nowrap text-text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-danger-solid px-3 py-1.5 text-caption leading-body font-semibold whitespace-nowrap text-text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-0 lg:min-w-0"
               >
                 {props.confirmLabel}
               </button>
