@@ -381,6 +381,10 @@ function markVisitedPair(visited: WeakMap<object, WeakSet<object>>, a: object, b
   inner.add(b);
 }
 
+function unmarkVisitedPair(visited: WeakMap<object, WeakSet<object>>, a: object, b: object): void {
+  visited.get(a)?.delete(b);
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return (
     typeof value === "object" &&
@@ -555,19 +559,30 @@ function compareYamlValues(
   if (Object.is(oldValue, newValue)) {
     return null;
   }
-  if (typeof oldValue === "object" && oldValue !== null && typeof newValue === "object" && newValue !== null) {
+  const trackedPair =
+    typeof oldValue === "object" &&
+    oldValue !== null &&
+    typeof newValue === "object" &&
+    newValue !== null;
+  if (trackedPair) {
     if (hasVisitedPair(ctx.visited, oldValue, newValue)) return null;
     markVisitedPair(ctx.visited, oldValue, newValue);
   }
-  const special = compareYamlSpecialObjects(oldValue, newValue, displayPath);
-  if (special.handled) return special.diff;
-  if (Array.isArray(oldValue) && Array.isArray(newValue)) {
-    return compareYamlArrays(oldValue, newValue, pathParts, ctx, displayPath);
+  try {
+    const special = compareYamlSpecialObjects(oldValue, newValue, displayPath);
+    if (special.handled) return special.diff;
+    if (Array.isArray(oldValue) && Array.isArray(newValue)) {
+      return compareYamlArrays(oldValue, newValue, pathParts, ctx, displayPath);
+    }
+    if (isPlainRecord(oldValue) && isPlainRecord(newValue)) {
+      return compareYamlRecords(oldValue, newValue, pathParts, ctx, displayPath);
+    }
+    return displayPath;
+  } finally {
+    if (trackedPair) {
+      unmarkVisitedPair(ctx.visited, oldValue, newValue);
+    }
   }
-  if (isPlainRecord(oldValue) && isPlainRecord(newValue)) {
-    return compareYamlRecords(oldValue, newValue, pathParts, ctx, displayPath);
-  }
-  return displayPath;
 }
 
 function collectAllRunBlocks(

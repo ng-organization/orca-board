@@ -35,6 +35,8 @@ type ShellContext =
 
 interface ShellLineState {
   readonly contexts: ShellContext[];
+  readonly fullScript: string;
+  lineStartOffset: number;
   inBacktick: boolean;
   lineContinued: boolean;
   readonly pendingHeredocs: PendingHeredoc[];
@@ -64,9 +66,11 @@ export function isShellFile(filePath: string): boolean {
   return isGitHookFile(filePath) || extname(filePath).toLowerCase() === ".sh";
 }
 
-function createInitialShellState(): ShellLineState {
+function createInitialShellState(fullScript: string): ShellLineState {
   return {
     contexts: [],
+    fullScript,
+    lineStartOffset: 0,
     inBacktick: false,
     lineContinued: false,
     pendingHeredocs: [],
@@ -220,14 +224,175 @@ function tryReadHeredocOperator(
   return parsed.nextPos;
 }
 
+function skipArithSingleQuoted(script: string, start: number): number {
+  let pos = start + 1;
+  while (pos < script.length && script[pos] !== "'") {
+    pos += 1;
+  }
+  return pos < script.length ? pos + 1 : script.length;
+}
+
+function skipArithAnsiCQuoted(script: string, start: number): number {
+  let pos = start + 2;
+  while (pos < script.length) {
+    if (script[pos] === "\\") {
+      pos += 2;
+      continue;
+    }
+    if (script[pos] === "'") {
+      return pos + 1;
+    }
+    pos += 1;
+  }
+  return script.length;
+}
+
+function skipArithDoubleQuoted(script: string, start: number): number {
+  let pos = start + 1;
+  while (pos < script.length) {
+    const embedded = skipArithEmbedded(script, pos, true);
+    if (embedded !== null) {
+      pos = embedded;
+      continue;
+    }
+    if (script[pos] === '"') {
+      return pos + 1;
+    }
+    pos += 1;
+  }
+  return script.length;
+}
+
+function skipArithBacktick(script: string, start: number): number {
+  let pos = start + 1;
+  while (pos < script.length) {
+    const ch = script[pos];
+    if (ch === "\\") {
+      pos += 2;
+      continue;
+    }
+    if (ch === "`") {
+      return pos + 1;
+    }
+    if (ch === "'") {
+      pos = skipArithSingleQuoted(script, pos);
+      continue;
+    }
+    if (ch === '"') {
+      pos = skipArithDoubleQuoted(script, pos);
+      continue;
+    }
+    const embedded = skipArithEmbedded(script, pos, false);
+    if (embedded !== null) {
+      pos = embedded;
+      continue;
+    }
+    pos += 1;
+  }
+  return script.length;
+}
+
+function skipArithAtom(script: string, pos: number): number | null {
+  const embedded = skipArithEmbedded(script, pos, false);
+  if (embedded !== null) return embedded;
+  const ch = script[pos];
+  if (ch === "'") return skipArithSingleQuoted(script, pos);
+  if (ch === '"') return skipArithDoubleQuoted(script, pos);
+  return null;
+}
+
+function skipArithDelimited(
+  script: string,
+  start: number,
+  openChar: "{" | "(",
+  closeChar: "}" | ")",
+): number {
+  let pos = start + 2;
+  let depth = 1;
+  while (pos < script.length && depth > 0) {
+    const atomEnd = skipArithAtom(script, pos);
+    if (atomEnd !== null) {
+      pos = atomEnd;
+      continue;
+    }
+    const ch = script[pos];
+    if (ch === openChar) depth += 1;
+    else if (ch === closeChar) depth -= 1;
+    pos += 1;
+  }
+  return pos;
+}
+
+function skipArithParamExp(script: string, start: number): number {
+  return skipArithDelimited(script, start, "{", "}");
+}
+
+function skipArithCmdSub(script: string, start: number): number {
+  if (script[start + 2] === "(") {
+    const arithEnd = findConfirmedArithmeticEnd(script, start, true);
+    if (arithEnd !== null) {
+      return arithEnd;
+    }
+  }
+  return skipArithDelimited(script, start, "(", ")");
+}
+
+function skipArithEmbedded(script: string, pos: number, inDoubleQuotes: boolean): number | null {
+  const ch = script[pos];
+  if (ch === "\\") {
+    return pos + 2;
+  }
+  if (ch === "`") {
+    return skipArithBacktick(script, pos);
+  }
+  if (ch === "$") {
+    const next = script[pos + 1];
+    if (next === "{") return skipArithParamExp(script, pos);
+    if (next === "(") return skipArithCmdSub(script, pos);
+    if (!inDoubleQuotes && next === "'") return skipArithAnsiCQuoted(script, pos);
+  }
+  return null;
+}
+
+function findConfirmedArithmeticEnd(
+  script: string,
+  startOffset: number,
+  isDollar: boolean,
+): number | null {
+  let pos = startOffset + (isDollar ? 3 : 2);
+  let depth = 2;
+  while (pos < script.length && depth > 0) {
+    const atomEnd = skipArithAtom(script, pos);
+    if (atomEnd !== null) {
+      pos = atomEnd;
+      continue;
+    }
+    const ch = script[pos];
+    pos += 1;
+    if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      if (depth === 2) {
+        return script[pos] === ")" ? pos + 1 : null;
+      }
+      depth -= 1;
+    }
+  }
+  return null;
+}
+
 function tryOpenDollarConstruct(state: ShellLineState, line: string, pos: number): number | null {
   if (line[pos] !== "$") {
     return null;
   }
   const next = line[pos + 1];
   if (next === "(" && line[pos + 2] === "(") {
-    state.contexts.push({ kind: "arith", parenDepth: 0 });
-    return pos + 3;
+    if (findConfirmedArithmeticEnd(state.fullScript, state.lineStartOffset + pos, true) !== null) {
+      state.contexts.push({ kind: "arith", parenDepth: 0 });
+      return pos + 3;
+    }
+    state.contexts.push({ kind: "cmd-sub", parenDepth: 1 });
+    return pos + 2;
   }
   if (next === "(") {
     state.contexts.push({ kind: "cmd-sub", parenDepth: 1 });
@@ -393,7 +558,10 @@ function advanceTopOrCmdSubChar(
   });
   if (commonNext !== null) return commonNext;
   const ch = line[pos];
-  if (isStandaloneArithOpen(line, pos)) {
+  if (
+    isStandaloneArithOpen(line, pos) &&
+    findConfirmedArithmeticEnd(state.fullScript, state.lineStartOffset + pos, false) !== null
+  ) {
     state.contexts.push({ kind: "arith", parenDepth: 0 });
     return pos + 2;
   }
@@ -827,7 +995,14 @@ export function validateShellCommentCleanup(options: {
   const baseLineNumber = options.baseLineNumber ?? 1;
   const oldLines = splitScriptLines(options.oldContent);
   const newLines = splitScriptLines(options.newContent);
-  const state = createInitialShellState();
+  const fullScript = oldLines.join("\n");
+  const lineStarts: number[] = [];
+  let scriptOffset = 0;
+  for (const oldLine of oldLines) {
+    lineStarts.push(scriptOffset);
+    scriptOffset += oldLine.length + 1;
+  }
+  const state = createInitialShellState(fullScript);
   const issues: ShellCleanupIssue[] = [];
   const edits: ShellCommentEdit[] = [];
 
@@ -837,6 +1012,7 @@ export function validateShellCommentCleanup(options: {
     const oldLine = oldLines[oldIdx] ?? "";
     const newLine = newLines[newIdx];
     const lineNumber = baseLineNumber + oldIdx;
+    state.lineStartOffset = lineStarts[oldIdx] ?? 0;
 
     if (newLine !== undefined && oldLine === newLine) {
       newIdx += 1;
