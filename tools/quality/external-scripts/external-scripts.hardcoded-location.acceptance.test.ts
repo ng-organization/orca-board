@@ -1,6 +1,6 @@
 // #1708 验收预写：扩大的扫描范围（.sh / .toml / .md / .githooks / 代码里拼进去的脚本）、
 // 平台/包管理器默认目录只许写在 packages/host-runtime/src/paths/、测试样例路径不误报、
-// 存量 STOPGAP(#单号) 放行与关单报错。全部在内存里跑，不联网、不起子进程。
+// 存量过渡记号（带单号）放行与关单报错。全部在内存里跑，不联网、不起子进程。
 import { describe, expect, it } from "vitest";
 import type { IssueLookupOutcome } from "../stopgap-github.ts";
 import {
@@ -226,7 +226,7 @@ describe("#1708 怎么算成功第 2 条：样例路径、已放行项和注释�
   });
 });
 
-describe("#1708 存量 STOPGAP(#单号) 复用 check-stopgap 规则", () => {
+describe("#1708 存量过渡记号复用 check-stopgap 规则", () => {
   const CASES = [
     { file: "tools/install-sample.sh", line: "dest=$HOME/.local/bin/sample-tool", comment: "#" },
     { file: "tools/testing/sample.toml", line: 'bin = "/opt/homebrew/bin/sample"', comment: "#" },
