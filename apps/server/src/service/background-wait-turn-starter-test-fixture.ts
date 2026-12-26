@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConversationSessionIdSchema, deriveLocalProjectId, type AgentSummary } from "@orca-board/contract";
@@ -61,8 +61,11 @@ export interface TranscriptBoard {
   readonly herdr: FakeHerdrClient;
   readonly clock: ReturnType<typeof createClock>;
   readonly filePath: string;
+  readonly filePaths: readonly string[];
+  readonly addresses: readonly string[];
   readonly reads: TranscriptReads;
   readonly currentAgent: () => AgentSummary;
+  readonly agentByIndex: (index: number) => AgentSummary;
 }
 
 function countReads(
@@ -89,10 +92,17 @@ function countReads(
   };
 }
 
+export interface RemoteExecInterceptorContext {
+  readonly params: RemoteExecParams;
+  readonly runReal: (envPath?: string) => HerdrExecResult;
+}
+
 export interface TranscriptBoardOptions {
   readonly remote?: boolean;
+  readonly remoteAgentCount?: number;
   readonly initialRecords?: readonly Readonly<Record<string, unknown>>[];
   readonly wrapReader?: (reader: FileSliceReaderPort) => FileSliceReaderPort;
+  readonly interceptExec?: (ctx: RemoteExecInterceptorContext) => Promise<HerdrExecResult> | HerdrExecResult;
 }
 
 export async function startBoardWithTranscript(
@@ -101,41 +111,74 @@ export async function startBoardWithTranscript(
 ): Promise<TranscriptBoard> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-turn-starter-unit-")));
   cleanups.push(() => { rmSync(root, { recursive: true, force: true }); });
-  const filePath = join(root, "session.jsonl");
   const clock = createClock();
   const reads: TranscriptReads = { started: 0, tailReads: 0, rangeReads: 0, inFlight: 0 };
   const seed = options?.initialRecords ?? [
     { type: "user", timestamp: new Date(clock.ms - 30_000).toISOString(), message: { role: "user", content: "Start waiting" } },
     { type: "assistant", timestamp: new Date(clock.ms - 25_000).toISOString(), message: { role: "assistant", content: "Ready" } },
   ];
-  writeFileSync(filePath, seed.map((record) => `${JSON.stringify(record)}\n`).join(""), "utf8");
+  const seedText = seed.map((record) => `${JSON.stringify(record)}\n`).join("");
 
   const remote = options?.remote === true;
+  const count = remote ? (options.remoteAgentCount ?? 1) : 1;
   const box = remote ? boxMachine("connected") : null;
-  const address = box === null ? "t1" : `${box.name}/t1`;
+  const agentDirs: string[] = [];
+  const filePaths: string[] = [];
+  const addresses: string[] = [];
+  const terminals: HerdrTerminal[] = [];
+  const pathByCwd = new Map<string, string>();
+  const sessionByCwd = new Map<string, ReturnType<typeof ConversationSessionIdSchema.parse>>();
+  for (let i = 0; i < count; i += 1) {
+    const dir = count === 1 ? root : join(root, `agent-${String(i)}`);
+    if (count > 1) mkdirSync(dir);
+    const filePath = join(dir, "session.jsonl");
+    writeFileSync(filePath, seedText, "utf8");
+    const address = box === null ? "t1" : `${box.name}/t${String(i + 1)}`;
+    const sessionId = ConversationSessionIdSchema.parse(
+      `550e8400-e29b-41d4-a716-4466554400${String(99 - i).padStart(2, "0")}`,
+    );
+    agentDirs.push(dir);
+    filePaths.push(filePath);
+    addresses.push(address);
+    terminals.push(buildClaudeTerminal(address, dir, clock.ms));
+    pathByCwd.set(dir, filePath);
+    sessionByCwd.set(dir, sessionId);
+  }
+  const filePath = filePaths[0] ?? join(root, "session.jsonl");
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
-  const herdr = new FakeHerdrClient(box === null ? [] : [box], [buildClaudeTerminal(address, root, clock.ms)]);
+  const herdr = new FakeHerdrClient(box === null ? [] : [box], terminals);
+  const runRealExec = (params: RemoteExecParams, envPath?: string): HerdrExecResult => {
+    const [command = "", ...args] = params.argv;
+    const bin = command === "sh" ? "/bin/sh" : command;
+    const result = spawnSync(bin, args, {
+      input: Buffer.from(params.inputBase64 ?? "", "base64"),
+      env: { PATH: envPath ?? process.env["PATH"], HOME: root },
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    return fakeHcExecResult({ stdout: result.stdout, stderr: result.stderr, code: result.status });
+  };
   const herdrClient: HerdrClientPort = box === null
     ? herdr
     : {
         start: (handlers) => herdr.start(handlers),
         listTerminals: () => herdr.listTerminals(),
         listMachines: () => herdr.listMachines(),
-        execOnMachine: ({ argv, inputBase64 = "" }: RemoteExecParams): Promise<HerdrExecResult> => {
+        execOnMachine: async (params: RemoteExecParams): Promise<HerdrExecResult> => {
           reads.started += 1;
           reads.tailReads += 1;
-          const [command = "", ...args] = argv;
-          const result = spawnSync(command, args, {
-            input: Buffer.from(inputBase64, "base64"),
-            env: { PATH: process.env["PATH"], HOME: root },
-            maxBuffer: 64 * 1024 * 1024,
-          });
-          return Promise.resolve(fakeHcExecResult({ stdout: result.stdout, stderr: result.stderr, code: result.status }));
+          reads.inFlight += 1;
+          try {
+            if (options?.interceptExec !== undefined) {
+              return await options.interceptExec({ params, runReal: (envPath) => runRealExec(params, envPath) });
+            }
+            return runRealExec(params);
+          } finally {
+            reads.inFlight -= 1;
+          }
         },
         isConnected: () => herdr.isConnected(),
         close: () => herdr.close(),
       };
-  const sessionId = ConversationSessionIdSchema.parse("550e8400-e29b-41d4-a716-446655440099");
   const board = createBoardService({
     herdrClient,
     projectResolver: {
@@ -148,14 +191,16 @@ export async function startBoardWithTranscript(
     eventBus: createBoardEventBus({ store, retentionMaxEvents: 200, retentionMaxHours: 24, now: () => new Date(clock.ms) }),
     logger: createNoopLogger(),
     sessionLocator: {
-      locate: () => {
+      locate: (target) => {
         reads.started += 1;
-        const mode = locate(filePath);
+        const targetPath = pathByCwd.get(target.cwd) ?? filePath;
+        const targetSessionId = sessionByCwd.get(target.cwd) ?? ConversationSessionIdSchema.parse("550e8400-e29b-41d4-a716-446655440099");
+        const mode = locate(targetPath);
         if (mode === "empty") return Promise.resolve({ kind: "empty" });
         if (mode === "fail") return Promise.reject(new Error("read failed"));
         return Promise.resolve({
           kind: "located",
-          session: { provider: "claude_code", sessionId, filePath, fullFilePath: null, fileExists: true },
+          session: { provider: "claude_code", sessionId: targetSessionId, filePath: targetPath, fullFilePath: null, fileExists: true },
         });
       },
     },
@@ -167,12 +212,15 @@ export async function startBoardWithTranscript(
   });
   cleanups.push(async () => { await board.stop(); store.close(); });
   await board.start();
-  const currentAgent = (): AgentSummary => {
-    const found = board.listAgents({ kind: "owner" }).projects.flatMap((p) => p.agents)[0];
-    if (found === undefined) throw new Error("expected agent");
+  const agentByIndex = (index: number): AgentSummary => {
+    const suffix = `t${String(index + 1)}`;
+    const all = board.listAgents({ kind: "owner" }).projects.flatMap((p) => p.agents);
+    const found = all.find((agent) => agent.id.endsWith(`:${suffix}`));
+    if (found === undefined) throw new Error(`expected agent ${suffix}`);
     return found;
   };
-  return { board, herdr, clock, filePath, reads, currentAgent };
+  const currentAgent = (): AgentSummary => agentByIndex(0);
+  return { board, herdr, clock, filePath, filePaths, addresses, reads, currentAgent, agentByIndex };
 }
 
 type Records = Readonly<Record<string, HerdrStatus>>;
