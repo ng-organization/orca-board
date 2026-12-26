@@ -2,6 +2,7 @@ download_with_retry() {
   local url=${1:-}
   local output=${2:-}
   local label=${3:-$url}
+  local max_elapsed=${4:-120}
 
   if [ -z "$url" ] || [ -z "$output" ]; then
     echo "下载失败（${label}）：缺少下载地址或输出路径" >&2
@@ -9,7 +10,6 @@ download_with_retry() {
   fi
 
   local max_attempts=4
-  local max_elapsed=120
   local delay=1
   local attempt=1
   local start_seconds=$SECONDS

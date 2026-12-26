@@ -59,6 +59,8 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd "$script_dir/../../.." && pwd)
 # shellcheck source=../../ci-guards/checksum/verify-sha256.sh
 source "$repo_root/tools/ci-guards/checksum/verify-sha256.sh"
+# shellcheck source=../../ci-guards/checksum/download-with-retry.sh
+source "$repo_root/tools/ci-guards/checksum/download-with-retry.sh"
 
 compute_tree_sha256() {
   local dir=$1
@@ -115,7 +117,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 base_url="${ORCA_PLAYWRIGHT_DOWNLOAD_BASE_URL:-https://cdn.playwright.dev/builds/cft/${VERSION}}"
 archive_path="${tmp}/archive.zip"
-curl -fsSL -o "$archive_path" "${base_url}/${url_rel}"
+download_with_retry "${base_url}/${url_rel}" "$archive_path" "${url_rel##*/}" 300
 verify_sha256 "$zip_sum" "$archive_path" "download-zip"
 
 extract_dir="${tmp}/extracted"
