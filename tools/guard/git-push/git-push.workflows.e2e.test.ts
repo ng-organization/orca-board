@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { connect as netConnect, createServer as createNetServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, onTestFinished } from "vitest";
 import { findRealGhBinary } from "../../check-outbound-github.ts";
+import { writeFakeGitConfig } from "../../testing/fixtures/fake-git-home.ts";
 import { buildFakeGitHubToken, runRealGit, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
 import {
   closeServer,
@@ -116,10 +117,9 @@ it("装好的替身排在 PATH 首位：真 gh 经替身执行 repo clone 与 pr
     await installer.commitLocal("pr1.txt", "clean pr content\n", "pr 1 commit");
     await git(localRepo, ["push", "-q", "origin", "HEAD:refs/heads/feat/pr1", "HEAD:refs/pull/1/head"]);
     await git(remoteRepo, ["update-server-info"]);
-    await writeFile(
-      join(homeDir, ".gitconfig"),
+    await writeFakeGitConfig(
+      homeDir,
       `[user]\n  name = Test\n  email = test@example.invalid\n[http]\n  sslCAInfo = ${mockGh.certPath}\n`,
-      "utf8",
     );
     const ghConfigDir = join(homeDir, ".config", "gh");
     await mkdir(ghConfigDir, { recursive: true });
@@ -177,8 +177,8 @@ it.each<{ readonly name: string; readonly cases: readonly DailyCase[] }>([
     ],
   },
 ])("日常命令经替身全通：$name", async ({ cases }) => {
-  await writeFile(
-    join(fx.tempDir, "fake-home", ".gitconfig"),
+  await writeFakeGitConfig(
+    join(fx.tempDir, "fake-home"),
     "[user]\n  name = Test\n  email = test@example.invalid\n",
   );
   await fx.commitFile("a.txt", "line1\n", "first commit");

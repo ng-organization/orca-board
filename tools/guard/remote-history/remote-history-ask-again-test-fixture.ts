@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { extractPrePushAddedTexts, extractPrePushFiles, resolveNonShimGitBinary } from "@orca-board/leak-scan";
+import { writeFakeGitConfigSync } from "../../testing/fixtures/fake-git-home.ts";
 import { formatFullHistoryNotice } from "../scan/virtual-scan.ts";
 import { ZERO_SHA } from "./remote-history-test-fixture.ts";
 
@@ -23,6 +24,10 @@ export class AskAgainRepos {
   private readonly trace = join(this.tempDir, "trace");
   private readonly env = { PATH: process.env["PATH"], HOME: this.tempDir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
   private readonly gitBin = resolveNonShimGitBinary("git", this.env);
+
+  constructor() {
+    writeFakeGitConfigSync(this.tempDir);
+  }
 
   cleanup(): void {
     rmSync(this.tempDir, { recursive: true, force: true });

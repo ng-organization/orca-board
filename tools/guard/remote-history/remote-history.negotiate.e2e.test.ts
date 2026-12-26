@@ -1,5 +1,5 @@
 // 问远端「你已经有哪些提交」：验收测试没覆盖的几种情形。仓库都在临时目录里，网络只碰本机回环地址，登录名和口令是编的。
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { extractPrePushAddedTexts, extractPrePushFiles, resolveNonShimGitBinary } from "@orca-board/leak-scan";
+import { writeFakeGitConfigSync } from "../../testing/fixtures/fake-git-home.ts";
 
 const ZERO_SHA = "0".repeat(40);
 const LOGIN = ["fixture-user", "fixture-pass-1285"] as const;
@@ -17,9 +18,11 @@ let localRepo: string;
 let env: Readonly<Record<string, string | undefined>>;
 let gitBin: string;
 let server: Server | undefined;
+const httpBackendChildren = new Set<ChildProcess>();
 
 beforeEach(() => {
   tempDir = mkdtempSync(join(tmpdir(), "orca-remote-history-"));
+  writeFakeGitConfigSync(tempDir);
   // 提交时间钉在同一秒：互为祖先的跟踪引用跨了秒，第一次问远端会没有答案、多问两次（#1714），红不红就看机器快慢。
   env = { PATH: process.env["PATH"], HOME: tempDir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_COMMITTER_DATE: "@1700000000 +0000" };
   gitBin = resolveNonShimGitBinary("git", env);
@@ -36,6 +39,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  for (const child of httpBackendChildren) child.kill("SIGKILL");
+  httpBackendChildren.clear();
   const running = server;
   server = undefined;
   if (running !== undefined) {
@@ -165,10 +170,13 @@ function serveGitWithLogin(req: IncomingMessage, res: ServerResponse): void {
     },
     stdio: ["pipe", "pipe", "ignore"],
   });
+  httpBackendChildren.add(child);
   req.pipe(child.stdin);
   const chunks: Buffer[] = [];
   child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+  child.on("error", () => { httpBackendChildren.delete(child); });
   child.on("close", () => {
+    httpBackendChildren.delete(child);
     const raw = Buffer.concat(chunks);
     const split = raw.indexOf("\r\n\r\n");
     for (const line of raw.subarray(0, split).toString("utf8").split("\r\n")) {

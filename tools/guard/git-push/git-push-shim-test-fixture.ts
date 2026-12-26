@@ -1,7 +1,8 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Server as NetServer } from "node:net";
 import { delimiter, join } from "node:path";
+import { writeFakeGitConfig } from "../../testing/fixtures/fake-git-home.ts";
 import { runRealGit, spawnCommand, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
 import {
   createInstallerFixture,
@@ -112,10 +113,9 @@ export async function createInstalledShimFixture(realGh?: string): Promise<Insta
 async function installInto(installer: InstallerFixture, realGh: string): Promise<InstalledShimFixture> {
   const homeDir = join(installer.tempDir, "installed-home");
   await mkdir(homeDir);
-  await writeFile(
-    join(homeDir, ".gitconfig"),
+  await writeFakeGitConfig(
+    homeDir,
     "[user]\n  name = Test\n  email = test@example.invalid\n",
-    "utf8",
   );
   const installed = await installShims({
     binDir: installer.binDir,
@@ -152,6 +152,9 @@ export async function listenOnLoopback(server: NetServer): Promise<number> {
 }
 
 export async function closeServer(server: NetServer): Promise<void> {
+  if ("closeAllConnections" in server && typeof server.closeAllConnections === "function") {
+    server.closeAllConnections();
+  }
   await new Promise<void>((done) => {
     server.close(() => {
       done();

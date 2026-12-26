@@ -1,6 +1,6 @@
 // 「拿全部跟踪分支没问出来，就只拿主干再问」验收共用的夹具：造会让 git 报错的跟踪分支、中途坏掉的本机 http 远端。
 // 仓库都在测试临时目录里，网络只碰本机回环地址；提交、登录名、口令全是编的。
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -93,7 +93,7 @@ interface HttpRemoteOptions {
 }
 
 /** 把一个请求交给真的 git http-backend，返回它的原始输出。 */
-function runHttpBackend(repo: AskRepo, req: IncomingMessage): Promise<Buffer> {
+function runHttpBackend(repo: AskRepo, req: IncomingMessage, children: Set<ChildProcess>): Promise<Buffer> {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   const child = spawn(repo.tool.realGitPath, ["http-backend"], {
     env: {
@@ -109,12 +109,19 @@ function runHttpBackend(repo: AskRepo, req: IncomingMessage): Promise<Buffer> {
     },
     stdio: ["pipe", "pipe", "ignore"],
   });
+  children.add(child);
   req.pipe(child.stdin);
   return new Promise((done, fail) => {
     const chunks: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
-    child.on("error", fail);
-    child.on("close", () => { done(Buffer.concat(chunks)); });
+    child.on("error", (err) => {
+      children.delete(child);
+      fail(err);
+    });
+    child.on("close", () => {
+      children.delete(child);
+      done(Buffer.concat(chunks));
+    });
   });
 }
 
@@ -130,6 +137,7 @@ function sendCgiOutput(res: ServerResponse, raw: Buffer): void {
 /** 用真的 git http-backend 开 repo.remote 的 http 网址；给了 breakage 就照 when 坏掉，坏了不再好。 */
 export async function openHttpRemote(repo: AskRepo, options: HttpRemoteOptions = {}): Promise<HttpRemote> {
   const { breakage, when = "start", onSilent } = options;
+  const children = new Set<ChildProcess>();
   let broken = breakage !== undefined && when === "start";
   const serve = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (broken) {
@@ -138,7 +146,7 @@ export async function openHttpRemote(repo: AskRepo, options: HttpRemoteOptions =
       else res.writeHead(401, { "WWW-Authenticate": 'Basic realm="fixture"' }).end();
       return;
     }
-    const raw = await runHttpBackend(repo, req);
+    const raw = await runHttpBackend(repo, req, children);
     // 远端没认提交就直接回 packfile，git 收到这个才报那句错；从下一个请求起就坏。
     if (breakage !== undefined && raw.includes("packfile\n")) {
       broken = true;
@@ -155,6 +163,8 @@ export async function openHttpRemote(repo: AskRepo, options: HttpRemoteOptions =
   if (address === null || typeof address === "string") throw new Error("本机 http 服务没拿到端口");
   const rest = `127.0.0.1:${String(address.port)}/${repo.remote.slice(dirname(repo.remote).length + 1)}`;
   const close = async (): Promise<void> => {
+    for (const child of children) child.kill("SIGKILL");
+    children.clear();
     if (server.listening) await new Promise<void>((done) => { server.close(() => { done(); }); server.closeAllConnections(); });
     else server.closeAllConnections();
   };
