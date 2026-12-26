@@ -1057,3 +1057,25 @@ it("点过合成提醒停在总览以后手动刷新仍是总览，再点开一�
   });
   expect(screen.getByTestId("conversation-view").textContent).toContain(MAPLE_REPLY_TEXT);
 });
+
+it("点「对话」回到列表以后刷新，仍停在列表并清掉上次记着的编号", async () => {
+  const phoneView: View = { name: "phone", width: 390, height: 844 };
+  enterView(phoneView);
+  const scene = mountReloadableScene({ view: phoneView });
+  await scene.openAgent(HELPER_ID);
+  await screen.findByText(MAPLE_REPLY_TEXT);
+  expect(dumpDomStorages()).toContain(HELPER_ID);
+
+  scene.press(screen.getByTestId("mobile-drawer-trigger"));
+  const drawer = await screen.findByRole("dialog");
+  scene.press(within(drawer).getByRole("button", { name: "对话" }));
+  await waitFor(() => {
+    expect(screen.queryByTestId("conversation-view")).toBeNull();
+  });
+  expect(dumpDomStorages()).not.toContain(HELPER_ID);
+
+  scene.reloadPage();
+  await screen.findByTestId(/^(sidebar-)?project-list$/u);
+  await flushAsync();
+  expect(screen.queryByTestId("conversation-view")).toBeNull();
+});

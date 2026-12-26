@@ -240,7 +240,6 @@ interface UseSessionAuthHandlersParams {
     retrySeconds?: number | null,
     internalDetail?: InternalErrorDetail | null,
   ) => void;
-  readonly onReload: () => void;
 }
 
 export interface SessionAuthHandlers {

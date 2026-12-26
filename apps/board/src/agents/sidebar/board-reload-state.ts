@@ -18,6 +18,7 @@ import type { WorkspaceSelection } from "./use-sidebar-workspace.ts";
 const LAST_SELECTION_STORAGE_KEY = "orca-board.last-selection";
 const RELOAD_GUARD_KEY = "orca-board.version-reload-attempted";
 const NO_VERSION_SENTINEL = "__no_version__";
+const HEALTH_VERSION_TIMEOUT_MS = 3_000;
 
 type VersionMismatchStatus = "reloading" | "held_by_draft" | "reload_blocked";
 
@@ -88,7 +89,6 @@ export function useRestoreLastSelection(params: UseRestoreLastSelectionParams): 
   readonly markManualNavigation: () => void;
   readonly hasStoredSelectionAtMount: boolean;
 } {
-  const [storedAtMount] = useState<WorkspaceSelection | null>(() => readLastBoardSelection());
   const consumedRef = useRef<boolean>(false);
   const callbacksRef = useRef({
     onRestoreAgent: params.onRestoreAgent,
@@ -135,7 +135,10 @@ export function useRestoreLastSelection(params: UseRestoreLastSelectionParams): 
     consumedRef.current = true;
   }, []);
 
-  return { markManualNavigation, hasStoredSelectionAtMount: storedAtMount !== null };
+  const stored = params.isAuthenticated ? readLastBoardSelection() : null;
+  const hasStoredSelectionAtMount =
+    stored !== null && findSelectionInProjects(params.projects, stored) !== null;
+  return { markManualNavigation, hasStoredSelectionAtMount };
 }
 
 type HealthVersionResult =
@@ -170,20 +173,42 @@ function clearVersionReloadGuard(): void {
   tryRemoveStorageItem(storageRes.value, RELOAD_GUARD_KEY);
 }
 
+async function fetchContractVersionWithTimeout(
+  fetchHealth: () => Promise<Response>,
+): Promise<HealthVersionResult> {
+  let timerId: ReturnType<typeof globalThis.setTimeout> | undefined;
+  const timeoutPromise = new Promise<HealthVersionResult>((resolve) => {
+    timerId = globalThis.setTimeout(() => {
+      resolve({ ok: false, reason: "timeout" });
+    }, HEALTH_VERSION_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([fetchContractVersionFromHealth(fetchHealth), timeoutPromise]);
+  } finally {
+    if (timerId !== undefined) globalThis.clearTimeout(timerId);
+  }
+}
+
 type ReloadAttemptOutcome =
   | { readonly kind: "reloaded" }
+  | { readonly kind: "held" }
   | { readonly kind: "blocked"; readonly reason: string };
 
 async function attemptVersionMismatchReload(params: {
   readonly fetchHealth: () => Promise<Response>;
   readonly onReload: () => void;
+  readonly shouldHold: () => boolean;
+  readonly wasConnected: boolean;
 }): Promise<ReloadAttemptOutcome> {
-  const healthRes = await fetchContractVersionFromHealth(params.fetchHealth);
+  const healthRes = await fetchContractVersionWithTimeout(params.fetchHealth);
+  if (params.shouldHold()) return { kind: "held" };
   const guardToken = healthRes.ok && healthRes.value !== null ? healthRes.value : NO_VERSION_SENTINEL;
   if (readBrowserStorageItem("session", RELOAD_GUARD_KEY) === guardToken) {
     return { kind: "blocked", reason: "same_version_reload_attempted" };
   }
-  writeBrowserStorageItem("session", RELOAD_GUARD_KEY, guardToken);
+  if (!writeBrowserStorageItem("session", RELOAD_GUARD_KEY, guardToken) && !params.wasConnected) {
+    return { kind: "blocked", reason: "guard_not_stored" };
+  }
   params.onReload();
   return { kind: "reloaded" };
 }
@@ -205,7 +230,9 @@ export function useVersionMismatchController(
   params: UseVersionMismatchControllerParams,
 ): VersionMismatchController {
   const [reloadBlocked, setReloadBlocked] = useState<boolean>(false);
+  const [hasUnsentDraftNow, setHasUnsentDraftNow] = useState<boolean>(false);
   const reloadInFlightRef = useRef<boolean>(false);
+  const wasConnectedRef = useRef<boolean>(false);
   const latestRef = useRef(params);
 
   useLayoutEffect(() => {
@@ -214,6 +241,7 @@ export function useVersionMismatchController(
 
   useEffect(() => {
     if (params.isConnectedWithSnapshot) {
+      wasConnectedRef.current = true;
       clearVersionReloadGuard();
     }
   }, [params.isConnectedWithSnapshot]);
@@ -230,9 +258,15 @@ export function useVersionMismatchController(
       attemptVersionMismatchReload({
         fetchHealth: latestRef.current.fetchHealth,
         onReload: latestRef.current.onReload,
+        shouldHold: () => cancelled || latestRef.current.hasUnsentDraft(),
+        wasConnected: wasConnectedRef.current,
       })
         .then((outcome) => {
-          if (!cancelled && outcome.kind === "blocked") {
+          if (cancelled) return;
+          if (outcome.kind === "held") {
+            reloadInFlightRef.current = false;
+            setHasUnsentDraftNow(latestRef.current.hasUnsentDraft());
+          } else if (outcome.kind === "blocked") {
             setReloadBlocked(true);
           }
         })
@@ -242,7 +276,10 @@ export function useVersionMismatchController(
         });
     };
     tryStartReload();
-    const unsub = subscribeUnsentDraftChanges(tryStartReload);
+    const unsub = subscribeUnsentDraftChanges(() => {
+      setHasUnsentDraftNow(latestRef.current.hasUnsentDraft());
+      tryStartReload();
+    });
     return () => {
       cancelled = true;
       unsub();
@@ -256,7 +293,7 @@ export function useVersionMismatchController(
   const status: VersionMismatchStatus =
     params.versionMismatch && reloadBlocked
       ? "reload_blocked"
-      : params.versionMismatch && params.hasUnsentDraft()
+      : params.versionMismatch && (params.hasUnsentDraft() || hasUnsentDraftNow)
         ? "held_by_draft"
         : "reloading";
 
