@@ -288,3 +288,46 @@ jobs:
   expect(violations.map((v) => v.rule)).toEqual(["action-must-pin-commit-sha"]);
   expect(violations[0]?.message).toContain("actions/checkout@v7");
 });
+
+it("表达式扫描正确处理单引号转义、GITHUB_TOKEN 白名单边界与属性名 secrets", () => {
+  const escapedQuoteBypass = `name: pr-policy-guard
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          ADMIN_TOKEN: \${{ 'it''s }}' != '' && secrets.ADMIN_PAT || '' }}
+          PREFIX_TOKEN: \${{ secrets.GITHUB_TOKEN_EXTRA }}
+        run: pnpm install --frozen-lockfile --ignore-scripts
+`;
+  const blocked = evaluateWorkflowFilePolicies({
+    path: ".github/workflows/pr-policy-guard.yml",
+    content: escapedQuoteBypass,
+  }).filter((v) => v.rule === "pull-request-target-disallowed-secret");
+  expect(blocked).toHaveLength(2);
+  expect(blocked[0]?.message).toContain("ADMIN_PAT");
+  expect(blocked[1]?.message).toContain("GITHUB_TOKEN_EXTRA");
+
+  const allowedVariants = `name: pr-policy-guard
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          BRACKET_TOKEN: \${{ secrets['GITHUB_TOKEN'] }}
+          NESTED_PROP: \${{ github.event.secrets }}
+        run: pnpm install --frozen-lockfile --ignore-scripts
+`;
+  expect(
+    evaluateWorkflowFilePolicies({
+      path: ".github/workflows/pr-policy-guard.yml",
+      content: allowedVariants,
+    }),
+  ).toEqual([]);
+});
