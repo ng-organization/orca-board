@@ -9,7 +9,7 @@ import {
 } from "./ask-page-view.ts";
 import { AskPageCard } from "./AskPageCard.tsx";
 
-export type { AskAnswerInput, AskEntryRef, AskItemView, AskPageProps, OptionEffect } from "./ask-page-view.ts";
+export type { AskPageProps } from "./ask-page-view.ts";
 
 function useServerNowMs(serverNow: string): number {
   const baseMs = Date.parse(serverNow);
