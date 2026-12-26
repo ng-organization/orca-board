@@ -30,7 +30,6 @@ const LONG_CAUSE = `${LONG_MARK}：process-tree-snapshot-unavailable-after-repea
 const FRESH_MARK = "fresh-1040";
 const FRESH_CAUSE = `${FRESH_MARK}：terminal attach refused（second cause）`;
 
-/** 390 和 320 两个宽度下，这几个按钮能点的地方都到 44×44，整页不横向溢出；量完回到 390。 */
 async function expectTapTargets(page: Page, buttons: Readonly<Record<string, Locator>>): Promise<void> {
   for (const width of [NARROW_WIDTH, PHONE_WIDTH]) {
     await page.setViewportSize({ width, height: PHONE_HEIGHT });
@@ -79,6 +78,15 @@ async function runPhoneFlow(locale: PhoneLocale): Promise<void> {
     await refetch;
     await expect.poll(async () => (await view.innerText()).includes(fresh.errorId), { message: `轻触刷新后列出新的 ${fresh.errorId}`, ...WAIT }).toBe(true);
     await expectNoHorizontalOverflow(page, "轻触刷新后");
+
+    await page.route((url) => url.pathname === "/api/board/recent-errors", (route) => route.fulfill({
+      status: 500, contentType: "application/json",
+      body: JSON.stringify({ defined: false, status: 500, code: "INTERNAL_SERVER_ERROR", message: "Internal server error" }),
+    }));
+    await view.getByRole("button", { name: copy.refresh }).filter({ visible: true }).first().tap({ timeout: 8_000 });
+    const listFailure = view.getByRole("alert").filter({ visible: true }).first();
+    await listFailure.waitFor({ state: "visible", timeout: 8_000 });
+    await expectTapTargets(page, { 重试: listFailure.getByRole("button").first() });
     if (locale === "en-US") expect(await view.innerText(), "英文下出错记录页没有中文").not.toMatch(HAN);
   });
 }

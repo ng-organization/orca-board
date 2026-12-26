@@ -19,9 +19,6 @@ import {
 } from "../../quota/quota-labels.ts";
 import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
 
-// #1620 验收测试（预写，先红后绿）：额度页文案、卡片归属、冷却按钮与各页内部错误步骤文案。
-// 标记为「[守住]」的用例当前就绿，改完后必须继续保持绿灯。
-
 const NOW_MS = Date.parse("2026-12-25T08:00:00.000Z");
 const STALE_AT_ISO = "2026-12-25T06:15:00.000Z";
 const ERROR_ID = RecentErrorIdSchema.parse("E-4A7B9C");

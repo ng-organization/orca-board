@@ -82,6 +82,12 @@ it.each(CASES)("#430 验收标准 6（答失败的提示）：$label（$locale�
     await dock.getByTestId(`question-allow-once-${questionId}`).click();
 
     await view.getByText(failure.texts[failure.locale]).waitFor({ state: "visible" });
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const box = await view.getByTestId("questions-feedback-dismiss").boundingBox();
+      expect(Math.min(box?.width ?? 0, box?.height ?? 0), `${String(width)} 宽时「知道了」的短边`).toBeGreaterThanOrEqual(43.5);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
     expect(await inboxWasEverShown(page), "集中答页从打开看板起一次都没出现过").toBe(false);
     expect(await page.getByTestId(`agent-row-${ALPHA.agentId}`).getAttribute("aria-selected"), "还停在甲的对话页").toBe("true");
   });
