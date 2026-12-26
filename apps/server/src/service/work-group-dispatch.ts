@@ -28,6 +28,7 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
 import { forbiddenError, type WorkGroupResult, type WorkGroupServiceError } from "./work-group-access.ts";
+import { stripOwnerOnlyInboxFields } from "./work-group-answer-store.ts";
 import { buildInboxAsk, parseTicketLabel, placeReport, type PlacedReport } from "./work-group-ask-entry.ts";
 import { runInAskLane } from "./work-group-ask-lane.ts";
 import { tagEntryToAnswer } from "./work-group-asks.ts";
@@ -293,5 +294,6 @@ export async function runReportDispatchOp(
       await wakeLiaisonBestEffort(deps, liaison, `[${WORK_GROUP_DISPATCH_INBOX_DOC_NAME}] ${resolvedFrom.terminalId} (${entry.role}) ${entry.kind} #${String(entry.seq)}: ${entry.summary}${tagEntryToAnswer(entry)}`);
     }
   }
-  return { ok: true, output: { inboxDocName: WORK_GROUP_DISPATCH_INBOX_DOC_NAME, entry, duplicate: !outcome.changed } };
+  const visibleEntry = identity.kind === "owner" ? entry : stripOwnerOnlyInboxFields(entry);
+  return { ok: true, output: { inboxDocName: WORK_GROUP_DISPATCH_INBOX_DOC_NAME, entry: visibleEntry, duplicate: !outcome.changed } };
 }
