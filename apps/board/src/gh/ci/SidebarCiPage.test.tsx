@@ -50,36 +50,35 @@ function readSubpageHeaderText(): string {
   return (header?.textContent ?? "").replace(/\s+/gu, " ").trim();
 }
 
-it("renders CI header project & runner summary only when ready, updating across locale toggle and project filter", async () => {
+it("does not render CI header project & runner summary when ready, across locale toggle and project filter", async () => {
   const pending = deferred<readonly FakeCiProject[]>();
   const ci = new FakeCiApi([]);
   ci.reply = () => pending.promise;
 
   const { user, page } = await openCi("zh-CN", ci);
-  expect(readSubpageHeaderText()).not.toMatch(/个项目/u);
+  expect(readSubpageHeaderText()).not.toMatch(/个项目|台自托管机器/u);
 
   pending.resolve(makeCiProjects());
   await waitForRun(page, ALPHA_RUNS.queued);
-  await waitFor(() => {
-    expect(readSubpageHeaderText()).toMatch(/2\s*个项目\s*·\s*3\s*台自托管机器/u);
-  });
+  expect(readSubpageHeaderText()).not.toMatch(/个项目|台自托管机器/u);
 
   await switchBoardLocale((el) => user.click(el));
   await waitFor(() => {
-    const headerText = readSubpageHeaderText();
-    expect(headerText).toMatch(/\b2\s+projects\s*·\s*3\s+self-hosted\s+runners\b/u);
-    expect(headerText).not.toMatch(/[\u4e00-\u9fff]/u);
+    expect(textOf(page)).toContain("In progress");
   });
+  expect(readSubpageHeaderText()).not.toMatch(/\bprojects?\b|\bself-hosted runners?\b/iu);
 
   await switchBoardLocale((el) => user.click(el));
   await waitFor(() => {
-    expect(readSubpageHeaderText()).toMatch(/2\s*个项目\s*·\s*3\s*台自托管机器/u);
+    expect(textOf(page)).toContain("运行中");
   });
+  expect(readSubpageHeaderText()).not.toMatch(/个项目|台自托管机器/u);
 
   await chooseFilter(user, page, ALPHA);
   await waitFor(() => {
-    expect(readSubpageHeaderText()).toMatch(/1\s*个项目\s*·\s*3\s*台自托管机器/u);
+    expect(textOf(page)).toContain(ALPHA);
   });
+  expect(readSubpageHeaderText()).not.toMatch(/个项目|台自托管机器/u);
 });
 
 it("places aggregated self-hosted runners below all project cards, hides runners block when empty, and emits zero ci-* classes", async () => {
@@ -111,9 +110,8 @@ it("places aggregated self-hosted runners below all project cards, hides runners
   if (refreshBtn === undefined) throw new Error("missing refresh button");
   await user.click(refreshBtn);
   await waitFor(() => {
-    expect(readSubpageHeaderText()).toMatch(/2\s*个项目\s*·\s*0\s*台自托管机器/u);
+    expect(textOf(page)).not.toContain("自托管机器");
   });
-  expect(textOf(page)).not.toContain("自托管机器");
   expect(collectCiPrefixedClassNames(page)).toEqual([]);
 
   ci.reply = () => makeCiProjectsAlphaTimeout();

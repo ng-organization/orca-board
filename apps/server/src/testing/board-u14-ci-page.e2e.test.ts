@@ -186,7 +186,7 @@ it("#651 验收 1（按项目分块、每块三组固定顺序、筛选与刷新
   );
 });
 
-it("#651 验收 2（页头小字「N 个项目 · M 台自托管机器」与中英文/项目筛选联动）：展示准确项目数与机器数", async () => {
+it("#651 验收 2（#2024 页头不再显示「N 个项目 · M 台自托管机器」摘要行）：中英文和筛选项目后均不显示", async () => {
   await withU14CiBoard(
     (ids) => ({ kind: "ok", projects: buildStandardProjects(ids) }),
     async ({ projectIds, openDesktop }) => {
@@ -196,30 +196,30 @@ it("#651 验收 2（页头小字「N 个项目 · M 台自托管机器」与中�
 
       const zhAllHeader = await readCiHeaderInfo(page);
       expect(zhAllHeader.found, "应存在可见的 CI 页头").toBe(true);
-      expect(zhAllHeader.text, `全部项目页头应含「2 个项目 · 3 台自托管机器」，实际：${zhAllHeader.text}`).toMatch(/2\s*个项目\s*·\s*3\s*台自托管机器/u);
+      expect(zhAllHeader.text, `全部项目页头不应含摘要行，实际：${zhAllHeader.text}`).not.toMatch(/个项目|台自托管机器/u);
 
       await switchBoardLocale(page);
-      await expect.poll(async () => (await readCiHeaderInfo(page)).text, { timeout: 5_000 }).toMatch(/\b2\s+projects?\s*·\s*3\s+(?:self-hosted\s+)?runners?\b/iu);
+      await expect.poll(async () => (await page.getByTestId("sidebar-ci-page").textContent()) ?? "", { timeout: 5_000 }).toContain("In progress");
       const enAllHeader = await readCiHeaderInfo(page);
-      expect(enAllHeader.text, `英文 CI 页头不应残留中文，实际：${enAllHeader.text}`).not.toMatch(/[\u4e00-\u9fff]/u);
+      expect(enAllHeader.text, `英文 CI 页头不应含摘要行，实际：${enAllHeader.text}`).not.toMatch(/\bprojects?\b|\bself-hosted runners?\b/iu);
 
       await switchBoardLocale(page);
-      await expect.poll(async () => (await readCiHeaderInfo(page)).text, { timeout: 5_000 }).toMatch(/2\s*个项目\s*·\s*3\s*台自托管机器/u);
+      await expect.poll(async () => (await page.getByTestId("sidebar-ci-page").textContent()) ?? "", { timeout: 5_000 }).toContain("运行中");
 
       const filter = page.getByTestId("sidebar-ci-page").getByRole("combobox", { name: /按项目筛选/u }).first();
       await filter.selectOption(projectIds.alpha);
-      await expect.poll(async () => (await readCiHeaderInfo(page)).text, { timeout: 5_000 }).toMatch(/1\s*个项目\s*·\s*2\s*台自托管机器/u);
+      await expect.poll(async () => (await readCiHeaderInfo(page)).text, { timeout: 5_000 }).not.toMatch(/个项目|台自托管机器/u);
 
       await filter.selectOption(projectIds.beta);
-      await expect.poll(async () => (await readCiHeaderInfo(page)).text, { timeout: 5_000 }).toMatch(/1\s*个项目\s*·\s*1\s*台自托管机器/u);
+      await expect.poll(async () => (await readCiHeaderInfo(page)).text, { timeout: 5_000 }).not.toMatch(/个项目|台自托管机器/u);
 
       await filter.selectOption("");
-      await expect.poll(async () => (await readCiHeaderInfo(page)).text, { timeout: 5_000 }).toMatch(/2\s*个项目\s*·\s*3\s*台自托管机器/u);
+      await expect.poll(async () => (await readCiHeaderInfo(page)).text, { timeout: 5_000 }).not.toMatch(/个项目|台自托管机器/u);
     },
   );
 });
 
-it("#651 验收 3（最下面汇总列自托管机器，无机器时不显示该块）：机器块位于全部项目块下方，无机器时区块消失且页头为 0 台", async () => {
+it("#651 验收 3（最下面汇总列自托管机器，无机器时不显示该块）：机器块位于全部项目块下方，状态词按 #2024 显示", async () => {
   await withU14CiBoard(
     (ids) => ({ kind: "ok", projects: buildStandardProjects(ids) }),
     async ({ projectIds, setCiResponse, openDesktop }) => {
@@ -232,13 +232,14 @@ it("#651 验收 3（最下面汇总列自托管机器，无机器时不显示该
       expect(withRunners.insideAnyProjectCard, "「自托管机器」不应嵌套在单个项目卡内").toBe(false);
       expect(withRunners.afterLastProjectCard, "「自托管机器」应位于最后一个项目块下方").toBe(true);
       expect(withRunners.runners.every((r) => r.found && r.afterHeading), `3 台机器均应列在底部自托管机器块内：${JSON.stringify(withRunners.runners)}`).toBe(true);
-      expect(withRunners.runners[0]?.rowText, "runner-main-01 应显示在线与忙").toMatch(/在线.*忙|忙.*在线/u);
-      expect(withRunners.runners[1]?.rowText, "runner-aux-02 应显示在线与闲").toMatch(/在线.*闲|闲.*在线/u);
-      expect(withRunners.runners[2]?.rowText, "runner-mini-03 应显示离线与闲").toMatch(/离线.*闲|闲.*离线/u);
+      expect(withRunners.runners[0]?.rowText, "runner-main-01 应显示在线与运行中").toMatch(/在线.*运行中|运行中.*在线/u);
+      expect(withRunners.runners[1]?.rowText, "runner-aux-02 应显示在线与空闲").toMatch(/在线.*空闲|空闲.*在线/u);
+      expect(withRunners.runners[2]?.rowText, "runner-mini-03 应只显示离线").toMatch(/离线/u);
+      expect(withRunners.runners[2]?.rowText, "runner-mini-03 不再显示空闲/运行中").not.toMatch(/闲|空闲|忙|运行中|·/u);
 
       setCiResponse({ kind: "ok", projects: buildStandardProjects(projectIds, { emptyRunners: true }) });
       await page.getByTestId("sidebar-ci-page").getByRole("button", { name: /刷新/u }).first().click();
-      await expect.poll(async () => (await readCiHeaderInfo(page)).text, { timeout: 5_000 }).toMatch(/2\s*个项目\s*·\s*0\s*台自托管机器/u);
+      await expect.poll(async () => (await readRunnersPlacement(page, ["runner-main-01", "runner-aux-02", "runner-mini-03"])).headingCount, { timeout: 5_000 }).toBe(0);
 
       const withoutRunners = await readRunnersPlacement(page, ["runner-main-01", "runner-aux-02", "runner-mini-03"]);
       expect(withoutRunners.headingCount, "无机器时页面不存在「自托管机器」标题").toBe(0);
@@ -247,7 +248,7 @@ it("#651 验收 3（最下面汇总列自托管机器，无机器时不显示该
       expect(await page.getByText(/^\s*(?:自托管机器|Self-hosted runners)\s*$/iu).count(), "无机器时无独立区块标题").toBe(0);
 
       await switchBoardLocale(page);
-      await expect.poll(async () => (await readCiHeaderInfo(page)).text, { timeout: 5_000 }).toMatch(/\b2\s+projects?\s*·\s*0\s+(?:self-hosted\s+)?runners?\b/iu);
+      await expect.poll(async () => (await page.getByTestId("sidebar-ci-page").textContent()) ?? "", { timeout: 5_000 }).toContain("In progress");
       expect(await page.getByRole("heading", { name: /Self-hosted runners/iu }).count(), "英文无机器时同样无自托管机器区块").toBe(0);
     },
   );

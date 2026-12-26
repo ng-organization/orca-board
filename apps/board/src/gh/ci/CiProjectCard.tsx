@@ -11,11 +11,13 @@ import { useId, type ReactElement } from "react";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import {
   GH_ACTION_BUTTON_CLASS,
+  formatCiBranchLabel,
   formatCiConclusionLabel,
   formatCiStartedAgo,
   formatCiTextValue,
   formatGithubErrorLabel,
   formatJobRunnerLabel,
+  formatRunnerKindLabel,
   formatWorkflowName,
   partitionQueuedCiRuns,
 } from "./ci-labels.ts";
@@ -43,13 +45,23 @@ const CONCLUSION_TEXT_CLASS: Readonly<Record<CiRunConclusion, string>> = {
 
 function CiJobRow(props: { readonly locale: Locale; readonly job: CiJob }): ReactElement {
   const { locale, job } = props;
+  const trimmedName = job.runnerName !== null ? job.runnerName.trim() : "";
+  const fullRunnerLabel = formatJobRunnerLabel(locale, job.runnerKind, job.runnerName);
+  const isShortenedHosted = job.runnerKind === "github_hosted" && trimmedName.length > 0;
+  const visibleRunnerLabel = isShortenedHosted
+    ? formatRunnerKindLabel(locale, "github_hosted")
+    : fullRunnerLabel;
   return (
     <li className="flex w-full max-w-full min-w-0 flex-col gap-0.5 border-l-2 border-border-strong py-0.5 pr-1 pl-2 text-caption leading-body">
       <span className="min-w-0 font-medium wrap-anywhere text-text-primary">
         {formatCiTextValue(locale, job.name)}
       </span>
-      <span className={mergeClassNames("min-w-0 font-mono wrap-anywhere", RUNNER_KIND_TEXT_CLASS[job.runnerKind])}>
-        {formatJobRunnerLabel(locale, job.runnerKind, job.runnerName)}
+      <span
+        title={trimmedName.length > 0 ? fullRunnerLabel : undefined}
+        aria-label={isShortenedHosted ? fullRunnerLabel : undefined}
+        className={mergeClassNames("min-w-0 truncate font-mono", RUNNER_KIND_TEXT_CLASS[job.runnerKind])}
+      >
+        {visibleRunnerLabel}
       </span>
     </li>
   );
@@ -63,6 +75,7 @@ function CiRunLink(props: {
   readonly conclusionNode?: ReactElement;
 }): ReactElement {
   const { locale, run, referenceNowMs, dotClassName, conclusionNode } = props;
+  const branchLabel = formatCiBranchLabel(locale, run.branch);
   return (
     <a
       href={run.htmlUrl}
@@ -78,9 +91,13 @@ function CiRunLink(props: {
           </span>
           {conclusionNode ?? null}
         </span>
-        <span className="flex w-full max-w-full min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-caption leading-tight text-text-muted">
-          <span className="min-w-0 font-mono wrap-anywhere text-text-secondary">
-            {formatCiTextValue(locale, run.branch)}
+        <span className="flex w-full max-w-full min-w-0 flex-nowrap items-center justify-between gap-x-2 text-caption leading-tight text-text-muted">
+          <span
+            title={branchLabel.fullBranch}
+            aria-label={branchLabel.isShortened ? branchLabel.fullBranch : undefined}
+            className="min-w-0 flex-1 truncate font-mono text-text-secondary"
+          >
+            {branchLabel.text}
           </span>
           <span className="shrink-0 whitespace-nowrap text-text-muted tabular-nums">
             {formatCiStartedAgo(locale, run.startedAt, referenceNowMs)}
@@ -243,7 +260,11 @@ export function CiProjectCard(props: {
       className="flex w-full max-w-full min-w-0 flex-col gap-2 rounded-xl bg-bg-subtle px-3 py-3"
     >
       <header className="flex min-w-0 items-center justify-between gap-2 px-1">
-        <h3 id={headingId} className="m-0 min-w-0 truncate text-project leading-tight font-bold text-text-primary">
+        <h3
+          id={headingId}
+          title={t(locale, "board.project_title", { name: project.projectName })}
+          className="m-0 min-w-0 truncate text-project leading-tight font-bold text-text-primary"
+        >
           {t(locale, "board.project_title", { name: project.projectName })}
         </h3>
       </header>

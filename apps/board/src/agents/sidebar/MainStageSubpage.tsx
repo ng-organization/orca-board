@@ -1,11 +1,7 @@
 import type { ProjectGroup } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import { useState, type ReactElement } from "react";
+import { type ReactElement } from "react";
 import { SidebarCiPage } from "../../gh/ci/SidebarCiPage.tsx";
-import {
-  formatCiHeaderSummary,
-  type CiHeaderCounts,
-} from "../../gh/ci/ci-labels.ts";
 import { SidebarIssuesPage } from "../../gh/issues/SidebarIssuesPage.tsx";
 import { QuotaPage } from "../../quota/QuotaPage.tsx";
 import {
@@ -132,15 +128,11 @@ function CiStageSubpage(props: {
   readonly onVersionMismatch: () => void;
 }): ReactElement {
   const { locale, filterNode, apiBundle, referenceNowMs, subpages, alertsNode, onVersionMismatch } = props;
-  const [headerCounts, setHeaderCounts] = useState<CiHeaderCounts | null>(null);
-  const subtitle =
-    headerCounts !== null ? formatCiHeaderSummary(locale, headerCounts) : null;
 
   return (
     <MainStageSubpageFrame
       locale={locale}
       title={t(locale, "board.ci_entry")}
-      subtitle={subtitle}
       alertsNode={alertsNode}
     >
       <SidebarCiPage
@@ -149,7 +141,6 @@ function CiStageSubpage(props: {
         projectFilter={filterNode}
         apiBundle={apiBundle}
         referenceNowMs={referenceNowMs}
-        onHeaderCountsChange={setHeaderCounts}
         onUnauthorized={subpages.onUnauthorized}
         onVersionMismatch={onVersionMismatch}
       />

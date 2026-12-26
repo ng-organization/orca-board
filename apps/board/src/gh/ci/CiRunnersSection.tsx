@@ -16,15 +16,22 @@ function CiRunnerRow(props: {
     locale,
     runner.online ? "board.ci_runner_online" : "board.ci_runner_offline",
   );
-  const activity = t(
-    locale,
-    runner.busy ? "board.ci_runner_busy" : "board.ci_runner_idle",
-  );
-  const rowAriaLabel = t(locale, "board.ci_runner_aria", {
-    name: runner.name,
-    availability,
-    activity,
-  });
+  const activity = runner.online
+    ? t(
+        locale,
+        runner.busy ? "board.ci_group_in_progress" : "board.ci_runner_idle",
+      )
+    : null;
+  const rowAriaLabel = activity !== null
+    ? t(locale, "board.ci_runner_aria", {
+        name: runner.name,
+        availability,
+        activity,
+      })
+    : t(locale, "board.ci_runner_offline_aria", {
+        name: runner.name,
+        availability,
+      });
 
   return (
     <li
@@ -40,7 +47,10 @@ function CiRunnerRow(props: {
               : "size-2 shrink-0 rounded-full border border-border-strong bg-transparent"
           }
         />
-        <span className="min-w-0 text-agent leading-tight font-medium wrap-anywhere text-text-primary">
+        <span
+          title={formatCiTextValue(locale, runner.name)}
+          className="min-w-0 truncate text-agent leading-tight font-medium text-text-primary"
+        >
           {formatCiTextValue(locale, runner.name)}
         </span>
       </span>
@@ -48,16 +58,20 @@ function CiRunnerRow(props: {
         <span className={runner.online ? "text-text-secondary" : "text-text-muted"}>
           {availability}
         </span>
-        <span aria-hidden="true">
-          {t(locale, "conversation.header_meta_separator")}
-        </span>
-        <span
-          className={
-            runner.busy ? "font-medium text-status-working-fg" : "text-text-muted"
-          }
-        >
-          {activity}
-        </span>
+        {activity !== null ? (
+          <>
+            <span aria-hidden="true">
+              {t(locale, "conversation.header_meta_separator")}
+            </span>
+            <span
+              className={
+                runner.busy ? "font-medium text-status-working-fg" : "text-text-muted"
+              }
+            >
+              {activity}
+            </span>
+          </>
+        ) : null}
       </span>
     </li>
   );
