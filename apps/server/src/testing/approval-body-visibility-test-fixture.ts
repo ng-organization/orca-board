@@ -1,9 +1,10 @@
 import type { Locator, Page } from "playwright-core";
 import { z } from "zod";
-import { mintBoardPairingCode, withBoardBrowserContext } from "../board-browser-test-fixture.ts";
+import { withBoardBrowserContext } from "../board-browser-test-fixture.ts";
 import { settleFrames } from "../board-composer-test-fixture.ts";
 import { openConversation, press, type BoardDevice } from "../board-observed-question-keys-page-test-fixture.ts";
 import type { FakeAiSpec, SelectScreen } from "../board-observed-question-keys-test-fixture.ts";
+import { LEGACY_CREDENTIAL_KEY } from "../board-pwa-shell-test-fixture.ts";
 import type { RunningServer } from "../index.ts";
 
 // Shared browser fixture for #1862: real backend + real board bundle, measuring actual body line visibility
@@ -382,6 +383,7 @@ export interface OpenApprovalSession {
 export async function withApprovalBoardPage(
   server: RunningServer,
   options: {
+    readonly boardToken: string;
     readonly preset: ViewportPreset;
     readonly locale?: "zh-CN" | "en";
     readonly agentId: string;
@@ -402,10 +404,12 @@ export async function withApprovalBoardPage(
     },
     async (context) => {
       context.setDefaultTimeout(8_000);
-      await context.addInitScript(`window.localStorage.setItem("orca-board.locale", ${JSON.stringify(locale)});`);
+      await context.addInitScript(
+        `window.localStorage.setItem("orca-board.locale", ${JSON.stringify(locale)});` +
+          `window.localStorage.setItem(${JSON.stringify(LEGACY_CREDENTIAL_KEY)}, ${JSON.stringify(options.boardToken)});`,
+      );
       const page = await context.newPage();
-      const code = await mintBoardPairingCode(server);
-      await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
+      await page.goto(server.baseUrl);
       await page
         .locator('[data-testid="project-list"], [data-testid="sidebar-project-list"], [data-testid="mobile-drawer-trigger"]')
         .filter({ visible: true })

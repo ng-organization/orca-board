@@ -192,7 +192,7 @@ async function withScreenBashPage(
   await bootScreenBashBoard(descriptionLines, commandLines, async ({ board, questionId, agentName }) => {
     await withApprovalBoardPage(
       board.server,
-      { preset, locale, agentId: "m1:t1", agentName, questionId },
+      { boardToken: board.boardToken, preset, locale, agentId: "m1:t1", agentName, questionId },
       async (session) => {
         await run({ board, questionId, agentName, session });
       },
@@ -232,7 +232,7 @@ async function withHookApprovalPage(
   await bootHookApprovalBoard(opts, async ({ board, questionId, agentName, waitOutcome }) => {
     await withApprovalBoardPage(
       board.server,
-      { preset, locale, agentId: "m1:t2", agentName, questionId },
+      { boardToken: board.boardToken, preset, locale, agentId: "m1:t2", agentName, questionId },
       async (session) => {
         await run({ board, questionId, agentName, waitOutcome, session });
       },
@@ -615,7 +615,7 @@ async function assertExactFourLineCardFullAndThreshold(params: {
 
   await withApprovalBoardPage(
     board.server,
-    { preset: DESKTOP_NORMAL, agentId, agentName, questionId },
+    { boardToken: board.boardToken, preset: DESKTOP_NORMAL, agentId, agentName, questionId },
     async (desktopSession) => {
       const pair = await measureThresholdPairOnDesktop(desktopSession.page, questionId, 4);
       assertDesktopThresholdPairOutcome(pair, expectedSuggestionCount);
@@ -1043,7 +1043,7 @@ async function assertThreeWayHeightConsistency(
 
   await withApprovalBoardPage(
     board.server,
-    { preset: DESKTOP_NORMAL, agentId, agentName, questionId },
+    { boardToken: board.boardToken, preset: DESKTOP_NORMAL, agentId, agentName, questionId },
     async ({ page }) => {
       const pair = await measureThresholdPairOnDesktop(page, questionId, 4);
       passH = pair.passWindowH;
@@ -1054,11 +1054,14 @@ async function assertThreeWayHeightConsistency(
       const passFromHigh = await inspectApprovalDock(page, questionId);
 
       await resizeWindowHeight(page, DESKTOP_NORMAL.width, DESKTOP_SHORT.height);
+      let failFromLow: ApprovalDockInspection | null = null;
       for (const stepH of [failH - 6, failH - 2, failH]) {
         await resizeWindowHeight(page, DESKTOP_NORMAL.width, stepH);
-        expect((await inspectApprovalDock(page, questionId)).enabledAllowCount).toBe(0);
+        const inspected = await inspectApprovalDock(page, questionId);
+        expect(inspected.enabledAllowCount).toBe(0);
+        failFromLow = inspected;
       }
-      const failFromLow = await inspectApprovalDock(page, questionId);
+      if (failFromLow === null) throw new Error("missing failFromLow inspection");
 
       await resizeWindowHeight(page, DESKTOP_NORMAL.width, passH);
       const passFromLow = await inspectApprovalDock(page, questionId);
@@ -1096,7 +1099,7 @@ async function assertThreeWayHeightConsistency(
   ]) {
     await withApprovalBoardPage(
       board.server,
-      { preset: { ...DESKTOP_NORMAL, height: directCase.height }, agentId, agentName, questionId },
+      { boardToken: board.boardToken, preset: { ...DESKTOP_NORMAL, height: directCase.height }, agentId, agentName, questionId },
       async ({ page }) => {
         const direct = await inspectApprovalDock(page, questionId);
         expect({ allow: direct.enabledAllowCount, notice: direct.clippedNoticeCount }, directCase.tag).toEqual({
