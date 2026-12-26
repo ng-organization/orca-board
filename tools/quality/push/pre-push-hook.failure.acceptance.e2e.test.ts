@@ -1,6 +1,7 @@
 // #1670：检查跑不起来（崩了、被系统杀掉、超时）说一声照样推，只有真查出毛病才拦；中途叫停时子进程和临时工作区收干净。
 import { once } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -67,10 +68,10 @@ it("#1670 某一步被系统杀掉不算查出毛病：说一声照样推", asyn
   expect(await pushExpectingSuccess(sha, {})).toMatch(ALLOWED_NOTICE);
 });
 
-/** 让重复率那一步记下自己的进程号后一直不退。 */
-async function commitHangingStep(): Promise<{ readonly sha: string; readonly pidFile: string }> {
+/** 让重复率那一步记下自己的进程号后一直不退；prelude 是它先跑的一句。 */
+async function commitHangingStep(prelude = ""): Promise<{ readonly sha: string; readonly pidFile: string }> {
   const pidFile = join(fx.tempDir, "hanging-step.pid");
-  const source = `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nsetTimeout(() => {}, 60_000);\n`;
+  const source = `import { writeFileSync } from "node:fs";\n${prelude}writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nsetTimeout(() => {}, 60_000);\n`;
   return { sha: await fx.commitFiles({ "tools/quality/check-dup.ts": source }, "hanging step"), pidFile };
 }
 
@@ -120,5 +121,38 @@ it("#1670 推到一半按 Ctrl-C：没推出去，检查的子进程和临时工
     },
     { timeout: 5_000, interval: 50 },
   );
+  expect(await fx.remoteRefSha("refs/heads/main")).toBe(baseSha);
+});
+
+it("#1670 检查超过时限、有一步不理 SIGTERM：照样推，那一步也停干净", async () => {
+  const { sha, pidFile } = await commitHangingStep('process.on("SIGTERM", () => {});\n');
+  const env = { PATH: await shimNodeFor(HELPER_ENTRY_REL, `exec ${JSON.stringify(process.execPath)} "$@" --check-timeout-ms 4000`) };
+
+  expect(await pushExpectingSuccess(sha, env)).toMatch(ALLOWED_NOTICE);
+  await expect(waitForPidGone(await waitForPid(pidFile))).resolves.toBe(true);
+});
+
+it("#1670 查出了毛病、临时目录却清不掉：照样拦下，不许变成放行", async () => {
+  const baseSha = await fx.remoteRefSha("refs/heads/main");
+  const tmpRoot = join(fx.tempDir, "hook-tmp");
+  const stuckLog = join(fx.tempDir, "stuck-dir");
+  await mkdir(tmpRoot);
+  // 重复率那一步在临时目录里留下一个删不掉的目录，自己照常退出 0。
+  const source = [
+    'import { chmodSync, mkdirSync, writeFileSync } from "node:fs";',
+    'import { resolve } from "node:path";',
+    'mkdirSync("stuck/inner", { recursive: true });',
+    'chmodSync("stuck", 0o500);',
+    `writeFileSync(${JSON.stringify(stuckLog)}, resolve("stuck"));`,
+  ].join("\n");
+  await fx.commitFiles(
+    { "tools/quality/check-dup.ts": `${source}\n`, "packages/sample/src/changed.ts": 'export const changed: number = "x";\n' },
+    "bad type, stuck dir",
+  );
+
+  const res = await fx.runGitPush(["origin", "HEAD:refs/heads/main"], { TMPDIR: tmpRoot });
+  if (existsSync(stuckLog)) chmodSync(readFileSync(stuckLog, "utf8"), 0o700);
+  expect(res.combined).toMatch(/✗ tsc（根类型检查）/u);
+  expect(res.code, res.combined).not.toBe(0);
   expect(await fx.remoteRefSha("refs/heads/main")).toBe(baseSha);
 });

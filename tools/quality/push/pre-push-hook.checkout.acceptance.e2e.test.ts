@@ -1,5 +1,5 @@
 // #1670：查的是要推的提交里的内容，照本仓库的真实摆法——分工作区、各包有自己的依赖目录、从附属工作目录推。
-import { cp, readlink, readdir, writeFile } from "node:fs/promises";
+import { cp, readlink, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import {
@@ -84,4 +84,27 @@ it("#1670 从附属工作目录推另一条分支：查的是那条分支里的�
   const good = await fx.runGitPush(["origin", "main:refs/heads/other"], undefined, linked);
   expect(good.code, good.combined).toBe(0);
   expectAllStepsPassed(good.combined);
+});
+
+it("#1670 工作目录里删掉了一个包（没提交）：查的还是要推的提交，照样八步全过", async () => {
+  const newSha = await fx.commitFiles({ "packages/sample/src/changed.ts": "export const changed = 4;\n" }, "clean");
+  await rm(join(fx.repoDir, "packages/sample"), { recursive: true });
+
+  const res = await fx.runGitPush(["origin", "HEAD:refs/heads/main"]);
+  expect(res.code, res.combined).toBe(0);
+  expect(await fx.remoteRefSha("refs/heads/main")).toBe(newSha);
+  expectAllStepsPassed(res.combined);
+});
+
+it("#1670 一次推两条分支，前一条干净、后一条有毛病：整次拦下，一条都不推上去", async () => {
+  await fx.git(["branch", "aa-good"]);
+  await fx.commitFiles({ "packages/sample/src/changed.ts": 'export const changed: number = "x";\n' }, "bad");
+  await fx.git(["branch", "zz-bad"]);
+
+  const res = await fx.runGitPush(["origin", "aa-good", "zz-bad"]);
+  expect(res.code, res.combined).not.toBe(0);
+  expectAllStepsPassed(res.combined);
+  expect(res.combined).toMatch(/✗ tsc（根类型检查）/u);
+  expect(await fx.remoteRefSha("refs/heads/aa-good")).toBeNull();
+  expect(await fx.remoteRefSha("refs/heads/zz-bad")).toBeNull();
 });
