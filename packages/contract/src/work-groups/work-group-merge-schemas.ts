@@ -102,7 +102,7 @@ const MergeMoveSchema = z.strictObject({
 export const WorkGroupMergesDocSchema = z.strictObject({
   tasks: z.array(WorkGroupMergeTaskRecordSchema),
   moves: z.array(MergeMoveSchema).optional(),
-  /** Goes up with every change to `moves`, so a reader can tell that one happened while it looked at the queue. */
+  /** Goes up with every change to `moves` and every send, so a reader can tell that one happened while it looked at the queue. */
   moveRevision: z.number().int().min(0).optional(),
 });
 export type WorkGroupMergesDoc = z.infer<typeof WorkGroupMergesDocSchema>;

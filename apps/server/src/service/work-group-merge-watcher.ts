@@ -8,17 +8,14 @@ import {
 import { evaluateMergePollState } from "../adapters/github-merge.ts";
 import type { ActiveMergeTaskSummary } from "./board-activity-state.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
+import { deliverMergeTerminalReport, recordMergeObservation, type WorkGroupMergeWatcherDeps } from "./work-group-merge-doc.ts";
 import {
-  backfillMergeTaskDeliveryInDoc,
-  claimMergeTaskTerminalInDoc,
-  deliverMergeTerminalReport,
   readMergesDoc,
-  removeGroupTasksFromMergesDoc,
-  recordMergeObservation,
+  removeMergeTasks,
+  updateMergeTask,
   type TerminalMergeStatus,
   type TerminalMergeUpdate,
-  type WorkGroupMergeWatcherDeps,
-} from "./work-group-merge-doc.ts";
+} from "./work-group-merge-ledger.ts";
 
 import { isTakenOut, MergeMoveBook } from "./work-group-merge-move.ts";
 import { leftQueueReasons, observeMergeTask } from "./work-group-merge-stuck.ts";
@@ -166,25 +163,32 @@ export class WorkGroupMergeWatcher {
       moveNote: claimed.moveNote,
       ...(claimed.inboxSeq !== undefined ? { existingInboxSeq: claimed.inboxSeq } : {}),
     });
-    const persisted = await backfillMergeTaskDeliveryInDoc(this.deps, claimed.id, delivery.seq, reportedAt);
-    const finalized: WorkGroupMergeTaskRecord = persisted ?? { ...claimed, inboxSeq: delivery.seq, reportedAt };
+    const persisted = await updateMergeTask(this.deps, claimed.id, { kind: "reported", inboxSeq: delivery.seq, reportedAt });
+    const finalized: WorkGroupMergeTaskRecord = persisted.kind === "written" ? persisted.task : { ...claimed, inboxSeq: delivery.seq, reportedAt };
     this.terminalCache.set(claimed.id, finalized);
     this.resolveTaskWaiters(claimed.id, finalized);
     return finalized;
   }
 
+  /**
+   * `unlessSentSince`: the revision of the book the judgement was made on. When something was sent since,
+   * the task comes back still waiting.
+   */
   async finalizeTask(
     task: WorkGroupMergeTaskRecord,
     update: TerminalMergeUpdate,
+    unlessSentSince?: number,
   ): Promise<WorkGroupMergeTaskRecord | null> {
     this.clearTimer(task.id);
-    const claim = await claimMergeTaskTerminalInDoc(this.deps, task.id, update);
+    const condition = unlessSentSince === undefined ? {} : { unlessSentSince };
+    const claim = await updateMergeTask(this.deps, task.id, { kind: "finished", update, ...condition });
     if (claim.kind === "missing") {
       this.clearActiveTask(task.id);
       this.resolveTaskWaiters(task.id, null);
       return null;
     }
-    if (claim.kind === "already_final") {
+    if (claim.kind === "sent_since") return claim.task;
+    if (claim.kind === "status_changed") {
       if (claim.task.status !== "waiting") this.clearActiveTask(task.id);
       if (claim.task.reportedAt !== undefined || claim.task.status === "waiting") {
         this.terminalCache.set(claim.task.id, claim.task);
@@ -226,8 +230,8 @@ export class WorkGroupMergeWatcher {
   }
 
   /**
-   * Whether this round's look at the queue may show what a move of ours is doing rather than what happened
-   * to the pull request. The book was read before the look and is read again after it.
+   * Whether this round's look at the queue may show what a move or a send of ours is doing rather than what
+   * happened to the pull request. The book was read before the look and is read again after it.
    */
   private movedByUs(task: WorkGroupMergeTaskRecord, inspected: InspectPullRequestMergeStateResult, before: number | undefined, after: WorkGroupMergesDoc): boolean {
     // The target of a move is not judged until the move has written what it did.
@@ -262,11 +266,11 @@ export class WorkGroupMergeWatcher {
       if (inspected.ok && task.seenInQueue === true && !hasProblem && (task.absentRounds ?? 0) < 1) {
         return this.keepWaiting(task, inspected);
       }
-      await this.finalizeTask(task, {
+      const judged = await this.finalizeTask(task, {
         status: "ejected", prUrl: poll.url, headCommit: poll.headRefOid, failedChecks: poll.failedChecks,
         reasons,
-      });
-      return false;
+      }, moveRevision ?? 0);
+      return judged?.status === "waiting";
     }
     if (poll.verdict === "waiting") {
       this.setActiveTask({
@@ -285,8 +289,14 @@ export class WorkGroupMergeWatcher {
     const { task } = observation;
     if (!(await this.keepUnlessTimedOut(task, inspected))) return false;
     // Callers waiting on the merge get the answer now; polling goes on.
-    if (observation.stuck) this.resolveTaskWaiters(task.id, task);
+    if (observation.stuck) await this.answerStuck(task.id);
     return true;
+  }
+
+  /** Answered from the book, not from what this round read before it looked. */
+  private async answerStuck(taskId: string): Promise<void> {
+    const stored = (await readMergesDoc(this.deps.herdrClient)).tasks.find((item) => item.id === taskId);
+    if (stored?.status === "waiting") this.resolveTaskWaiters(taskId, stored);
   }
 
   private async keepUnlessTimedOut(task: WorkGroupMergeTaskRecord, inspected?: InspectPullRequestMergeStateResult): Promise<boolean> {
@@ -342,7 +352,7 @@ export class WorkGroupMergeWatcher {
       if (taskId.startsWith(prefix)) { this.activeWaitingTasks.delete(taskId); removedActive = true; }
     }
     if (removedActive) this.emitActiveMerges();
-    await removeGroupTasksFromMergesDoc(this.deps, groupId);
+    await removeMergeTasks(this.deps, groupId);
   }
 
   close(): void {

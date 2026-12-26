@@ -2,6 +2,7 @@
 import type { GhRawProcessResult } from "./github-cli-process.ts";
 import {
   isRateLimitError,
+  recheckBeforeChange,
   type ExecutePullRequestMergeResult,
   type InspectPullRequestMergeStateResult,
   type LostPullRequest,
@@ -19,18 +20,20 @@ export interface MergeQueueOps {
 }
 
 type QueuedPullRequest = Pick<MergeQueueMember, "prId" | "prNumber" | "headRefOid">;
-type Seen = "queued" | "out" | "gone" | "unreadable";
+type Seen = "queued" | "out" | "changed" | "gone" | "unreadable";
 type ReturnOutcome = "returned" | "recovered" | "gone" | "lost" | "unreadable";
 
 export function isGhSuccess(raw: GhRawProcessResult): boolean {
   return raw.exitCode === 0 && !raw.timedOut && raw.spawnErrorCode === undefined;
 }
 
-async function look(ops: MergeQueueOps, prNumber: number): Promise<Seen> {
+/** `changed`: outside the queue, and no longer at `headCommit`. */
+async function look(ops: MergeQueueOps, prNumber: number, headCommit?: string): Promise<Seen> {
   const read = await ops.read(prNumber);
   if (!read.ok) return "unreadable";
   if (read.state !== "OPEN") return "gone";
-  return read.isInMergeQueue ? "queued" : "out";
+  if (read.isInMergeQueue) return "queued";
+  return recheckBeforeChange(read, headCommit).ok ? "out" : "changed";
 }
 
 /** `recovered`: the first try left it outside and a second one put it back. */
@@ -38,11 +41,13 @@ export async function returnToQueue(ops: MergeQueueOps, member: QueuedPullReques
   const first = await ops.enqueue(member.prId, member.headRefOid);
   if (isGhSuccess(first)) return "returned";
   // A failed answer does not mean it failed: a timeout or a 502 can come after GitHub did it.
-  const seen = await look(ops, member.prNumber);
+  const seen = await look(ops, member.prNumber, member.headRefOid);
   if (seen === "queued") return "returned";
   if (seen === "gone") return "gone";
   // The rate limit has had its one round of waiting.
   if (isRateLimitError(`${first.stderr}\n${first.stdout}`)) return seen === "unreadable" ? "unreadable" : "lost";
+  // A new commit was pushed meanwhile: that one was never asked to be merged.
+  if (seen === "changed") return "lost";
   const second = await ops.enqueue(member.prId, member.headRefOid);
   if (isGhSuccess(second)) return "recovered";
   const again = await look(ops, member.prNumber);
@@ -65,32 +70,26 @@ async function stillThere(ops: MergeQueueOps, prNumber: number): Promise<"queued
   return seen === "queued" || seen === "gone" ? seen : null;
 }
 
-function queuedCandidateAhead(
-  entries: readonly MergeQueueMember[],
-  targetPr: number,
-  prNumber: number,
-): MergeQueueMember | undefined {
-  const targetIdx = entries.findIndex((item) => item.prNumber === targetPr);
-  const currentIdx = entries.findIndex((item) => item.prNumber === prNumber);
-  if (currentIdx < 0 || (targetIdx >= 0 && currentIdx >= targetIdx)) return undefined;
-  const current = entries[currentIdx];
-  return current?.state === "QUEUED" ? current : undefined;
-}
-
 /** `true` when the loop may go on to the next one. */
 async function moveOne(
   ops: MergeQueueOps,
-  target: PullRequestMergeStateSnapshot,
+  target: { readonly prNumber: number; readonly headCommit: string },
   prNumber: number,
   moves: Moves,
   log: MergeMoveLog | undefined,
 ): Promise<boolean> {
   const latest = await ops.read(target.prNumber);
-  if (!latest.ok) moves.stopped = "inspect_failed";
-  else if (!latest.isInMergeQueue) moves.stopped = "left_queue";
-  else if (latest.headRefOid.trim().toLowerCase() !== target.headRefOid.trim().toLowerCase()) moves.stopped = "head_changed";
-  if (!latest.ok || moves.stopped !== null) return false;
-  const current = queuedCandidateAhead(latest.mergeQueueEntries ?? [], target.prNumber, prNumber);
+  if (!latest.ok) {
+    moves.stopped = "inspect_failed";
+    return false;
+  }
+  const check = recheckBeforeChange(latest, target.headCommit, prNumber);
+  if (!check.ok) {
+    if (check.why === "candidate_not_waiting") return true;
+    moves.stopped = check.why;
+    return false;
+  }
+  const current = check.candidate;
   if (current === undefined) return true;
   if (log !== undefined && (await log.removing(current)).kind === "not_recorded") {
     moves.stopped = "not_recorded";
@@ -183,10 +182,11 @@ async function reportMove(
   };
 }
 
+/** `target` only says which ones are ahead; each removal is checked again against `headCommit`, the verified one. */
 export async function moveForwardInQueue(
   ops: MergeQueueOps,
   target: PullRequestMergeStateSnapshot | null,
-  prNumber: number,
+  { prNumber, headCommit }: { readonly prNumber: number; readonly headCommit: string },
   log: MergeMoveLog | undefined,
 ): Promise<Awaited<ReturnType<typeof reportMove>>> {
   const moves: Moves = { moved: [], recovered: [], lost: [], stuckAt: null, stopped: target === null ? "inspect_failed" : null };
@@ -196,7 +196,7 @@ export async function moveForwardInQueue(
   for (const [idx, candidate] of ahead.entries()) {
     if (target === null) break;
     const before = moves.moved.length + moves.recovered.length;
-    if (!(await moveOne(ops, target, candidate.prNumber, moves, log))) break;
+    if (!(await moveOne(ops, { prNumber, headCommit }, candidate.prNumber, moves, log))) break;
     if (moves.moved.length + moves.recovered.length > before && idx < ahead.length - 1) await ops.pause();
   }
   return reportMove(ops, prNumber, moves, log);

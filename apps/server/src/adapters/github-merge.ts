@@ -18,6 +18,7 @@ import {
   parseGhPrChecksJson,
   parseGraphqlMergeState,
   planPrMergeCommand,
+  recheckBeforeChange,
   resolvePrNumber,
   type ExecutePullRequestMergeResult,
   type GithubMergeParams,
@@ -171,7 +172,7 @@ function precheckMerge(
     return { ok: false, outcome: "failed", headRefOid: inspected.headRefOid, message: `pull request #${String(inspected.prNumber)} is closed` };
   }
   const expected = expectedHeadCommit?.trim() ?? "";
-  if (expected.length > 0 && expected.toLowerCase() !== inspected.headRefOid.trim().toLowerCase()) {
+  if (!recheckBeforeChange(inspected, expected).ok) {
     return { ok: false, outcome: "head_mismatch", headRefOid: inspected.headRefOid, message: `head commit mismatch: expected ${expected}, got ${inspected.headRefOid}` };
   }
   if (inspected.isInMergeQueue && allowAlreadyQueued !== true) {
@@ -380,7 +381,8 @@ async function executeMoveForwardMerge(
     if (stopped !== null) return stopped;
   }
   const refreshed = await inspectState(ctx, params);
-  const report = await moveForwardInQueue(queueOps(ctx, params), refreshed.ok ? refreshed : null, inspected.prNumber, params.moveLog);
+  const verified = { prNumber: inspected.prNumber, headCommit: inspected.headRefOid };
+  const report = await moveForwardInQueue(queueOps(ctx, params), refreshed.ok ? refreshed : null, verified, params.moveLog);
   return {
     ok: true,
     outcome: wasAlreadyQueued ? "already_queued" : "queued",
@@ -405,7 +407,7 @@ async function executeSendBack(
   if (inspected.state !== "OPEN") return answer("gone");
   if (inspected.isInMergeQueue) return answer("returned");
   // A new commit was pushed meanwhile: that one was never asked to be merged.
-  if (sendBack.headCommit !== undefined && sendBack.headCommit.toLowerCase() !== inspected.headRefOid.toLowerCase()) return answer("lost");
+  if (!recheckBeforeChange(inspected, sendBack.headCommit).ok) return answer("lost");
   const member = { prId: sendBack.prId, prNumber: inspected.prNumber, ...(sendBack.headCommit === undefined ? {} : { headRefOid: sendBack.headCommit }) };
   const outcome = await returnToQueue(queueOps(ctx, params), member);
   return answer(outcome === "recovered" ? "returned" : outcome);
