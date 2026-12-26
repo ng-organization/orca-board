@@ -5,7 +5,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ProjectSummary } from "@orca-board/contract";
+import { contractParts, type ProjectSummary } from "@orca-board/contract";
 import type { BrowserContextOptions, Locator, Page, Route } from "playwright-core";
 import { z } from "zod";
 import type { SessionLocatorPort } from "../adapters/conversation-types.ts";
@@ -25,6 +25,13 @@ export const DISPATCH_GROUP = "dispatch";
 export const UNDO_SECONDS = 10;
 const SERVER_START_ISO = "2026-12-25T10:00:00.000Z";
 export const SERVER_START_MS = Date.parse(SERVER_START_ISO);
+const { WorkOverviewSchema } = contractParts["work-groups/overview"].values;
+const {
+  AnswerWorkGroupOutputSchema,
+  CheckAnswerOutputSchema,
+  ListAsksOutputSchema,
+  UndoAnswerOutputSchema,
+} = contractParts["work-groups/answer"].values;
 
 export interface AskDevice {
   readonly touch: boolean;
@@ -271,31 +278,36 @@ class FakeAskBackend {
     this.items.push(structuredClone(newItem));
   }
 
-  private listAsksResponse(): { readonly now: string; readonly items: readonly FakeAskItem[]; readonly unreadable: readonly string[] } {
+  private listAsksResponse(): z.infer<typeof ListAsksOutputSchema> {
     const waiting = this.items
       .filter((item) => this.isWaiting(item))
       .sort((a, b) => Date.parse(a.entry.ask.since) - Date.parse(b.entry.ask.since));
-    return { now: this.nowIso(), items: waiting, unreadable: this.unreadable };
+    return ListAsksOutputSchema.parse({
+      now: this.nowIso(),
+      items: waiting,
+      unreadable: this.unreadable.map((groupId) => ({ groupId, doc: "inbox" as const })),
+    });
   }
 
-  private overviewResponse(): Record<string, unknown> {
+  private overviewResponse(): z.infer<typeof WorkOverviewSchema> {
     const waitingItems = this.items.filter((item) => this.isWaiting(item)).map((item) => ({
       id: `report/${item.entry.id.replace(/[^A-Za-z0-9_-]/gu, "_")}`,
-      kind: "answer",
+      kind: "answer" as const,
+      unrecorded: false,
       question: item.entry.ask.question,
       issue: item.entry.ask.issueNumber === null ? null : {
         projectId: PROJECT_ID, projectName: "orca-board", number: item.entry.ask.issueNumber, title: `Issue #${String(item.entry.ask.issueNumber)}`,
       },
       agentName: item.entry.from === "t9" ? "Dispatcher" : "Lead",
       since: item.entry.ask.since,
-      target: { type: "agent", agentId: `m1:${item.entry.from}` },
+      target: { type: "agent" as const, agentId: `m1:${item.entry.from}` },
     }));
-    const emptyBlock = { status: "ok", items: [], gaps: [], unrecordedCount: 0 };
-    return {
+    const emptyBlock = { status: "ok" as const, items: [], gaps: [], unrecordedCount: 0 };
+    return WorkOverviewSchema.parse({
       generatedAt: this.nowIso(),
-      waiting: { status: "ok", items: waitingItems, gaps: [], unrecordedCount: 0 },
+      waiting: { status: "ok" as const, items: waitingItems, gaps: [], unrecordedCount: 0, beforeUpdate: [] },
       inProgress: emptyBlock, queued: emptyBlock, justMerged: emptyBlock,
-    };
+    });
   }
 
   private handleAnswer(body: unknown): { readonly status: number; readonly json: unknown } {
@@ -304,16 +316,16 @@ class FakeAskBackend {
     const input = parsed.data;
     const item = this.findItem(input.groupId, input.entryId);
     if (item === undefined) return { status: 404, json: { code: "NOT_FOUND", message: "entry not found" } };
-    if (item.entry.answer !== undefined) return { status: 200, json: { status: "already_answered", entry: item.entry } };
+    if (item.entry.answer !== undefined) return { status: 200, json: AnswerWorkGroupOutputSchema.parse({ status: "already_answered", entry: item.entry }) };
     if (item.entry.supersededBy !== undefined) {
       const latest = this.findItem(item.groupId, item.entry.supersededBy);
-      return { status: 200, json: { status: "superseded", entry: latest?.entry ?? item.entry } };
+      return { status: 200, json: AnswerWorkGroupOutputSchema.parse({ status: "superseded", entry: latest?.entry ?? item.entry }) };
     }
     if (input.version !== undefined && input.version !== item.entry.ask.version) {
-      return { status: 200, json: { status: "superseded", entry: item.entry } };
+      return { status: 200, json: AnswerWorkGroupOutputSchema.parse({ status: "superseded", entry: item.entry }) };
     }
     if (input.undoable === true) {
-      if (item.entry.pending !== undefined) return { status: 200, json: { status: "pending", entry: item.entry } };
+      if (item.entry.pending !== undefined) return { status: 200, json: AnswerWorkGroupOutputSchema.parse({ status: "pending", entry: item.entry }) };
       const target = input.toLiaison === true ? "t8" : item.entry.from;
       if (!this.aliveTerminals.has(target)) return { status: 503, json: { code: "BACKEND_UNAVAILABLE", message: "nobody left" } };
       const acceptedAt = this.nowIso();
@@ -323,11 +335,11 @@ class FakeAskBackend {
         text: input.text, by: { kind: "owner", terminalId: null }, version: item.entry.ask.version,
         acceptedAt, sendAt, toLiaison: input.toLiaison === true,
       };
-      return { status: 200, json: { status: "pending", entry: item.entry } };
+      return { status: 200, json: AnswerWorkGroupOutputSchema.parse({ status: "pending", entry: item.entry }) };
     }
     const delivered = this.deliverEntry(item, input.text, item.entry.ask.version, this.nowIso(), input.toLiaison === true);
     if (delivered.unsent !== undefined) return { status: 503, json: { code: "BACKEND_UNAVAILABLE", message: delivered.unsent.reason } };
-    return { status: 200, json: { status: "answered", entry: delivered } };
+    return { status: 200, json: AnswerWorkGroupOutputSchema.parse({ status: "answered", entry: delivered }) };
   }
 
   private handleUndo(body: unknown): { readonly status: number; readonly json: unknown } {
@@ -335,10 +347,10 @@ class FakeAskBackend {
     if (!parsed.success) return { status: 400, json: { code: "INVALID_INPUT", message: "invalid undo input" } };
     const item = this.findItem(parsed.data.groupId, parsed.data.entryId);
     if (item === undefined) return { status: 404, json: { code: "NOT_FOUND", message: "entry not found" } };
-    if (item.entry.answer !== undefined) return { status: 200, json: { status: "already_answered", entry: item.entry } };
-    if (item.entry.pending === undefined) return { status: 200, json: { status: "nothing_pending", entry: item.entry } };
+    if (item.entry.answer !== undefined) return { status: 200, json: UndoAnswerOutputSchema.parse({ status: "already_answered", entry: item.entry }) };
+    if (item.entry.pending === undefined) return { status: 200, json: UndoAnswerOutputSchema.parse({ status: "nothing_pending", entry: item.entry }) };
     delete item.entry.pending;
-    return { status: 200, json: { status: "undone", entry: item.entry } };
+    return { status: 200, json: UndoAnswerOutputSchema.parse({ status: "undone", entry: item.entry }) };
   }
 
   private handleCheck(body: unknown): { readonly status: number; readonly json: unknown } {
@@ -347,9 +359,9 @@ class FakeAskBackend {
     const item = this.findItem(parsed.data.groupId, parsed.data.entryId);
     if (item === undefined) return { status: 404, json: { code: "NOT_FOUND", message: "entry not found" } };
     if (item.entry.pending !== undefined) return { status: 400, json: { code: "INVALID_INPUT", message: "undo pending answer first" } };
-    if (item.entry.answer !== undefined) return { status: 200, json: { entry: item.entry } };
+    if (item.entry.answer !== undefined) return { status: 200, json: CheckAnswerOutputSchema.parse({ entry: item.entry }) };
     item.entry.check = { askedAt: this.nowIso(), notFoundAt: null, notFoundText: null };
-    return { status: 200, json: { entry: item.entry } };
+    return { status: 200, json: CheckAnswerOutputSchema.parse({ entry: item.entry }) };
   }
 
   async attach(page: Page): Promise<void> {
