@@ -2,29 +2,21 @@ import type { Locale, MessageDictionary, MessageValue } from "./types.ts";
 
 declare const NO_MESSAGE_PARTS_YET: unique symbol;
 
-/**
- * Messages registered by `zh-CN/<name>.part.ts`, keyed by `<name>`. Each part file adds its own
- * line with `declare module`. The symbol slot only keeps the interface from being empty.
- */
 export interface ZhCnMessageParts {
   readonly [NO_MESSAGE_PARTS_YET]?: never;
 }
 
-/** Same as `ZhCnMessageParts`, for `en/<name>.part.ts`. */
 export interface EnMessageParts {
   readonly [NO_MESSAGE_PARTS_YET]?: never;
 }
 
-/** A message part file, loaded but not checked yet. */
 export interface MessagePartModule {
-  /** Path relative to the package directory, such as `zh-CN/notice.part.ts`. */
   readonly file: string;
   readonly module: unknown;
 }
 
 type PartNames<Registry> = Extract<keyof Registry, string>;
 
-/** The base dictionary type with every registered part merged in. */
 type WithParts<Base, Registry> = (
   | ((dictionary: Base) => void)
   | { [Name in PartNames<Registry>]: (dictionary: Registry[Name]) => void }[PartNames<Registry>]
@@ -41,7 +33,6 @@ export interface AssembledMessages<
 }
 
 interface LocaleParts {
-  /** Part name (`notice` for `en/notice.part.ts`) to its messages. */
   readonly parts: ReadonlyMap<string, MessageDictionary>;
   readonly merged: MessageDictionary;
 }
@@ -108,7 +99,6 @@ function collectLocaleParts(
   return { parts, merged };
 }
 
-/** Every part and key on the `from` side must exist on the `to` side. */
 function assertCovered(from: Locale, fromParts: LocaleParts, to: Locale, toParts: LocaleParts): void {
   for (const [name, part] of fromParts.parts) {
     const fromFile = toPartFile(from, name);
@@ -124,13 +114,6 @@ function assertCovered(from: Locale, fromParts: LocaleParts, to: Locale, toParts
   }
 }
 
-/**
- * Merges the message part files into the two base dictionaries. Throws, naming the files involved,
- * when a part is malformed, lacks its other-language twin, or redefines an existing key.
- *
- * The result type comes from the parts' own `declare module` lines, which runtime code cannot see,
- * hence the looser implementation signature.
- */
 export function assembleMessages<
   const ZhCn extends MessageDictionary,
   const En extends MessageDictionary,

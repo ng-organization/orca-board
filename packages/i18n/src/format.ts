@@ -13,9 +13,6 @@ import {
 
 const PLACEHOLDER_TOKEN_PATTERN = /\{([A-Za-z][A-Za-z0-9_]*)\}/gu;
 
-/**
- * 从单条文案模板提取去重且按字典序排列的占位符名称。
- */
 export function extractPlaceholderNames(template: string): readonly string[] {
   const names = new Set<string>();
   for (const match of template.matchAll(PLACEHOLDER_TOKEN_PATTERN)) {
@@ -83,9 +80,6 @@ export interface Translator<
   readonly hasKey: (key: string) => key is keyof TZh & keyof TEn & string;
 }
 
-/**
- * 用原生 `Intl.DateTimeFormat` 格式化日期时间并返回 `LocalizedText`。
- */
 export function formatDate(
   locale: Locale,
   value: Date | number,
@@ -94,9 +88,6 @@ export function formatDate(
   return stampLocalizedText(new Intl.DateTimeFormat(locale, options).format(value));
 }
 
-/**
- * 用原生 `Intl.NumberFormat` 格式化数字并返回 `LocalizedText`。
- */
 export function formatNumber(
   locale: Locale,
   value: number,
@@ -105,9 +96,6 @@ export function formatNumber(
   return stampLocalizedText(new Intl.NumberFormat(locale, options).format(value));
 }
 
-/**
- * 用原生 `Intl.RelativeTimeFormat` 格式化相对时间并返回 `LocalizedText`。
- */
 export function formatRelativeTime(
   locale: Locale,
   value: number,
@@ -119,9 +107,6 @@ export function formatRelativeTime(
   );
 }
 
-/**
- * 基于双语词典构造零依赖翻译器；复数自动走原生 `Intl.PluralRules`。
- */
 export function createTranslator<
   const TZh extends MessageDictionary,
   const TEn extends LocaleMessages<TZh>,

@@ -1,6 +1,3 @@
-/**
- * 中文 CLI 额度工具探测与诊断文案（按功能拆分的 cli_quota 词典）。
- */
 export const zhCnCliQuota = {
   "cli_quota.setup_configured": "{provider} 额度查询命令已自动写入 {file}",
   "cli_quota.setup_preserved": "{provider} 额度查询命令已保留现有配置",

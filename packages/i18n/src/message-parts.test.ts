@@ -1,7 +1,3 @@
-// 验收测试：词典小文件（`*.part.ts`）跟旧词典合成一份，只在内存里测 assembleMessages。
-// 标准 2：只有一种语言、两种语言的键不一样、键跟别的词典重复、没导出 `part`：当场报错，写明文件。
-// 标准 3：一份小文件都没有时，合出来的两份词典跟旧词典相同。
-// message-parts.ts 一律在运行时按路径加载：功能未写时测试跑不过，但能过类型检查与 lint，补齐后无需改动。
 import { expect, it } from "vitest";
 
 interface PartModule {
@@ -24,7 +20,6 @@ const EN_NOTICE = {
   "notice.unread": { one: "{count} unread in {project}", other: "{count} unread in {project}" },
 } as const;
 
-/** 每个出错的例子里都混着这一对好的：报错只该点名出问题的那几份。 */
 const HEALTHY_PAIR: readonly PartModule[] = [
   { file: "en/healthy.part.ts", module: { part: { "healthy.title": "Fine" } } },
   { file: "zh-CN/healthy.part.ts", module: { part: { "healthy.title": "没问题" } } },
@@ -120,7 +115,6 @@ it("标准 2：小文件没导出 part 时报错，写明是哪一份", async ()
   expect(missingInChinese).toContain("zh-CN/notice.part.ts");
   expect(missingInChinese).not.toContain("healthy.part.ts");
 
-  // 两种语言都漏了的话，键正好「一样」（都没有），不能就这么当它不存在。
   const missingInBoth = await readAssembleError([
     { file: "en/notice.part.ts", module: { default: EN_NOTICE } },
     { file: "zh-CN/notice.part.ts", module: { default: ZH_NOTICE } },

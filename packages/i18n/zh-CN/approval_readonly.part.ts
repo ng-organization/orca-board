@@ -1,6 +1,5 @@
 import type {} from "../src/message-parts.ts";
 
-/** 手动起的 Claude 只读批准卡原因提示文案。 */
 export const part = {
   "approval_readonly.unrecognized": "认不出终端上的批准框，请回终端批",
   "approval_readonly.too_long": "内容太长，看板读不全，请回终端批",

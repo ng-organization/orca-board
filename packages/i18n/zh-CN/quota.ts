@@ -1,7 +1,3 @@
-/**
- * 中文额度页与工作组挑号依据文案（按功能模块拆分的 quota 词典）。
- * 键名统一以 `quota.` 开头，使用 `lower_snake_case`。
- */
 export const zhCnQuota = {
   "quota.refresh": "刷新",
   "quota.refreshing": "刷新中…",

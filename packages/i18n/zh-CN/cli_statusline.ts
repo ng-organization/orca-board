@@ -1,6 +1,3 @@
-/**
- * 中文 CLI 状态栏包装层文案（按功能拆分的 cli_statusline 词典）。
- */
 export const zhCnCliStatusline = {
   "cli_statusline.help_option_skip_claude_statusline": "跳过 Claude Code 状态栏透明包装安装",
   "cli_statusline.help_option_claude_config_dir": "显式指定 Claude Code 配置目录（忽略环境变量 CLAUDE_CONFIG_DIR）",

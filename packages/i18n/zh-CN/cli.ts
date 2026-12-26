@@ -1,6 +1,3 @@
-/**
- * 命令工具（apps/cli）的中文帮助与报错文案。
- */
 export const zhCnCli = {
   "cli.help.usage_header": "用法",
   "cli.help.commands_heading": "接口命令",

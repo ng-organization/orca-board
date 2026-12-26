@@ -1,7 +1,3 @@
-/**
- * 中文问题作答界面文案（按功能模块拆分的 questions 词典）。
- * 键名统一以 `questions.` 开头，使用 `lower_snake_case`。
- */
 export const zhCnQuestions = {
   "questions.refresh_button": "刷新",
   "questions.raw_text": "{text}",

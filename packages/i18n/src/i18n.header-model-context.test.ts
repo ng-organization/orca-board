@@ -1,9 +1,6 @@
 import { expect, it } from "vitest";
 import { enMessages, zhCnMessages } from "./index.ts";
 
-// #943 验收测试第 5 条（词典部分）：对话页头新增的 conversation.* 词条中英都有、思考强度五档用定好的字；
-// 额度相关的字直接复用 quota.*，不另造同义键；新词条照 docs/ui-copy.md 中英文与数字之间留半角空格、短标签不加句号。
-// 只按键名读词典（新键还没写时这里照样能过类型检查）。
 
 const ZH: Readonly<Record<string, unknown>> = zhCnMessages;
 const EN: Readonly<Record<string, unknown>> = enMessages;
@@ -28,7 +25,6 @@ const NEW_KEYS = [
   "conversation.context_trigger_unreported_label", "conversation.context_trigger_unreported_alert_label",
 ];
 
-/** 页头详情里复用的额度文案：quota.* 以外的键不许跟它们一字不差（那就是另造的同义键）。 */
 const REUSED_QUOTA_KEYS = [
   "quota.account_label_named", "quota.account_label_slot", "quota.account_label_default", "quota.extra_pool_third_party",
   "quota.window_five_hour", "quota.window_seven_day", "quota.window_pct", "quota.window_unlimited", "quota.window_not_reported",

@@ -1,6 +1,5 @@
 import type {} from "../src/message-parts.ts";
 
-/** 批准卡原文框露不满门槛、拿掉「允许」类按钮时按情形给出的提示文案。 */
 export const part = {
   "approval_clipped.rotate_portrait": "看不全原文，请竖过来再批，或回终端批",
   "approval_clipped.hide_keyboard": "看不全原文，请收起键盘再批，或回终端批",

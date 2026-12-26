@@ -1,6 +1,3 @@
-/**
- * 命令工具旁活命令（orca side）的中文帮助与报错文案。
- */
 export const zhCnCliSide = {
   "cli_side.help.command.side": "旁活命令（wait）",
   "cli_side.help.command.wait": "等待旁活结论文件更新并写入结束记号",
