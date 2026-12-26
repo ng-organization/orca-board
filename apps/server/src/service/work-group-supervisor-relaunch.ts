@@ -1,6 +1,6 @@
 import {
   LOCAL_MACHINE_CODE, isAccountBindingCompatibleWithProgram, isLocalMachineBindingKey, normalizeRoleAccountAliases, wrapCommandWithAccountBinding,
-  type AccountBindingEntry, type AiProgramEntry, type ListQuotaOutput, type RoleEntry, type WorkGroupInboxEntry, type WorkGroupRosterDoc,
+  type AccountBindingEntry, type AiProgramEntry, type ListQuotaOutput, type RoleEntry, type TrustConfirmed, type WorkGroupInboxEntry, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import { failureCode } from "../adapters/failure-code.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
@@ -75,7 +75,7 @@ interface RelaunchQuotaExhaustedLeadInput {
 }
 
 type RelaunchQuotaExhaustedLeadResult =
-  | { readonly ok: true; readonly newTerminalAddress: string; readonly newAccountAlias: string; readonly takeoverPrompt: string }
+  | { readonly ok: true; readonly newTerminalAddress: string; readonly newAccountAlias: string; readonly takeoverPrompt: string; readonly trustConfirmed?: TrustConfirmed }
   | { readonly ok: false; readonly code: "throttled" | "no_alternate_account" | "launch_failed"; readonly reason: string };
 
 /** Puts the chosen account in front of a complete launch command, resolving the binding the way the account was picked. */
@@ -189,5 +189,11 @@ async function startAndHandOver(
     warn: (event, fields) => { input.accountRuntime?.logger.warn(event, fields); },
   });
   if (!done.ok) return { ok: false, code: "launch_failed", reason: done.reason };
-  return { ok: true, newTerminalAddress: done.address, newAccountAlias: accountAlias, takeoverPrompt: done.takeoverPrompt };
+  return {
+    ok: true,
+    newTerminalAddress: done.address,
+    newAccountAlias: accountAlias,
+    takeoverPrompt: done.takeoverPrompt,
+    ...(done.trustConfirmed !== undefined ? { trustConfirmed: done.trustConfirmed } : {}),
+  };
 }

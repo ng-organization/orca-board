@@ -97,15 +97,24 @@ function buildQuotaNotice(params: {
 }): SupervisorNotice {
   const { roster, lead, outcome, source, nowIso } = params;
   if (outcome.ok) {
+    const trustNote = outcome.trustConfirmed === undefined
+      ? ""
+      : ` (${outcome.trustConfirmed === "repository" ? "confirmed the trust dialog of the whole repository once" : "confirmed the trust dialog of this directory once"})`;
     return {
       kind: "quota_relaunched",
       dedupeKey: `quota-relaunched:${roster.groupId}:${lead.address}:${outcome.newTerminalAddress}`,
       time: nowIso,
-      summary: `Lead "${lead.address}" relaunched as "${outcome.newTerminalAddress}" on account "${outcome.newAccountAlias}"`,
+      summary: `Lead "${lead.address}" relaunched as "${outcome.newTerminalAddress}" on account "${outcome.newAccountAlias}"${trustNote}`,
       groupId: roster.groupId,
       terminal: outcome.newTerminalAddress,
       links: [],
-      meta: { previousLead: lead.address, newLead: outcome.newTerminalAddress, newAccountAlias: outcome.newAccountAlias, source },
+      meta: {
+        previousLead: lead.address,
+        newLead: outcome.newTerminalAddress,
+        newAccountAlias: outcome.newAccountAlias,
+        source,
+        ...(outcome.trustConfirmed !== undefined ? { trustConfirmed: outcome.trustConfirmed } : {}),
+      },
     };
   }
   return {
