@@ -412,10 +412,6 @@ ruleTester.run("no-swallowed-error：丢掉返回值的回调里套 try，里层
   ].map(discardedErrorCase),
 });
 
-// #1856 第 1、2 种：
-// - 第 1 种里「认出预期错误返回空值、其余重抛」是规则自己教的正路，if (a) { throw err; } return null; 跟它静态分不开，放行；
-//   但里层 try 把 throw 吞掉、外层 catch 只返回空值时，外层根本没重抛，静态分得开，必须拦。
-// - 第 2 种里三元表达式两支都是空值/吞错字面量，无论两支写得是否一样都等于吞错，必须拦。
 ruleTester.run("no-swallowed-error：第 1 种里层 try 吞掉 throw 与第 2 种两支都吞的三元", noSwallowedErrorRule, {
   valid: [
     "try { work(); } catch (err: unknown) { if (isEnoent(err)) { return null; } throw err; }",

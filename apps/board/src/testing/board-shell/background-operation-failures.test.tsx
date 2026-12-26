@@ -1,23 +1,4 @@
 // @vitest-environment happy-dom
-// 看板后台操作失败留痕的验收测试（只测外部可观察行为：控制台记录、不泄露敏感串、页面行为不变）。
-//
-// 固定代号约定（供实现侧对齐）：
-// 共用记录函数打到 console.warn 或 console.error，参数序列化后的文本必须同时包含「操作代号」和稳定的错误类别代号
-// （例如 error / cache_error / network_error / post_message_error），且绝不能包含 Error.message 原文。
-//
-// 各处对应的操作代号：
-// - alerts/BoardRuntimeAlerts.tsx:131 (dispatchAlertOpenedReport) -> "alert_opened_report"
-// - alerts/service-worker-bridge.ts:234 (observeServiceWorkerVersion) -> "sw_version_observe"
-// - alerts/use-alert-navigation.ts:112, 113, 173 (取出待处理提醒点击) -> "alert_click_pickup"
-// - alerts/use-alert-navigation.ts:197, 231, 273 (清除待处理提醒点击) -> "alert_click_clear"
-// - conversation/delivery/use-draft-reload-handoff.ts:211 (credentialStore.hydrate) -> "credential_hydrate"
-// - pairing/shell/foreground-version-update.ts:217 (草稿标记同步) -> "draft_flag_sync"
-// - pairing/shell/foreground-version-update.ts:268, 272 (版本检查) -> "version_check"
-// - pairing/shell/foreground-version-update.ts:288 (清壳缓存) -> "shell_cache_clear"
-// - pairing/shell/service-worker-fallback-target.ts:119 (预热后台程序目标) -> "sw_target_warm"
-// - pairing/shell/service-worker-fallback-target.ts:153 (给后台程序发消息) -> "sw_message_post"
-//
-// 不算的两处：alerts/service-worker-alert-cache.ts:92、263（错误照样抛给调用方，队列行只负责让后续任务继续）。
 
 import { AgentIdSchema } from "@orca-board/contract";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
@@ -332,7 +313,6 @@ describe("use-alert-navigation: alert_click_pickup & alert_click_clear", () => {
     setNavigatorServiceWorker(sw);
     const onNavigate = vi.fn();
 
-    // initial target clear (line 273)
     const hook = renderHook(
       ({ isAuthenticated }: { readonly isAuthenticated: boolean }) => {
         useAlertNavigationEffects({
@@ -351,7 +331,6 @@ describe("use-alert-navigation: alert_click_pickup & alert_click_clear", () => {
     });
     expect(onNavigate).toHaveBeenCalledTimes(1);
 
-    // service worker message clear (line 197)
     spies.clear();
     act(() => {
       sw.dispatchEvent(
@@ -369,7 +348,6 @@ describe("use-alert-navigation: alert_click_pickup & alert_click_clear", () => {
       expectLoggedOpWithoutSecrets(spies, "alert_click_clear");
     });
 
-    // auth loss clear (line 231)
     spies.clear();
     hook.rerender({ isAuthenticated: false });
     await waitFor(() => {
@@ -398,7 +376,6 @@ describe("use-alert-navigation: alert_click_pickup & alert_click_clear", () => {
       expectLoggedOpWithoutSecrets(spies, "alert_click_pickup");
     });
 
-    // Foreground wake retry (lines 112, 113)
     spies.clear();
     act(() => {
       window.dispatchEvent(new Event("pageshow"));
