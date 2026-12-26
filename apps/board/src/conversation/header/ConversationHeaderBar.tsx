@@ -57,8 +57,8 @@ const SUBTITLE_SEP_CLASS = "inline-flex w-3 shrink-0 items-center justify-center
 const DESKTOP_ONLY_SEP_CLASS = "hidden shrink-0 items-center justify-center font-latin leading-none text-tree-guide select-none lg:inline-flex lg:w-auto";
 const SUBTITLE_ITEM_CLASS = "inline-flex max-w-full shrink-0 items-center lg:gap-1.5";
 const SUBTITLE_SHRINK_ITEM_CLASS = "inline-flex min-w-0 max-w-full shrink items-center lg:gap-1.5";
-const SUBTITLE_LONG_MACHINE_CLASS = "inline-flex grow shrink basis-[4.5rem] max-w-max min-w-0 items-center lg:basis-auto lg:grow-0 lg:min-w-[4.5rem] lg:shrink-[999] lg:gap-1.5";
-const SUBTITLE_LONG_ROLE_DESKTOP_CLASS = "lg:min-w-[4.5rem] lg:shrink-[999]";
+const SUBTITLE_LONG_MACHINE_CLASS = "inline-flex min-w-0 max-w-max shrink-0 grow basis-18 items-center lg:gap-1.5";
+const SUBTITLE_LONG_ROLE_DESKTOP_CLASS = "lg:max-w-max lg:shrink-0 lg:grow lg:basis-18";
 const SUBTITLE_FIRST_CLASS = "pl-3 lg:pl-0";
 
 function HeaderBackButton(props: { readonly label: LocalizedText; readonly onClick: () => void }): ReactElement {
