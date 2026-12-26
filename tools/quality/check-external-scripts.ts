@@ -8,20 +8,41 @@ import {
   type StopgapMarker,
   type StopgapViolation,
 } from "./check-stopgap.ts";
-import { findExternalScriptPaths, type ExternalPathHit } from "./external-scripts/external-script-paths.ts";
+import {
+  isPathsModuleFile,
+  isShellOrHookFile,
+  isSourceCodeFile,
+  isTestFile,
+  isTomlFile,
+  scanLineForHardcodedLocations,
+  type HardcodedLocationHit,
+} from "./external-scripts/hardcoded-location-rules.ts";
+import { scanSourceCodeForHardcodedLocations } from "./external-scripts/source-literal-scanner.ts";
 
-/** 扫哪些 git 跟踪的文件：叫人或 AI 去做事的地方。 */
-const SCANNED_FILES: readonly { readonly scope: string; readonly pattern: RegExp }[] = [
+/** 原五类按整行文本扫的文件：叫人或 AI 去做事的地方。 */
+const TEXT_SCANNED_PATTERNS: readonly RegExp[] = [
   // 测试文件不会发给 AI，里面写假路径很正常。
-  { scope: "章程", pattern: /^packages\/charters\/(?!.*\.test\.ts$)/u },
-  { scope: "默认编排表", pattern: /^packages\/host-runtime\/src\/config\/[^/]+\.toml$/u },
-  { scope: "给 AI 的常读说明", pattern: /^(?:AGENTS|CLAUDE)\.md$/u },
-  { scope: "文档", pattern: /^docs\//u },
-  { scope: "工作流", pattern: /^\.github\/workflows\//u },
+  /^packages\/charters\/(?!.*\.test\.ts$)/u,
+  /^packages\/host-runtime\/src\/config\/[^/]+\.toml$/u,
+  /^(?:AGENTS|CLAUDE)\.md$/u,
+  /^docs\//u,
+  /^\.github\/workflows\//u,
 ];
 
-const HOW_TO_FIX =
-  "别人的机器上没有它。请改用仓库里的命令或 `orca` 命令；真要过渡，在同一行写 `STOPGAP(#工单号)`，指向没关的单（见 docs/external-scripts.md）";
+/** 新增的文本扫描范围：脚本、配置、文档和 git 钩子。 */
+const EXPANDED_TEXT_PATTERNS: readonly RegExp[] = [
+  /\.sh$/u,
+  /\.toml$/u,
+  /\.md$/u,
+  /^\.githooks\//u,
+];
+
+function classifyFileMode(file: string): "text" | "source" | null {
+  if (TEXT_SCANNED_PATTERNS.some((pattern) => pattern.test(file))) return "text";
+  if (EXPANDED_TEXT_PATTERNS.some((pattern) => pattern.test(file))) return "text";
+  if (isSourceCodeFile(file) && !isTestFile(file)) return "source";
+  return null;
+}
 
 export interface ExternalScriptsCheckResult {
   readonly ok: boolean;
@@ -32,19 +53,59 @@ export interface ExternalScriptsCheckResult {
 interface FlaggedLine {
   readonly file: string;
   readonly line: number;
-  readonly hits: readonly ExternalPathHit[];
+  readonly hits: readonly HardcodedLocationHit[];
   /** 这一行能拿来放行的记号；没有记号或有写错的，就是空的。 */
   readonly markers: readonly StopgapMarker[];
 }
 
-function scanFile(file: string, content: string): readonly FlaggedLine[] {
-  return content.split(/\r?\n/u).flatMap((text, index) => {
-    const hits = findExternalScriptPaths(text);
-    if (hits.length === 0) return [];
-    const line = index + 1;
-    const marks = scanLineForStopgaps(file, line, text);
-    return [{ file, line, hits, markers: marks.violations.length === 0 ? marks.markers : [] }];
-  });
+function groupHitsByLine(
+  file: string,
+  lines: readonly string[],
+  allHits: readonly HardcodedLocationHit[],
+): readonly FlaggedLine[] {
+  const byLine = new Map<number, HardcodedLocationHit[]>();
+  for (const hit of allHits) {
+    const bucket = byLine.get(hit.line);
+    if (bucket === undefined) {
+      byLine.set(hit.line, [hit]);
+    } else {
+      bucket.push(hit);
+    }
+  }
+  return [...byLine.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([line, hits]) => {
+      const text = lines[line - 1] ?? "";
+      const marks = scanLineForStopgaps(file, line, text);
+      return { file, line, hits, markers: marks.violations.length === 0 ? marks.markers : [] };
+    });
+}
+
+function scanTextFile(file: string, content: string): readonly FlaggedLine[] {
+  const lines = content.split(/\r?\n/u);
+  const allowDefaultDirs = isPathsModuleFile(file);
+  const checkShellPython3 = isShellOrHookFile(file) || isTomlFile(file);
+  const allHits: HardcodedLocationHit[] = [];
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const text = lines[idx] ?? "";
+    const hits = scanLineForHardcodedLocations(text, idx + 1, {
+      allowDefaultDirs,
+      checkBarePython3: checkShellPython3,
+      checkEmbeddedJs: false,
+    });
+    allHits.push(...hits);
+  }
+  return groupHitsByLine(file, lines, allHits);
+}
+
+function scanSourceFile(file: string, content: string): readonly FlaggedLine[] {
+  const allHits = scanSourceCodeForHardcodedLocations(file, content);
+  if (allHits.length === 0) return [];
+  return groupHitsByLine(file, content.split(/\r?\n/u), allHits);
+}
+
+function scanFile(file: string, content: string, mode: "text" | "source"): readonly FlaggedLine[] {
+  return mode === "source" ? scanSourceFile(file, content) : scanTextFile(file, content);
 }
 
 function lineKey(place: { readonly file: string; readonly line: number }): string {
@@ -65,29 +126,29 @@ async function collectMarkerProblems(
   return problems;
 }
 
-/** 查章程、默认编排表、说明、文档和工作流里有没有叫人去跑仓库外脚本的写法（ADR 0004）。 */
+/** 查仓库里有没有写死的外部脚本、个人主目录、默认目录或裸调 python3（ADR 0004）。 */
 export async function checkExternalScripts(
   source: StopgapCheckSource,
 ): Promise<ExternalScriptsCheckResult> {
-  const files = GitTrackedFilesSchema.parse(await source.listTrackedFiles()).filter((file) =>
-    SCANNED_FILES.some(({ pattern }) => pattern.test(file)),
-  );
+  const files = GitTrackedFilesSchema.parse(await source.listTrackedFiles()).flatMap((file) => {
+    const mode = classifyFileMode(file);
+    return mode === null ? [] : [{ file, mode }];
+  });
   const flagged: FlaggedLine[] = [];
-  for (const file of files) {
+  for (const { file, mode } of files) {
     const content = await source.readTrackedFileText(file);
-    if (content !== null) flagged.push(...scanFile(file, content));
+    if (content !== null) flagged.push(...scanFile(file, content, mode));
   }
 
   const markerProblems = await collectMarkerProblems(flagged, source);
   const violations = flagged.flatMap((entry) => {
     const problems = markerProblems.get(lineKey(entry)) ?? [];
     if (entry.markers.length > 0 && problems.length === 0) return [];
-    const reason = [...new Set(problems), HOW_TO_FIX].join("；");
     return entry.hits.map((hit) => ({
       file: entry.file,
       line: entry.line,
       column: hit.column,
-      message: `指向仓库外的路径 "${hit.path}"：${reason}`,
+      message: [...new Set(problems), hit.message].join("；"),
     }));
   });
   return { ok: violations.length === 0, checkedFiles: files.length, violations };
