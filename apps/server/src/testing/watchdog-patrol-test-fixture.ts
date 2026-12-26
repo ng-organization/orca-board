@@ -116,11 +116,10 @@ export function writeProductRoster(
     members: members.map((m) => ({
       terminalId: m.terminalId,
       address: m.address,
-      machine: "m1",
       role: m.role,
+      deliveredReportSeq: 0,
       aiProgram: "claude",
-      model: "sonnet",
-      joinedAt: new Date(NOW - 50 * MIN).toISOString(),
+      model: "claude-sonnet-5-5",
     })),
     worktrees: [],
     scratchDirs: [],
@@ -143,6 +142,8 @@ export interface PatrolRig extends WatchdogRig {
   readonly advanceMinutes: (minutes: number) => void;
   readonly sub: FakeSubscription;
 }
+
+const rigScenes = new WeakMap<RunningServer, WatchdogScene>();
 
 /** 启动带假推送收件箱和消息记录的巡检测试后台，并自动配对一台手机订阅推送。 */
 export async function bootPatrolRig(options: {
@@ -189,6 +190,7 @@ export async function bootPatrolRig(options: {
     parseJson(res.text, SubscribePushOutputSchema);
   }
 
+  rigScenes.set(rig.server, rig.scene);
   return {
     ...rig,
     inbox,
@@ -226,6 +228,10 @@ export async function readPatrolStatus(server: RunningServer): Promise<GetWatchd
 /** 等至少再跑完一轮后台巡检（按 lastScanAt 变化判断，不用固定 sleep）。 */
 export async function waitNextPatrolRound(server: RunningServer): Promise<void> {
   const before = (await readPatrolStatus(server)).lastScanAt;
+  const scene = rigScenes.get(server);
+  if (scene !== undefined) {
+    scene.core.clock.nowMs += 1;
+  }
   await vi.waitFor(async () => {
     const current = (await readPatrolStatus(server)).lastScanAt;
     if (current === null || current === before) {

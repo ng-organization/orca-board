@@ -1,4 +1,7 @@
-import { ListAgentsOutputSchema, OTHER_PROJECT_ID, type AgentWaitingOn, type ListAgentsOutput } from "@orca-board/contract";
+import {
+  ListAgentsOutputSchema, OTHER_PROJECT_ID, ProjectIdSchema,
+  type AgentWaitingOn, type ListAgentsOutput, type WorkGroupRosterDoc,
+} from "@orca-board/contract";
 import { expect, it } from "vitest";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createWatchdogPatrolState, runWholeMachinePatrol, type WatchdogPushNotice } from "./watchdog-patrol.ts";
@@ -158,4 +161,44 @@ it("terminals waiting on merge queue or children do not notify even past 60m", a
   await runWholeMachinePatrol(deps, terminals, []);
   expect(pushes).toEqual([]);
   expect(sent).toEqual([]);
+});
+
+it("two helpers stalled at the same timestamp under one product lead each wake the lead once", async () => {
+  const stalledAt = NOW - 25 * MIN;
+  const roster: WorkGroupRosterDoc = {
+    groupId: "wg-1965-dedupe",
+    projectId: ProjectIdSchema.parse("repo:0123456789abcdef"),
+    issueNumber: 1965,
+    issueQueue: [1965],
+    completedIssues: [],
+    leadTerminalId: "t-lead",
+    configVersion: "a".repeat(64),
+    createdAt: iso(NOW - 60 * MIN),
+    members: [],
+    worktrees: [],
+    scratchDirs: [],
+    pendingCleanupDirs: [],
+    isolatedSessions: [],
+  };
+  const terminals = [
+    claudeTerminal("t-lead", { status_ms: NOW - MIN, labels: { "orca.name": "lead-dedupe" } }),
+    claudeTerminal("t-helper-1", { parent: "t-lead", status_ms: stalledAt, labels: { "orca.name": "helper-one" } }),
+    claudeTerminal("t-helper-2", { parent: "t-lead", status_ms: stalledAt, labels: { "orca.name": "helper-two" } }),
+  ];
+  const state = createWatchdogPatrolState();
+  const pushes: WatchdogPushNotice[] = [];
+  const sent: { readonly terminal: string; readonly text: string }[] = [];
+
+  const first = makeDeps({ nowMs: NOW, state, pushes, sent });
+  await runWholeMachinePatrol(first.deps, terminals, [roster]);
+
+  expect(sent).toHaveLength(2);
+  expect(sent.every((item) => item.terminal === "t-lead")).toBe(true);
+  expect(sent.some((item) => item.text.includes("helper-one"))).toBe(true);
+  expect(sent.some((item) => item.text.includes("helper-two"))).toBe(true);
+  expect(pushes).toEqual([]);
+
+  const second = makeDeps({ nowMs: NOW + MIN, state, pushes, sent });
+  await runWholeMachinePatrol(second.deps, terminals, [roster]);
+  expect(sent).toHaveLength(2);
 });
