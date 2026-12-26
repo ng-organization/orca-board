@@ -411,3 +411,150 @@ describe("#1844 useAskPage / AskPageConnected 数据层测试", () => {
     await screen.findByRole("alert");
   });
 });
+
+describe("#2093 永远成立：重开页面后已送达只显示后台真送出的那句，绝不显示本机旧答案", () => {
+  function collectStorageValues(): string[] {
+    const values: string[] = [];
+    for (const store of [window.localStorage, window.sessionStorage]) {
+      for (let index = 0; index < store.length; index += 1) {
+        const storageKey = store.key(index);
+        if (storageKey !== null) {
+          values.push(store.getItem(storageKey) ?? "");
+        }
+      }
+    }
+    return values;
+  }
+
+  afterEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+
+  it("设备甲在撤回窗口内关闭后，设备乙改答 B 并送出，甲重开后显示已送达 B 且不再保留旧答案 A", async () => {
+    const listAsks = vi
+      .fn<AskPageApi["listAsks"]>()
+      .mockResolvedValueOnce(makeListResponse())
+      .mockResolvedValueOnce(
+        makeListResponse({
+          now: "2026-12-25T10:00:15.000Z",
+          items: [
+            {
+              groupId: GROUP_ID,
+              projectId: PROJECT_ID,
+              entry: makeEntry({
+                answer: {
+                  at: "2026-12-25T10:00:13.000Z",
+                  by: { kind: "owner", terminalId: null },
+                  text: "方案 B",
+                  via: "sent",
+                  deliveredTo: "m1:t1",
+                },
+              }),
+            },
+          ],
+        }),
+      );
+    const mocks = makeFakeMocks({
+      listAsks,
+      answer: () =>
+        Promise.resolve({
+          status: "pending",
+          entry: makeEntry({
+            pending: {
+              text: "方案 A",
+              by: { kind: "owner", terminalId: null },
+              version: 1,
+              acceptedAt: SERVER_NOW,
+              sendAt: "2026-12-25T10:00:10.000Z",
+              toLiaison: false,
+            },
+          }),
+        }),
+    });
+
+    const firstRender = render(
+      <AskPageConnected
+        locale="zh-CN"
+        api={mocks.api}
+        approvalsCount={0}
+        onOpenApprovals={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /方案 A/u }));
+    await screen.findByTestId("ask-card-pending");
+    firstRender.unmount();
+
+    render(
+      <AskPageConnected
+        locale="zh-CN"
+        api={mocks.api}
+        approvalsCount={0}
+        onOpenApprovals={vi.fn()}
+      />,
+    );
+
+    const delivered = await screen.findByTestId("ask-card-delivered");
+    expect(delivered.textContent).toContain("已送达");
+    expect(delivered.textContent).toContain("方案 B");
+    expect(delivered.textContent).not.toContain("方案 A");
+    expect(collectStorageValues().join("\n")).not.toContain("方案 A");
+  });
+
+  it("设备甲在撤回窗口内关闭后重开，若后台已送出但拿不到真送出内容，只写已送达且不显示旧答案 A", async () => {
+    const listAsks = vi
+      .fn<AskPageApi["listAsks"]>()
+      .mockResolvedValueOnce(makeListResponse())
+      .mockResolvedValueOnce(
+        makeListResponse({
+          now: "2026-12-25T10:00:15.000Z",
+          items: [],
+        }),
+      );
+    const mocks = makeFakeMocks({
+      listAsks,
+      answer: () =>
+        Promise.resolve({
+          status: "pending",
+          entry: makeEntry({
+            pending: {
+              text: "方案 A",
+              by: { kind: "owner", terminalId: null },
+              version: 1,
+              acceptedAt: SERVER_NOW,
+              sendAt: "2026-12-25T10:00:10.000Z",
+              toLiaison: false,
+            },
+          }),
+        }),
+    });
+
+    const firstRender = render(
+      <AskPageConnected
+        locale="zh-CN"
+        api={mocks.api}
+        approvalsCount={0}
+        onOpenApprovals={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /方案 A/u }));
+    await screen.findByTestId("ask-card-pending");
+    firstRender.unmount();
+
+    render(
+      <AskPageConnected
+        locale="zh-CN"
+        api={mocks.api}
+        approvalsCount={0}
+        onOpenApprovals={vi.fn()}
+      />,
+    );
+
+    const delivered = await screen.findByTestId("ask-card-delivered");
+    expect(delivered.textContent).toContain("已送达");
+    expect(delivered.textContent).not.toContain("方案 A");
+    expect(collectStorageValues().join("\n")).not.toContain("方案 A");
+  });
+});
