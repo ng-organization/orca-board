@@ -1,5 +1,4 @@
 import { expect, it } from "vitest";
-import { resolveLocalMachineDisplayName } from "./adapters/config.ts";
 import { agyRounds } from "./agy-transcript-test-fixture.ts";
 import {
   countRedDots, readHeaderLayout, readSheetLayout, readSheetText, readSubtitle, readTextCollisions, readTextColor, readTierTokens, readTriggerPaint,
@@ -130,7 +129,7 @@ it("电脑 1280×800 鼠标点：副标题、常驻圆圈与小红点就位，�
   await withWindow(DESKTOP, "zh-CN", {}, async (win) => {
     await liveBoard().report("main", FRESH_HIGH);
     await win.openAgent("main");
-    const subtitle = `${LONG_ROLE}·${resolveLocalMachineDisplayName(null)}·Claude Code·Sonnet 5.5·最高·处理中`;
+    const subtitle = `${LONG_ROLE}·Claude Code·Sonnet 5.5·最高·处理中`;
     await expect.poll(() => readSubtitle(win.meta), { message: "页头副标题", timeout: 8_000 }).toBe(subtitle);
     await waitRing(win, "24%");
     await expectRingInPlace(win);
