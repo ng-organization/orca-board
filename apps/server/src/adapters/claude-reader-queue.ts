@@ -40,16 +40,22 @@ function readTrimmedString(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+export function isClaudeHumanQueuedCommandAttachment(
+  att: Readonly<Record<string, unknown>>,
+): boolean {
+  const parsedOrigin = ClaudeOriginSchema.safeParse(att["origin"]);
+  if (!parsedOrigin.success || parsedOrigin.data.kind !== "human") {
+    return false;
+  }
+  return att["commandMode"] !== "task-notification";
+}
+
 function parseClaudeQueuedCommandAttachment(
   att: Readonly<Record<string, unknown>>,
   timestamp: string | null,
   ctx: ParseLineContext,
 ): readonly ParsedLineEffect[] {
-  const parsedOrigin = ClaudeOriginSchema.safeParse(att["origin"]);
-  if (!parsedOrigin.success || parsedOrigin.data.kind !== "human") {
-    return [{ kind: "ignore" }];
-  }
-  if (att["commandMode"] === "task-notification") {
+  if (!isClaudeHumanQueuedCommandAttachment(att)) {
     return [{ kind: "ignore" }];
   }
   const effectiveTs = timestamp ?? normalizeIsoTimestamp(att["timestamp"]);

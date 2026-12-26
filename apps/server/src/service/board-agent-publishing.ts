@@ -4,6 +4,7 @@ import {
   type AgentId, type AgentProvider, type AgentSummary, type MachineCode,
   type ProjectSummary, type RemoteProjectAliasTarget, type RemoteRepoProjectId, type TerminalId,
 } from "@orca-board/contract";
+import type { ClaudeTurnStarterObservation } from "../adapters/claude-turn-starter.ts";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createActivityThrottler, type ActivityThrottler } from "./activity-throttler.ts";
 import {
@@ -23,8 +24,9 @@ import {
 import { MachineRegistry, type PublishedEntry } from "./board-machine-registry.ts";
 import { ProjectLineageTracker } from "./board-project-grouping.ts";
 import type { ResolvedMachineTarget } from "./board-reconciler.ts";
-import type {
-  AgentLifecycleEvent, AgentLifecycleListener, BoardServiceOptions, MarkReadResult,
+import {
+  projectAgentTerminal,
+  type AgentLifecycleEvent, type AgentLifecycleListener, type BoardServiceOptions, type MarkReadResult,
 } from "./board-terminal-screen.ts";
 import type { BoardEventBus } from "./event-bus.ts";
 import { NameLabelWriter } from "./name-label-writer.ts";
@@ -128,7 +130,11 @@ export function createBoardRuntimeState(
     conversationSeqByAgentId: new Map<AgentId, number>(),
     activityTracker,
     backgroundWaitTracker: new BackgroundWaitTracker(),
-    conversationActivityProbe: new BoardConversationRounds(options, activityTracker),
+    conversationActivityProbe: new BoardConversationRounds(
+      options,
+      activityTracker,
+      (agentId, turnStarter) => { reconcileTurnStarterOnBoard(state, agentId, turnStarter); },
+    ),
     stallJudgements: new BoardStallJudgements(options.limits?.stallMinutes ?? DEFAULT_STALL_MINUTES),
     activeMergeTasks: [],
     workGroupContext: EMPTY_WORK_GROUP_BOARD_CONTEXT,
@@ -201,6 +207,47 @@ export function publishAgentOnBoard(
       waitingOn: decorated.waitingOn ?? null,
       anomaly: decorated.anomaly ?? null,
     });
+  }
+}
+
+function reconcileTurnStarterOnBoard(
+  state: BoardRuntimeState,
+  agentId: AgentId,
+  turnStarter: ClaudeTurnStarterObservation | null,
+): void {
+  if (turnStarter === null) return;
+  const address = state.addressByAgentId.get(agentId);
+  const terminal = address !== undefined ? state.terminalsByAddress.get(address) : undefined;
+  const entry = state.publishedByAgentId.get(agentId);
+  if (terminal?.state !== "live" || entry === undefined) return;
+  const stateWord = terminal.status?.state;
+  if (stateWord !== "done" && stateWord !== "idle") return;
+  if (!state.backgroundWaitTracker.hasPendingHumanCheck(agentId)) {
+    state.backgroundWaitTracker.observeStarter(agentId, turnStarter);
+    return;
+  }
+  const waitingForBackground = state.backgroundWaitTracker.evaluate(agentId, terminal, turnStarter);
+  if (waitingForBackground) return;
+  const machineInfo = state.machines.resolveForAddress(terminal.address);
+  if (machineInfo === null) return;
+  const outcome = projectAgentTerminal({
+    terminal: state.lineage.withShownProjectName(terminal, entry.project),
+    machineInfo,
+    agentId,
+    terminalId: entry.summary.terminalId,
+    parentLabels: state.machines.extractParentLabels(terminal, entry.summary.machineCode),
+    provider: entry.summary.provider,
+    prevSummary: entry.summary,
+    nowDate: state.now(),
+    crashedAgentRetentionHours: state.options.crashedAgentRetentionHours,
+    project: entry.project,
+    store: state.options.store,
+    ...(state.options.homeDir !== undefined ? { homeDir: state.options.homeDir } : {}),
+    waitingForBackground,
+    ...(state.options.extraKnownCommands !== undefined ? { extraKnownCommands: state.options.extraKnownCommands } : {}),
+  });
+  if (outcome.action === "publish") {
+    publishAgentOnBoard(state, outcome.summary, outcome.project, outcome.activity);
   }
 }
 

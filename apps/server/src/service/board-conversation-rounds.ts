@@ -1,4 +1,5 @@
 import { LOCAL_MACHINE_CODE, type AgentId, type MachineCode } from "@orca-board/contract";
+import type { ClaudeTurnStarterObservation } from "../adapters/claude-turn-starter.ts";
 import type { LocatedSession } from "../adapters/conversation-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { isRemoteReadTimeout } from "../adapters/remote-file-tail-batch.ts";
@@ -23,6 +24,7 @@ type RoundBoardState = BoardActivityEventState & { readonly machines: MachineReg
 interface AgentReads {
   /** Without the store's time: this goes in with every terminal listing as activity really seen. */
   lastActivityAt: string | null;
+  lastTurnStarter: ClaudeTurnStarterObservation | null;
   failedInARow: number;
   /** Which lookup this was, counting up; 0 when never looked up. */
   lookedUpAs: number;
@@ -49,15 +51,21 @@ export class BoardConversationRounds {
   private readonly files: BoardConversationActivityProbe;
   private readonly tracker: BoardActivityTracker;
   private readonly logger: ServerLogger;
+  private readonly onTurnStarter: ((agentId: AgentId, turnStarter: ClaudeTurnStarterObservation | null) => void) | undefined;
   private readonly readsByAgent = new Map<AgentId, AgentReads>();
   private readonly busyLanes = new Set<string>();
   private lookupCount = 0;
   private stopped = false;
 
-  constructor(options: BoardConversationActivityProbeOptions, tracker: BoardActivityTracker) {
+  constructor(
+    options: BoardConversationActivityProbeOptions,
+    tracker: BoardActivityTracker,
+    onTurnStarter?: (agentId: AgentId, turnStarter: ClaudeTurnStarterObservation | null) => void,
+  ) {
     this.files = new BoardConversationActivityProbe(options);
     this.tracker = tracker;
     this.logger = options.logger;
+    this.onTurnStarter = onTurnStarter;
   }
 
   /** What the last read found, at once; an agent never read before starts waiting for one. */
@@ -66,6 +74,11 @@ export class BoardConversationRounds {
     // The terminal may have switched to a program without readable conversations.
     if (!this.files.sessions.canRead(target)) this.tracker.settleFirstRead(target.agentId);
     return lastActivityAt;
+  }
+
+  /** Last Claude turn starter observed without blocking; null if unread or non-Claude. */
+  peekTurnStarter(agentId: AgentId): ClaudeTurnStarterObservation | null {
+    return this.readsByAgent.get(agentId)?.lastTurnStarter ?? null;
   }
 
   delete(agentId: AgentId): void {
@@ -100,7 +113,13 @@ export class BoardConversationRounds {
   private readsOf(target: ConversationActivityTarget): AgentReads {
     const existing = this.readsByAgent.get(target.agentId);
     if (existing !== undefined) return existing;
-    const created: AgentReads = { lastActivityAt: null, failedInARow: 0, lookedUpAs: 0, fallbackSession: null };
+    const created: AgentReads = {
+      lastActivityAt: null,
+      lastTurnStarter: null,
+      failedInARow: 0,
+      lookedUpAs: 0,
+      fallbackSession: null,
+    };
     this.readsByAgent.set(target.agentId, created);
     if (this.files.sessions.canRead(target)) this.tracker.awaitFirstRead(target.agentId);
     return created;
@@ -222,6 +241,7 @@ export class BoardConversationRounds {
     state: RoundBoardState, items: readonly RoundItem[], readings: readonly ConversationActivityReading[],
   ): void {
     const changes: { readonly agentId: AgentId; readonly times: ConversationTimes; readonly settles: boolean }[] = [];
+    const starterUpdates: { readonly agentId: AgentId; readonly turnStarter: ClaudeTurnStarterObservation | null }[] = [];
     items.forEach((item, index) => {
       const reading = readings[index];
       const { agentId } = item.target;
@@ -236,6 +256,10 @@ export class BoardConversationRounds {
       const { lastActivityAt, storedAt } = reading;
       const standIn = unreadable && storedAt === undefined ? this.files.readStored(item.target, state.now().getTime()).storedAt : storedAt;
       item.reads.lastActivityAt = lastActivityAt ?? item.reads.lastActivityAt;
+      if (reading.kind === "read" && reading.turnStarter !== undefined) {
+        item.reads.lastTurnStarter = reading.turnStarter;
+        starterUpdates.push({ agentId, turnStarter: reading.turnStarter });
+      }
       changes.push({ agentId, times: { lastActivityAt, storedAt: standIn }, settles: reading.kind === "read" || unreadable });
     });
     const hasNews = changes.some(({ agentId, times, settles }) =>
@@ -246,5 +270,10 @@ export class BoardConversationRounds {
       if (settles) this.tracker.settleFirstRead(agentId);
     }
     if (prev !== null) emitLiveDiff(state, prev, true);
+    if (this.onTurnStarter !== undefined) {
+      for (const { agentId, turnStarter } of starterUpdates) {
+        this.onTurnStarter(agentId, turnStarter);
+      }
+    }
   }
 }

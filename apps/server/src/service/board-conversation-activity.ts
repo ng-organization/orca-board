@@ -1,5 +1,9 @@
 import { LOCAL_MACHINE_CODE, parseJson, type AgentId, type MachineCode } from "@orca-board/contract";
 import { z } from "zod";
+import {
+  extractLastTurnStarterFromTail,
+  type ClaudeTurnStarterObservation,
+} from "../adapters/claude-turn-starter.ts";
 import type { LocatedSession, SessionLocatorPort } from "../adapters/conversation-types.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import { createLocalFileSliceReader, type FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
@@ -40,6 +44,7 @@ export interface BoardConversationActivityProbeOptions {
  */
 export interface ConversationActivityReading extends ConversationTimes {
   readonly kind: "read" | "failed" | "pending";
+  readonly turnStarter?: ClaudeTurnStarterObservation | null;
 }
 
 export interface RemoteActivityItem {
@@ -48,7 +53,12 @@ export interface RemoteActivityItem {
 }
 
 type FileReading =
-  | { readonly kind: "read"; readonly lastRecordIso: string | null; readonly mtimeMs: number }
+  | {
+      readonly kind: "read";
+      readonly lastRecordIso: string | null;
+      readonly mtimeMs: number;
+      readonly lastTurnStarter: ClaudeTurnStarterObservation | null;
+    }
   | { readonly kind: "missing" | "failed" | "pending" };
 
 function clampValidTimestampToIso(rawMs: number, nowMs: number): string | null {
@@ -92,7 +102,28 @@ export function extractLastRecordTimestampFromTail(tailText: string, nowMs: numb
  */
 function readingOf(file: CachedFileActivity, nowMs: number): FileReading {
   const dueIsos = file.skippedRecordMs.map((ms) => clampValidTimestampToIso(ms, nowMs));
-  return { kind: "read", lastRecordIso: dueIsos.find((iso) => iso !== null) ?? file.lastRecordIso, mtimeMs: file.mtimeMs };
+  return {
+    kind: "read",
+    lastRecordIso: dueIsos.find((iso) => iso !== null) ?? file.lastRecordIso,
+    mtimeMs: file.mtimeMs,
+    lastTurnStarter: file.lastTurnStarter,
+  };
+}
+
+function resolveTurnStarterFromTail(params: {
+  readonly sessionProvider: LocatedSession["provider"] | null;
+  readonly tail: Buffer;
+  readonly inode: string;
+  readonly sizeBytes: number;
+  readonly prev: CachedFileActivity | undefined;
+}): ClaudeTurnStarterObservation | null {
+  if (params.sessionProvider !== "claude_code") return null;
+  const extracted = extractLastTurnStarterFromTail(params.tail, {
+    inode: params.inode,
+    sizeBytes: params.sizeBytes,
+  });
+  if (extracted !== null) return extracted;
+  return params.prev?.inode === params.inode ? params.prev.lastTurnStarter : null;
 }
 
 function fileKeyOf(machineCode: MachineCode, filePath: string): string {
@@ -158,15 +189,22 @@ export class BoardConversationActivityProbe {
     const kind = (["failed", "pending"] as const).find((bad) => files.some((file) => file.kind === bad)) ?? "read";
     const read = files.filter((file) => file.kind === "read");
     const lastRecordIso = maxIso(read.map((file) => file.lastRecordIso));
+    const turnStarter = session.provider === "claude_code"
+      ? (read.find((file) => file.lastTurnStarter !== null)?.lastTurnStarter ?? null)
+      : undefined;
+    const starterField = turnStarter !== undefined ? { turnStarter } : {};
     if (lastRecordIso !== null) {
       this.recordSessions.set(agentId, session.sessionId);
-      return { kind, lastActivityAt: lastRecordIso, storedAt: null };
+      return { kind, lastActivityAt: lastRecordIso, storedAt: null, ...starterField };
     }
-    if (kind !== "read" || this.recordSessions.get(agentId) === session.sessionId) return { kind, lastActivityAt: null };
+    if (kind !== "read" || this.recordSessions.get(agentId) === session.sessionId) {
+      return { kind, lastActivityAt: null, ...starterField };
+    }
     return {
       kind,
       lastActivityAt: maxIso(read.map((file) => clampValidTimestampToIso(file.mtimeMs, nowMs))),
       storedAt: this.storedActivityOf(agentId, session, nowMs) ?? undefined,
+      ...starterField,
     };
   }
 
@@ -176,7 +214,12 @@ export class BoardConversationActivityProbe {
     return stored?.sessionId === session.sessionId ? parseIsoTimestampClamped(stored.lastActivityAt, nowMs) : null;
   }
 
-  private async readLocalFile(cacheKey: string, filePath: string, nowMs: number): Promise<FileReading> {
+  private async readLocalFile(
+    cacheKey: string,
+    filePath: string,
+    provider: LocatedSession["provider"],
+    nowMs: number,
+  ): Promise<FileReading> {
     const stat = await this.localFileReader.statFile(filePath);
     if (!stat.exists) {
       this.fileCache.evict(cacheKey);
@@ -187,15 +230,17 @@ export class BoardConversationActivityProbe {
     if (prev?.inode === inode && prev.sizeBytes === sizeBytes && prev.mtimeMs === mtimeMs) return readingOf(prev, nowMs);
     let lastRecordIso: string | null = null;
     let skippedRecordMs: number[] = [];
+    let lastTurnStarter: ClaudeTurnStarterObservation | null = null;
     for (const tailBytes of [TAIL_PROBE_BYTES, LONG_TAIL_PROBE_BYTES]) {
       const tail = await this.localFileReader.readTail(filePath, tailBytes);
       if (!tail.exists) return { kind: "missing" };
       skippedRecordMs = [];
       lastRecordIso = extractLastRecordTimestampFromTail(tail.bytes.toString("utf8"), nowMs, skippedRecordMs);
+      lastTurnStarter = resolveTurnStarterFromTail({ sessionProvider: provider, tail: tail.bytes, inode, sizeBytes, prev });
       if (lastRecordIso !== null || sizeBytes <= tailBytes) break;
     }
-    this.fileCache.set(cacheKey, { inode, sizeBytes, mtimeMs, lastRecordIso, skippedRecordMs });
-    return { kind: "read", lastRecordIso, mtimeMs };
+    this.fileCache.set(cacheKey, { inode, sizeBytes, mtimeMs, lastRecordIso, skippedRecordMs, lastTurnStarter });
+    return { kind: "read", lastRecordIso, mtimeMs, lastTurnStarter };
   }
 
   /** Ties the files just read to the agent and lets go of those it no longer uses. */
@@ -223,7 +268,7 @@ export class BoardConversationActivityProbe {
       for (const filePath of sessionFilesOf(lookup.session)) {
         const cacheKey = fileKeyOf(LOCAL_MACHINE_CODE, filePath);
         keys.push(cacheKey);
-        files.push(await this.readLocalFile(cacheKey, filePath, nowMs).catch((err: unknown): FileReading => {
+        files.push(await this.readLocalFile(cacheKey, filePath, lookup.session.provider, nowMs).catch((err: unknown): FileReading => {
           logFailure(err);
           return { kind: "failed" };
         }));
@@ -242,8 +287,17 @@ export class BoardConversationActivityProbe {
     items: readonly RemoteActivityItem[],
     now: () => number,
   ): Promise<readonly ConversationActivityReading[]> {
-    const pathByKey = new Map(items.flatMap(({ session }) => sessionFilesOf(session))
-      .map((filePath) => [fileKeyOf(machine.machineCode, filePath), filePath]));
+    const pathByKey = new Map<string, string>();
+    const providerByKey = new Map<string, LocatedSession["provider"]>();
+    for (const { session } of items) {
+      for (const filePath of sessionFilesOf(session)) {
+        const key = fileKeyOf(machine.machineCode, filePath);
+        pathByKey.set(key, filePath);
+        if (session.provider === "claude_code" || !providerByKey.has(key)) {
+          providerByKey.set(key, session.provider);
+        }
+      }
+    }
     const asked = this.fileCache.planRound([...pathByKey.keys()], TAIL_PROBE_BYTES);
     const answers = await readRemoteFileTails({
       ...machine, herdrClient: this.herdrClient, queue: this.remoteQueue,
@@ -253,7 +307,10 @@ export class BoardConversationActivityProbe {
       })),
     });
     const nowMs = now();
-    const files = new Map(asked.map((ask, index) => [ask.cacheKey, this.absorbAnswer(ask, answers[index], nowMs)]));
+    const files = new Map(asked.map((ask, index) => [
+      ask.cacheKey,
+      this.absorbAnswer(ask, answers[index], providerByKey.get(ask.cacheKey) ?? null, nowMs),
+    ]));
     return items.map(({ target, session }) => {
       const keys = sessionFilesOf(session).map((filePath) => fileKeyOf(machine.machineCode, filePath));
       this.keepFiles(target.agentId, keys);
@@ -261,7 +318,12 @@ export class BoardConversationActivityProbe {
     });
   }
 
-  private absorbAnswer(ask: FileToAsk, answer: TailBatchAnswer | undefined, nowMs: number): FileReading {
+  private absorbAnswer(
+    ask: FileToAsk,
+    answer: TailBatchAnswer | undefined,
+    provider: LocatedSession["provider"] | null,
+    nowMs: number,
+  ): FileReading {
     const { cacheKey, known, tailBytes } = ask;
     if (answer === undefined || answer.kind === "failed") return { kind: "failed" };
     if (answer.kind === "missing") {
@@ -280,7 +342,14 @@ export class BoardConversationActivityProbe {
       this.fileCache.oweTail(cacheKey, LONG_TAIL_PROBE_BYTES);
       return { kind: "pending" };
     }
-    this.fileCache.set(cacheKey, { ...fingerprint, lastRecordIso, skippedRecordMs });
-    return { kind: "read", lastRecordIso, mtimeMs: fingerprint.mtimeMs };
+    const lastTurnStarter = resolveTurnStarterFromTail({
+      sessionProvider: provider,
+      tail,
+      inode: fingerprint.inode,
+      sizeBytes: fingerprint.sizeBytes,
+      prev: known,
+    });
+    this.fileCache.set(cacheKey, { ...fingerprint, lastRecordIso, skippedRecordMs, lastTurnStarter });
+    return { kind: "read", lastRecordIso, mtimeMs: fingerprint.mtimeMs, lastTurnStarter };
   }
 }

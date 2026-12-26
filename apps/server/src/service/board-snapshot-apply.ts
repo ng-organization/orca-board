@@ -146,7 +146,11 @@ function applyPreparedOnBoard(state: BoardRuntimeState, prepared: PreparedTermin
       projectAgentTerminal({
         ...input,
         terminal: state.lineage.withShownProjectName(input.terminal, input.project),
-        waitingForBackground: state.backgroundWaitTracker.evaluate(input.agentId, input.terminal),
+        waitingForBackground: state.backgroundWaitTracker.evaluate(
+          input.agentId,
+          input.terminal,
+          state.conversationActivityProbe.peekTurnStarter(input.agentId),
+        ),
         ...(state.options.extraKnownCommands !== undefined ? { extraKnownCommands: state.options.extraKnownCommands } : {}),
       }),
     removeAgent: (id, del) => {
@@ -194,6 +198,9 @@ export async function reconcileSingleTerminalOnBoard(
   const { prepared } = result;
   trackLineageOnBoard(state, prepared);
   applyPreparedOnBoard(state, prepared);
+  if (state.backgroundWaitTracker.hasPendingHumanCheck(prepared.agentId)) {
+    state.conversationActivityProbe.startRound(state);
+  }
   syncOtherProjectsOnBoard(state, prepared.terminalId);
   state.options.projectResolver.pruneInactiveRetries?.();
   return prepared.agentId;
