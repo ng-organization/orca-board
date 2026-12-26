@@ -12,6 +12,7 @@ import { z } from "zod";
 export const BOARD_SERVICE_WORKER_VERSION = `sw-${CONTRACT_VERSION}`;
 export const LEGACY_SERVICE_WORKER_VERSION = "legacy";
 export const UNSUPPORTED_SERVICE_WORKER_VERSION = "unsupported";
+export const ALERT_OVERVIEW_QUERY_PARAM = "alert_overview";
 
 const ALERT_STATE_CACHE_NAME = "orca-board-alerts:v1";
 const ALERT_CLICK_PICKUP_TTL_MS = 60_000;
@@ -80,6 +81,14 @@ export function buildNavigateOption(
 ): { readonly navigate?: string } {
   if (!flags.standalone || flags.hasUnsentDraft) return {};
   return { navigate: new URL(safeUrl, origin).href };
+}
+
+export function buildOverviewAlertNavigateUrl(): string {
+  return `/?${ALERT_OVERVIEW_QUERY_PARAM}=1`;
+}
+
+export function isOverviewAlertSearch(search: string): boolean {
+  return new URLSearchParams(search).has(ALERT_OVERVIEW_QUERY_PARAM);
 }
 
 export function createSwStateWriteQueue(): SwStateWriteQueue {

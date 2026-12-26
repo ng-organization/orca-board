@@ -23,6 +23,7 @@ import { questionFocus, useQuestionFocusEndsOnLeave } from "./question-focus.ts"
 import { resolveServiceWorkerVersionForReport } from "./service-worker-bridge.ts";
 import {
   readInitialAlertNavigationTarget,
+  readInitialOverviewAlertLanding,
   useAlertNavigationEffects,
   type AlertNavigationRoute,
 } from "./use-alert-navigation.ts";
@@ -41,6 +42,7 @@ export interface UseBoardRuntimeAlertsParams {
   readonly deviceEnvironment: PairingDeviceEnvironment;
   readonly locationTarget: LocationHistoryLike | undefined;
   readonly onClearMainPage: () => void;
+  readonly onOverviewAlertLanding?: (() => void) | undefined;
   readonly onSelectAgent: (agent: AgentSummary) => void;
   readonly onSelectAgentById: (agentId: AgentId) => void;
 }
@@ -140,13 +142,16 @@ export function useBoardRuntimeAlerts(
 ): BoardRuntimeAlertsResult {
   const {
     locale, token, snapshot, isWideViewport, activeMainPage, selection, apiBaseUrl, apiBundle, boardStore,
-    deviceEnvironment, locationTarget, onClearMainPage, onSelectAgent, onSelectAgentById,
+    deviceEnvironment, locationTarget, onClearMainPage, onOverviewAlertLanding, onSelectAgent, onSelectAgentById,
   } = params;
   const [initialTarget] = useState(() =>
     readInitialAlertNavigationTarget(locationTarget, apiBaseUrl),
   );
+  const [initialOverviewLanding] = useState<boolean>(() =>
+    readInitialOverviewAlertLanding(locationTarget),
+  );
   const [initialPickupSettled, setInitialPickupSettled] = useState<boolean>(
-    () => initialTarget !== null || typeof globalThis.caches === "undefined",
+    () => initialTarget !== null || initialOverviewLanding || typeof globalThis.caches === "undefined",
   );
   const handleInitialPickupSettled = useCallback((): void => { setInitialPickupSettled(true); }, []);
   const isAuthenticated = token !== null;
@@ -174,8 +179,10 @@ export function useBoardRuntimeAlerts(
     isAuthenticated,
     hasSnapshot: snapshot.hasSnapshot,
     initialTarget,
+    initialOverviewLanding,
     locationTarget,
     apiBaseUrl,
+    onOverviewAlertLanding,
     onInitialPickupSettled: handleInitialPickupSettled,
     onNavigateTarget: (target, route) => {
       questionFocus.followAlert(target);
@@ -189,9 +196,10 @@ export function useBoardRuntimeAlerts(
     latestVapidRotation: snapshot.latestVapidRotation, deviceEnvironment, apiBundle, boardStore,
   });
 
-  const waitForAlertPickup = initialTarget === null && typeof globalThis.caches !== "undefined" && !initialPickupSettled;
+  const hasInitialLanding = initialTarget !== null || initialOverviewLanding;
+  const waitForAlertPickup = !hasInitialLanding && typeof globalThis.caches !== "undefined" && !initialPickupSettled;
   return {
-    hasInitialAlertTarget: initialTarget !== null,
+    hasInitialAlertTarget: hasInitialLanding,
     waitForAlertPickup,
     pageAlertStackNode: renderPageAlertStack({
       isAuthenticated, locale, summary, snapshot, boardStore, pushController, openAgentById, dismissSummary,

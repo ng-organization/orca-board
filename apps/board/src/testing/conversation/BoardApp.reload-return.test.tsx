@@ -21,7 +21,10 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import { z } from "zod";
 import { BoardApp } from "../../BoardApp.tsx";
 import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
-import { writePendingAlertClick } from "../../alerts/service-worker-alert-cache.ts";
+import {
+  buildOverviewAlertNavigateUrl,
+  writePendingAlertClick,
+} from "../../alerts/service-worker-alert-cache.ts";
 import { createBrowserCredentialStore, type CredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { BoardEventFeed } from "../board-alerts/board-alerts-render-test-fixture.tsx";
@@ -903,4 +906,32 @@ it("浏览器存储被禁用时看板仍可正常浏览对话并在接口升级�
   const errors = watch.securityErrors();
   watch.stop();
   expect(errors).toEqual([]);
+});
+
+it("点过合成提醒停在总览以后手动刷新仍是总览，再点开一个对话刷新则回到那个对话", async () => {
+  enterView(DESKTOP_VIEW);
+  const scene = mountReloadableScene({ view: DESKTOP_VIEW });
+  await scene.openAgent(HELPER_ID);
+  await screen.findByText(MAPLE_REPLY_TEXT);
+  expect(dumpDomStorages()).toContain(HELPER_ID);
+
+  const overviewSearch = new URL(buildOverviewAlertNavigateUrl(), BOARD_ORIGIN).search;
+  scene.reloadPage({ search: overviewSearch });
+  await screen.findByTestId("sidebar-project-list");
+  await flushAsync();
+  expect(screen.queryByTestId("conversation-view"), "合成提醒打开首页后停在总览").toBeNull();
+  expect(dumpDomStorages(), "总览提醒清掉上次记着的对话编号").not.toContain(HELPER_ID);
+
+  scene.reloadPage();
+  await screen.findByTestId("sidebar-project-list");
+  await flushAsync();
+  expect(screen.queryByTestId("conversation-view"), "手动刷新后仍停在总览").toBeNull();
+
+  await scene.openAgent(HELPER_ID);
+  await screen.findByText(MAPLE_REPLY_TEXT);
+  scene.reloadPage();
+  await waitFor(() => {
+    expect(screen.getByTestId("conversation-view").textContent).toContain(MAPLE_NAME);
+  });
+  expect(screen.getByTestId("conversation-view").textContent).toContain(MAPLE_REPLY_TEXT);
 });
