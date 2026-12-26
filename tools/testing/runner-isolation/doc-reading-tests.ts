@@ -9,7 +9,7 @@
 // 产品代码里只认一样：按名字引进来的常量，值正好是文档路径（例如 ADR_RELATIVE_DIR）。
 // 因此经产品代码、经子进程读的，以及路径在运行时拼的，这里可能认不出，由 test-runner-isolation-docs-guard.ts 在跑测试时兜住。
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { isRealDocPath } from "./real-docs-paths.ts";
 
@@ -29,9 +29,12 @@ const COMMENT_LINE = /^[ \t]*(?:\/\/|\/\*|\*).*$/gmu;
 const RELATIVE_IMPORT = /\b(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/gu;
 const NAMED_IMPORT = /\bimport\s*\{([^}]*)\}\s*from\s*["'](\.{1,2}\/[^"']+)["']/gu;
 const EXPORTED_PATH = /^export const (\w+)(?::[^=\n]+)?\s*=\s*["'`]([^"'`\s]+)["'`]/gmu;
-const LOCAL_PATH = /^\s*const (\w+)(?::[^=\n]+)?\s*=\s*["'`]([^"'`\s]+)["'`]/gmu;
+const LOCAL_PATH = /^[ \t]*(?:export\s+)?const (\w+)(?::[^=\n]+)?\s*=\s*["'`]([^"'`\s]+)["'`]/gmu;
 const EXPORTED_ROOT_LINE = /^export const (\w+)(?::[^=\n]+)?\s*=\s*([^\n]+)$/gmu;
-const JOIN_CALL = /\b(?:join|resolve)\(\s*(\w+)\s*,\s*([^)\n]+)/gu;
+const LOCAL_ROOT_LINE = /^[ \t]*(?:export\s+)?const (\w+)(?::[^=\n]+)?\s*=\s*([^\n]+)$/gmu;
+const JOIN_CALL = /\b(?:join|resolve)\(\s*(process\.cwd\(\)|\w+)\s*,\s*([^)]+)/gu;
+const TEMPLATE_WITH_ROOT = /`\$\{\s*(process\.cwd\(\)|\w+)\s*\}\/((?:[^`$\s]|\$\{[^}]*\})+)/gu;
+const DIRECT_DOC_READ = /\b(?:readFile|readdir|createReadStream|copyFile|open)(?:Sync)?\(\s*["'`]([^"'`\s]+)["'`]/gu;
 const QUOTED_SEG = /^["'`]([^"'`\s]+)["'`]/u;
 const LEADING_ID = /^(\w+)\b/u;
 const TEST_SUPPORT_NAME = /(?:fixture|helper)/u;
@@ -39,12 +42,13 @@ const TEST_SUPPORT_NAME = /(?:fixture|helper)/u;
 const QUOTED_PATH = /["'`]([^"'`\s]+)(?=["'`])/gu;
 const TEMPLATE_ROOT = /^\$\{[^}]*\}\//u;
 const TEMPLATE_PART = /\$\{[^}]*\}/gu;
-const HAS_EXTENSION = /\.[A-Za-z]+$/u;
+const HAS_EXTENSION = /\.[A-Za-z]+(?::\d+)*$/u;
 /** resolve(import.meta.dirname, "../..")，也认 dirname(fileURLToPath(import.meta.url)) 这种老写法。 */
 const DIRNAME_CLIMB = /(?:import\.meta\.dirname|dirname\(\s*(?:import\.meta\.filename|fileURLToPath\(\s*import\.meta\.url\s*\))\s*\))((?:\s*,\s*["'`][./]+["'`])+)/gu;
 const URL_CLIMB = /new URL\(\s*["'`]([./]+)["'`]\s*,\s*import\.meta\.url/gu;
 /** 从当前目录、git 或名字带 repoRoot 的函数拿到的仓库根，还有直接拿文档路径去读的。 */
-const ROOT_BY_LOOKUP = /process\.cwd\(\)|--show-toplevel|\b\w*[Rr]epoRoot\w*\(|\b(?:readFile|createReadStream|copyFile|open)(?:Sync)?\(\s*["'`](?:docs\/|[\w.-]+\.md["'`])/u;
+const ROOT_LOOKUP_ONLY = /process\.cwd\(\)|--show-toplevel|\b\w*[Rr]epoRoot\w*\(/u;
+const ROOT_BY_LOOKUP = /process\.cwd\(\)|--show-toplevel|\b\w*[Rr]epoRoot\w*\(|\b(?:readFile|readdir|createReadStream|copyFile|open)(?:Sync)?\(\s*["'`](?:docs(?:\/|["'`])|[\w.-]+\.md["'`])/u;
 
 interface NamedSpecifier {
   readonly exported: string;
@@ -88,15 +92,28 @@ function dirHasRealDoc(repoRelDir: string): boolean {
   return found;
 }
 
+function dirMayHaveRealDoc(repoRelDir: string): boolean {
+  const full = join(REPO_ROOT, repoRelDir);
+  if (!existsSync(full)) return true;
+  if (!statSync(full).isDirectory()) return false;
+  return dirHasRealDoc(repoRelDir);
+}
+
+function isExplicitDocPath(repoPath: string): boolean {
+  const path = posix.normalize(repoPath).replace(/\/$/u, "");
+  if (path === "docs") return true;
+  if (isRealDocPath(path)) return true;
+  return !HAS_EXTENSION.test(path) && isRealDocPath(`${path}/any.md`) && dirMayHaveRealDoc(path);
+}
+
 /** 是真实文档，或者是会装着真实文档的目录。 */
 function isDocOrDocsDir(repoPath: string): boolean {
-  if (repoPath === "docs") return false;
   const path = repoPath.replace(/\/$/u, "");
+  if (path === "docs") return false;
   if (isRealDocPath(path)) {
-    if (path.includes("/")) return existsSync(join(REPO_ROOT, path)) || dirHasRealDoc(dirname(path));
-    return existsSync(join(REPO_ROOT, path));
+    return path.includes("/") || existsSync(join(REPO_ROOT, path));
   }
-  return !HAS_EXTENSION.test(path) && isRealDocPath(`${path}/any.md`) && dirHasRealDoc(path);
+  return !HAS_EXTENSION.test(path) && isRealDocPath(`${path}/any.md`) && dirMayHaveRealDoc(path);
 }
 
 const docPathConstantsByFile = new Map<string, readonly string[]>();
@@ -105,9 +122,13 @@ function docPathConstantsOf(file: string): readonly string[] {
   const known = docPathConstantsByFile.get(file);
   if (known !== undefined) return known;
   const names = [...readFileSync(file, "utf8").matchAll(EXPORTED_PATH)]
-    .flatMap(([, name = "", path = ""]) => (isDocOrDocsDir(path) ? [name] : []));
+    .flatMap(([, name = "", path = ""]) => (isExplicitDocPath(path) ? [name] : []));
   docPathConstantsByFile.set(file, names);
   return names;
+}
+
+function isRepoRootExpr(file: string, expr: string): boolean {
+  return climbsToRepoRoot(file, expr) || ROOT_LOOKUP_ONLY.test(expr);
 }
 
 const rootConstantsByFile = new Map<string, readonly string[]>();
@@ -117,19 +138,67 @@ function rootConstantsOf(file: string): readonly string[] {
   if (known !== undefined) return known;
   const code = readFileSync(file, "utf8").replace(COMMENT_LINE, "");
   const names = [...code.matchAll(EXPORTED_ROOT_LINE)]
-    .flatMap(([, name = "", expr = ""]) => (climbsToRepoRoot(file, expr) ? [name] : []));
+    .flatMap(([, name = "", expr = ""]) => (isRepoRootExpr(file, expr) ? [name] : []));
   rootConstantsByFile.set(file, names);
   return names;
 }
 
-function climbsToRepoRoot(file: string, code: string): boolean {
-  const climbs = [...code.matchAll(DIRNAME_CLIMB), ...code.matchAll(URL_CLIMB)];
-  return climbs.some((match) => {
+function leadingJoinedArgs(rest: string): {
+  readonly segments: readonly string[];
+  readonly firstId: string | undefined;
+} {
+  const segments: string[] = [];
+  let cursor = rest;
+  let firstId: string | undefined;
+  for (;;) {
+    const quoted = /^\s*,\s*["'`]([^"'`\s]+)["'`]/u.exec(cursor);
+    if (quoted !== null) {
+      segments.push((quoted[1] ?? "").replace(TEMPLATE_PART, "x"));
+      cursor = cursor.slice(quoted[0].length);
+      continue;
+    }
+    if (segments.length === 0) {
+      const idMatch = /^\s*,\s*(\w+)\b/u.exec(cursor);
+      if (idMatch !== null) firstId = idMatch[1];
+    }
+    break;
+  }
+  return { segments, firstId };
+}
+
+function inspectClimbs(
+  file: string,
+  code: string,
+  docConstNames: readonly string[],
+): { readonly climbsToRoot: boolean; readonly pointsAtDocs: boolean } {
+  const docs = new Set(docConstNames);
+  let climbsToRoot = false;
+  let pointsAtDocs = false;
+  for (const match of code.matchAll(DIRNAME_CLIMB)) {
     const [, steps = ""] = match;
-    if (/^\s*,\s*["'`]/u.test(code.slice(match.index + match[0].length))) return false;
-    const segments = steps.split(/[\s,"'`]+/u).filter((step) => step.length > 0);
-    return resolve(dirname(file), ...segments) === REPO_ROOT;
-  });
+    const climbSegments = steps.split(/[\s,"'`]+/u).filter((step) => step.length > 0);
+    const baseAbs = resolve(dirname(file), ...climbSegments);
+    const rest = code.slice(match.index + match[0].length);
+    const { segments, firstId } = leadingJoinedArgs(rest);
+    if (segments.length > 0) {
+      if (isExplicitDocPath(toRepoPath(resolve(baseAbs, ...segments)))) pointsAtDocs = true;
+      continue;
+    }
+    if (baseAbs === REPO_ROOT) {
+      if (firstId !== undefined && docs.has(firstId)) pointsAtDocs = true;
+      climbsToRoot = true;
+    }
+  }
+  for (const match of code.matchAll(URL_CLIMB)) {
+    const [, steps = ""] = match;
+    const climbSegments = steps.split(/[\s,"'`]+/u).filter((step) => step.length > 0);
+    if (resolve(dirname(file), ...climbSegments) === REPO_ROOT) climbsToRoot = true;
+  }
+  return { climbsToRoot, pointsAtDocs };
+}
+
+function climbsToRepoRoot(file: string, code: string): boolean {
+  return inspectClimbs(file, code, []).climbsToRoot;
 }
 
 function isObjectKey(code: string, start: number, end: number): boolean {
@@ -172,11 +241,11 @@ function joinsRootWithDoc(
   rootNames: readonly string[],
   docConstNames: readonly string[],
 ): boolean {
-  if (rootNames.length === 0) return false;
   const roots = new Set(rootNames);
   const docs = new Set(docConstNames);
+  const isRoot = (id: string): boolean => id === "process.cwd()" || roots.has(id);
   for (const [, rootId = "", rawArgs = ""] of code.matchAll(JOIN_CALL)) {
-    if (!roots.has(rootId)) continue;
+    if (!isRoot(rootId)) continue;
     const args = rawArgs.split(",").map((part) => part.trim());
     const first = args[0] ?? "";
     const idMatch = LEADING_ID.exec(first);
@@ -187,7 +256,13 @@ function joinsRootWithDoc(
       if (seg === null) break;
       segments.push((seg[1] ?? "").replace(TEMPLATE_PART, "x"));
     }
-    if (segments.length > 0 && isDocOrDocsDir(segments.join("/"))) return true;
+    if (segments.length > 0 && isExplicitDocPath(segments.join("/"))) return true;
+  }
+  for (const [, rootId = "", rawSuffix = ""] of code.matchAll(TEMPLATE_WITH_ROOT)) {
+    if (!isRoot(rootId)) continue;
+    const wholeId = /^\$\{\s*(\w+)\s*\}(?:\/|$)/u.exec(rawSuffix);
+    if (wholeId !== null && docs.has(wholeId[1] ?? "")) return true;
+    if (isExplicitDocPath(rawSuffix.replace(TEMPLATE_PART, "x"))) return true;
   }
   return false;
 }
@@ -199,20 +274,28 @@ function readFacts(file: string, source: string): SourceFacts {
   for (const match of code.matchAll(QUOTED_PATH)) {
     const path = (match[1] ?? "").replace(TEMPLATE_ROOT, "").replace(TEMPLATE_PART, "x");
     if (path.startsWith(".")) {
-      if (isDocOrDocsDir(toRepoPath(resolve(dirname(file), path)))) pointsAtDocs = true;
+      if (isExplicitDocPath(toRepoPath(resolve(dirname(file), path)))) pointsAtDocs = true;
     } else if (!isObjectKey(code, match.index, match.index + match[0].length) && isDocOrDocsDir(path)) {
       namesDocs = true;
     }
   }
+  for (const [, rawTarget = ""] of code.matchAll(DIRECT_DOC_READ)) {
+    if (isExplicitDocPath(rawTarget.replace(TEMPLATE_PART, "x"))) pointsAtDocs = true;
+  }
   const importedDocs = importedConstants(file, code, docPathConstantsOf);
   const localDocs = [...code.matchAll(LOCAL_PATH)]
-    .flatMap(([, name = "", path = ""]) => (isDocOrDocsDir(path) ? [name] : []));
+    .flatMap(([, name = "", path = ""]) => (isExplicitDocPath(path) ? [name] : []));
+  const allDocConsts = [...importedDocs, ...localDocs];
   const importedRoots = importedConstants(file, code, rootConstantsOf);
+  const localRoots = [...code.matchAll(LOCAL_ROOT_LINE)]
+    .flatMap(([, name = "", expr = ""]) => (isRepoRootExpr(file, expr) ? [name] : []));
+  const allRoots = [...importedRoots, ...localRoots];
+  const climb = inspectClimbs(file, code, allDocConsts);
   return {
-    pointsAtDocs,
+    pointsAtDocs: pointsAtDocs || climb.pointsAtDocs,
     namesDocs: namesDocs || importedDocs.length > 0,
-    findsRepoRoot: ROOT_BY_LOOKUP.test(code) || climbsToRepoRoot(file, code),
-    joinsImportedRootWithDoc: joinsRootWithDoc(code, importedRoots, [...importedDocs, ...localDocs]),
+    findsRepoRoot: ROOT_BY_LOOKUP.test(code) || climb.climbsToRoot,
+    joinsImportedRootWithDoc: joinsRootWithDoc(code, allRoots, allDocConsts),
     supportFiles: [...code.matchAll(RELATIVE_IMPORT)]
       .map(([, specifier = ""]) => resolve(dirname(file), specifier))
       .filter((target) => isTestSupportFile(target) && existsSync(target)),
