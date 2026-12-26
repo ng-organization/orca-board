@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import { compareCodeUnitOrder } from "../../quality/check-shared.ts";
@@ -11,6 +12,13 @@ import {
 } from "./replay-failures.ts";
 
 const TEST_FILE_PATTERN = /\.test\.tsx?$/u;
+const VITEST_NO_TEST_FILES_LINE = /^No test files found, exiting with code 1$/u;
+
+function hasVitestNoTestFilesLine(output: string): boolean {
+  return stripVTControlCharacters(output)
+    .split(/\r?\n/u)
+    .some((line) => VITEST_NO_TEST_FILES_LINE.test(line));
+}
 
 const MessagesSchema = z.array(z.string());
 
@@ -228,13 +236,12 @@ export function evaluateOldCodeTestRun(params: {
       suiteLoadFailures: [],
     };
   }
-  const noTestsMatched = /No test files found/iu.test(
-    `${params.stdout}\n${params.stderr}`,
-  );
-  if (
-    noTestsMatched ||
-    (params.report !== null && params.report.moduleCount === 0)
-  ) {
+  const noTestsMatched =
+    params.report === null
+      ? hasVitestNoTestFilesLine(params.stdout) ||
+        hasVitestNoTestFilesLine(params.stderr)
+      : params.report.moduleCount === 0;
+  if (noTestsMatched) {
     return {
       ok: false,
       failureKind: "not_executed",
