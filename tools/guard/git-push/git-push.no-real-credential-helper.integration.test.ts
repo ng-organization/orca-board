@@ -29,23 +29,20 @@ async function readCredentialHelpers(
   return res.stdout.replace(/\n$/u, "").split("\n");
 }
 
-function expectHelpersCleared(values: readonly string[]): void {
-  expect(values).toContain("");
-  expect(values.at(-1)).toBe("");
-}
-
 it("推送夹具：清理环境变量后，credential.helper 含空值且最后一个为空值", async () => {
   const fx = await createGitPushFixture();
   onTestFinished(fx.cleanup);
   const values = await readCredentialHelpers(fx.realGitPath, fx.localRepo, fx.baseEnv);
-  expectHelpersCleared(values);
+  expect(values).toContain("");
+  expect(values.at(-1)).toBe("");
 });
 
 it("安装替身夹具：清理环境变量后，credential.helper 含空值且最后一个为空值", async () => {
   const installed = await createInstalledShimFixture();
   onTestFinished(installed.installer.cleanup);
   const values = await readCredentialHelpers(installed.realGitPath, installed.localRepo, installed.baseEnv);
-  expectHelpersCleared(values);
+  expect(values).toContain("");
+  expect(values.at(-1)).toBe("");
 });
 
 it("AskAgainRepos 夹具：清理环境变量后，credential.helper 含空值且最后一个为空值", async () => {
@@ -61,7 +58,8 @@ it("AskAgainRepos 夹具：清理环境变量后，credential.helper 含空值�
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
   });
-  expectHelpersCleared(values);
+  expect(values).toContain("");
+  expect(values.at(-1)).toBe("");
 });
 
 it("RolePushLab 夹具：清理环境变量后，credential.helper 含空值且最后一个为空值", async () => {
@@ -73,5 +71,6 @@ it("RolePushLab 夹具：清理环境变量后，credential.helper 含空值且�
     PATH: process.env["PATH"],
     HOME: box.homeDir,
   });
-  expectHelpersCleared(values);
+  expect(values).toContain("");
+  expect(values.at(-1)).toBe("");
 });
