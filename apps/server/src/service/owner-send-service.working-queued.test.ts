@@ -164,12 +164,14 @@ const NEXT_IN_SEAT = withInstanceKey(makeRuntime("idle", {
   foreground: { name: "claude", pid: 200, argv: ["claude"], cwd: "/workspace/demo" },
 }));
 const UNKNOWN_IN_SEAT = makeRuntime("idle", { foreground: null });
+const REBUILT_UNKNOWN = withInstanceKey(makeRuntime("idle", { created_ms: 1_700_000_060_000, pid: 200, foreground: null }));
 
 it.each([
   { name: "一直是发话时那个 AI", seen: [SEAT], expectsKey: true, sent: true },
   { name: "收到请求时终端里已经换了人", seen: [NEXT_IN_SEAT], expectsKey: true, sent: false },
   { name: "核对到一半才换了人", seen: [SEAT, NEXT_IN_SEAT], expectsKey: true, sent: false },
   { name: "后台不知道现在是谁，不判换人", seen: [UNKNOWN_IN_SEAT], expectsKey: true, sent: true },
+  { name: "终端已经重建过，只是前台程序一时读不到", seen: [REBUILT_UNKNOWN], expectsKey: true, sent: false },
   { name: "旧页面没带这个值，照旧送", seen: [NEXT_IN_SEAT], expectsKey: false, sent: true },
 ])("送之前核对 expectedInstanceKey：$name", async ({ seen, expectsKey, sent }) => {
   const h = makeOwnerSendHarness("idle", true);
