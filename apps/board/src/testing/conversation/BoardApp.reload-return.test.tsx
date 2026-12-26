@@ -25,6 +25,13 @@ import {
   buildOverviewAlertNavigateUrl,
   writePendingAlertClick,
 } from "../../alerts/service-worker-alert-cache.ts";
+import {
+  findTextNode,
+  fireMouseSelection,
+  getQuoteButton,
+  pressQuoteButton,
+  selectSubstring,
+} from "../../conversation/messages/quote-selection-test-fixture.tsx";
 import { createBrowserCredentialStore, type CredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { BoardEventFeed } from "../board-alerts/board-alerts-render-test-fixture.tsx";
@@ -594,6 +601,22 @@ function makeMapleQuestion(id: string): PendingQuestion {
   };
 }
 
+/** 从现在起 /health 先压着不回，release 以后才照平常回答。 */
+function holdHealthReplies(): { readonly release: () => void } {
+  const answer = globalThis.fetch;
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    await gate;
+    return answer(input, init);
+  });
+  return { release: () => { release(); } };
+}
+
+function openConversationText(): string {
+  return screen.queryByTestId("conversation-view")?.textContent ?? "";
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   resetBrowserState();
@@ -810,6 +833,105 @@ describe.each(VIEWPORTS)("$name $width×$height", (view) => {
       expect(scene.reloadSpy, "同一个页面第二次碰到接口升到 v3 时照样自动刷新换到新版").toHaveBeenCalledTimes(2);
     });
   });
+
+  it("接口版本对不上、正在查后台版本的空当里打了字，也不能自动刷新——/health 还没回时输入草稿，回了以后不刷新、字还在、横幅提示先复制；清空后照常自动刷新", async () => {
+    const scene = mountReloadableScene({ view });
+    await waitForBaseline(scene.health);
+    await scene.openAgent(CODER_ID);
+    const textarea = await findComposerTextarea();
+    const health = holdHealthReplies();
+    scene.triggerStreamVersionMismatch("contract-v2", "b2");
+    await flushAsync();
+    // 不等 /health 就刷新的做法没有这个空当。
+    if (scene.reloadSpy.mock.calls.length > 0) return;
+
+    fireEvent.change(textarea, { target: { value: REAL_DRAFT } });
+    health.release();
+    await expectStillNoReload(scene.reloadSpy);
+    expect(textarea.value).toBe(REAL_DRAFT);
+    expect((await findHoldMismatchBanner(ZH_HOLD_COPY)).textContent).not.toMatch(ZH_HOLD_COPY.reloading);
+
+    fireEvent.change(textarea, { target: { value: "" } });
+    await waitFor(() => { expect(scene.reloadSpy).toHaveBeenCalledTimes(1); });
+  });
+
+  it("后台一直不回 /health 时，接口版本对不上也要在 30 秒内刷新，不能一直挂着「正在刷新看板」", async () => {
+    const scene = mountReloadableScene({ view });
+    await waitForBaseline(scene.health);
+    await scene.openAgent(HELPER_ID);
+    holdHealthReplies();
+    scene.triggerStreamVersionMismatch("contract-v2", "b2");
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(scene.reloadSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("记着的对话已不在、又有置顶时，刷新后跟平常没选中时打开的样子一样", async () => {
+    const scene = mountReloadableScene({ view, roster: { pinCedar: true } });
+    await waitFor(() => { expect(openConversationText()).toContain(CEDAR_NAME); });
+    await scene.openAgent(HELPER_ID);
+
+    scene.reloadPage({ roster: { pinCedar: true, omitAgentIds: [HELPER_ID] } });
+    await waitFor(() => { expect(openConversationText(), "平常没选中时会打开置顶的那个").toContain(CEDAR_NAME); });
+    expectNoAlerts();
+  });
+
+  it("正看着的对话是打开看板时自动点开的置顶，取消置顶后刷新仍回到它", async () => {
+    const scene = mountReloadableScene({ view, roster: { pinCedar: true } });
+    await waitFor(() => { expect(openConversationText()).toContain(CEDAR_NAME); });
+
+    scene.reloadPage({ roster: {} });
+    await waitFor(() => { expect(openConversationText()).toContain(CEDAR_NAME); });
+  });
+
+  it("浏览器存储被禁用、刷新后版本仍对不上时也不许反复刷新——连着重开四次，自动刷新总共不超过一次", async () => {
+    blockBrowserStorages("methods-throw");
+    const scene = mountReloadableScene({ view });
+    await scene.openAgent(HELPER_ID);
+    scene.triggerStreamVersionMismatch("contract-v2", "b2");
+    await flushAsync();
+    for (let round = 0; round < 4; round += 1) {
+      scene.reloadPage({ streamMismatchOnConnect: true, mismatchServerVersion: "contract-v2" });
+      await flushAsync();
+    }
+    expect(scene.reloadSpy.mock.calls.length).toBeLessThanOrEqual(1);
+  });
+
+  it("待取提醒要去乙对话时，不先打开记着的甲对话、不把甲的新回复误标成已读", async () => {
+    const caches = createFakeCacheStorage(BOARD_ORIGIN);
+    vi.stubGlobal("caches", caches);
+    const scene = mountReloadableScene({ view, roster: { cedarStatus: "new_reply" } });
+    await scene.openAgent(CODER_ID);
+    const markReadBefore = scene.backend.cedarMarkReadCalls;
+    await writePendingAlertClick({
+      caches,
+      origin: BOARD_ORIGIN,
+      clickId: "click-pickup-maple-2",
+      safeUrl: `/?agent=${encodeURIComponent(HELPER_ID)}&focus=waiting`,
+      target: { agentId: HELPER_ID, focus: "waiting", questionId: null },
+      clickedAtMs: Date.now(),
+    });
+    scene.reloadPage({ roster: { cedarStatus: "new_reply" } });
+    await waitFor(() => { expect(openConversationText()).toContain(MAPLE_NAME); });
+    expect(scene.backend.cedarMarkReadCalls).toBe(markReadBefore);
+  });
+});
+
+it("只剩一条引用没发时先不刷新，把引用移除后照常自动刷新", async () => {
+  enterView(DESKTOP_VIEW);
+  const scene = mountReloadableScene({ view: DESKTOP_VIEW });
+  await scene.openAgent(CODER_ID);
+  const reply = await screen.findByTestId("block-assistant-b-reply");
+  selectSubstring(findTextNode(reply, "All done!"), "All done!");
+  fireMouseSelection(reply);
+  pressQuoteButton(getQuoteButton("zh-CN"));
+  const removeQuote = await screen.findByRole("button", { name: "移除引用" });
+  scene.triggerStreamVersionMismatch("contract-v2", "b2");
+  await expectStillNoReload(scene.reloadSpy);
+  await findHoldMismatchBanner(ZH_HOLD_COPY);
+
+  fireEvent.click(removeQuote);
+  await flushAsync();
+  expect(scene.reloadSpy, "没发的都清空了就照常自动刷新").toHaveBeenCalledTimes(1);
 });
 
 it("所有未发内容种类（已传图片、答题卡自由回答、正在重试或未送出的消息）与接口更新走同一道关卡，且英文横幅同样不含正在刷新字样——三种非文本草稿与英文草稿遇到 426 均暂缓自动刷新", async () => {
