@@ -4,15 +4,16 @@ import {
 } from "@orca-board/contract";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
+import type { StoragePort } from "../adapters/sqlite-store.ts";
+import type { BoardService } from "./board-service.ts";
 import { closeBaseUnlessLaunching } from "./work-group-base-terminal.ts";
 import { resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
 import { pruneDesktopRegistry, resolveDesktopRegistryWorktrees, type DesktopRegistryPath, type DesktopRegistryWorktree } from "./work-group-desktop-registry.ts";
 import { dropGroupBranch } from "./work-group-disband-branches.ts";
 import { removeDisbandedWorktree } from "./work-group-disband-cleanup.ts";
-import { getEffectiveCwd } from "./board-reconciler.ts";
-import { isPathInside } from "./work-group-gc-exec.ts";
+import { checkFreshLiveTerminalsInside } from "./work-group-gc-rules.ts";
 import { findOwnLead, findTerminalHold, findUnusedBase } from "./work-group-disband-terminals.ts";
-import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
+import { buildStrictMachineLookupFromViews, resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 /** 解散时收这个组自己建的东西：工作目录、本地分支、自己起的负责人。 */
 interface DisbandOwnDeps {
@@ -21,20 +22,51 @@ interface DisbandOwnDeps {
   readonly desktopRegistryPath?: DesktopRegistryPath;
 }
 
+interface LiveViewDeps extends DisbandOwnDeps {
+  readonly boardService: Pick<BoardService, "listMachineStates">;
+  readonly store: Pick<StoragePort, "ensureMachineCode">;
+  readonly nowIso: string;
+}
+
 type KeptBranch = NonNullable<DisbandWorkGroupOutput["keptBranches"]>[number];
 
-/** 现查这个目录里有没有活终端；名单取不到会抛错，解散停在这里可以重来。 */
-async function hasLiveTerminalInside(ctx: DisbandOwnDeps, tree: { readonly machineCode: string; readonly worktreePath: string }, machineCtx: MachineLookupContext): Promise<boolean> {
-  const { terminals } = await ctx.herdrClient.listTerminals(true);
-  return terminals.some((item) => item.state === "live" && resolveTerminalRef(item.address, machineCtx).terminalId.startsWith(`${tree.machineCode}:`)
-    && [item.cwd, getEffectiveCwd(item)].some((cwd) => isPathInside(cwd, tree.worktreePath)));
+/** 现查这个目录里有没有活终端（含符号链接真实路径）；名单取不到会抛错，解散停在这里可以重来。 */
+async function hasLiveTerminalInside(
+  ctx: LiveViewDeps,
+  tree: { readonly machine: string; readonly machineCode: string; readonly worktreePath: string },
+): Promise<boolean> {
+  let listError: Error | undefined;
+  const result = await checkFreshLiveTerminalsInside(
+    { client: ctx.herdrClient },
+    {
+      machine: tree.machine,
+      machineCode: tree.machineCode,
+      targetPath: tree.worktreePath,
+      readLiveView: async () => {
+        try {
+          const listed = await ctx.herdrClient.listTerminals(true);
+          return {
+            terminals: listed.terminals,
+            machineCtx: buildStrictMachineLookupFromViews({
+              boardService: ctx.boardService, store: ctx.store, machines: listed.machines, nowIso: ctx.nowIso,
+            }),
+          };
+        } catch (err: unknown) {
+          listError = err instanceof Error ? err : new Error(String(err));
+          throw listError;
+        }
+      },
+    },
+  );
+  if (listError !== undefined) throw listError;
+  return result.state !== "clear";
 }
 
 /** 目录确实不在了的才去桌面工人注册表里剔；其余状态都是留下了，条目不许动。 */
 const GONE_STATUSES: ReadonlySet<WorkGroupDisbandWorktreeItem["status"]> = new Set(["removed", "already_absent"]);
 
 export async function cleanupRegisteredWorktrees(
-  ctx: DisbandOwnDeps,
+  ctx: LiveViewDeps,
   groupId: WorkGroupDocGroupId,
   worktrees: readonly WorkGroupWorktreeRecord[],
   machineCtx: MachineLookupContext,
@@ -48,7 +80,7 @@ export async function cleanupRegisteredWorktrees(
   const registryDeps = { client: ctx.herdrClient, logger: ctx.logger, registryPath: ctx.desktopRegistryPath };
   const cleaned: (DesktopRegistryWorktree & WorkGroupDisbandWorktreeItem)[] = [];
   for (const wt of await resolveDesktopRegistryWorktrees(registryDeps, registered)) {
-    const occupied = (): Promise<boolean> => hasLiveTerminalInside(ctx, wt, machineCtx);
+    const occupied = (): Promise<boolean> => hasLiveTerminalInside(ctx, wt);
     const outcome = await removeDisbandedWorktree(ctx, { groupId, machine: wt.machine, repoPath: wt.repoPath, worktreePath: wt.worktreePath, branch: wt.branch, force, occupied });
     cleaned.push({ ...wt, ...outcome });
   }
