@@ -2,6 +2,7 @@
 import { expect, it } from "vitest";
 import {
   JOURNAL_ENTRY_KINDS,
+  JOURNAL_NOTE_KINDS,
   groupDisbandedJournalId,
   groupStartedJournalId,
   handedOverJournalId,
@@ -66,4 +67,10 @@ it("终端从「起角色」的编号读得回来，带不带创建时刻都行�
   expect(parseRoleStartedJournalId(roleStartedJournalId(TERMINAL))).toEqual(TERMINAL);
   expect(parseRoleStartedJournalId("m2:t_9")).toEqual({ terminalId: "m2:t_9", createdMs: null });
   expect(parseRoleStartedJournalId("box/t_9")).toBeNull();
+});
+
+it("命令行可写入类型不含后端记录类型，仓库 owner 不接受带点的主机名", () => {
+  expect(JOURNAL_NOTE_KINDS).not.toContain("group_started");
+  expect(JOURNAL_NOTE_KINDS).not.toContain("merged");
+  expect(isValidJournalId("merged", "host.local/term#7")).toBe(false);
 });

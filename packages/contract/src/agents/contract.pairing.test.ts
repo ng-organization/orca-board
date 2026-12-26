@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { contract, listContractProcedures, parseJson, type AnyContractRouter } from "../index.ts";
+import { RestrictedCredentialFileSchema, contract, listContractProcedures, parseJson, type AnyContractRouter } from "../index.ts";
 
 const ProcedureMetaSchema = z.looseObject({ access: z.looseObject({ auth: z.string() }) });
 const OPENAPI_FILE = resolve(import.meta.dirname, "../../../../docs/reference/openapi.json");
@@ -69,4 +69,9 @@ describe("#575 第 5 条：配对接口并进主接口，免凭证的只剩 pair
   it("第 5 条：OpenAPI 文档里不要求凭证（security 为空）的操作只有 pairing.exchange", () => {
     expect(listOpenApiOperations().filter((op) => !op.needsBearer).map((op) => op.operationId)).toEqual(["pairing.exchange"]);
   });
+});
+
+it("受限凭证文件契约严格拒绝裸交办人 { token } 对象", () => {
+  const bareOwnerToken = { token: "orca_test_owner_token_12345678901234567890" };
+  expect(RestrictedCredentialFileSchema.safeParse(bareOwnerToken).success).toBe(false);
 });

@@ -243,3 +243,16 @@ describe("验收 4：没有换号工具或没有绑定时退回默认账号", ()
     });
   });
 });
+
+it("角色本身没有配置账号时，即使开了借号也不检查可借账号的命令", () => {
+  const program = {
+    id: "claude",
+    mode: "cli" as const,
+    adapter: "builtin:claude_code" as const,
+    command: ["wrong-tool"],
+    modelCheckCommand: undefined,
+  };
+  const bindings = contract.AccountBindingTableSchema.parse([{ machineId: "m1", accountAlias: "spare", adapter: "cswap", accountRef: "9", lendable: true }]);
+  expect(contract.findAccountCommandProblems(program, { accountAlias: undefined, allowBorrowExpiring: true }, bindings)).toEqual([]);
+  expect(contract.findAccountCommandProblems(program, { accountAlias: "own", allowBorrowExpiring: true }, bindings)).toHaveLength(1);
+});

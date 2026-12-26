@@ -186,6 +186,7 @@ it.each(["claude-sonnet-4-5", "gpt-oss-120b"])(
 
 it.each([
   { label: "agy 跑 Gemini 模型", withPool: true, modelName: "gemini-3-pro-high" },
+  { label: "含第一方关键词的混合名称", withPool: true, modelName: "gemini-claude-bridge" },
   { label: "账号没有 third_party 附加池", withPool: false, modelName: "claude-sonnet-4-5" },
 ])("#769 标准 3：selectAccountQuotaWindowsForModel 无匹配时回落主窗口（$label）", ({ withPool, modelName }) => {
   expect(pickedWindows(agyAccount(withPool), modelName)).toEqual({ main: "all", thirdParty: "none" });

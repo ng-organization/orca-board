@@ -1,8 +1,9 @@
 // 验收：单个 AI 的账号额度分「查到了」「这种 AI 不报」「没查到」三种，没查到必须带固定的原因词；额度页按账号列的仍只收原来 10 个词。
 // 新状态、新词一律当成普通 JSON 交给 schema 解析。
 import { expect, it } from "vitest";
+import { z } from "zod";
 import {
-  CONTEXT_USAGE_UNKNOWN_REASONS, GetAgentQuotaOutputSchema, QuotaAccountSchema, QuotaProviderGroupSchema, QuotaUnavailableWindowSchema, UNKNOWN_REASONS,
+  CONTEXT_USAGE_UNKNOWN_REASONS, GetAgentQuotaOutputSchema, QuotaAccountSchema, QuotaProviderGroupSchema, QuotaUnavailableWindowSchema, UNKNOWN_REASONS, scrubEmailFromAgentQuotaOutput,
 } from "../index.ts";
 
 const AT = "2026-12-23T01:00:00.000Z";
@@ -81,4 +82,24 @@ it.each(CONTEXT_USAGE_UNKNOWN_REASONS)("[照旧][契约] 对话那一套的词 %
 it.each(LISTING_REASONS)("[照旧][契约] 原来的词 %s，单个 AI 的额度和额度页都收", (word) => {
   expect(agentOk(unavailable(word))).toBe(true);
   expect(listingPlacesAccepting(word)).toEqual(["window", "account", "group", "refreshError"]);
+});
+
+it("脱敏时状态和原因联动：unavailable 缺原因补 no_data，非 unavailable 带原因清成 null", () => {
+  const AgentQuotaArgSchema = z.custom<Parameters<typeof scrubEmailFromAgentQuotaOutput>[0]>();
+  const dirtyUnavailable = AgentQuotaArgSchema.parse({
+    ...NOT_MATCHED,
+    status: "unavailable",
+    unavailableReason: "user@example.test",
+  });
+  const scrubbedUnavailable = scrubEmailFromAgentQuotaOutput(dirtyUnavailable);
+  expect(scrubbedUnavailable.output.status).toBe("unavailable");
+  expect(scrubbedUnavailable.output.unavailableReason).toBe("no_data");
+
+  const dirtyMatched = AgentQuotaArgSchema.parse({
+    ...MATCHED,
+    unavailableReason: "timeout",
+  });
+  const scrubbedMatched = scrubEmailFromAgentQuotaOutput(dirtyMatched);
+  expect(scrubbedMatched.output.status).toBe("matched");
+  expect(scrubbedMatched.output.unavailableReason).toBeNull();
 });
