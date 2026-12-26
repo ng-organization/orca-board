@@ -5,7 +5,7 @@ const HOME_STOP_CHARS = "\\s\"'`<>)}\\]\\x2c;:";
 export const DOT_START_GUARD =
   "(?=\\.)(?<!\\.)(?<!(?<![A-Za-z0-9_.])\\.{1,2}[\\\\/]+)";
 const REL_DOTS_POSIX = `${DOT_START_GUARD}(?:\\.\\/+)*\\.\\.\\/+(?:\\.{1,2}\\/+)*`;
-const REL_DOTS_WIN = `${DOT_START_GUARD}(?:\\.\\\\+)*\\.\\.\\\\+(?:\\.{1,2}\\\\+)*`;
+const REL_DOTS_WIN = `${DOT_START_GUARD}(?=[^${HOME_STOP_CHARS}]*\\\\)(?:\\.[\\\\/]+)*\\.\\.[\\\\/]+(?:\\.{1,2}[\\\\/]+)*`;
 const POSIX_ACCOUNT =
   `(?!(?:\\.\\.?|~)(?:\\/|[${HOME_STOP_CHARS}]|$))[^/${HOME_STOP_CHARS}]+`;
 const WIN_ACCOUNT =
@@ -15,14 +15,14 @@ const POSIX_HOME_ABS_TARGET =
 const POSIX_HOME_REL_TARGET =
   `(?:(?:home|Users)\\/+(?:\\.\\/+)*${POSIX_ACCOUNT}(?=\\/)|root(?=\\/))`;
 const WIN_HOME_REL_TARGET =
-  `(?:(?:home|Users)\\\\+(?:\\.\\\\+)*${WIN_ACCOUNT}(?=\\\\)|root(?=\\\\))`;
+  `(?:(?:home|Users)[\\\\/]+(?:\\.[\\\\/]+)*${WIN_ACCOUNT}(?=[\\\\/])|root(?=[\\\\/]))`;
 
 export const FILE_URI_HOME_PATH_SOURCE =
   `file:\\/\\/[^/${HOME_STOP_CHARS}]*\\/+(?:(?:home|Users)\\/+(?:\\.\\/+)*${POSIX_ACCOUNT}|root(?=\\/|[${HOME_STOP_CHARS}]|$)|[A-Za-z]:[\\\\/]+Users[\\\\/]+(?:\\.[\\\\/]+)*${WIN_ACCOUNT})`;
 export const POSIX_HOME_PATH_SOURCE =
-  `(^|[^A-Za-z0-9_.~/-])\\/+${POSIX_HOME_ABS_TARGET}|${REL_DOTS_POSIX}${POSIX_HOME_REL_TARGET}|${REL_DOTS_WIN}${WIN_HOME_REL_TARGET}`;
+  `(^|[^A-Za-z0-9_.~/-])\\/+${POSIX_HOME_ABS_TARGET}|${REL_DOTS_POSIX}${POSIX_HOME_REL_TARGET}`;
 export const WINDOWS_HOME_PATH_SOURCE =
-  `(^|[^A-Za-z0-9_.~\\\\/-])[A-Za-z]:[\\\\/]+Users[\\\\/]+(?:\\.[\\\\/]+)*${WIN_ACCOUNT}`;
+  `(^|[^A-Za-z0-9_.~\\\\/-])[A-Za-z]:[\\\\/]+Users[\\\\/]+(?:\\.[\\\\/]+)*${WIN_ACCOUNT}|${REL_DOTS_WIN}${WIN_HOME_REL_TARGET}`;
 
 const FILE_URI_HOME_PATH_PATTERN = new RegExp(FILE_URI_HOME_PATH_SOURCE, "iu");
 const POSIX_HOME_PATH_PATTERN = new RegExp(POSIX_HOME_PATH_SOURCE, "u");

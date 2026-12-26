@@ -39,8 +39,8 @@ function scrubExplicitHomeDir(text: string, homeDir: string | undefined): string
     return text;
   }
   const rootPrefix = hasDrivePrefix
-    ? "(?:(?<![A-Za-z0-9])[A-Za-z]:)?(?<![\\\\/])[\\\\/]+"
-    : "(?<![\\\\/])[\\\\/]+";
+    ? "(?:(?<![A-Za-z0-9_])[A-Za-z]:)?(?<!file:)(?<![\\\\/])[\\\\/]+"
+    : "(?:(?<=file:\\/\\/)|(?<!file:)(?<![\\\\/]))[\\\\/]+";
   const body = segments.map(escapeRegexLiteral).join("[\\\\/]+(?:\\.[\\\\/]+)*");
   const flags = segments.length === 1 ? "gu" : "giu";
   const pattern = new RegExp(
