@@ -23,6 +23,7 @@ const DEFAULT_LIMITS = {
   stallMinutes: 20,
   backgroundWaitMinutes: 60,
   liaisonWaitMinutes: 20,
+  parentWaitMinutes: 5,
   quotaRelaunchGapMinutes: 10,
   newGroupGraceSeconds: 180,
   supervisorIntervalSeconds: 30,
@@ -104,6 +105,15 @@ describe("#1168 后台命令满多久叫醒上级", () => {
   });
 });
 
+describe("#1965 等上级满多久（parent_wait_minutes）", () => {
+  it("#1965 本机只覆写 parent_wait_minutes 时别的保持默认，上下边界都收", async () => {
+    for (const minutes of [1, 5, 1440]) {
+      const changed = await loadWith([COMMENT, "", "[limits]", `parent_wait_minutes = ${String(minutes)}`]);
+      expect(limitsOf(changed)).toEqual({ ...DEFAULT_LIMITS, parentWaitMinutes: minutes });
+    }
+  });
+});
+
 describe("#1028 标准2：[main_ahead] 合并与默认过滤规则", () => {
   it("#1028 标准2：[main_ahead.demo] 只写 repo_dir 与 deployed_dir 时补齐 remote、branch、ignorePatterns", async () => {
     const config = await loadWith([COMMENT, "", DEMO_HEADER, DEMO_REPO, DEMO_DEPLOYED]);
@@ -154,6 +164,9 @@ const LIMITS_CASES: readonly LimitsCase[] = [
   limitsCase("写 0（background_wait_minutes = 0）", "background_wait_minutes = 0", /^limits\.background_wait_minutes$/u),
   limitsCase("写小数（background_wait_minutes = 1.5）", "background_wait_minutes = 1.5", /^limits\.background_wait_minutes$/u),
   limitsCase("超上限（background_wait_minutes = 1441）", "background_wait_minutes = 1441", /^limits\.background_wait_minutes$/u),
+  limitsCase("写 0（parent_wait_minutes = 0）", "parent_wait_minutes = 0", /^limits\.parent_wait_minutes$/u),
+  limitsCase("写小数（parent_wait_minutes = 1.5）", "parent_wait_minutes = 1.5", /^limits\.parent_wait_minutes$/u),
+  limitsCase("超上限（parent_wait_minutes = 1441）", "parent_wait_minutes = 1441", /^limits\.parent_wait_minutes$/u),
   limitsCase("写负数（new_group_grace_seconds = -1）", "new_group_grace_seconds = -1", /^limits\.new_group_grace_seconds$/u),
   limitsCase("写小数（quota_relaunch_gap_minutes = 1.5）", "quota_relaunch_gap_minutes = 1.5", /^limits\.quota_relaunch_gap_minutes$/u),
   limitsCase("超上限（stall_minutes = 2000）", "stall_minutes = 2000", /^limits\.stall_minutes$/u),
@@ -236,7 +249,7 @@ async function readBack(key: string, field: string, values: readonly number[]): 
 }
 
 describe("电脑忙不忙的两项界线：machine_max_load_per_core、machine_min_available_mem_pct", () => {
-  it("标准 1、5：默认表写着 1.5 和 15，不加本机覆盖读出同样的值，限额项只多这两项", async () => {
+  it("标准 1、5：默认表写着 1.5 和 15，不加本机覆盖读出与 DEFAULT_LIMITS 一致的值", async () => {
     expect(bundled).toMatch(/^machine_max_load_per_core = 1\.5$/mu);
     expect(bundled).toMatch(/^machine_min_available_mem_pct = 15$/mu);
     expect((await loadOrchestrationConfig()).limits).toEqual(DEFAULT_LIMITS);
