@@ -364,10 +364,11 @@ function measureValueLinesUntil(
 
   let counted = startCount;
   const hasNewline = text.includes("\n");
-  for (const span of lineSpans) {
+  const lastSpanIdx = lineSpans.length - 1;
+  for (const [idx, span] of lineSpans.entries()) {
     const spanText = span.textContent;
     if (spanText.length === 0) {
-      if (!hasNewline) continue;
+      if (!hasNewline || idx === lastSpanIdx) continue;
       counted += 1;
       if (counted >= targetLines) {
         return {
@@ -925,6 +926,9 @@ function collectResizeTargets(dockEl: HTMLElement, questionId: QuestionId): read
     for (const box of cardEl.querySelectorAll<HTMLElement>(LIVE_BODY_BOX_SELECTOR)) {
       targets.add(box);
       if (box.parentElement !== null) targets.add(box.parentElement);
+      for (const valueEl of box.querySelectorAll<HTMLElement>("[data-field-value='true']")) {
+        targets.add(valueEl);
+      }
     }
   }
   const viewEl = dockEl.closest<HTMLElement>('[data-testid="conversation-view"]');
