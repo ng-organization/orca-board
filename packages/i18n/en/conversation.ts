@@ -207,6 +207,7 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.lock_unreported": "Status unknown. Send in terminal.",
   "conversation.stop_button": "Stop",
   "conversation.stop_confirm_title": "Confirm stop?",
+  "conversation.stop_confirm_title_aria": "Confirm stopping {name}?",
   "conversation.stop_confirm_action": "Confirm stop",
   "conversation.stop_cancel_action": "Cancel",
   "conversation.stop_stopping": "Stopping…",

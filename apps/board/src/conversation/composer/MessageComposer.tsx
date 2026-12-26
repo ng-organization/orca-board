@@ -57,7 +57,7 @@ function ComposerBelowNotices(props: {
 }): ReactElement {
   const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   const retryButtonClass =
-    "shrink-0 cursor-pointer appearance-none rounded-md border border-border-strong bg-transparent px-1.5 py-0.5 text-caption leading-tight font-semibold text-text-primary hover:bg-bg-raised disabled:cursor-not-allowed disabled:opacity-50";
+    "inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer appearance-none items-center justify-center rounded-md border border-border-strong bg-transparent px-2 py-1 text-caption leading-tight font-semibold text-text-primary hover:bg-bg-raised disabled:cursor-not-allowed disabled:opacity-50 lg:inline lg:min-h-0 lg:min-w-0 lg:px-1.5 lg:py-0.5";
 
   return (
     <>

@@ -14,6 +14,7 @@ import {
 } from "../../agents/state/labels.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { resolveTreeRowLabels } from "../../terminals/tree/role-labels.ts";
+import { formatSessionStartedAt } from "../session/SessionSelector.tsx";
 import type { AgentQuotaFetchFailure } from "../session/use-agent-quota.ts";
 import { ContextUsageControl } from "./ContextUsageControl.tsx";
 import { formatReasoningEffortLabel, isLongRoleLabel } from "./context-usage-format.ts";
@@ -26,6 +27,7 @@ import {
 
 export interface ViewingPreviousSessionHeaderInfo {
   readonly order: number | null;
+  readonly startedAt?: string | null;
 }
 
 export interface ConversationHeaderBarProps {
@@ -70,19 +72,30 @@ function HeaderBackButton(props: { readonly label: LocalizedText; readonly onCli
 function SubpageSubtitleRow(props: {
   readonly locale: Locale;
   readonly primary: LocalizedText;
+  readonly startedAtText?: string | null;
   readonly readonlyBadge?: boolean;
 }): ReactElement {
   const separator = t(props.locale, "conversation.header_meta_separator");
+  const hasStartedAt = props.startedAtText !== undefined && props.startedAtText !== null && props.startedAtText.length > 0;
+  const keepFull = hasStartedAt || props.readonlyBadge === true;
   return (
     <div
       data-testid="conversation-header-meta"
-      className="flex min-w-0 items-center gap-1.5 text-caption leading-tight text-text-muted"
+      className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-caption leading-tight text-text-muted"
     >
-      <span className="min-w-0 truncate">{props.primary}</span>
+      <span className={keepFull ? "shrink-0 whitespace-nowrap" : "min-w-0 truncate"}>{props.primary}</span>
+      {hasStartedAt ? (
+        <>
+          <span className={META_SEP_CLASS}>{separator}</span>
+          <span className="shrink-0 whitespace-nowrap tabular-nums">
+            {t(props.locale, "conversation.raw_text", { text: props.startedAtText })}
+          </span>
+        </>
+      ) : null}
       {props.readonlyBadge === true ? (
         <>
           <span className={META_SEP_CLASS}>{separator}</span>
-          <span className="shrink-0">{t(props.locale, "board.plain_terminal_readonly")}</span>
+          <span className="shrink-0 whitespace-nowrap">{t(props.locale, "board.plain_terminal_readonly")}</span>
         </>
       ) : null}
     </div>
@@ -198,10 +211,13 @@ function resolveHeaderChrome(props: ConversationHeaderBarProps, displayName: str
     const primary = viewingPrev.order !== null
       ? t(locale, "conversation.session_item_label", { order: viewingPrev.order })
       : t(locale, "conversation.previous_sessions");
+    const startedAtText = viewingPrev.startedAt !== null && viewingPrev.startedAt !== undefined
+      ? formatSessionStartedAt(locale, viewingPrev.startedAt)
+      : null;
     return {
       surfaceClass: "bg-bg-page",
       leftControl: <HeaderBackButton label={t(locale, "conversation.back_to_previous_sessions")} onClick={props.onBackFromPreviousSession ?? props.onToggleSessions} />,
-      subtitle: <SubpageSubtitleRow locale={locale} primary={primary} readonlyBadge />,
+      subtitle: <SubpageSubtitleRow locale={locale} primary={primary} startedAtText={startedAtText} readonlyBadge />,
       showMenu: false,
     };
   }

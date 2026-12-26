@@ -133,7 +133,7 @@ export function getComposerLockInfo(
     };
   }
   if (agent === null || agent.status === "error") {
-    const isQuotaExhausted = agent?.anomaly?.kind === "quota_exhausted" || agent?.activity === "quota_exhausted";
+    const isQuotaExhausted = agent?.anomaly?.kind === "quota_exhausted";
     return {
       kind: "error",
       reason: isQuotaExhausted ? t(locale, "board.anomaly_quota_exhausted") : t(locale, "conversation.agent_exited_notice"),
@@ -152,7 +152,7 @@ export function getComposerLockInfo(
   return buildWaitingOrUnreportedLockInfo(locale, agent, postDenyUnlock);
 }
 
-function LockLeadingMark(props: { readonly kind: ComposerLockKind }): ReactElement {
+function LockLeadingMark(props: { readonly kind: Exclude<ComposerLockKind, "previous_session"> }): ReactElement {
   switch (props.kind) {
     case "login":
     case "waiting":
@@ -165,13 +165,6 @@ function LockLeadingMark(props: { readonly kind: ComposerLockKind }): ReactEleme
       return (
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="mt-0.5 size-4 shrink-0 text-text-muted">
           <path d="M2 8.82a15 15 0 0 1 20 0M5 12.86a10 10 0 0 1 14 0M8.5 16.43a5 5 0 0 1 7 0M2 2l20 20" />
-        </svg>
-      );
-    case "previous_session":
-      return (
-        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="mt-0.5 size-4 shrink-0 text-text-muted">
-          <circle cx="12" cy="12" r="9" />
-          <polyline points="12 7 12 12 15.5 14" />
         </svg>
       );
   }
@@ -205,7 +198,7 @@ export function ComposerLockBanner(props: {
     >
       {lockInfo.reason !== null || lockInfo.detail !== null ? (
         <div className="flex w-full min-w-0 flex-1 items-start gap-2">
-          <LockLeadingMark kind={lockInfo.kind} />
+          {lockInfo.kind !== "previous_session" ? <LockLeadingMark kind={lockInfo.kind} /> : null}
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             {lockInfo.reason !== null ? (
               <p className={mergeClassNames("m-0 text-caption leading-body wrap-anywhere", isMuted ? "text-text-muted" : "text-text-secondary")}>
@@ -273,7 +266,7 @@ function ComposerImageChip(props: {
         <button
           type="button" data-testid={`composer-image-retry-${item.localId}`} disabled={!props.canRetry}
           aria-label={t(locale, "conversation.composer_retry_image_aria", { name: item.name })}
-          className="shrink-0 cursor-pointer rounded-md border border-danger-border bg-bg-surface px-1.5 py-0.5 text-caption leading-tight font-semibold text-danger-fg hover:bg-danger-bg disabled:cursor-not-allowed disabled:opacity-55"
+          className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-md border border-danger-border bg-bg-surface px-2 py-1 text-caption leading-tight font-semibold text-danger-fg hover:bg-danger-bg disabled:cursor-not-allowed disabled:opacity-55 lg:inline lg:min-h-0 lg:min-w-0 lg:px-1.5 lg:py-0.5"
           onClick={() => { props.onRetry(item.localId); }}
         >
           {t(locale, "conversation.composer_retry_upload")}
@@ -281,7 +274,7 @@ function ComposerImageChip(props: {
       ) : null}
       <button
         type="button" disabled={props.disabled} aria-label={t(locale, "conversation.composer_remove_image_aria", { name: item.name })}
-        className="inline-flex shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0.5 text-current hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-45"
+        className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0.5 text-current hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-45 lg:size-auto"
         onClick={() => { props.onRemove(item.localId); }}
       >
         <RemoveChipIcon />

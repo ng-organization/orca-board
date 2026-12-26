@@ -1,4 +1,4 @@
-import type { ConversationSessionSummary, ConversationUnknownReason } from "@orca-board/contract";
+import type { ConversationUnknownReason } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { formatBoardApiError } from "../../agents/state/labels.ts";
@@ -17,9 +17,7 @@ function isSoftRetryingConversationError(code: BoardApiErrorCode | null): boolea
 
 export interface ConversationStatusBannersProps {
   readonly locale: Locale;
-  readonly agentExited: boolean;
   readonly viewingPrevious: boolean;
-  readonly viewedSession: ConversationSessionSummary | null;
   readonly refreshingCached: boolean;
   readonly mode: ConversationViewMode;
   /** Set while the last known conversation stands in for one that could not be looked up. */

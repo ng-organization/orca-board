@@ -18,6 +18,7 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
   "questions.decision_denied": "Denied: ",
   "questions.submitting": "Submitting…",
   "questions.ask_region_aria": "Pending question",
+  "questions.ask_manual_notice": "Answer in terminal",
   "questions.ask_progress": "Question {current} of {total}",
   "questions.ask_multi_hint": "Select one or more",
   "questions.ask_recommended_badge": "Recommended",
