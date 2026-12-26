@@ -14,7 +14,12 @@ type MobileDrawerAlertOpener = (trigger?: HTMLElement | null) => void;
 
 export const AlertMobileDrawerContext = createContext<MobileDrawerAlertOpener | null>(null);
 
-export const OverviewWaitingCountContext = createContext<LocalizedText | null>(null);
+export interface OverviewWaitingBadge {
+  readonly text: LocalizedText;
+  readonly isLit: boolean;
+}
+
+export const OverviewWaitingCountContext = createContext<OverviewWaitingBadge | null>(null);
 
 export function useMobileDrawerController(): MobileDrawerController | null {
   return use(MobileDrawerContext);
@@ -24,7 +29,7 @@ export function useAlertMobileDrawerOpener(): MobileDrawerAlertOpener | null {
   return use(AlertMobileDrawerContext);
 }
 
-export function useOverviewWaitingCount(): LocalizedText | null {
+export function useOverviewWaitingCount(): OverviewWaitingBadge | null {
   return use(OverviewWaitingCountContext);
 }
 

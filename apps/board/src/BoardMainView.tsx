@@ -223,7 +223,10 @@ function DesktopSidebar(props: {
 
 function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, markPendingFocus: () => void) {
   const [expandedToggleIds, setExpandedToggleIds] = useState<ReadonlySet<string>>(() => new Set());
-  const subpages = useMainSubpagesState({ projects: props.snapshot.projects, onUnauthorized: props.onUnauthorized, onCloseDrawer: closeDrawer });
+  const subpages = useMainSubpagesState({
+    projects: props.snapshot.projects, onUnauthorized: props.onUnauthorized,
+    onCloseDrawer: closeDrawer, onOpenMainPage: props.onOpenMainPage,
+  });
   const sections = useMemo(() => buildTerminalTree(props.snapshot.projects), [props.snapshot.projects]);
   const { expandedProjectIds, toggleProject } = useSidebarProjectExpandState(sections, props.selection, { isAutoSelection: props.isAutoSelection === true });
   const togglePlainGroup = useCallback((id: string): void => { setExpandedToggleIds((p) => toggleIdInSet(p, id)); }, []);
@@ -288,12 +291,9 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     () => ({ hasOtherWaitingAgent: hasOtherWaiting, isDisconnected: props.isDisconnected, onOpenDrawer: openDrawer }),
     [hasOtherWaiting, openDrawer, props.isDisconnected],
   );
-  const handleOpenOverviewIssue = useCallback((target: { readonly projectId: ProjectId; readonly number: number }): void => {
-    closeDrawer(); subpages.onSelectProjectId(null); subpages.setSelectedIssue(target); props.onOpenMainPage("issues");
-  }, [closeDrawer, props, subpages]);
   const overview = useWorkOverview({
     enabled: props.isAuthenticated, locale: props.locale, apiBundle: props.apiBundle, snapshot: props.snapshot,
-    onOpenAgent: handleOpenIssueAgent, onOpenIssue: handleOpenOverviewIssue,
+    onOpenAgent: handleOpenIssueAgent, onOpenIssue: subpages.openIssueFromOverview,
     onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,
   });
   const issueDetailNode = activeIssue !== null ? (
@@ -306,7 +306,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const { headerRecentErrors, ...openHandlers } = navHandlers;
   const bottomNav = { ...openHandlers, locale: props.locale, activeEntry: toBottomNavEntry(props.activeMainPage, props.isWideViewport), onToggleLocale: props.onToggleLocale };
   return (
-    <OverviewWaitingCountContext value={overview.waitingCountText}>
+    <OverviewWaitingCountContext value={overview.waitingBadge}>
     <RecentErrorsNavigationContext value={recentErrorsContextValue}>
       <MobileDrawerContext value={canOpenDrawer ? drawerController : null}>
         <AlertMobileDrawerContext value={canOpenIssueDetailAlertDrawer ? openDrawerFromAlert : null}>

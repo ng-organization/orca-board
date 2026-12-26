@@ -37,12 +37,12 @@ export function MobileDrawerTrigger(props: MobileDrawerTriggerProps): ReactEleme
           data-testid="mobile-drawer-waiting-count"
           className={mergeClassNames(
             "inline-flex items-center rounded-full px-1 py-0.5 text-caption leading-none font-medium whitespace-nowrap tabular-nums",
-            drawer.isDisconnected
-              ? "bg-bg-subtle text-text-muted"
-              : "bg-status-waiting-bg text-status-waiting-fg",
+            !drawer.isDisconnected && overviewWaitingCount.isLit
+              ? "bg-status-waiting-bg text-status-waiting-fg"
+              : "bg-bg-subtle text-text-muted",
           )}
         >
-          {overviewWaitingCount}
+          {overviewWaitingCount.text}
         </span>
       ) : drawer.hasOtherWaitingAgent ? (
         <span

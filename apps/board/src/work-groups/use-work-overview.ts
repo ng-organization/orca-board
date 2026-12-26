@@ -1,15 +1,19 @@
-import type { AgentId, ProjectGroup, ProjectId } from "@orca-board/contract";
-import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
+import { contractParts, type AgentId, type ProjectGroup, type ProjectId } from "@orca-board/contract";
+import { t, type Locale } from "@orca-board/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { OverviewWaitingBadge } from "../agents/shell/MobileDrawerContext.tsx";
 import type { MainStageOverviewModel } from "../agents/sidebar/MainStageSubpage.tsx";
 import type { BoardConnectionState, BoardStoreSnapshot } from "../agents/state/board-store.ts";
 import { classifyApiError, type BoardApiClientBundle } from "../shared/api/api-client.ts";
 import { subscribeDocumentVisibility } from "../shared/api/foreground-wake.ts";
+import { isWaitingLit } from "./WorkOverviewBlock.tsx";
 import type { WorkOverviewPageProps } from "./WorkOverviewPage.tsx";
 import { formatBlockCount } from "./work-overview-text.ts";
 
+const { WorkOverviewSchema } = contractParts["work-groups/overview"].values;
 const DEFAULT_GITHUB_REFRESH_SECONDS = 60;
 const REFRESH_DEBOUNCE_MS = 250;
+const REFRESH_MAX_WAIT_MS = 1_000;
 
 type OverviewState = WorkOverviewPageProps["state"];
 
@@ -25,7 +29,7 @@ export interface UseWorkOverviewParams {
 }
 
 export interface WorkOverviewController {
-  readonly waitingCountText: LocalizedText | null;
+  readonly waitingBadge: OverviewWaitingBadge | null;
   readonly stageModel: MainStageOverviewModel;
 }
 
@@ -44,37 +48,33 @@ function isReconnected(prev: BoardConnectionState | null, next: BoardConnectionS
   return (prev === "reconnecting" || prev === "offline") && next === "connected";
 }
 
-function resolveRefreshDelayMs(state: OverviewState): number {
-  const seconds = state.status === "ready" ? (state.data.githubRefreshSeconds ?? DEFAULT_GITHUB_REFRESH_SECONDS) : DEFAULT_GITHUB_REFRESH_SECONDS;
-  return seconds * 1_000;
+function nextStateAfterFailure(prev: OverviewState): OverviewState {
+  if (prev.status === "ready") {
+    return prev.isRefreshing ? { ...prev, isRefreshing: false } : prev;
+  }
+  return { status: "error", isRefreshing: false };
 }
 
-function useOverviewFetcher(params: {
-  readonly enabled: boolean;
-  readonly apiBundle: BoardApiClientBundle;
-  readonly onUnauthorized: () => void;
-  readonly onVersionMismatch: () => void;
-}) {
-  const { enabled, apiBundle } = params;
-  const [state, setState] = useState<OverviewState>({ status: "loading" });
-  const stateRef = useRef<OverviewState>(state);
-  const requestSeqRef = useRef(0);
-  const abortRef = useRef<AbortController | null>(null);
+function useOverviewTimers(onFlush: () => void, onPoll: () => void) {
   const debounceTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
+  const maxWaitTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
-  const callbacksRef = useRef({ onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch });
-  const enabledRef = useRef(enabled);
+  const onFlushRef = useRef(onFlush);
+  const onPollRef = useRef(onPoll);
 
   useEffect(() => {
-    stateRef.current = state;
-    callbacksRef.current = { onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch };
-    enabledRef.current = enabled;
+    onFlushRef.current = onFlush;
+    onPollRef.current = onPoll;
   });
 
-  const clearDebounce = useCallback((): void => {
+  const clearCoalesce = useCallback((): void => {
     if (debounceTimerRef.current !== null) {
       globalThis.clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
+    }
+    if (maxWaitTimerRef.current !== null) {
+      globalThis.clearTimeout(maxWaitTimerRef.current);
+      maxWaitTimerRef.current = null;
     }
   }, []);
 
@@ -85,55 +85,120 @@ function useOverviewFetcher(params: {
     }
   }, []);
 
-  const runFetchRef = useRef<() => void>(() => undefined);
+  const scheduleCoalesced = useCallback((): void => {
+    if (debounceTimerRef.current !== null) globalThis.clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = globalThis.setTimeout(() => {
+      clearCoalesce();
+      onFlushRef.current();
+    }, REFRESH_DEBOUNCE_MS);
+    maxWaitTimerRef.current ??= globalThis.setTimeout(() => {
+      clearCoalesce();
+      onFlushRef.current();
+    }, REFRESH_MAX_WAIT_MS);
+  }, [clearCoalesce]);
 
-  const schedulePoll = useCallback((nextState: OverviewState): void => {
+  const schedulePoll = useCallback((delayMs: number): void => {
     clearPoll();
-    if (!enabledRef.current) return;
     pollTimerRef.current = globalThis.setTimeout(() => {
       pollTimerRef.current = null;
-      runFetchRef.current();
-    }, resolveRefreshDelayMs(nextState));
+      onPollRef.current();
+    }, delayMs);
   }, [clearPoll]);
+
+  return useMemo(
+    () => ({ clearCoalesce, clearPoll, scheduleCoalesced, schedulePoll }),
+    [clearCoalesce, clearPoll, scheduleCoalesced, schedulePoll],
+  );
+}
+
+function useOverviewFetcher(params: {
+  readonly enabled: boolean;
+  readonly apiBundle: BoardApiClientBundle;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
+}) {
+  const { enabled, apiBundle } = params;
+  const [state, setState] = useState<OverviewState>({ status: "loading" });
+  const requestSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef(false);
+  const pendingRefreshRef = useRef(false);
+  const refreshDelayMsRef = useRef(DEFAULT_GITHUB_REFRESH_SECONDS * 1_000);
+  const callbacksRef = useRef({ onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch });
+  const enabledRef = useRef(enabled);
+  const runFetchRef = useRef<(abortInFlight: boolean) => void>(() => undefined);
+
+  useEffect(() => {
+    callbacksRef.current = { onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch };
+    enabledRef.current = enabled;
+  });
+
+  const flushRefresh = useCallback((): void => {
+    if (!enabledRef.current) return;
+    if (inFlightRef.current) {
+      pendingRefreshRef.current = true;
+      return;
+    }
+    runFetchRef.current(false);
+  }, []);
+
+  const timers = useOverviewTimers(flushRefresh, () => { runFetchRef.current(false); });
+
+  const settleAfterFetch = useCallback((): void => {
+    inFlightRef.current = false;
+    if (enabledRef.current && pendingRefreshRef.current) {
+      pendingRefreshRef.current = false;
+      runFetchRef.current(false);
+      return;
+    }
+    if (enabledRef.current) timers.schedulePoll(refreshDelayMsRef.current);
+  }, [timers]);
 
   const applyOverviewFailure = useCallback((signal: AbortSignal, seq: number, code: ReturnType<typeof classifyApiError>): void => {
     if (signal.aborted || requestSeqRef.current !== seq) return;
-    if (code === "UNAUTHORIZED") {
-      callbacksRef.current.onUnauthorized();
+    if (code === "UNAUTHORIZED" || code === "CONTRACT_VERSION_MISMATCH") {
+      inFlightRef.current = false;
+      pendingRefreshRef.current = false;
+      if (code === "UNAUTHORIZED") callbacksRef.current.onUnauthorized();
+      else callbacksRef.current.onVersionMismatch();
       return;
     }
-    if (code === "CONTRACT_VERSION_MISMATCH") {
-      callbacksRef.current.onVersionMismatch();
-      return;
-    }
-    const next: OverviewState = { status: "error", isRefreshing: false };
-    stateRef.current = next;
-    setState(next);
-    schedulePoll(next);
-  }, [schedulePoll]);
+    setState(nextStateAfterFailure);
+    settleAfterFetch();
+  }, [settleAfterFetch]);
 
-  const runFetch = useCallback((): void => {
+  const runFetch = useCallback((abortInFlight: boolean): void => {
     if (!enabledRef.current) return;
-    clearDebounce();
-    clearPoll();
-    abortRef.current?.abort();
+    timers.clearCoalesce();
+    timers.clearPoll();
+    if (inFlightRef.current && !abortInFlight) {
+      pendingRefreshRef.current = true;
+      return;
+    }
+    if (abortInFlight) abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    inFlightRef.current = true;
+    pendingRefreshRef.current = false;
     const seq = requestSeqRef.current + 1;
     requestSeqRef.current = seq;
     apiBundle.client.workGroups
       .overview(undefined, { signal: controller.signal })
-      .then((data) => {
+      .then((rawData) => {
         if (controller.signal.aborted || requestSeqRef.current !== seq) return;
-        const next: OverviewState = { status: "ready", data, isRefreshing: false };
-        stateRef.current = next;
-        setState(next);
-        schedulePoll(next);
+        const parsed = WorkOverviewSchema.safeParse(rawData);
+        if (!parsed.success) {
+          applyOverviewFailure(controller.signal, seq, "INTERNAL_ERROR");
+          return;
+        }
+        refreshDelayMsRef.current = (parsed.data.githubRefreshSeconds ?? DEFAULT_GITHUB_REFRESH_SECONDS) * 1_000;
+        setState({ status: "ready", data: parsed.data, isRefreshing: false });
+        settleAfterFetch();
       })
       .catch((err: unknown) => {
         applyOverviewFailure(controller.signal, seq, classifyApiError(err));
       });
-  }, [apiBundle, applyOverviewFailure, clearDebounce, clearPoll, schedulePoll]);
+  }, [apiBundle, applyOverviewFailure, settleAfterFetch, timers]);
 
   useEffect(() => {
     runFetchRef.current = runFetch;
@@ -141,34 +206,30 @@ function useOverviewFetcher(params: {
 
   const scheduleRefresh = useCallback((): void => {
     if (!enabledRef.current) return;
-    clearDebounce();
-    debounceTimerRef.current = globalThis.setTimeout(() => {
-      debounceTimerRef.current = null;
-      runFetchRef.current();
-    }, REFRESH_DEBOUNCE_MS);
-  }, [clearDebounce]);
+    timers.scheduleCoalesced();
+  }, [timers]);
 
   const retry = useCallback((): void => {
     setState((prev) => (prev.status === "loading" ? prev : { ...prev, isRefreshing: true }));
-    runFetchRef.current();
+    runFetchRef.current(true);
   }, []);
 
   useEffect(() => {
-    if (!enabled) {
-      clearDebounce();
-      clearPoll();
-      abortRef.current?.abort();
-      abortRef.current = null;
-      return;
-    }
-    runFetch();
-    return () => {
-      clearDebounce();
-      clearPoll();
+    const cancelPending = (): void => {
+      timers.clearCoalesce();
+      timers.clearPoll();
+      inFlightRef.current = false;
+      pendingRefreshRef.current = false;
       abortRef.current?.abort();
       abortRef.current = null;
     };
-  }, [clearDebounce, clearPoll, enabled, runFetch]);
+    if (!enabled) {
+      cancelPending();
+      return;
+    }
+    runFetch(true);
+    return cancelPending;
+  }, [enabled, runFetch, timers]);
 
   return { state, retry, scheduleRefresh };
 }
@@ -179,24 +240,30 @@ export function useWorkOverview(params: UseWorkOverviewParams): WorkOverviewCont
 
   const waitingSignature = useMemo(() => buildWaitingSignature(snapshot.projects), [snapshot.projects]);
   const prevInboxRef = useRef(snapshot.inboxSyncTrigger);
+  const prevQuestionsRef = useRef(snapshot.questionsSyncTrigger);
   const prevHasSnapshotRef = useRef(snapshot.hasSnapshot);
   const prevWaitingRef = useRef(waitingSignature);
   const prevConnRef = useRef<BoardConnectionState | null>(null);
   const wasHiddenRef = useRef(false);
 
   useEffect(() => {
-    const isInitialSnapshot = !prevHasSnapshotRef.current && snapshot.hasSnapshot;
+    const hasSettledSnapshot = prevHasSnapshotRef.current && snapshot.hasSnapshot;
     const inboxChanged = snapshot.inboxSyncTrigger !== prevInboxRef.current;
-    const waitingChanged = !isInitialSnapshot && waitingSignature !== prevWaitingRef.current;
+    const questionsChanged = hasSettledSnapshot && snapshot.questionsSyncTrigger !== prevQuestionsRef.current;
+    const waitingChanged = hasSettledSnapshot && waitingSignature !== prevWaitingRef.current;
     const reconnected = isReconnected(prevConnRef.current, snapshot.connectionState);
     prevHasSnapshotRef.current = snapshot.hasSnapshot;
     prevInboxRef.current = snapshot.inboxSyncTrigger;
+    prevQuestionsRef.current = snapshot.questionsSyncTrigger;
     prevWaitingRef.current = waitingSignature;
     prevConnRef.current = snapshot.connectionState;
-    if (enabled && (inboxChanged || waitingChanged || reconnected)) {
+    if (enabled && (inboxChanged || questionsChanged || waitingChanged || reconnected)) {
       scheduleRefresh();
     }
-  }, [enabled, scheduleRefresh, snapshot.connectionState, snapshot.hasSnapshot, snapshot.inboxSyncTrigger, waitingSignature]);
+  }, [
+    enabled, scheduleRefresh, snapshot.connectionState, snapshot.hasSnapshot,
+    snapshot.inboxSyncTrigger, snapshot.questionsSyncTrigger, waitingSignature,
+  ]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -210,9 +277,15 @@ export function useWorkOverview(params: UseWorkOverviewParams): WorkOverviewCont
     });
   }, [enabled, scheduleRefresh]);
 
-  const waitingCountText = useMemo<LocalizedText | null>(() => {
+  const waitingBadge = useMemo<OverviewWaitingBadge | null>(() => {
     if (!enabled || state.status === "loading") return null;
-    return state.status === "ready" ? formatBlockCount(locale, state.data.waiting) : t(locale, "quota.account_unavailable");
+    if (state.status !== "ready") {
+      return { text: t(locale, "quota.account_unavailable"), isLit: false };
+    }
+    return {
+      text: formatBlockCount(locale, state.data.waiting),
+      isLit: isWaitingLit("waiting", state.data.waiting),
+    };
   }, [enabled, locale, state]);
 
   const stageModel = useMemo<MainStageOverviewModel>(
@@ -220,5 +293,5 @@ export function useWorkOverview(params: UseWorkOverviewParams): WorkOverviewCont
     [onOpenAgent, onOpenIssue, retry, state],
   );
 
-  return { waitingCountText, stageModel };
+  return { waitingBadge, stageModel };
 }

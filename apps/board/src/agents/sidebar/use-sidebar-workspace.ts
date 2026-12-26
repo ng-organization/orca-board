@@ -213,10 +213,16 @@ export function useSidebarProjectExpandState(
   return { expandedProjectIds, toggleProject };
 }
 
+interface SelectedIssueState {
+  readonly target: SelectedIssueTarget;
+  readonly returnToOverview: boolean;
+}
+
 interface MainSubpagesHookInput {
   readonly projects: readonly ProjectGroup[];
   readonly onUnauthorized: () => void;
   readonly onCloseDrawer: () => void;
+  readonly onOpenMainPage?: (page: "overview" | "issues") => void;
 }
 
 export interface MainSubpagesController {
@@ -224,6 +230,7 @@ export interface MainSubpagesController {
   readonly onSelectProjectId: (nextProjectId: ProjectId | null) => void;
   readonly selectedIssue: SelectedIssueTarget | null;
   readonly onSelectIssue: (target: SelectedIssueTarget) => void;
+  readonly openIssueFromOverview: (target: SelectedIssueTarget) => void;
   readonly setSelectedIssue: (next: SelectedIssueTarget | null) => void;
   readonly closeIssueDetail: () => void;
   readonly onUnauthorized: () => void;
@@ -231,27 +238,54 @@ export interface MainSubpagesController {
 
 export function useMainSubpagesState(input: MainSubpagesHookInput): MainSubpagesController {
   const [filterProjectId, setFilterProjectId] = useState<ProjectId | null>(null);
-  const [rawSelectedIssue, setRawSelectedIssue] = useState<SelectedIssueTarget | null>(null);
+  const [rawSelectedIssue, setRawSelectedIssue] = useState<SelectedIssueState | null>(null);
+  const returnToOverviewRef = useRef(false);
   const selectedProjectId = resolveEffectiveProjectId(input.projects, filterProjectId);
   const selectedIssue =
-    rawSelectedIssue !== null && isIssueTargetInScope(input.projects, selectedProjectId, rawSelectedIssue)
-      ? rawSelectedIssue : null;
+    rawSelectedIssue !== null &&
+    (rawSelectedIssue.returnToOverview || isIssueTargetInScope(input.projects, selectedProjectId, rawSelectedIssue.target))
+      ? rawSelectedIssue.target
+      : null;
   if (rawSelectedIssue !== null && selectedIssue === null) setRawSelectedIssue(null);
-  const { onCloseDrawer, onUnauthorized } = input;
-  const handleUnauthorized = useCallback((): void => { setRawSelectedIssue(null); onUnauthorized(); }, [onUnauthorized]);
+  const { onCloseDrawer, onUnauthorized, onOpenMainPage } = input;
+  const setSelectedIssue = useCallback((next: SelectedIssueTarget | null): void => {
+    returnToOverviewRef.current = false;
+    setRawSelectedIssue(next === null ? null : { target: next, returnToOverview: false });
+  }, []);
+  const handleUnauthorized = useCallback((): void => {
+    returnToOverviewRef.current = false;
+    setRawSelectedIssue(null);
+    onUnauthorized();
+  }, [onUnauthorized]);
   const handleSelectProjectId = useCallback((nextProjectId: ProjectId | null): void => {
     setFilterProjectId(nextProjectId);
-    setRawSelectedIssue((prev) => (prev !== null && nextProjectId !== null && prev.projectId !== nextProjectId ? null : prev));
+    setRawSelectedIssue((prev) => {
+      if (prev === null || nextProjectId === null || prev.target.projectId === nextProjectId) return prev;
+      returnToOverviewRef.current = false;
+      return null;
+    });
   }, []);
   const handleSelectIssue = useCallback((target: SelectedIssueTarget): void => {
-    onCloseDrawer(); setRawSelectedIssue(target);
+    onCloseDrawer();
+    returnToOverviewRef.current = false;
+    setRawSelectedIssue({ target, returnToOverview: false });
   }, [onCloseDrawer]);
+  const openIssueFromOverview = useCallback((target: SelectedIssueTarget): void => {
+    onCloseDrawer();
+    setFilterProjectId(null);
+    returnToOverviewRef.current = true;
+    setRawSelectedIssue({ target, returnToOverview: true });
+    onOpenMainPage?.("issues");
+  }, [onCloseDrawer, onOpenMainPage]);
   const closeIssueDetail = useCallback((): void => {
+    const shouldReturnToOverview = returnToOverviewRef.current;
+    returnToOverviewRef.current = false;
     setRawSelectedIssue(null);
-  }, []);
+    if (shouldReturnToOverview) onOpenMainPage?.("overview");
+  }, [onOpenMainPage]);
   return {
     selectedProjectId, onSelectProjectId: handleSelectProjectId,
-    selectedIssue, onSelectIssue: handleSelectIssue, setSelectedIssue: setRawSelectedIssue, closeIssueDetail,
+    selectedIssue, onSelectIssue: handleSelectIssue, openIssueFromOverview, setSelectedIssue, closeIssueDetail,
     onUnauthorized: handleUnauthorized,
   };
 }
