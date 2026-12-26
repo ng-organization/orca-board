@@ -285,3 +285,259 @@ it("第 134 条：产品帮手报「等你」、没说是哪一种，屏幕上�
   await rig.scene.core.setStatus("t-helper", herdrStatus("blocked", "claude-code", { msg: "Waiting for your input" }), NOW);
   await waitUntil(() => { expect(rig.sentTo("t-lead").join("\n")).toContain("helper-asking"); }, "等待叫醒上级");
 });
+
+type MatrixReason = "stalled" | "error" | "quota" | "waiting" | "exit";
+type MatrixArrival = "legacy" | "status" | "patrol";
+type MatrixPlace = "local" | "remote";
+
+interface MatrixRow {
+  readonly reason: MatrixReason;
+  readonly firstArrival: MatrixArrival;
+  readonly place: MatrixPlace;
+  readonly hasLiaison: boolean;
+  readonly expectLiaison: number;
+  readonly expectPhone: number;
+  readonly expectQuotaText: boolean;
+}
+
+interface RepeatRow {
+  readonly what: string;
+  readonly reason: Exclude<MatrixReason, "exit">;
+  readonly hasLiaison: boolean;
+}
+
+const MATRIX_ROWS: readonly MatrixRow[] = [
+  { reason: "stalled", firstArrival: "legacy", place: "local", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
+  { reason: "stalled", firstArrival: "legacy", place: "remote", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
+  { reason: "stalled", firstArrival: "patrol", place: "local", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
+  { reason: "stalled", firstArrival: "patrol", place: "remote", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
+  { reason: "stalled", firstArrival: "patrol", place: "local", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: false },
+  { reason: "stalled", firstArrival: "patrol", place: "remote", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: false },
+  { reason: "error", firstArrival: "legacy", place: "local", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
+  { reason: "error", firstArrival: "legacy", place: "remote", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
+  { reason: "error", firstArrival: "status", place: "local", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: false },
+  { reason: "error", firstArrival: "status", place: "remote", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: false },
+  { reason: "error", firstArrival: "patrol", place: "local", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
+  { reason: "error", firstArrival: "patrol", place: "remote", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
+  { reason: "error", firstArrival: "patrol", place: "local", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: false },
+  { reason: "error", firstArrival: "patrol", place: "remote", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: false },
+  { reason: "quota", firstArrival: "status", place: "local", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: false },
+  { reason: "quota", firstArrival: "status", place: "remote", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: false },
+  { reason: "quota", firstArrival: "patrol", place: "local", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
+  { reason: "quota", firstArrival: "patrol", place: "remote", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
+  { reason: "quota", firstArrival: "patrol", place: "local", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: true },
+  { reason: "quota", firstArrival: "patrol", place: "remote", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: true },
+  { reason: "waiting", firstArrival: "status", place: "local", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: false },
+  { reason: "waiting", firstArrival: "status", place: "remote", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: false },
+  { reason: "waiting", firstArrival: "patrol", place: "local", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
+  { reason: "waiting", firstArrival: "patrol", place: "remote", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
+  { reason: "waiting", firstArrival: "patrol", place: "local", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: false },
+  { reason: "waiting", firstArrival: "patrol", place: "remote", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: false },
+  { reason: "exit", firstArrival: "legacy", place: "local", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
+  { reason: "exit", firstArrival: "legacy", place: "remote", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
+  { reason: "exit", firstArrival: "patrol", place: "local", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
+  { reason: "exit", firstArrival: "patrol", place: "remote", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
+  { reason: "exit", firstArrival: "patrol", place: "local", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: false },
+  { reason: "exit", firstArrival: "patrol", place: "remote", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: false },
+];
+
+const REPEAT_ROWS: readonly RepeatRow[] = [
+  { what: "组长闲着报过 lead_stalled 后再开工又卡住（有对接）", reason: "stalled", hasLiaison: true },
+  { what: "组长闲着报过一次后再开工又卡住（无对接）", reason: "stalled", hasLiaison: false },
+  { what: "出错报过一次后再开工又出错（无对接）", reason: "error", hasLiaison: false },
+  { what: "额度报过一次后再开工又满额度（无对接）", reason: "quota", hasLiaison: false },
+  { what: "等你报过一次后再开工又等你（无对接）", reason: "waiting", hasLiaison: false },
+];
+
+function buildMatrixTarget(row: MatrixRow, address: string, name: string): {
+  readonly terminal: HerdrTerminal;
+  readonly screen: string;
+} {
+  const labels = row.hasLiaison ? { "orca.role": "lead", "orca.name": name } : { "orca.name": name };
+  switch (row.reason) {
+    case "stalled":
+      return {
+        terminal: claudeAt(address, {
+          status: herdrStatus(row.firstArrival === "legacy" ? "done" : "working", "claude-code"),
+          status_ms: NOW - 30 * MIN,
+          labels,
+        }),
+        screen: AGY_WORKING,
+      };
+    case "error":
+      return {
+        terminal: claudeAt(address, {
+          status: herdrStatus("error", "claude-code", { msg: "API Error: 529 Overloaded" }),
+          status_ms: NOW - 5 * MIN,
+          labels,
+        }),
+        screen: LIAISON_ERROR,
+      };
+    case "quota":
+      return {
+        terminal: agyAt(address, {
+          status: herdrStatus("error", "agy", { msg: "quota exhausted" }),
+          status_ms: NOW - 5 * MIN,
+          labels,
+        }),
+        screen: AGY_QUOTA_BOX,
+      };
+    case "waiting":
+      return {
+        terminal: claudeAt(address, {
+          status: herdrStatus("blocked", "claude-code", { kind: "permission", msg: "Allow Bash(pnpm build)?" }),
+          status_ms: NOW - 5 * MIN,
+          labels,
+        }),
+        screen: claudeBashApproval("pnpm build"),
+      };
+    case "exit":
+      return {
+        terminal: claudeAt(address, {
+          state: "finished",
+          status: null,
+          exit_code: 1,
+          reason: "exited",
+          finished_ms: NOW - 5 * MIN,
+          labels,
+        }),
+        screen: "",
+      };
+  }
+}
+
+function liaisonHitsFor(rig: Awaited<ReturnType<typeof bootPatrolRig>>, targetName: string): readonly string[] {
+  return rig.sentTo("t-liaison").filter((text) => text.includes(targetName) || text.includes("lead_"));
+}
+
+function phoneHitsFor(rig: Awaited<ReturnType<typeof bootPatrolRig>>, targetName: string): readonly { readonly title: string; readonly body: string }[] {
+  return rig.readPushes().filter((push) => push.body.includes(targetName));
+}
+
+async function waitFirstMatrixSignal(
+  rig: Awaited<ReturnType<typeof bootPatrolRig>>,
+  row: MatrixRow,
+  address: string,
+  terminal: HerdrTerminal,
+  screen: string,
+  targetName: string,
+): Promise<void> {
+  if (row.firstArrival === "status") {
+    const patrolMayRead = Promise.withResolvers<undefined>();
+    rig.scene.client.readTerminalScreen = async () => {
+      await patrolMayRead.promise;
+      return { text: screen, complete: true, how: "fake-tail", why: null };
+    };
+    if (terminal.status !== null && terminal.status !== undefined) await rig.scene.core.setStatus(address, terminal.status, NOW);
+    await waitUntil(() => { expect(phoneHitsFor(rig, targetName)).toHaveLength(1); }, "等待状态提醒先推手机");
+    patrolMayRead.resolve(undefined);
+    return;
+  }
+  if (row.expectLiaison > 0) {
+    await waitUntil(() => { expect(liaisonHitsFor(rig, targetName)).toHaveLength(row.expectLiaison); }, "等待通知上级");
+    return;
+  }
+  await waitUntil(() => { expect(phoneHitsFor(rig, targetName)).toHaveLength(row.expectPhone); }, "等待推送手机");
+}
+
+function buildRepeatFixture(row: RepeatRow, targetName: string): {
+  readonly terminal: HerdrTerminal;
+  readonly screen: string;
+} {
+  const labels = row.hasLiaison ? { "orca.role": "lead", "orca.name": targetName } : { "orca.name": targetName };
+  const target = buildMatrixTarget({
+    reason: row.reason,
+    firstArrival: row.hasLiaison ? "legacy" : "patrol",
+    place: "local",
+    hasLiaison: row.hasLiaison,
+    expectLiaison: row.hasLiaison ? 1 : 0,
+    expectPhone: row.hasLiaison ? 0 : 1,
+    expectQuotaText: row.reason === "quota",
+  }, "t-re", targetName);
+  return { terminal: { ...target.terminal, labels }, screen: target.screen };
+}
+
+async function waitFirstRepeatHit(
+  rig: Awaited<ReturnType<typeof bootPatrolRig>>,
+  hasLiaison: boolean,
+  targetName: string,
+): Promise<void> {
+  await waitUntil(() => {
+    const count = hasLiaison ? liaisonHitsFor(rig, targetName).length : phoneHitsFor(rig, targetName).length;
+    expect(count).toBeGreaterThanOrEqual(1);
+  }, hasLiaison ? "等待第一次通知上级" : "等待第一次推手机");
+}
+
+async function waitSecondRepeatHit(
+  rig: Awaited<ReturnType<typeof bootPatrolRig>>,
+  hasLiaison: boolean,
+  targetName: string,
+  toldBefore: number,
+  pushedBefore: number,
+): Promise<number> {
+  let latest = 0;
+  await waitUntil(() => {
+    latest = hasLiaison ? rig.sentTo("t-liaison").length - toldBefore : phoneHitsFor(rig, targetName).length - pushedBefore;
+    expect(latest).toBeGreaterThanOrEqual(1);
+  }, hasLiaison ? "等待再次通知上级" : "等待再次推手机");
+  return latest;
+}
+
+it.each(MATRIX_ROWS)(
+  "矩阵：$reason × $firstArrival × $place × 对接=$hasLiaison → 上级 $expectLiaison 次、手机 $expectPhone 次",
+  async (row) => {
+    const targetName = `mx-${row.reason}-${row.firstArrival}-${row.place}-${row.hasLiaison ? "l" : "n"}`;
+    const address = row.place === "remote" ? "remote-box/t-mx" : "t-mx";
+    const { terminal, screen } = buildMatrixTarget(row, address, targetName);
+    const terminals: HerdrTerminal[] = row.hasLiaison
+      ? [liaisonAt("t-liaison", { project: PROJECT_ID, statusMs: NOW - MIN }), terminal]
+      : [terminal];
+    const rig = await bootPatrolRig({
+      toml: FAST_TOML,
+      ...(row.place === "remote" ? { machines: [REMOTE_MACHINE] } : {}),
+      terminals,
+      screens: { [address]: screen, ...(row.hasLiaison ? { "t-liaison": AGY_WORKING } : {}) },
+      prepareScene: (scene) => {
+        if (row.hasLiaison) writeProductRoster(scene, "wg-1965-matrix", address);
+      },
+    });
+    await waitFirstMatrixSignal(rig, row, address, terminal, screen, targetName);
+    await waitNextPatrolRound(rig.server);
+    await waitNextPatrolRound(rig.server);
+    const phoneHits = phoneHitsFor(rig, targetName);
+    expect(liaisonHitsFor(rig, targetName)).toHaveLength(row.expectLiaison);
+    expect(phoneHits).toHaveLength(row.expectPhone);
+    const quotaTextMatches = phoneHits.map((push) => `${push.title}\n${push.body}`).join("\n");
+    expect(!row.expectQuotaText || /额度|quota/iu.test(quotaTextMatches)).toBe(true);
+  },
+);
+
+it.each(REPEAT_ROWS)("报过以后又开工、又卡住要再报：$what", async (row) => {
+  const targetName = `re-${row.reason}-${row.hasLiaison ? "l" : "n"}`;
+  const { terminal, screen } = buildRepeatFixture(row, targetName);
+  const rig = await bootPatrolRig({
+    toml: FAST_TOML,
+    terminals: row.hasLiaison
+      ? [liaisonAt("t-liaison", { project: PROJECT_ID, statusMs: NOW - MIN }), terminal]
+      : [terminal],
+    screens: { "t-re": screen, ...(row.hasLiaison ? { "t-liaison": AGY_WORKING } : {}) },
+    prepareScene: (scene) => {
+      if (row.hasLiaison) writeProductRoster(scene, "wg-1965-repeat", "t-re");
+    },
+  });
+  await waitFirstRepeatHit(rig, row.hasLiaison, targetName);
+  const toldBefore = rig.sentTo("t-liaison").length;
+  const pushedBefore = phoneHitsFor(rig, targetName).length;
+  const workingNow = rig.scene.core.clock.nowMs + 1_000;
+  rig.scene.core.clock.nowMs = workingNow;
+  await rig.scene.core.setStatus("t-re", herdrStatus("working", row.reason === "quota" ? "agy" : "claude-code"), workingNow);
+  await waitNextPatrolRound(rig.server);
+  if (row.reason === "stalled") {
+    rig.advanceMinutes(25);
+  } else if (terminal.status !== null && terminal.status !== undefined) {
+    const againNow = rig.scene.core.clock.nowMs + 1_000;
+    rig.scene.core.clock.nowMs = againNow;
+    await rig.scene.core.setStatus("t-re", terminal.status, againNow);
+  }
+  expect(await waitSecondRepeatHit(rig, row.hasLiaison, targetName, toldBefore, pushedBefore)).toBeGreaterThanOrEqual(1);
+});
