@@ -88,4 +88,6 @@ export const InboxAnswerSchema = z.strictObject({
   /** `sent`: delivered by the backend. `received`: the AI already had it and only recorded it. */
   via: z.enum(["sent", "received"]),
   deliveredTo: SlotHolderRefSchema.nullable(),
+  viaLiaison: z.boolean().optional(),
+  copiedToLiaison: z.boolean().optional(),
 });

@@ -9,7 +9,12 @@ declare module "./service-parts.ts" {
 
 export const part = defineServicePart({
   name: "workGroupAnswerService",
-  create: ({ herdrClient, herdrDispatch, boardService, store, eventBus, logger, now }) => ({
-    service: createWorkGroupAnswerService({ herdrClient, herdrDispatch, boardService, store, eventBus, logger, now }),
-  }),
+  create: ({ herdrClient, herdrDispatch, boardService, store, eventBus, logger, now, getOrchestration }) => {
+    const service = createWorkGroupAnswerService({ herdrClient, herdrDispatch, boardService, store, eventBus, logger, now, getOrchestration });
+    return {
+      service,
+      start: () => service.start(),
+      close: () => service.close(),
+    };
+  },
 });

@@ -179,6 +179,7 @@ export const DEFAULT_ORCHESTRATION_LIMITS = {
   accountQuotaCapPct: 100, fiveHourQuotaCapPct: 90, burnBeforeResetHours: 12, borrowMinRemainingPct: 10, quotaMaxStaleSeconds: 1800,
   claimMaxFiles: 60,
   machineMaxLoadPerCore: 1.5, machineMinAvailableMemPct: 15,
+  answerUndoSeconds: 10,
 } as const;
 
 export const OrchestrationLimitsSchema = z.strictObject({
@@ -199,6 +200,8 @@ export const OrchestrationLimitsSchema = z.strictObject({
   /** A computer counts as busy above this load per core, or below this share of available memory. */
   machineMaxLoadPerCore: z.number().min(0.1).max(10).default(DEFAULT_ORCHESTRATION_LIMITS.machineMaxLoadPerCore),
   machineMinAvailableMemPct: z.number().int().min(1).max(90).default(DEFAULT_ORCHESTRATION_LIMITS.machineMinAvailableMemPct),
+  /** How many seconds a board answer waits before being sent, so it can be undone. */
+  answerUndoSeconds: z.number().int().min(1).max(60).default(DEFAULT_ORCHESTRATION_LIMITS.answerUndoSeconds),
 });
 export type OrchestrationLimits = z.infer<typeof OrchestrationLimitsSchema>;
 

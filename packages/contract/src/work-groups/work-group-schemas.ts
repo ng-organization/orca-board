@@ -8,7 +8,7 @@ import {
   ACCOUNT_SELECTION_FAILURES_MAX, AccountSelectionFailureRecordSchema, AccountSelectionRecordReadSchema,
 } from "../quota/account-selection-record-read.ts";
 import { ReportKindSchema, ReportPayloadSchema, WorkflowNodeSchema } from "../config/workflow.ts";
-import { InboxAnswerSchema, InboxAskSchema, InboxEntryIdSchema } from "../questions/decision-item.ts";
+import { InboxAnswerSchema, InboxAnswerTextSchema, InboxAskSchema, InboxEntryIdSchema } from "../questions/decision-item.ts";
 import { IssueNumberSchema, Sha256HexSchema } from "../shared/collaboration-identifiers.ts";
 import {
   AgentIdSchema, IsoTimestampSchema, MAX_AGENT_NAME_LENGTH, MachineCodeSchema, OrcaWorkGroupLabelSchema, ProjectIdSchema,
@@ -192,6 +192,27 @@ export const WorkGroupIndexDocSchema = z.strictObject({
 });
 export type WorkGroupIndexDoc = z.infer<typeof WorkGroupIndexDocSchema>;
 
+export const InboxPendingSchema = z.strictObject({
+  text: InboxAnswerTextSchema,
+  by: InboxAnswerSchema.shape.by,
+  version: z.number().int().min(1),
+  acceptedAt: IsoTimestampSchema,
+  sendAt: IsoTimestampSchema,
+  toLiaison: z.boolean(),
+});
+
+export const InboxUnsentSchema = z.strictObject({
+  text: InboxAnswerTextSchema,
+  acceptedAt: IsoTimestampSchema,
+  reason: z.enum(["question_changed", "nobody_left", "send_failed"]),
+});
+
+export const InboxCheckSchema = z.strictObject({
+  askedAt: IsoTimestampSchema,
+  notFoundAt: IsoTimestampSchema.nullable(),
+  notFoundText: InboxAnswerTextSchema.nullable(),
+});
+
 export const WorkGroupInboxEntrySchema = z.strictObject({
   id: InboxEntryIdSchema,
   seq: z.number().int().min(1),
@@ -204,6 +225,7 @@ export const WorkGroupInboxEntrySchema = z.strictObject({
   read: z.boolean(),
   recoveredFromLabel: z.boolean().optional(),
   ask: InboxAskSchema.optional(), answer: InboxAnswerSchema.optional(), supersededBy: InboxEntryIdSchema.optional(),
+  pending: InboxPendingSchema.optional(), unsent: InboxUnsentSchema.optional(), check: InboxCheckSchema.optional(),
 });
 export type WorkGroupInboxEntry = z.infer<typeof WorkGroupInboxEntrySchema>;
 
