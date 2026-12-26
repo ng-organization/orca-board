@@ -324,6 +324,12 @@ class WorkGroupServiceImpl implements WorkGroupService {
     await reconcileWorkGroupFactEvent(this.reconcileDeps(), event);
     if (!this.isClosed() && (event.type === "status" || event.type === "finished" || event.type === "removed" || event.type === "labels")) this.supervisor.triggerEventPatrol();
   }
+  recordSessionEnd(terminalId: string, reason: Parameters<WorkGroupSupervisor["recordSessionEnd"]>[1]): void {
+    this.supervisor.recordSessionEnd(terminalId, reason);
+  }
+  setOwnerPush(push: Parameters<WorkGroupSupervisor["setOwnerPush"]>[0]): void {
+    this.supervisor.setOwnerPush(push);
+  }
   close(): void {
     this.closed = true; this.closing.abort(); this.mergeWatcher.close(); this.supervisor.close(); this.opts.quoteSync?.close();
     for (const set of this.waitListeners.values()) for (const fn of [...set]) fn(); this.waitListeners.clear();

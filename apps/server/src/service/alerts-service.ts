@@ -64,6 +64,7 @@ export interface AlertsService {
   reportPresence(deviceId: DeviceId | null, input: ReportPresenceInput): ReportPresenceOutput;
   reportOpened(deviceId: DeviceId | null, input: ContractInputs["alerts"]["reportOpened"]): ContractOutputs["alerts"]["reportOpened"];
   getDevicePushStatus(deviceId: DeviceId): DevicePushStatus;
+  sendWatchdogPush?(notice: { readonly title: string; readonly body: string; readonly tag: string }): Promise<void>;
   close(): void;
 }
 
@@ -281,6 +282,32 @@ class AlertsServiceImpl implements AlertsService {
 
   getDevicePushStatus(deviceId: DeviceId): DevicePushStatus {
     return computeDevicePushStatus(this.options.store.getPushSubscription(deviceId), this.currentVapid.publicKey, this.now().getTime());
+  }
+
+  async sendWatchdogPush(notice: { readonly title: string; readonly body: string; readonly tag: string }): Promise<void> {
+    if (this.closed) return;
+    const targets = selectEligibleMobileSubscriptions(this.options.store, this.currentVapid.publicKey);
+    if (targets.length === 0) return;
+    const serialized = JSON.stringify({
+      title: notice.title,
+      body: notice.body,
+      tag: notice.tag,
+      url: "/",
+      unreadCounts: { total: 1, waiting: 1, error: 0, newReply: 0 },
+    });
+    const sender = this.buildSender(this.currentVapid);
+    await Promise.allSettled(
+      targets.map((target) =>
+        sender.deliver({
+          deviceId: target.deviceId,
+          endpoint: target.endpoint,
+          keys: target.keys,
+          payload: serialized,
+          urgency: "high",
+          topic: notice.tag,
+        }),
+      ),
+    );
   }
 
   close(): void {

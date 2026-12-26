@@ -331,7 +331,7 @@ async function collectScanNotices(
   const { rosters, listed, nowMs, nowIso } = snap;
   if (rosters.length === 0) {
     const mainNotices = options.includeMainAhead ? await scanMainAheadNotices(deps, nowIso) : [];
-    return { notices: mainNotices, terminals: mainNotices.length > 0 ? listed.terminals : [], rosters: [], heldKeys: [] };
+    return { notices: mainNotices, terminals: listed.terminals, rosters: [], heldKeys: [] };
   }
   const slotsDoc = await readDocOrNull(deps.herdrClient, ORCA_SLOTS_DOC_NAME, (raw) => OrcaSlotsDocSchema.parse(raw));
   const machineCtx = buildMachineLookupFromViews({ boardService: deps.boardService, store: deps.store, machines: listed.machines, nowIso });
