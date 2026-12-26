@@ -1,5 +1,3 @@
-// #1664 验收预写：盘点认得出 tools/install-shims.ts 安装的自家 git、gh 替身，不列；
-// 只抄文件头或替身被改过一个字都照列；重装升级后不用改配置照样认得；别的脚本照旧；替身防泄露检查不少。
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

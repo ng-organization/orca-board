@@ -22,9 +22,7 @@ import {
 } from "./external-scripts/hardcoded-location-rules.ts";
 import { scanSourceCodeForHardcodedLocations } from "./external-scripts/source-literal-scanner.ts";
 
-/** 原五类按整行文本扫的文件：叫人或 AI 去做事的地方。 */
 const TEXT_SCANNED_PATTERNS: readonly RegExp[] = [
-  // 测试文件不会发给 AI，里面写假路径很正常。
   /^packages\/charters\/(?!.*\.test\.ts$)/u,
   /^packages\/host-runtime\/src\/config\/[^/]+\.toml$/u,
   /^(?:AGENTS|CLAUDE)\.md$/u,
@@ -32,7 +30,6 @@ const TEXT_SCANNED_PATTERNS: readonly RegExp[] = [
   /^\.github\/workflows\//u,
 ];
 
-/** 新增的文本扫描范围：脚本、配置、文档和 git 钩子。 */
 const EXPANDED_TEXT_PATTERNS: readonly RegExp[] = [
   /\.sh$/u,
   /\.toml$/u,
@@ -62,7 +59,6 @@ interface FlaggedLine {
   readonly file: string;
   readonly line: number;
   readonly hits: readonly HardcodedLocationHit[];
-  /** 这一行能拿来放行的记号；没有记号或有写错的，就是空的。 */
   readonly markers: readonly StopgapMarker[];
 }
 
@@ -134,7 +130,6 @@ async function collectMarkerProblems(
   return problems;
 }
 
-/** 查仓库里有没有写死的外部脚本、个人主目录、默认目录或裸调 python3（ADR 0004）。 */
 export async function checkExternalScripts(
   source: StopgapCheckSource,
 ): Promise<ExternalScriptsCheckResult> {

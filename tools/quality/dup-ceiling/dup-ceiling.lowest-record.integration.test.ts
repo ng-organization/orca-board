@@ -1,23 +1,3 @@
-// 主干最低实测的记录：用 git 读写远端的一个引用（#1320）。远端是本地裸仓库，真跑 git，不连真仓库。
-//
-// 【给实现的人：接口】tools/quality/dup-ceiling/lowest-record.ts
-//   LOWEST_DUP_REF = "refs/orca-board/lowest-test-dup"   // 不在 refs/heads、refs/tags 下，推它不触发任何检查
-//   LOWEST_READ_TIMEOUT_MS                               // 默认时限，不超过 15 秒
-//   readLowestRecord(options: { cwd: string; timeoutMs?: number }): Promise<LowestDupReading>   // 任何情况都不抛错
-//   writeLowestRecord(options: { cwd: string; percentage: number }): Promise<{ wrote: boolean; lowest: number }>
-//     lowest 是做完以后远端记录里的数；写不成（连不上、没权限）就抛错，不装作写好了。
-//
-// 约定
-// - 远端就用名字 origin，不把网址拆出来自己拼：读和写都走 git，本机和 GitHub 上同一条命令。
-// - 引用指着一个没有父提交的提交，里面只有一个文件 lowest-test-dup.json，内容 {"percentage":3.2004}。
-//   没有父提交，读的时候就不用 --depth，不会在共用的仓库里留下 shallow 文件。
-// - 读不留痕：不建本地引用、不写 FETCH_HEAD（几个工作目录共用一个仓库，留了会互相抢）。
-//   写不碰工作目录、暂存区和 HEAD。提交人由代码自己带上，GitHub 的机器上没有配。
-// - 读有时限，到点连同 git 起的子进程一起收掉；不许停下来问密码。
-// - 写的时候要比对「读到的还是不是现在的」，不是就重读再比一次大小，不许 --force 硬盖。
-// - 内容坏了：主干下一次运行用自己的实测盖掉它。旧的最低数找不回来，这段时间由文件里的数顶着。
-//   要是记录里是个低得离谱的数，人工修：git push origin :refs/orca-board/lowest-test-dup，下次合入重新记。
-// - 令牌只在写的时候从环境变量 GITHUB_TOKEN 拿，不进命令行参数、不进输出；没有令牌就照平常推。
 import { existsSync, rmSync } from "node:fs";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
@@ -48,7 +28,6 @@ afterEach(async () => {
   await rm(box.root, { recursive: true, force: true });
 });
 
-/** 接了连接就不吭声的假 git 服务器。 */
 async function startSilentServer(): Promise<{ readonly port: number; readonly firstConnection: Promise<Socket> }> {
   const server = createServer();
   const firstConnection = new Promise<Socket>((resolveSocket) => {
@@ -193,7 +172,6 @@ describe("夹具自己的隔离：测试里会真推送，不许把本机的真�
     }
     const inner = await createRecordHub();
     cleanups.push(() => { rmSync(inner.root, { recursive: true, force: true }); });
-    // 换成只把环境抄下来的假 git，看它到底收到了什么。
     const bin = join(inner.root, "bin");
     const seen = join(inner.root, "seen-env");
     await mkdir(bin);

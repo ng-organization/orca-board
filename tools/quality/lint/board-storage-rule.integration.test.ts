@@ -1,8 +1,3 @@
-// 验收测试：#944「看板读写浏览器存储统一走安全模块」验收第 2 条：新检查能拦住故意加回的一处直接调用（埋错必须红）。
-// 用仓库真实的 eslint.config.ts（语法级，见 tools/testing/fixtures/eslint-runner.ts）检查虚拟文件路径上的代码片段。
-// 不绑具体规则名：同一路径上「对照片段」（把存储换成本地声明的普通对象，其余一字不差）必须零报错，
-// 「埋错片段」只多了一处直接访问 localStorage / sessionStorage，就必须多报出错误——多出来的只能是这条限制。
-// 测试文件、testing 目录、测试夹具里直接访问时，不报这条限制：埋错片段的报错和对照片段完全一样。
 import { beforeAll, expect, it } from "vitest";
 import {
   createSyntaxOnlyRepoEslint,
@@ -33,14 +28,12 @@ const ACCESS_FORMS: readonly AccessForm[] = [
   { label: 'globalThis["sessionStorage"]', kind: "write", storage: 'globalThis["sessionStorage"]' },
 ];
 
-/** 看板里的普通源码文件：直接访问存储必须被拦。 */
 const BOARD_SOURCE_PATHS = [
   "apps/board/src/some-widget.ts",
   "apps/board/src/BoardApp.tsx",
   "apps/board/src/gh/issues/some-storage-hook.ts",
 ] as const;
 
-/** 测试与夹具：直接访问存储不报这条限制。 */
 const TEST_AND_FIXTURE_PATHS = [
   "apps/board/src/some-widget.test.ts",
   "apps/board/src/testing/helper.ts",

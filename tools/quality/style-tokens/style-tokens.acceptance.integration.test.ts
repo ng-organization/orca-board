@@ -1,9 +1,3 @@
-// #324 验收预写：第 2、3 条，起命令看退出码和输出，在临时目录里造一个只有 apps/board/ 的「仓库根」，不碰真仓库。
-// 测试假定的命令（在仓库根下跑）：node tools/quality/check-style-tokens.ts --root <目录>
-//   不带 --root 时查当前目录；造出来的目录是普通目录：不是 git 仓库，没有 package.json、node_modules。
-//   有违规：退出码非 0，输出（stdout 或 stderr 都行）里每条违规写明「相对 root 的路径:行号」，如 apps/board/src/agents/agent-card.css:3。
-//   没违规：退出码 0。
-// 第 2 条：每一样单独造一个目录跑一次（各用例并发跑）。第 3 条：把不该报的写法都放进同一个目录跑一次。
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -80,7 +74,6 @@ function runCheck(root: string): Promise<RunResult> {
   });
 }
 
-/** 每个用例单独造目录、跑完就删（用例并发跑，不共用清理清单）。 */
 async function runOnFixture(files: readonly FixtureFile[]): Promise<RunResult> {
   const root = await mkdtemp(WORK_PREFIX);
   try {

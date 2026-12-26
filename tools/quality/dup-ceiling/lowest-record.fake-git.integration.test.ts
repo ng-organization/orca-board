@@ -1,9 +1,3 @@
-// 真 git 不好造的几种情形（#1320），把 git 换成假命令来测：
-// - 令牌不进命令行和报错（本机的 git 替身不放行 GIT_CONFIG_*，所以不能用真 git）；
-// - 总被别人抢先时有次数上限，用完抛错；
-// - git 起了子进程再卡住，到时限连子进程一起收掉（真 git 直连 git:// 时没有子进程，只杀外层也看不出来）；
-//   按 Ctrl-C 时也一样；git 刚好在到点那一刻退出，不许因此崩掉；
-// - git 的报错里带着网址，网址里的令牌要抹掉。
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
@@ -38,7 +32,6 @@ function killPid(pid: number): void {
   }
 }
 
-/** listing 是假 ls-remote 要跑的一行；推送一律失败。每次调用的参数和授权相关的环境各记一行。 */
 async function useFakeGit(listing: string): Promise<void> {
   await writeExecutableScript(join(dir, "git"), [
     "#!/bin/sh",
@@ -58,7 +51,6 @@ function putFakeGitFirst(): void {
   vi.stubEnv("PATH", [dir, process.env["PATH"] ?? ""].join(delimiter));
 }
 
-/** 原地堵住事件循环等，等的时候本进程的定时器和子进程退出都不会被处理。 */
 function blockUntil(what: string, isDone: () => boolean): void {
   const giveUpAt = performance.now() + 4_000;
   while (!isDone()) {
@@ -67,7 +59,6 @@ function blockUntil(what: string, isDone: () => boolean): void {
   }
 }
 
-/** 等假 git 把进程号写进 name（写完会换行），返回它。 */
 function waitForPid(name: string): number {
   const file = join(dir, name);
   blockUntil(name, () => existsSync(file) && readFileSync(file, "utf8").endsWith("\n"));
@@ -76,7 +67,6 @@ function waitForPid(name: string): number {
   return pid;
 }
 
-/** 假 git 起一个睡着的子进程，把它的进程号写进 child-pid，然后一起卡住。 */
 async function useStuckGit(): Promise<void> {
   await writeExecutableScript(join(dir, "git"), `#!/bin/sh\nsleep 30 &\necho $! > '${dir}/child-pid'\nwait\n`);
   putFakeGitFirst();
@@ -133,7 +123,6 @@ it("令牌只经环境变量交给推送那一步、只对 GitHub 的网址生�
 });
 
 it("每次推之前都被别人换掉：试满 5 次就抛错，不会一直转", async () => {
-  // 每问一次换一个提交号：拿已经记了几行参数当号码。
   await useFakeGit(`printf '%040d\\trefs/orca-board/lowest-test-dup\\n' "$(wc -l < '${dir}/args')"`);
   await expect(writeLowestRecord({ cwd: dir, percentage: 3 })).rejects.toThrow("remote: denied");
   const pushes = (await linesOf("args")).filter((line) => line.startsWith("push "));
@@ -144,7 +133,6 @@ it("每次推之前都被别人换掉：试满 5 次就抛错，不会一直转"
 it("读超时：git 自己起的子进程也收掉，不只杀外层", async () => {
   await useStuckGit();
   const before = listenerCounts();
-  // 时钟是假的：等子进程真起来了才拨到时限，不靠机器快慢。
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const reading = readLowestRecord({ cwd: dir, timeoutMs: 60_000 });
   const childPid = waitForPid("child-pid");
@@ -191,7 +179,6 @@ it("到点那一刻 git 刚好自己退了：照样当超时返回，不抛错",
   expect(await reading).toMatchObject({ ok: false, kind: "timeout" });
 });
 
-/** 另起一条读记录的命令；prelude 在它加载被测代码之前跑。返回它是被哪个信号结束的。 */
 function startReadingCommand(prelude: string): {
   readonly kill: (signal?: NodeJS.Signals) => void;
   readonly exited: Promise<NodeJS.Signals | null>;
@@ -215,8 +202,6 @@ it.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)("收到 %s：命令照样被�
   await expectGone(childPid);
 });
 
-// 从外面发信号撞不准「git 刚起来」那一下，所以让命令自己在 spawn 返回之前发：
-// 等 git 的子进程真起来了，给自己发 SIGINT，再停一会儿让信号落地。
 const INTERRUPT_INSIDE_SPAWN = `
 const childProcess = require("node:child_process");
 const { existsSync, readFileSync } = require("node:fs");

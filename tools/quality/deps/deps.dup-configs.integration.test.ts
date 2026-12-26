@@ -1,11 +1,3 @@
-// #891 验收预写（母单 #888 第 4 条）：重复代码检查分两道——非测试代码照旧 0 重复，测试文件另用一份独立阈值的配置。
-// 这一份直接拿两份真实配置跑 jscpd：
-// - AC1：tools/quality/jscpd.json 的口径一点不放宽（threshold 0、gitignore false、照旧排除 *.test.ts(x)），埋 10+ 行重复必红；
-// - AC2：tools/quality/jscpd-tests.json 存在、是合法 JSON、gitignore false、threshold 是 (0, 5] 之间的数，且不低于本仓实测；
-//   「上限要跟着主干降」由程序自己收紧（#1320，见 ../dup-ceiling/），不再在这里要求文件里的数紧贴实测；
-// - AC3：测试样例里埋超过阈值的重复必红、消除后变绿；它只数测试文件（含 .test.tsx），
-//   非测试文件和 node_modules、dist、coverage 下的测试文件都不算。
-// 要起 jscpd 二进制子进程，所以放 integration。
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -23,7 +15,6 @@ const TESTS_CONFIG = join(REPO_ROOT, "tools", "quality", "jscpd-tests.json");
 const SCAN_TARGETS = ["apps", "packages", "tools"] as const;
 const TESTS_THRESHOLD_CEILING = 5;
 
-// 主干上 jscpd.json 现有的口径（reporters 是输出形式，不算口径，不锁）。
 const ORIGINAL_CODE_RULES = {
   threshold: 0,
   minLines: 10,
@@ -117,7 +108,6 @@ async function jscpdWithReport(
   return { run, report: parseJson(reportText, ReportSchema) };
 }
 
-// 生成一段整块可复制的函数；seed 不同，每行的字面量就不同，互相之间不算重复。
 function codeBlock(name: string, lineCount: number, seed: number): string {
   const body = Array.from(
     new Array<number>(lineCount).keys(),
@@ -138,7 +128,6 @@ function sortedCopy(items: readonly string[]): string[] {
   return [...items].sort((left, right) => left.localeCompare(right));
 }
 
-// 行数同时超过两份配置的 minLines 和 minTokens（每行约 12 个记号），且不少于 10 行。
 function blockLinesFor(configs: readonly JscpdConfig[]): number {
   const minLines = Math.max(10, ...configs.map((config) => config.minLines ?? 0));
   const minTokens = Math.max(50, ...configs.map((config) => config.minTokens ?? 0));

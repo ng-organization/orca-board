@@ -9,7 +9,6 @@ import {
 
 const CODE_GATE = "非测试代码（tools/quality/jscpd.json）";
 const TESTS_GATE = "测试文件（tools/quality/jscpd-tests.json）";
-// 上限怎么算由 ../dup-ceiling/dup-ceiling.test.ts 管；这里给一个用不到上限的实测，只看两道怎么串。
 const MEASURED = { percentage: 1, sources: 10 };
 
 async function runWithResults(results: readonly DupRunnerResult[]): Promise<{

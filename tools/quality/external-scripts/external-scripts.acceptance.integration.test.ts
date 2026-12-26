@@ -1,4 +1,3 @@
-// #1208 验收预写：「主干当前内容能过」，和命令入口的退出码、输出。不连网：真仓库那条换掉核单子的两个函数，临时仓库里没有记号。
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -24,7 +23,6 @@ afterEach(async () => {
 async function runOnRepo(docText: string): Promise<{ readonly code: number | null; readonly output: string }> {
   const tools = await createIsolatedToolBin({ dir: join(root, "bin"), hostEnv: process.env, includeGit: true });
   if (tools.realGitPath === null) throw new Error("缺少 git");
-  // 没有 gh、没有令牌、没有 origin：只要去要凭证就会失败。
   const env = { PATH: tools.binDir, HOME: join(root, "home"), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
   const repo = join(root, "repo");
   await mkdir(join(repo, "docs"), { recursive: true });

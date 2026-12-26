@@ -1,4 +1,3 @@
-// 到时限收 git 进程组、系统不让收时：不崩溃，照样报超时；退回去单收子进程，还收不掉就写明。读和写两条路都一样。
 import { afterEach, expect, it, vi } from "vitest";
 import { createFinishedChild, createRefusedChild } from "../../testing/fixtures/refused-kill-test-fixture.ts";
 

@@ -1,4 +1,3 @@
-// 主干工作流（.github/workflows/lowest-test-dup.yml）调的命令：量一遍主干的测试重复率，比记录低就更新记录。
 import { resolve } from "node:path";
 import { measureTestDup } from "../check-dup.ts";
 import { runCliIfMain } from "../check-shared.ts";

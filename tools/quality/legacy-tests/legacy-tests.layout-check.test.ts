@@ -1,14 +1,3 @@
-// 验收预写：带单号的测试文件名、两份存量清单（目标第 1、3、4 条）。只看 checkLayout 的违规列表，不看内部怎么实现。
-//
-// 约定的入口（实现照这个来）：
-// - 两份清单：docs/reference/legacy-tests/numbered-test-files.json（带单号的测试和夹具）、
-//   docs/reference/legacy-tests/source-text-read-files.json（读仓库源码的测试和夹具）。
-//   放在 docs/ 下而不是受保护的 tools/ 下：普通 PR 删、改存量测试时要在同一个 PR 里删掉清单里那一行。
-//   内容是仓库相对路径的 JSON 数组，按码元顺序排，写法等于 JSON.stringify(list, null, 2) 加换行（一行一个文件）。
-// - 当前清单用已有的 readTrackedFileText 读；当前清单不存在当作空清单，不当作跳过检查。
-// - LayoutCheckSource 加一个可选成员 readBaselineFileText(filePath)：给出 git merge-base HEAD origin/main 上那份文件的内容，
-//   基准上没有这个文件时给 null（首次引入，放行）。老调用方不传时跳过「跟基准比」，其余照查，不能崩。
-// - 重新生成的脚本：tools/quality/legacy-tests/baseline-legacy-tests.ts，根 package.json 的 baseline:legacy-tests 指向它。
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
@@ -49,7 +38,6 @@ type ListTexts = Readonly<Partial<Record<(typeof LISTS)[number], readonly string
 interface RepoState {
   readonly files: readonly string[];
   readonly lists: ListTexts;
-  /** 基准上的清单；省略表示老调用方，不传 readBaselineFileText。 */
   readonly baseLists?: ListTexts;
   readonly texts?: Readonly<Record<string, string>>;
 }
@@ -74,7 +62,6 @@ async function violationLines(state: RepoState): Promise<readonly string[]> {
   return result.violations.map((v) => `${v.path}: ${v.message}`);
 }
 
-/** 这几个路径里被报出来的那些（小样本缺别的包，别的违规不管）。 */
 async function reported(state: RepoState, paths: readonly string[]): Promise<readonly string[]> {
   const lines = await violationLines(state);
   return paths.filter((path) => lines.some((line) => line.includes(path)));
@@ -186,7 +173,6 @@ it.each(LIST_CASES)("第 1、3、4 条：$name 首次引入（基准上没有）
   expect(await reported({ files: [kept, extra], lists: both, baseLists: {}, texts: TEXTS }, watched)).toEqual([]);
   const shorter: ListTexts = { ...EMPTY, [list]: [kept] };
   expect(await reported({ files: [kept], lists: shorter, baseLists: both, texts: TEXTS }, watched)).toEqual([]);
-  // 同一份输入把删掉的文件加回来、再列进去：基准已经变短，不可再加回。
   expect(await reported({ files: [kept, extra], lists: both, baseLists: shorter, texts: TEXTS }, watched)).toContain(extra);
 });
 

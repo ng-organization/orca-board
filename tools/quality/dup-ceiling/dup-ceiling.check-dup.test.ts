@@ -1,4 +1,3 @@
-// check:dup 自己的两道底线（#1320）：测试那道一个文件都没扫到不算过；起第三方的 jscpd 时不把写权限令牌带给它。
 import { runJscpd } from "jscpd";
 import { afterEach, expect, it, vi } from "vitest";
 import { measureTestDup, runDupChecks } from "../check-dup.ts";

@@ -1,4 +1,3 @@
-// 出错路径：源码解析不了、清单不是合法 JSON、清单被删或换成符号链接，都要报出来并说清是哪个文件，不能当没事。
 import { mkdtemp, rm, symlink, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";

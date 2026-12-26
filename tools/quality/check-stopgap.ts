@@ -135,9 +135,6 @@ function classifyStopgapMatch(
   return {};
 }
 
-/**
- * 扫描单行文本中的过渡做法记号与格式违规（同一行可包含多个记号，逐个独立判定）。
- */
 export function scanLineForStopgaps(
   file: string,
   lineNumber: number,

@@ -77,7 +77,6 @@ export async function generateOpenApiDocument(
   return spec;
 }
 
-/** The committed document only covers the hand-written contract, so that is what gets rendered by default. */
 export async function renderOpenApiJson(
   router: AnyContractRouter = baseContract,
   useCommonSchemas = router === baseContract || router === contract,
@@ -113,7 +112,6 @@ function buildFailureResult(
   };
 }
 
-/** Every procedure must carry full metadata; the ones left out of the committed document must still be describable. */
 async function checkWholeContract(
   router: AnyContractRouter,
   specRouter: AnyContractRouter,
@@ -140,7 +138,6 @@ export async function checkOpenApi(
 ): Promise<OpenApiCheckResult> {
   const specPath = source.specPath ?? OPENAPI_RELATIVE_PATH;
   const router = source.router ?? contract;
-  // The committed document does not include the contract parts.
   const specRouter = router === contract ? baseContract : router;
   const useCommonSchemas = source.useCommonSchemas ?? router === contract;
   const contractVersion = computeContractVersion(router);

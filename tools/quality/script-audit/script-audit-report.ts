@@ -9,7 +9,6 @@ export interface AuditReportInput {
   readonly damagedRecord: boolean;
 }
 
-/** 文件名、GitHub 的报错里可能带换行和控制字符，换掉才保得住一个脚本一行。 */
 function toOneLine(text: string): string {
   return text.replace(/\p{Cc}/gu, "?");
 }
@@ -27,7 +26,6 @@ function errorLines(errors: readonly string[]): readonly string[] {
   return errors.map((error) => `出错：${toOneLine(error)}`);
 }
 
-/** 完整结果：要处理的脚本每个一行，写路径和全部原因。 */
 export function formatFullReport(input: AuditReportInput): readonly string[] {
   return [
     `本机脚本盘点：查了 ${String(input.scriptCount)} 个脚本，要处理 ${String(input.findings.length)} 个。${describePrevious(input)}`,
@@ -39,7 +37,6 @@ export function formatFullReport(input: AuditReportInput): readonly string[] {
   ];
 }
 
-/** 推送时屏幕上那几句：各类几个，不逐个列。一个脚本有几个原因就在几类里各算一次。 */
 export function formatSummary(input: AuditReportInput): readonly string[] {
   const counts = FINDING_KINDS.flatMap((kind) => {
     const count = input.findings.filter(({ reasons }) => reasons.some((reason) => reason.kind === kind)).length;

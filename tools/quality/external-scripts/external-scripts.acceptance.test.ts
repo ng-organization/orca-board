@@ -1,4 +1,3 @@
-// #1208 验收预写：负责人留言一（check:external-scripts）和「怎么算成功」前两条、第五条。全在内存里跑。
 import { describe, expect, it } from "vitest";
 import type { IssueLookupOutcome } from "../stopgap-github.ts";
 import { createMemorySource, runCheck, sg, type ExternalScriptsResult } from "./external-scripts.acceptance-test-fixture.ts";
@@ -8,7 +7,6 @@ const SCRIPT = "~/.cache/orca-board/run-all.sh";
 const OPEN: IssueLookupOutcome = { kind: "open", title: "过渡脚本搬进产品" };
 const CLOSED: IssueLookupOutcome = { kind: "closed", title: "过渡脚本搬进产品" };
 
-/** 五类扫描范围，每类至少一个文件；去掉任何一类，下面都有测试变红。 */
 const SCOPES = [
   { scope: "章程", file: "packages/charters/src/policies.ts", line: `开工前先跑 \`bash ${SCRIPT}\`。` },
   { scope: "默认表", file: "packages/host-runtime/src/config/orchestration-tables.toml", line: `start_command = "bash ${SCRIPT}"` },

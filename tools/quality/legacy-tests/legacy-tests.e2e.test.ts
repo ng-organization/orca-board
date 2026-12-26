@@ -1,6 +1,3 @@
-// 验收预写：真 git 仓库里的基准比较、重新生成清单的脚本、整仓不误伤（目标第 1、3、4 条）。
-// 约定见同目录 legacy-tests.layout-check.test.ts 开头。脚本按当前工作目录（cwd）生成，只认 git 跟踪的文件；
-// 直接跑 tools/quality/legacy-tests/baseline-legacy-tests.ts，不经过根 package.json 的 baseline:legacy-tests。
 import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -53,7 +50,6 @@ async function writeAndCommit(files: Readonly<Record<string, string>>): Promise<
   return git("rev-parse", "HEAD");
 }
 
-/** 只留跟清单或 work-groups 样本有关的违规行；小样本缺别的包，那些违规不管。整个检查抛错也算一行。 */
 async function relevantLines(): Promise<readonly string[]> {
   const report = await checkLayout(createDefaultSource(repo)).then(
     (result) => formatViolationReport(result.violations),

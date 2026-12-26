@@ -1,4 +1,3 @@
-// #1208 验收预写：scripts:audit 的命令入口（负责人留言二.4、二.6、二.8）。假家目录、假 XDG 目录；脚本里没有记号，不会去查 GitHub。
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { spawnCommand } from "../../testing/fixtures/guard-runner.ts";

@@ -1,7 +1,3 @@
-// #1208 验收预写：check:external-scripts 用的内存 source，不碰真仓库、不连 GitHub。
-// 测试假定入口是 tools/quality/check-external-scripts.ts，导出（负责人留言一.6）：
-//   checkExternalScripts(source: StopgapCheckSource): Promise<{ ok, checkedFiles, violations }>
-//   violations 每条 { file, line, column, message }；column 是违规路径第一个字符的列（从 1 数），一处路径只报一条。
 import { checkExternalScripts } from "../check-external-scripts.ts";
 import type { StopgapCheckSource } from "../check-stopgap.ts";
 import type { IssueLookupOutcome } from "../stopgap-github.ts";
@@ -21,7 +17,6 @@ export interface ExternalScriptsResult {
 
 export const runCheck: (source: StopgapCheckSource) => Promise<ExternalScriptsResult> = checkExternalScripts;
 
-/** 记号在源码里拆开拼，不然 check:stopgap 会当真。 */
 export function sg(suffix: string): string {
   return ["STOP", "GAP", suffix].join("");
 }

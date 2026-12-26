@@ -1,4 +1,3 @@
-// 章程的测试文件不会发给 AI，里面的假路径不算；只放过这一类，别的照扫。
 import { expect, it } from "vitest";
 import { createMemorySource, runCheck } from "./external-scripts.acceptance-test-fixture.ts";
 

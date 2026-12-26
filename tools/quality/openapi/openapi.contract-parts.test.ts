@@ -1,6 +1,3 @@
-// 验收测试：有了接口小文件，仓库里那份旧接口文档不用重新生成，check:openapi 照过；小文件里的接口有毛病就红。
-// 在临时目录放 check-openapi.ts 和契约包的副本，各加一份不同的小文件，在本进程里跑；仓库目录里不写任何 *.part.ts。
-// 不拿仓库里提交的 openapi.json 当对照：「旧文档」由一份小文件都没有的副本现场生成。
 import { cp, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -28,7 +25,6 @@ const PARTS = {
   none: null,
   complete: partSource(`complete("/work-groups/part-probe")`),
   noMetadata: partSource(`baseProcedure.route({ method: "GET", path: "/work-groups/part-probe" })`),
-  // 路径里要 probeId，入参里没有：元数据齐全，但生成不出文档。
   noDocument: partSource(`complete("/work-groups/part-probe/{probeId}").input(z.strictObject({ other: z.string() }))`),
 };
 type Variant = keyof typeof PARTS;
@@ -73,7 +69,6 @@ function call(variant: Variant, name: string, args: readonly unknown[]): unknown
   return Reflect.apply(fn, undefined, args);
 }
 
-/** 用默认来源跑检查，只把「提交的那份文档」换成给定内容。抛错退出也算红，报错原文当报告。 */
 async function check(variant: Variant, committed: string): Promise<{ ok: boolean; report: string }> {
   const source = z.record(z.string(), z.unknown()).parse(call(variant, "createDefaultSource", [join(root, variant)]));
   try {

@@ -1,6 +1,3 @@
-// #1664 验收打回：启动脚本里只写一次的值（bash、gitleaks、私人词配置等）没有任何摘要盖着，
-// 改掉以后照原样重渲染仍逐字相同；超过 64 KB、自造快照也混得过去。
-// 反过来，没改过的自家替身、别人的脚本不能判成「替身被改过」。
 import { mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { installShimsFromSnapshot } from "@orca-board/host-runtime";
@@ -108,7 +105,6 @@ describe("#1664 打回：替身里哪个值被改了都要列", () => {
     expect(linesAbout(output, `.local/bin/${name}：`)).toEqual([expect.stringContaining("替身被改过")]);
   });
 
-  // 换成本机真有的程序：只查「路径在不在」挡不住。
   it.each(["git", "gh"] as const)("%s 替身的 gitleaks 被换成 /bin/true，照列", async (name) => {
     const output = await auditWithLauncher(
       name,
@@ -142,7 +138,6 @@ describe("#1664 打回：替身里哪个值被改了都要列", () => {
     expect(linesAbout(output, ".local/bin/git：")).toEqual([expect.stringContaining("替身被改过")]);
   });
 
-  // 检查脚本是空的、摘要自己算：内容不是安装脚本生成的，防泄露一道都没有。
   it("照模板拼一份指向自造空快照的假 git 替身，照列", async () => {
     const forged = join(account.root, "forged-snapshot");
     const manifest = `${JSON.stringify({ version: "fake" })}\n`;
@@ -176,7 +171,6 @@ describe("#1664 打回：替身里哪个值被改了都要列", () => {
   });
 });
 
-// 登记的路径走不通时，只该影响对应的替身：整次盘点出错退出，别的脚本就一条都看不到了。
 describe("#1664 第二轮打回：安装记录里登记的路径走不通，照列，不能让整次盘点出错", () => {
   it.each([
     ["上级是个普通文件", (dir: string) => writeFile(dir, "x", "utf8")],
@@ -233,7 +227,6 @@ describe("#1664 打回：没改过的替身和别人的脚本不能判成「替�
     }
   });
 
-  // `orca setup`、`orca upgrade` 走这条装法，生成的是英文头的替身。
   it("产品自己升级时重装出来的替身，不能说成「替身被改过」", async () => {
     const shimsDir = join(account.xdgData, "orca-board-shims");
     const source = await realpath(join(shimsDir, "current"));

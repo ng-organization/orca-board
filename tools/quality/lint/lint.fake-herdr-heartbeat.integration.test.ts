@@ -1,4 +1,3 @@
-// #1719：固定等待规则只对假 herdr-core 发心跳的那一个文件放行，同目录别的文件照样拦。
 import { beforeAll, expect, it } from "vitest";
 import {
   createSyntaxOnlyRepoEslint,

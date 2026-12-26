@@ -1,11 +1,3 @@
-// #890 验收预写（端到端：真起 node tools/quality/lint/run-lint.ts 子进程，用 NODE_OPTIONS --import 探针接管 eslint 子进程）。
-// AC1：批次精简到 2–7 批、仓库根配置文件不再单独成批，validateBatchPlan 仍拦漏网与重复覆盖；
-// AC2：默认 2–3 并发、ORCA_LINT_CONCURRENCY=1 退回串行、0 / 非数字直接报错且不起 eslint、并发时各批输出成块；
-// AC3：并发下任一批失败整体非 0 且保留该批完整输出；显式单文件仍只起一个 eslint --max-warnings=0。
-// 探针做法：凡 eslint 命令行进程，先按启动顺序占一个序号，在 active/ 下登记自己，停留一段时间并记下同一时刻在跑的
-// eslint 进程峰值（默认模式下最多等到看见第二个同伴），停留前后各往 stdout / stderr 打一行带批次标识的输出，
-// 然后按设定以 0 / 1 退出，不真跑 lint。
-// 对实现的约定（不绑内部函数名）：eslint 子进程经 node 跑 eslint/bin/eslint.js，且继承 NODE_OPTIONS 与其他环境变量。
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
@@ -125,7 +117,6 @@ function readProbeRuns(probeDir: string): ProbeRun[] {
   return lines.filter((line) => line.length > 0).map((line) => parseJson(line, ProbeRunSchema));
 }
 
-/** 在真实仓库根下起 node run-lint.ts；concurrency 不传即不设 ORCA_LINT_CONCURRENCY */
 function runLint(options: LintRunOptions): Promise<LintRunResult> {
   runCounter += 1;
   const probeDir = join(workDir, `run-${String(runCounter)}`);
@@ -181,7 +172,6 @@ function peakOf(result: LintRunResult): number {
   return Math.max(0, ...result.runs.map((run) => run.peak));
 }
 
-/** eslint 子进程收到的位置参数（目标），换算成相对仓库根的路径 */
 function positionalTargets(run: ProbeRun): string[] {
   const targets: string[] = [];
   let positionalOnly = false;
@@ -198,7 +188,6 @@ function positionalTargets(run: ProbeRun): string[] {
   return targets;
 }
 
-/** 目标是仓库根下的普通文件（如 eslint.config.ts）；顶层目录、子路径、通配都不算 */
 function isRootLevelFile(target: string): boolean {
   return !target.includes("/") && statSync(join(REPO_ROOT, target), { throwIfNoEntry: false })?.isFile() === true;
 }
@@ -212,7 +201,6 @@ function countOccurrences(text: string, needle: string): number {
   return text.split(needle).length - 1;
 }
 
-/** 每个批次停留前后各打的 stdout / stderr 两段输出，合并后必须各出现且只出现一次 */
 function missingBlockLines(result: LintRunResult): string[] {
   const output = `${result.stdout}\n${result.stderr}`;
   const expected = result.runs.flatMap((run) =>
@@ -221,7 +209,6 @@ function missingBlockLines(result: LintRunResult): string[] {
   return expected.filter((line) => countOccurrences(output, `${line}\n`) !== 1);
 }
 
-/** 同一输出流里，某批次的探针输出被别的批次打断（同一批次的输出出现在不相邻的两段里）则列出该批次 */
 function interleavedTags(streamText: string): string[] {
   const finished = new Set<string>();
   const broken = new Set<string>();

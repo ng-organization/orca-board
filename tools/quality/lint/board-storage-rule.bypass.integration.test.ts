@@ -1,5 +1,3 @@
-// 补充测试：#944 审查返工（PR #948 第 1 轮）：验证 board-storage-rule.ts 拦住链式/别名/可选链/解构/反射/描述符/模板字面量绕过，
-// 放行安全模块与测试夹具，不误报对象字面量与类型声明，且不占用 no-restricted-properties（避免覆盖网络限制规则）。
 import { ESLint } from "eslint";
 import { beforeAll, expect, it } from "vitest";
 import {

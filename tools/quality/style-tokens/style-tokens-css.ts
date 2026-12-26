@@ -14,7 +14,6 @@ export const TOKENS_FILE_REL = "apps/board/src/shared/tokens.css";
 const GLOBAL_KEYWORDS: ReadonlySet<string> = new Set("inherit initial unset revert revert-layer".split(" "));
 const COLOR_FUNCTIONS: ReadonlySet<string> = new Set("rgb rgba hsl hsla hwb lab lch oklab oklch color".split(" "));
 
-// W3C CSS Color Module Level 4 全部 148 个命名颜色（不含放行的 transparent、currentColor）
 const CSS_NAMED_COLORS: ReadonlySet<string> = new Set(
   (
     "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue " +

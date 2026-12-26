@@ -32,7 +32,6 @@ describe("findExternalScriptPaths", () => {
     expect(paths("node ~/.local/share/orca-board-shims/current/a.mjs && ~/b.sh")).toEqual(["~/b.sh"]);
   });
 
-  // 列指向变量的 $，跟整段包在引号里时一样；开头那个引号不算路径。
   it.each([
     '$HOME"/x.sh',
     '${HOME}"/bin/x.sh',

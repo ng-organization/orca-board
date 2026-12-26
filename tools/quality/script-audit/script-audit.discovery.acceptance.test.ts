@@ -1,4 +1,3 @@
-// #1208 验收预写：负责人留言二.1（本机配置）、二.2（哪些算脚本）、二.5 手动没配、二.6 手动出错。
 import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";

@@ -1,4 +1,3 @@
-// #1208 验收预写：留言一.5 的 CI 接线。只读真仓库的 .github/workflows/ci.yml，不起子进程。
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
@@ -9,7 +8,6 @@ import { ignoresTrigger } from "../../ci-guards/static-report/step-condition.ts"
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const CHECK_RUN = "pnpm run check:external-scripts";
 const PREVIOUS_RUN = "pnpm run check:stopgap";
-/** 合进主干不再重跑，别的条件都不认。 */
 const JOB_IF = "github.event_name != 'push'";
 const TOKEN_RE = /^\$\{\{\s*(?:secrets\.GITHUB_TOKEN|github\.token)\s*\}\}$/u;
 
@@ -34,6 +32,5 @@ it("#1208 留言一.5：ci.yml 的 static 有一步跑它，紧跟在 check:stop
   expect(step?.env?.["GITHUB_TOKEN"]).toMatch(TOKEN_RE);
   expect(job.if).toBe(JOB_IF);
   expect([job["continue-on-error"], step?.["continue-on-error"]]).toEqual([undefined, undefined]);
-  // 前面的检查红了这一步也要跑，只能靠步骤条件。
   expect(ignoresTrigger(step?.if)).toBe(true);
 });

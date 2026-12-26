@@ -1,7 +1,6 @@
 import { LAUNCHER_BIN_NAME } from "@orca-board/host-runtime";
 import { ALLOWED_LOCAL_BIN_NAMES, findExternalScriptPaths } from "./external-script-paths.ts";
 
-/** 各平台与包管理器的默认目录，只允许写在 packages/host-runtime/src/paths/ 里。 */
 const DEFAULT_PLATFORM_DIR_PREFIXES = [
   "/opt/homebrew",
   "/usr/local/Cellar",
@@ -67,7 +66,6 @@ const HIT_PRIORITY: Readonly<Record<HardcodedLocationKind, number>> = {
   "external-script": 1,
 };
 
-/** 路径里不能继续吞掉的分隔符，与 external-script-paths.ts 保持一致。 */
 const PATH_END_CHARS = "\\s\"'`()|&;,:<>{}\\\\，。；：、！？（）「」『』【】《》“”‘’…";
 const PATH_SEG_CHAR = `[^/${PATH_END_CHARS}]`;
 const PATH_BODY = `[^${PATH_END_CHARS}]*`;
@@ -86,16 +84,13 @@ const LOCAL_BIN_TEXT_RE = new RegExp(
   "gu",
 );
 
-/** 源码里额外拦变量拼接的 .local/bin/<程序>（如 `${homeDir}/.local/bin/x`、`.local/bin/${BIN}`）。 */
 const LOCAL_BIN_SOURCE_RE = new RegExp(
   `(?:${LOCAL_BIN_HOME_PREFIX}|(?<![A-Za-z0-9_]))\\.local/bin/(?<program>${PATH_SEG_CHAR}+)`,
   "gu",
 );
 
-/** 非注释脚本/源码/配置里的 python3 单词（反向拦截：只放过明确是纯数据的写法）。 */
 const BARE_PYTHON3_WORD_RE = /(?<![A-Za-z0-9_-])(?<cmd>python3)(?![A-Za-z0-9_-])/gu;
 
-/** 粗筛文本：完全不含相关关键词的源码文件直接跳过 AST 解析。 */
 export const SOURCE_PREFILTER_RE = new RegExp(
   [
     "\\.local",
@@ -179,7 +174,6 @@ function stripTrailingHashComment(line: string, preserveShebang = false): string
 
 function isAllowedLocalBinProgram(rawProgram: string, isAbsoluteHome: boolean): boolean {
   const cleaned = rawProgram.replace(/\.+$/u, "");
-  // 真实个人主目录绝对路径只放行 orca（#1208 原有口径），git/gh/orca-claude-statusline 交由 external-script 规则拦下。
   if (isAbsoluteHome) return cleaned === LAUNCHER_BIN_NAME;
   return ALLOWED_LOCAL_BIN_NAMES.has(cleaned);
 }
@@ -210,7 +204,6 @@ function createLocalBinHit(line: number, column: number, raw: string): Hardcoded
   };
 }
 
-/** 为分参拼接（如 `join(homeDir, ".local", "bin", "tool")`）构造违规记录。 */
 export function createJoinedLocalBinHit(line: number, column: number, program: string): HardcodedLocationHit {
   return createLocalBinHit(line, column, `.local/bin/${program}`);
 }
@@ -228,7 +221,6 @@ function findLocalBinHits(
     const isAbsoluteHome = match.groups?.["absHome"] !== undefined;
     const cleaned = trimTrailingDots(program);
     if (isAllowedLocalBinProgram(cleaned, isAbsoluteHome)) continue;
-    // 绝对主目录 + 仅相对放行名单里的名字，交给 findExternalScriptPaths 报个人主目录违规，不重复。
     if (isAbsoluteHome && ALLOWED_LOCAL_BIN_NAMES.has(cleaned)) continue;
     const raw = trimTrailingDots(match[0]);
     hits.push(createLocalBinHit(lineNumber, colOffset + match.index + 1, raw));
@@ -296,7 +288,6 @@ export interface ScanLineOptions {
   readonly colOffset?: number;
 }
 
-/** 扫描单行文本（或源码字面量切出的一行）里的写死路径、默认目录与裸调 python3。 */
 export function scanLineForHardcodedLocations(
   line: string,
   lineNumber: number,

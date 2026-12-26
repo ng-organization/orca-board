@@ -1,4 +1,3 @@
-// #1208 验收预写：负责人留言二.4 的 --weekly、二.5、二.6，和「怎么算成功」第 4 条里「第 6 天不跑，满 7 天跑」。
 import { stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -22,7 +21,6 @@ function weekly(now: Date): Promise<AuditResult> {
   return box.run({ weekly: true, now });
 }
 
-/** 「各类几个」：没有记号 3、没有记号：3 个、3 个没有记号都认。 */
 function countOf(reason: string, count: number): RegExp {
   return new RegExp(`${reason}\\D{0,4}${String(count)}(?!\\d)|(?<!\\d)${String(count)}\\s*个\\D{0,6}${reason}`, "u");
 }

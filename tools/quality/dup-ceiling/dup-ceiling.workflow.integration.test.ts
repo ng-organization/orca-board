@@ -1,11 +1,3 @@
-// 标准 6：PR 写不了记录（#1320）。静态读工作流，用偶发测试流水账那套现成夹具推演。
-//
-// 【给实现的人】.github/workflows/lowest-test-dup.yml
-// - 只在推到 main 时触发；顶层 permissions 只有 contents: read，contents: write 只给写记录的那个 job。
-// - 检出不留令牌（persist-credentials: false），令牌只作为环境变量 GITHUB_TOKEN 传给写记录的那一步；
-//   装依赖带 --frozen-lockfile --ignore-scripts。
-// - 不配 concurrency：GitHub 会把排队中的旧运行顶掉，那一次的低数就丢了。同时写由写的时候比对来挡。
-// - ci.yml 一个字不改。
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
