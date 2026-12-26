@@ -18,6 +18,7 @@ export const zhCnQuestions = {
   "questions.decision_denied": "已拒绝：",
   "questions.submitting": "提交中…",
   "questions.ask_region_aria": "待回答问题",
+  "questions.ask_manual_notice": "请在终端回答",
   "questions.ask_progress": "第 {current} 题 / 共 {total} 题",
   "questions.ask_multi_hint": "可多选",
   "questions.ask_recommended_badge": "推荐",

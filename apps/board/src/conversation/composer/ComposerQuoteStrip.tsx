@@ -44,7 +44,7 @@ function ComposerQuoteCard(props: {
       </p>
       <button
         type="button"
-        className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-text-muted transition-colors hover:bg-bg-raised-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-45"
+        className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-text-muted transition-colors hover:bg-bg-raised-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-45 lg:size-5"
         disabled={disabled}
         aria-label={t(locale, "conversation.composer_remove_quote_aria")}
         onClick={() => { onRemove(index); }}

@@ -183,6 +183,7 @@ export const zhCnConversation = {
   "conversation.lock_unreported": "状态未知，请在终端发话",
   "conversation.stop_button": "叫停",
   "conversation.stop_confirm_title": "确认叫停？",
+  "conversation.stop_confirm_title_aria": "确认叫停 {name}？",
   "conversation.stop_confirm_action": "确认叫停",
   "conversation.stop_cancel_action": "取消",
   "conversation.stop_stopping": "叫停中…",

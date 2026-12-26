@@ -2,7 +2,6 @@
 import {
   AgentIdSchema,
   AgentSummarySchema,
-  ConversationSessionIdSchema,
   GetConversationOutputSchema,
   ListQuestionsOutputSchema,
   PendingQuestionSchema,
@@ -189,20 +188,10 @@ describe("#1612 第 3 处：退出、额度用完、旧对话与空对话去重"
   });
 
   it("顶部状态横幅去掉「这个 AI 已退出」黄条和「历史记录」灰条", () => {
-    const prevSession = {
-      sessionId: ConversationSessionIdSchema.parse("sess-prev-1"),
-      order: 1,
-      startedAt: "2026-03-04T09:15:00.000Z",
-      lastActivityAt: "2026-03-04T09:30:00.000Z",
-      title: "旧对话",
-      isCurrent: false,
-    };
     render(
       <ConversationStatusBanners
         locale="zh-CN"
-        agentExited
         viewingPrevious
-        viewedSession={prevSession}
         refreshingCached={false}
         mode="conversation"
         outdatedReason={null}

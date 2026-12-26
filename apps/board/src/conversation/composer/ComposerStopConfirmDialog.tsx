@@ -225,12 +225,13 @@ export function ComposerStopFeedback(props: {
 
 function StopDialogBody(props: {
   readonly locale: Locale;
+  readonly agentName: string;
   readonly submitting: boolean;
   readonly cancelButtonRef: RefObject<HTMLButtonElement | null>;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
 }): ReactElement {
-  const { locale, submitting, cancelButtonRef, onConfirm, onCancel } = props;
+  const { locale, agentName, submitting, cancelButtonRef, onConfirm, onCancel } = props;
   useLayoutEffect(() => {
     cancelButtonRef.current?.focus();
   }, [cancelButtonRef]);
@@ -238,7 +239,11 @@ function StopDialogBody(props: {
   return (
     <div className="flex flex-col gap-3 p-4">
       <div className="flex flex-col gap-1">
-        <AlertDialogPrimitive.Title data-slot="alert-dialog-title" className="m-0 text-agent leading-body font-semibold wrap-anywhere text-text-primary">
+        <AlertDialogPrimitive.Title
+          data-slot="alert-dialog-title"
+          aria-label={t(locale, "conversation.stop_confirm_title_aria", { name: agentName })}
+          className="m-0 text-agent leading-body font-semibold wrap-anywhere text-text-primary"
+        >
           {t(locale, "conversation.stop_confirm_title")}
         </AlertDialogPrimitive.Title>
       </div>
@@ -295,7 +300,7 @@ export function ComposerStopConfirmDialog(props: {
             }}
             className="w-full max-w-full min-w-0 rounded-t-xl border-t border-border-subtle bg-bg-raised pb-(--space-safe-bottom) text-text-primary shadow-card outline-none lg:max-w-md lg:rounded-xl lg:border lg:pb-0"
           >
-            <StopDialogBody locale={locale} submitting={stop.submitting} cancelButtonRef={cancelButtonRef} onConfirm={stop.confirmStop} onCancel={stop.cancelConfirm} />
+            <StopDialogBody locale={locale} agentName={props.agentName} submitting={stop.submitting} cancelButtonRef={cancelButtonRef} onConfirm={stop.confirmStop} onCancel={stop.cancelConfirm} />
           </AlertDialogPrimitive.Popup>
         </AlertDialogPrimitive.Viewport>
       </AlertDialogPrimitive.Portal>

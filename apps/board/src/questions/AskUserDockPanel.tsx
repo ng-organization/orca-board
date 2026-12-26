@@ -405,7 +405,13 @@ export function AskUserDockPanel(props: AskUserDockPanelProps): ReactElement | n
         <>
           <AskReadOnlySection locale={locale} items={detail.items} />
           <DockFallbackScreenPre locale={locale} fallbackScreen={question.observedFallbackScreen ?? null} />
-          <DockManualTerminalNotice locale={locale} questionId={question.id} buttonTestId="ask-view-terminal-button" onOpenTerminal={props.onOpenTerminal} />
+          <DockManualTerminalNotice
+            locale={locale}
+            questionId={question.id}
+            buttonTestId="ask-view-terminal-button"
+            noticeText={t(locale, "questions.ask_manual_notice")}
+            onOpenTerminal={props.onOpenTerminal}
+          />
         </>
       )}
     </DockPanelShell>

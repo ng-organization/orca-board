@@ -149,8 +149,8 @@ function ConversationPanels(props: StagePanelProps): ReactElement {
     <>
       {stage.showManualTerminal ? null : (
         <ConversationStatusBanners
-          locale={viewProps.locale} agentExited={viewProps.agent === null} viewingPrevious={conv.viewingSessionId !== null}
-          viewedSession={stage.viewedSession} refreshingCached={conv.snapshot.refreshingCached} mode={conv.snapshot.mode}
+          locale={viewProps.locale} viewingPrevious={conv.viewingSessionId !== null}
+          refreshingCached={conv.snapshot.refreshingCached} mode={conv.snapshot.mode}
           outdatedReason={conv.snapshot.possiblyOutdated?.reason ?? null}
           errorCode={visibleErrorCode} errorDetail={visibleErrorCode === null ? null : conv.snapshot.errorDetail}
         />
@@ -298,7 +298,7 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
         quotaFetchFailure={quotaFetchFailure?.agentId === agentId ? quotaFetchFailure.failure : null}
         referenceNowMs={props.referenceNowMs} isDisconnected={props.isDisconnected === true}
         manualTerminalMode={stage.showManualTerminal} sessionsOpen={stage.showSessionsList}
-        viewingPreviousSession={conv.viewingSessionId !== null ? { order: stage.viewedSession?.order ?? null } : null}
+        viewingPreviousSession={conv.viewingSessionId !== null ? { order: stage.viewedSession?.order ?? null, startedAt: stage.viewedSession?.startedAt ?? null } : null}
         onToggleSessions={conv.toggleSessions} onCloseSessions={closeSessionsToChat}
         onToggleTerminalMode={() => { setManualTerminalMode((prev) => !prev); }} onBackFromPreviousSession={conv.openSessions}
         onQuotaDetailsOpen={() => { setQuotaDetailsOpenNonce((n) => n + 1); }}
