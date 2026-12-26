@@ -9,6 +9,7 @@ export type LintCliPlan =
     }
   | { readonly kind: "error"; readonly exitCode: number; readonly message: string };
 
+// https://eslint.org/docs/latest/use/command-line-interface
 const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "-c",
   "--config",
@@ -107,6 +108,7 @@ function parseCliTokens(argv: readonly string[]): ParsedCliTokens {
 }
 
 export function classifyLintCliArgs(rawArgv: readonly string[]): LintCliPlan {
+  // https://pnpm.io/cli/run
   const argv = rawArgv[0] === "--" ? rawArgv.slice(1) : rawArgv;
   const parsed = parseCliTokens(argv);
   if (!parsed.ok) {
