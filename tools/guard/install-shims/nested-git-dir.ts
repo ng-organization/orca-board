@@ -12,7 +12,7 @@ const REPLACED_NAMES: ReadonlySet<string> = new Set([
   "git-http-push",
 ]);
 
-const TEMPLATE_PATH = resolve(import.meta.dirname, "..", "..", "git-nested-shim.sh");
+const TEMPLATE_PATH = resolve(import.meta.dirname, "git-nested-shim.sh");
 
 function escapeSingleQuotedList(lines: readonly string[]): string {
   return lines.join("\n").replaceAll("'", "'\\''");

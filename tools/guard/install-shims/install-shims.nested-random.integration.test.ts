@@ -14,7 +14,7 @@ import { removeReadOnlyTree } from "../../testing/fixtures/writable-tree-cleanup
 import { buildNestedGitDir } from "./nested-git-dir.ts";
 
 const TEMP_PREFIX = "iso-nested-rand.";
-const TEMPLATE_PATH = resolve(import.meta.dirname, "..", "..", "git-nested-shim.sh");
+const TEMPLATE_PATH = resolve(import.meta.dirname, "git-nested-shim.sh");
 const SEED = 202010;
 const ROUNDS = [1, 2, 3, 4] as const;
 
