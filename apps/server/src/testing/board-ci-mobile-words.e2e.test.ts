@@ -9,9 +9,6 @@ import {
   type U14ProjectIds,
 } from "./board-u14-ci-page-test-fixture.ts";
 
-// #2024（内容照 #1619，决定第 165 条）：390px 与 320px 触屏下 CI 页的长名字排版、省略与 44×44 点击范围。
-// 本文件在改前预写：标「预期红」的用例在当前实现下应失败，标「守住」的用例当前就绿、改完仍须保持绿。
-
 const MIN_TAP_PX = 44;
 const VIEWPORTS = [
   { name: "390x844", width: 390, height: 844 },

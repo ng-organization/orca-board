@@ -23,14 +23,11 @@ import {
 } from "../sidebar-tabs/sidebar-issues-test-fixture.tsx";
 import { switchBoardLocale } from "../sidebar-tabs/open-board-page-test-fixture.ts";
 
-// #2024（内容照 #1619，决定第 165 条）：手机上 CI 页的字收短。
-// 本文件在改前预写：标「预期红」的用例在当前实现下应失败，标「守住」的用例当前就绿、改完仍须保持绿。
-
 const OWNER = "example-org";
 const STARTED_AT = "2026-12-07T10:03:00.000Z";
 const GH_HOSTED_NAME = "GitHub Actions 9000012345";
 const SELF_HOSTED_NAME = "fake-self-runner-01";
-const RUNNER_ONLINE_BUSY = "fake-node-busy-01";
+const RUNNER_ONLINE_BUSY = "fake-node-active-01";
 const RUNNER_ONLINE_IDLE = "fake-node-idle-02";
 const RUNNER_OFFLINE_IDLE = "fake-node-offline-03";
 const RUNNER_OFFLINE_BUSY = "fake-node-offline-04";

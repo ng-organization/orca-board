@@ -110,7 +110,6 @@ export interface CiBranchLabel {
   readonly isShortened: boolean;
 }
 
-/** Formats a branch name, shortening GitHub merge-queue branches with a PR number while keeping the full name. */
 export function formatCiBranchLabel(
   locale: Locale,
   branch: string,
