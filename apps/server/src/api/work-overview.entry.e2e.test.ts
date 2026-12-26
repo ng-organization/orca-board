@@ -693,6 +693,7 @@ it("打回：手机 320、375、390，件数角标写得最长时也不盖住图
     const page = await openPage(locale, PHONE, true);
     for (const { name, status, body } of LONG_BADGES) {
       await page.route("**/api/work-overview", (route) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }));
+      await page.evaluate("sessionStorage.clear()");
       await page.reload();
       problems.push(...await phoneBadgeProblems(page, `${locale} ${name}`));
       await page.unrouteAll({ behavior: "wait" });

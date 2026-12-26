@@ -137,6 +137,7 @@ function mountBoard(options: {
     },
   });
 
+  globalThis.sessionStorage.clear();
   render(
     <BoardApp
       apiBundle={apiBundle}
@@ -301,6 +302,7 @@ afterEach(() => {
   for (const key of ["orca-board.expanded-projects", "orca-board.locale"]) {
     globalThis.localStorage.removeItem(key);
   }
+  globalThis.sessionStorage.clear();
   setViewportWidth(1024);
 });
 
@@ -487,49 +489,58 @@ it.each(["zh-CN", "en"] as const)(
 );
 
 it("埋错 1（去掉自动刷新）：收件箱变化、AI 开始/不再等你、AI 被移除都会自动重查；停在对话页也更新入口和三条杠件数", async () => {
+  vi.useFakeTimers({ toFake: [...FAKE_TIMERS] });
   const board = mountBoard({
     width: PHONE,
     initialOverview: overview({ waiting: found([waiting("agent/m1:t2", { question: "旧问题" })]) }),
   });
   board.push(makeSeg3BoardSnapshot());
-  await screen.findByTestId("project-list");
+  await settle(100);
+  expect(screen.queryByTestId("project-list")).not.toBeNull();
 
-  await board.user.click(within(pageBar()).getByTestId("overview-open-button"));
-  await screen.findByText("旧问题");
+  fireEvent.click(within(pageBar()).getByTestId("overview-open-button"));
+  await settle(100);
+  expect(screen.queryByText("旧问题")).not.toBeNull();
 
   board.setOverviewData(overview({ waiting: found([waiting("agent/m1:t2", { question: "旧问题" }), waiting("report/r1", { question: "新上报的要你定" })]) }));
   board.push(makeInboxChanged(1));
-  await screen.findByText("新上报的要你定");
+  await settle(600);
+  expect(screen.queryByText("新上报的要你定")).not.toBeNull();
   expect(readEntryCountText(within(pageBar()).getByTestId("overview-open-button"), "zh-CN")).toBe("2");
 
   board.setOverviewData(overview({ waiting: found([waiting("agent/m1:t1", { question: "AI 刚刚开始等你" })]) }));
   board.push(makeAgentUpserted(2, "waiting"));
-  await screen.findByText("AI 刚刚开始等你");
+  await settle(600);
+  expect(screen.queryByText("AI 刚刚开始等你")).not.toBeNull();
   expect(readEntryCountText(within(pageBar()).getByTestId("overview-open-button"), "zh-CN")).toBe("1");
 
   board.setOverviewData(overview({ waiting: found([]) }));
   board.push(makeAgentUpserted(3, "working"));
-  await waitFor(() => {
-    expect(readEntryCountText(within(pageBar()).getByTestId("overview-open-button"), "zh-CN")).toBe("0");
-  });
+  await settle(600);
+  expect(readEntryCountText(within(pageBar()).getByTestId("overview-open-button"), "zh-CN")).toBe("0");
 
   board.setOverviewData(overview({ waiting: found([waiting("agent/m1:t2", { question: "将被移除的 AI" })]) }));
   board.push(makeAgentUpserted(4, "waiting"));
-  await screen.findByText("将被移除的 AI");
+  await settle(600);
+  expect(screen.queryByText("将被移除的 AI")).not.toBeNull();
   board.setOverviewData(overview({ waiting: found([]) }));
   board.push(makeAgentRemoved(5, "m1:t2"));
-  await waitFor(() => {
-    expect(screen.queryByText("将被移除的 AI")).toBeNull();
-  });
+  await settle(600);
+  expect(screen.queryByText("将被移除的 AI")).toBeNull();
 
   // 停在对话页收到 inbox_changed，三条杠与抽屉入口件数也会更新
-  await board.user.click(within(pageBar()).getByTestId("conversations-open-button"));
-  await openAgentOnPhone(board.user);
+  fireEvent.click(within(pageBar()).getByTestId("conversations-open-button"));
+  await settle(100);
+  const list = screen.getByTestId("project-list");
+  const collapsed = within(list).getByTestId(`project-row-${PROJECT_ID}`).querySelector('[aria-expanded="false"]');
+  if (collapsed instanceof HTMLElement) fireEvent.click(collapsed);
+  fireEvent.click(within(list).getByTestId("agent-open-m1:t1"));
+  await settle(100);
+  expect(screen.queryByTestId("conversation-view")).not.toBeNull();
   board.setOverviewData(overview({ waiting: found([waiting("report/r2", { question: "对话页时上报" })]) }));
   board.push(makeInboxChanged(5));
-  await waitFor(() => {
-    expect(screen.getByTestId("mobile-drawer-trigger").textContent.trim()).toBe("1");
-  });
+  await settle(600);
+  expect(screen.getByTestId("mobile-drawer-trigger").textContent.trim()).toBe("1");
 });
 
 it("守门：自动刷新期间旧内容留在屏幕上不闪回读取中，大单展开状态保留，且「重试」按钮不被禁用", async () => {
