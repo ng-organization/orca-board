@@ -85,6 +85,11 @@ runOrcaRuleTest({
     bad("回调里不止一个条件语句", ...readPicked('(f) => { if (f === "queue.ts") return true; return f.endsWith(".md"); }')),
     bad("some 不挑元素", 'const names = readdirSync(SRC);', 'names.some((f) => f.endsWith(".md"));', 'for (const f of names) readFileSync(join(SRC, f), "utf8");'),
     bad("挑完又换了扩展名", 'for (const f of readdirSync(SRC).filter((n) => n.endsWith(".js")).map((n) => n.replace(".js", ".ts"))) readFileSync(join(SRC, f), "utf8");'),
+    bad("具名导入 default 读源码", 'import { default as fsp } from "node:fs/promises";', 'await fsp.readFile(join(SRC, "queue.ts"), "utf8");'),
+    bad("withFileTypes 用 parentPath 拼路径", 'for (const e of readdirSync(SRC, { withFileTypes: true })) readFileSync(join(e.parentPath, e.name), "utf8");'),
+    bad("非源码路径 replace 成源码", 'readFileSync(join(SRC, "foo.md").replace(".md", ".ts"), "utf8");'),
+    bad("同时排除半截源码扩展名与限定非源码", ...readPicked('(f) => f.endsWith(".md") && !f.endsWith("s")')),
+    bad("导出函数参数可能从别处传入源码", 'export function readConfig(file: string) { return readFileSync(join(SRC, file), "utf8"); }', 'readConfig("a.json");'),
   ],
   valid: [
     sample("按编号找 ADR", 'const name = readdirSync(SRC).find((f) => f.startsWith("0017-") && f.endsWith(".md"));', 'if (name !== undefined) readFileSync(join(SRC, name), "utf8");'),
@@ -107,5 +112,9 @@ runOrcaRuleTest({
     sample("路径自己套自己也不会卡死", 'let file = mkdtempSync(join(tmpdir(), "q-"));', 'for (const part of ["a", "b"]) file = `${file}/${part}`;', 'readFileSync(`${file}.log`, "utf8");'),
     sample("只用到源码的文件名，没读它", 'export const names = [basename(join(SRC, "queue.ts")), dirname(join(SRC, "queue.ts"))];'),
     sample("导入被测模块调用并断言返回值", 'import { runQueue } from "./queue.ts"; expect(runQueue()).toBe("ok");'),
+    sample("不认识的函数传入临时目录路径", 'import { customPath } from "./custom-path.ts";', 'const dir = mkdtempSync(join(tmpdir(), "q-"));', 'readFileSync(join(customPath(dir), "made.ts"), "utf8");'),
+    sample("it.each 全部传非源码", 'it.each([["a", "a.json"], ["b", "b.md"]])("%s", (_label, file) => { readFileSync(join(SRC, file), "utf8"); });'),
+    sample("new Set 里全部是非源码", 'for (const file of new Set(["a.json", "b.md"])) readFileSync(join(SRC, file), "utf8");'),
+    sample("Object.values 里全部是非源码", 'for (const file of Object.values({ a: "a.json", b: "b.md" })) readFileSync(join(SRC, file), "utf8");'),
   ],
 });
