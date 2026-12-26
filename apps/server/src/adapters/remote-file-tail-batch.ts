@@ -57,11 +57,14 @@ const BATCH_PY = [
   "out.write(b'END\\n')",
 ].join("\n");
 
-const BATCH_SHELL_DRIVER = `
-if command -v python3 >/dev/null 2>&1; then
-  exec python3 -c "$1" "$2"
-fi
-left="$2"
+const BATCH_SHELL_DRIVER =
+  [
+    "",
+    "if command -v python3 >/dev/null 2>&1; then", // STOPGAP(#1706)
+    '  exec python3 -c "$1" "$2"', // STOPGAP(#1706)
+    "fi",
+    "",
+  ].join("\n") + `left="$2"
 while read -r cap known && IFS= read -r p; do
   if [ ! -f "$p" ]; then echo MISSING; continue; fi
   if [ ! -r "$p" ]; then echo ERR; continue; fi

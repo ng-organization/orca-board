@@ -28,7 +28,7 @@ const AgentDesktopPayloadSchema = z.object({
 });
 
 const GEMINI_INSTALL_GUIDANCE: readonly string[] = [
-  "Install Gemini App manually into /Applications/Gemini.app (or ~/Applications/Gemini.app) on the macOS device.",
+  "Install Gemini App manually into /Applications/Gemini.app (or ~/Applications/Gemini.app) on the macOS device.", // STOPGAP(#1703)
   "Launch Gemini App and sign in with your account until the main window is ready.",
   "Re-run the Gemini App preflight check.",
 ];
@@ -98,7 +98,7 @@ export async function checkGeminiApp(
   machine: string,
   homeResult: HomeDirResult,
 ): Promise<GeminiAppCheckItem> {
-  const systemProbe = await probePath(deps.client, machine, "-d", "/Applications/Gemini.app", "Gemini.app in /Applications");
+  const systemProbe = await probePath(deps.client, machine, "-d", "/Applications/Gemini.app", "Gemini.app in /Applications"); // STOPGAP(#1703)
   if (systemProbe.status === "error") {
     return failItem("gemini_app", `Failed to probe Gemini.app on "${machine}": ${systemProbe.reason}`, GEMINI_INSTALL_GUIDANCE);
   }
@@ -106,7 +106,7 @@ export async function checkGeminiApp(
     if (!homeResult.ok) {
       return failItem(
         "gemini_app",
-        `Gemini.app was not found in /Applications and HOME could not be resolved on "${machine}": ${homeResult.reason}`,
+        `Gemini.app was not found in /Applications and HOME could not be resolved on "${machine}": ${homeResult.reason}`, // STOPGAP(#1703)
         GEMINI_INSTALL_GUIDANCE,
       );
     }

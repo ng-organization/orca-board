@@ -197,7 +197,7 @@ const RUNNER_MAIN_SECTION = [
   "const reportName = reportFlag.length > 0 ? reportFlag : `${ticket}-02-report-FROM-carbon.md`;",
   'const taskContent = readFileSync(taskFile, "utf8");',
   "const bridge = writeBridgeBrief(projectCwd, ticket, taskContent, reportName);",
-  'const runCtl = (args) => spawnSync("python3", [ctlScript, ...args], { encoding: "utf8" });',
+  'const runCtl = (args) => spawnSync("python3", [ctlScript, ...args], { encoding: "utf8" });', // STOPGAP(#1703)
   'const newTaskRes = runCtl(["new-task", "--project", projectCwd]);',
   'if (newTaskRes.error || newTaskRes.status !== 0) handleStepFailure("new-task", newTaskRes);',
   'const sendRes = runCtl(["send", "--project", projectCwd, "--new-session", "--task", ticket, "--prompt", bridge.prompt]);',

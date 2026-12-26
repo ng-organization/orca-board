@@ -17,7 +17,7 @@
 - 各平台和包管理器的默认目录（Homebrew、Cellar、`/usr/local` 下的 bin、Linuxbrew、Nix store、Snap bin、macOS 应用目录；完整前缀表见 `tools/quality/external-scripts/hardcoded-location-rules.ts` 的 `DEFAULT_PLATFORM_DIR_PREFIXES`）：只允许写在 `packages/host-runtime/src/paths/` 里，别处写了就拦。
 - 裸调 `python3`（`.sh`、`.githooks/`、`.toml` 非注释行，以及源码里拼进去的脚本、`["python3", ...]`、`spawn*`/`exec*("python3", ...)`、`{ bin|command|cmd: "python3" }`）。
 
-**不拦的**：只讲目录或配置文件的路径，例如 `~/.config/orca-board/config.toml`；POSIX 基础系统目录（`/usr/bin`、`/bin`、`/usr/sbin`、`/sbin`）；`packages/host-runtime/src/paths/` 里的默认目录表；产品自己装的防泄露替身目录 `orca-board-shims/` 和 `~/.local/bin/orca` 命令本身；非 `docs/` 的 `*.test.*` 单元测试样例路径；源码注释里的说明文字。放行名单写在 `tools/quality/external-scripts/external-script-paths.ts` 和 `tools/quality/external-scripts/hardcoded-location-rules.ts`。
+**不拦的**：只讲目录或配置文件的路径，例如 `~/.config/orca-board/config.toml`；POSIX 基础系统目录（`/usr/bin`、`/bin`、`/usr/sbin`、`/sbin`）；`packages/host-runtime/src/paths/` 里的默认目录表（以及定义规则前缀表本身的 `tools/quality/external-scripts/hardcoded-location-rules.ts`）；产品自己装的防泄露替身目录 `orca-board-shims/` 和 `~/.local/bin/` 下由产品安装的精确命令名（`orca`、`git`、`gh`、`orca-claude-statusline`，定义在 `packages/host-runtime/src/paths/install-locations.ts`）；`docs/adr/` 历史叙述里的默认目录和 `~/.local/bin`（真实个人主目录仍照拦）；非 `docs/` 的 `*.test.*` 以及非 `packages/charters/`、非 `docs/` 的 `*-fixture.ts`/`*-helper.ts` 测试样例文件；源码注释里的说明文字。放行名单写在 `tools/quality/external-scripts/external-script-paths.ts` 和 `tools/quality/external-scripts/hardcoded-location-rules.ts`。
 
 **查不到的**：家目录下没有扩展名的可执行文件，写成 `~/` 开头时跟普通目录分不开（`~/.local/bin/<非 orca>` 例外），不拦。双引号收在路径中间的也查不到，例如 `"$HOME/bin"/x.sh`。
 

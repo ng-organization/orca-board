@@ -1,4 +1,4 @@
-import { findExternalScriptPaths } from "./external-script-paths.ts";
+import { ALLOWED_LOCAL_BIN_NAMES, findExternalScriptPaths } from "./external-script-paths.ts";
 
 /** 各平台与包管理器的默认目录，只允许写在 packages/host-runtime/src/paths/ 里。 */
 export const DEFAULT_PLATFORM_DIR_PREFIXES = [
@@ -12,11 +12,15 @@ export const DEFAULT_PLATFORM_DIR_PREFIXES = [
 ] as const;
 
 const PATHS_MODULE_RE = /^packages\/host-runtime\/src\/paths\//u;
+const ADR_FILE_RE = /^docs\/adr\//u;
 const SOURCE_CODE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/u;
 const TEST_FILE_EXT_RE = /\.test\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/u;
+const TEST_FIXTURE_OR_HELPER_RE = /(?:^|\/)[^/]+(?:-fixture|-helper)\.ts$/u;
 const SHELL_OR_HOOK_RE = /(?:^|\/)(?:[^/]+\.sh)$|^\.githooks\//u;
 const TOML_FILE_RE = /\.toml$/u;
 const MD_FILE_RE = /\.md$/u;
+
+export const RULES_DEFINITION_FILE = "tools/quality/external-scripts/hardcoded-location-rules.ts";
 
 const MARKER_PLACEHOLDER = `\`${["STOP", "GAP"].join("")}(#工单号)\``;
 
@@ -81,8 +85,8 @@ const EMBEDDED_JS_PYTHON3_RE =
 /** 粗筛文本：完全不含相关关键词的源码文件直接跳过 AST 解析。 */
 export const SOURCE_PREFILTER_RE = new RegExp(
   [
-    "python3",
     "\\.local/bin/",
+    "python3",
     "~/",
     "\\$HOME",
     "\\$\\{HOME\\}",
@@ -98,6 +102,15 @@ export const SOURCE_PREFILTER_RE = new RegExp(
 
 export function isPathsModuleFile(file: string): boolean {
   return PATHS_MODULE_RE.test(file);
+}
+
+export function isAdrFile(file: string): boolean {
+  return ADR_FILE_RE.test(file);
+}
+
+export function isTestFixtureOrHelperFile(file: string): boolean {
+  if (file.startsWith("packages/charters/") || file.startsWith("docs/")) return false;
+  return TEST_FIXTURE_OR_HELPER_RE.test(file);
 }
 
 export function isSourceCodeFile(file: string): boolean {
@@ -148,7 +161,7 @@ function stripTrailingHashComment(line: string): string {
 
 function isAllowedLocalBinProgram(rawProgram: string): boolean {
   const cleaned = rawProgram.replace(/\.+$/u, "");
-  return cleaned === "orca";
+  return ALLOWED_LOCAL_BIN_NAMES.has(cleaned);
 }
 
 function trimTrailingDots(raw: string): string {
@@ -252,6 +265,7 @@ export function deduplicateHits(hits: readonly HardcodedLocationHit[]): readonly
 
 export interface ScanLineOptions {
   readonly allowDefaultDirs: boolean;
+  readonly allowLocalBin?: boolean;
   readonly checkBarePython3: boolean;
   readonly checkEmbeddedJs: boolean;
   readonly colOffset?: number;
@@ -279,8 +293,10 @@ export function scanLineForHardcodedLocations(
     }
   }
 
-  for (const hit of findLocalBinHits(line, lineNumber, colOffset)) {
-    hits.push(hit);
+  if (options.allowLocalBin !== true) {
+    for (const hit of findLocalBinHits(line, lineNumber, colOffset)) {
+      hits.push(hit);
+    }
   }
 
   for (const pathHit of findExternalScriptPaths(line)) {

@@ -15,7 +15,7 @@ export type EnvMap = Readonly<Record<string, string | undefined>>;
 export const SYSTEM_DEFAULT_PATH_DIRS: readonly string[] = ["/usr/bin", "/bin"];
 /** 不在开始时的 PATH 里、但测试自己拼 PATH 时常写的目录，装了 tailscale 也算真的。 */
 const COMMON_BIN_DIRS: readonly string[] = [
-  ...SYSTEM_DEFAULT_PATH_DIRS, "/usr/local/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/snap/bin",
+  ...SYSTEM_DEFAULT_PATH_DIRS, "/usr/local/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/snap/bin", // STOPGAP(#1707)
 ];
 
 interface RealProgram {

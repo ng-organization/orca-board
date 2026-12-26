@@ -126,7 +126,7 @@ mkdir -p "$extract_dir"
 if command -v unzip >/dev/null 2>&1; then
   unzip -q "$archive_path" -d "$extract_dir"
 else
-  python3 -m zipfile -e "$archive_path" "$extract_dir"
+  python3 -m zipfile -e "$archive_path" "$extract_dir" # STOPGAP(#1707)
 fi
 
 extracted_bin="${extract_dir}/${subdir}/chrome-headless-shell"

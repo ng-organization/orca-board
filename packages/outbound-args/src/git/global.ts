@@ -46,8 +46,8 @@ const ALLOWED_EXACT_GIT_CONFIG_PAIRS: Readonly<Record<string, string>> = {
 
 const TRUSTED_DEFAULT_GH_PATHS: readonly string[] = [
   "/usr/bin/gh",
-  "/usr/local/bin/gh",
-  "/opt/homebrew/bin/gh",
+  "/usr/local/bin/gh", // STOPGAP(#1705)
+  "/opt/homebrew/bin/gh", // STOPGAP(#1705)
 ];
 
 const UNTRUSTED_GH_DIR_PREFIXES: readonly string[] = [
