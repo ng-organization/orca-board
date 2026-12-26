@@ -14,6 +14,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
 import { REPO_ROOT, SHA, loadCi, type ScenarioName } from "../testing/fixtures/ci-workflow-scenario.e2e-helper.ts";
 import { simulateWorkflow, type JobRun } from "../testing/fixtures/ci-workflow-jobs.e2e-helper.ts";
 import { callsOf, flagValue, hasToken, label, looseningFlags, vitestRunsOf } from "../testing/fixtures/ci-workflow-calls.e2e-helper.ts";
@@ -35,6 +36,9 @@ const COMPARED: Readonly<Partial<Record<ScenarioName, readonly [string, string]>
 const DOCS_SCENARIOS = ["pr-normal", "pr-check-adjustment", "merge-group"] as const;
 
 const ci = loadCi();
+const E2E_SHARD_COUNT = z
+  .object({ shard: z.array(z.number().int().positive()).min(1) })
+  .parse(ci.jobs["test-e2e"]?.strategy?.matrix).shard.length;
 const fullRuns = new Map<ScenarioName, readonly JobRun[]>();
 const projectOf = (run: JobRun): string | undefined => DOC_TESTS_ONLY_JOBS[run.jobId];
 const listReply = (project: string, stdout: string, exitCode: number) => ({ when: `${LIST_SCRIPT} --project ${project}`, stdout, exitCode });
@@ -103,13 +107,13 @@ function lightJobProblems(scenario: ScenarioName, run: JobRun): readonly string[
   const scopeAt = run.steps.findIndex((s) => s.id === "scope");
   const after = run.steps.filter((s) => s.active && s.index > scopeAt).map((s) => s.name);
   const body = project === "e2e"
-    ? docTestProblems(run, project, `${String(run.comboIndex + 1)}/6`)
+    ? docTestProblems(run, project, `${String(run.comboIndex + 1)}/${String(E2E_SHARD_COUNT)}`)
     : run.comboIndex === 0 ? docTestProblems(run, project, null) : after.map((name) => `判完以后还跑了「${name}」`);
   return [...scopeStepProblems(run, scenario), ...body].map((p) => `${scenario}：${label(run)} ${p}`);
 }
 
 describe("#1256 第 3 件：纯文档走轻量检查", () => {
-  it("表「纯文档」各行：unit / integration 第 1 片和 e2e 六片只跑读文档的测试，unit / integration 其余片判完就结束；别的任务和跑全套时一步不差", () => {
+  it("表「纯文档」各行：unit / integration 第 1 片和 e2e 各片只跑读文档的测试，unit / integration 其余片判完就结束；别的任务和跑全套时一步不差", () => {
     const problems: string[] = [];
     for (const scenario of DOCS_SCENARIOS) {
       const light = simulateWorkflow(ci, scenario, { scopeOutput: "docs", replies: LISTED });

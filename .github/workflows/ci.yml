@@ -456,10 +456,12 @@ jobs:
     if: always() && !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success') && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    env:
+      E2E_SHARD_COUNT: "8"
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -516,19 +518,19 @@ jobs:
           key: ${{ runner.os }}-playwright-headless-shell-${{ hashFiles('pnpm-workspace.yaml', 'tools/testing/headless-browser/install-chromium-headless-shell.sh') }}
       - name: Install and verify pinned Playwright chromium-headless-shell
         run: bash tools/testing/headless-browser/install-chromium-headless-shell.sh
-      - name: Test (e2e shard ${{ matrix.shard }}/6)
+      - name: Test (e2e shard ${{ matrix.shard }}/${{ env.E2E_SHARD_COUNT }})
         if: steps.scope.outputs.scope != 'docs'
         env:
           ORCA_REQUIRE_PINNED_HEADLESS_SHELL: "1"
-        run: pnpm run test --project e2e --shard=${{ matrix.shard }}/6
-      - name: Test (e2e shard ${{ matrix.shard }}/6, docs-only change)
+        run: pnpm run test --project e2e --shard=${{ matrix.shard }}/${{ env.E2E_SHARD_COUNT }}
+      - name: Test (e2e shard ${{ matrix.shard }}/${{ env.E2E_SHARD_COUNT }}, docs-only change)
         if: steps.scope.outputs.scope == 'docs'
         env:
           ORCA_REQUIRE_PINNED_HEADLESS_SHELL: "1"
         run: |
           files=$(node tools/testing/runner-isolation/doc-reading-tests.ts --project e2e) || exit 1
           [ -n "$files" ] || { echo "没有列出会读真实文档的 e2e 测试" >&2; exit 1; }
-          printf '%s\n' "$files" | xargs pnpm run test --project e2e --shard=${{ matrix.shard }}/6
+          printf '%s\n' "$files" | xargs pnpm run test --project e2e --shard=${{ matrix.shard }}/${{ env.E2E_SHARD_COUNT }}
 
   bug-regression:
     needs: [pr-guard]

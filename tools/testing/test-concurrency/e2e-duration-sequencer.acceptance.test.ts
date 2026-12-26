@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { BaseSequencer, type TestSpecification, type Vitest } from "vitest/node";
+import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import E2eDurationSequencer, {
   DEFAULT_E2E_FILE_DURATION_MS,
@@ -25,7 +26,12 @@ import {
   toPosixRelative,
 } from "./e2e-duration-test-fixture.ts";
 
-const SHARD_COUNT = 6;
+const ciE2eShardsSchema = z.object({
+  jobs: z.object({ "test-e2e": z.object({ strategy: z.object({ matrix: z.object({ shard: z.array(z.number().int().positive()).min(1) }) }) }) }),
+});
+const SHARD_COUNT = ciE2eShardsSchema.parse(
+  parseYaml(readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8")),
+).jobs["test-e2e"].strategy.matrix.shard.length;
 const SAMPLE_UNIT_FILES = [
   "tools/testing/test-concurrency/slow-tests.test.ts",
   "tools/testing/test-concurrency/test-concurrency-config.test.ts",
@@ -92,7 +98,7 @@ function makeFakeItems(relPaths: readonly string[]): { moduleId: string }[] {
 }
 
 describe("真实仓库 e2e 清单与只改文档子集", () => {
-  it("全量真实 e2e 文件经 assignE2eShards 与 E2eDurationSequencer 分 6 片一份不差、一份不重", async () => {
+  it(`全量真实 e2e 文件经 assignE2eShards 与 E2eDurationSequencer 分 ${String(SHARD_COUNT)} 片一份不差、一份不重`, async () => {
     const realFiles = collectRealE2eFiles();
     expect(realFiles.length).toBeGreaterThanOrEqual(SHARD_COUNT);
     const durations = loadE2eShardDurations(E2E_SHARD_DURATIONS_PATH);
@@ -107,7 +113,7 @@ describe("真实仓库 e2e 清单与只改文档子集", () => {
     expect(viaSequencer).toEqual(assigned);
   });
 
-  it("只改文档 e2e 子集分 6 片一份不差、一份不重", async () => {
+  it(`只改文档 e2e 子集分 ${String(SHARD_COUNT)} 片一份不差、一份不重`, async () => {
     const allFiles = collectRealE2eFiles();
     const docFiles = listDocReadingE2eFiles();
     expect(docFiles.length).toBeGreaterThanOrEqual(SHARD_COUNT);
@@ -303,7 +309,7 @@ describe("仓库初始耗时表均衡性与脱敏", () => {
     expect(home.length >= 4 && raw.includes(home)).toBe(false);
   });
 
-  it("用初始耗时表对全量真实 e2e 文件分 6 片明显收敛且优于 BaseSequencer", async () => {
+  it(`用初始耗时表对全量真实 e2e 文件分 ${String(SHARD_COUNT)} 片明显收敛且优于 BaseSequencer`, async () => {
     const realFiles = collectRealE2eFiles();
     const durations = loadE2eShardDurations(E2E_SHARD_DURATIONS_PATH);
 
