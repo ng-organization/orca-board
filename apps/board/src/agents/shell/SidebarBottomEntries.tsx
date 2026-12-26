@@ -25,20 +25,21 @@ function BottomNavButton(props: {
 }): ReactElement {
   const active = props.activeEntry === props.entry;
   const badge = props.badge ?? null;
+  const isPhoneBadge = props.layout === "phone" && badge !== null;
   return (
     <button
       type="button" data-testid={`${props.entry}-open-button`} aria-pressed={active} onClick={props.onClick}
-      className={bottomNavButtonClass(props.layout, active)}
+      className={bottomNavButtonClass(props.layout, active, isPhoneBadge)}
     >
-      <BottomNavIcon name={props.entry} className={bottomNavIconClass(props.layout)} />
-      <span>{props.label}</span>
+      <BottomNavIcon name={props.entry} className={mergeClassNames(bottomNavIconClass(props.layout), isPhoneBadge ? "col-start-1 row-start-1" : undefined)} />
+      <span className={isPhoneBadge ? "col-start-1 row-start-2" : undefined}>{props.label}</span>
       {badge !== null ? (
         <span
           data-testid={`${props.entry}-waiting-badge`}
           className={mergeClassNames(
             "pointer-events-none inline-flex items-center justify-center rounded-full px-1 py-0.5 text-micro leading-none font-medium whitespace-nowrap tabular-nums",
-            // Keep label first in DOM order while placing the phone badge cleanly above the icon.
-            props.layout === "phone" ? "order-first" : "ml-0.5",
+            // Keep label first in DOM order; on phone the badge sits beside the icon so bar height stays at 44px.
+            isPhoneBadge ? "col-start-2 row-start-1 justify-self-start" : "ml-0.5",
             badge.isLit ? "bg-status-waiting-bg text-status-waiting-fg" : "bg-bg-subtle text-text-muted",
           )}
         >
@@ -50,7 +51,7 @@ function BottomNavButton(props: {
 }
 
 const BAR_LAYOUT_CLASS: Readonly<Record<BottomNavLayout, string>> = {
-  phone: "items-stretch gap-0.5 px-1 py-1",
+  phone: "items-center gap-0.5 px-1 py-1",
   // 高度就是左栏滚动时给底栏留的那一截，两处用同一个数，选中的行不会被压住。
   desktop: "h-(--size-sidebar-sticky-bottom) items-center gap-1 px-1.5 py-1",
 };

@@ -8,7 +8,7 @@ import {
 import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 
 // #771 验收测试（#738 额度页 5/5），电脑 1280×800、用鼠标：
-// 验收 1（左栏点「额度」进页并高亮，左栏底行「工单、更多」单行无溢出）、验收 3（点「刷新」发 refresh=true、刷新中禁用；
+// 验收 1（左栏点「额度」进页并高亮，左栏底行「总览、工单、更多」单行无溢出）、验收 3（点「刷新」发 refresh=true、刷新中禁用；
 // 单个程序刷新失败且 stale: true 时页头下出温和提示、保留旧数据，别的程序照常）。
 // 刷新那条在浏览器里拦下 GET /quota：第一次回正常数据，refresh=true 那次先扣住、再回「Claude Code 过期（rate_limited，
 // 8 分钟前的数据）+ agy 正常 + Codex 未配置」。
@@ -16,7 +16,7 @@ import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 const TITLE = "额度";
 const NAV = /^(看板底部入口|Board navigation)$/u;
 const REFRESH = /刷新|冷却|秒/u;
-const ZH_ENTRIES = ["工单", "更多"];
+const ZH_ENTRIES = ["总览", "工单", "更多"];
 const CLAUDE_SHORT_NAMES: Readonly<Record<number, string>> = { 1: "主力", 3: "备用" };
 const FIRST_ROW = ["#1 · 主力", "24%", "13%"];
 const LAST_CLAUDE_ROW = ["#8", "52%", "34%"];
@@ -43,10 +43,10 @@ function liveBoard(): QuotaBoard {
 
 function expectSingleRow(nav: NavMetrics): void {
   expect.soft(nav.right - nav.left, "前提：电脑左栏底行在 320px 宽的左栏里").toBeLessThanOrEqual(320.5);
-  expect.soft(nav.buttons.map((b) => b.text), "左栏底行依次为「工单 · 更多」").toEqual(ZH_ENTRIES);
+  expect.soft(nav.buttons.map((b) => b.text), "左栏底行依次为「总览 · 工单 · 更多」").toEqual(ZH_ENTRIES);
   expect.soft(nav.scrollWidth, `左栏底行没有横向溢出（clientWidth ${String(nav.clientWidth)}）`).toBeLessThanOrEqual(nav.clientWidth);
   const tops = nav.buttons.map((b) => b.top);
-  expect.soft(Math.max(...tops) - Math.min(...tops), "两个入口排成一行").toBeLessThanOrEqual(1);
+  expect.soft(Math.max(...tops) - Math.min(...tops), "三个入口排成一行").toBeLessThanOrEqual(1);
   for (const b of nav.buttons) {
     expect.soft(b.textLines, `「${b.text}」文字不折成多行`).toBe(1);
     expect.soft(b.scrollWidth, `「${b.text}」文字没被截`).toBeLessThanOrEqual(b.clientWidth);
@@ -55,7 +55,7 @@ function expectSingleRow(nav: NavMetrics): void {
   }
 }
 
-it("#771 验收 1（电脑 1280×800 鼠标）：左栏点「额度」进入额度页、「更多」高亮，左栏底行「工单、更多」单行无溢出", async () => {
+it("#771 验收 1（电脑 1280×800 鼠标）：左栏点「额度」进入额度页、「更多」高亮，左栏底行「总览、工单、更多」单行无溢出", async () => {
   const handle = await liveBoard().openPage({ viewport: QUOTA_DESKTOP, touch: false });
   const { page } = handle;
   try {

@@ -106,8 +106,13 @@ interface BottomEntriesSummary {
   readonly entries: readonly { readonly text: string; readonly pressed: string | null; readonly shown: boolean; readonly disabled: boolean }[];
 }
 
-const EXPECTED_ZH = { bar: ["工单", "更多"], more: ["CI", "额度", "设备", "切换界面语言 中/EN"] } as const;
-const EXPECTED_EN = { bar: ["Issues", "More"], more: ["CI", "Quota", "Devices", "Switch display language EN/ZH"] } as const;
+const EXPECTED_ZH = { bar: ["总览", "工单", "更多"], more: ["CI", "额度", "设备", "切换界面语言 中/EN"] } as const;
+const EXPECTED_EN = { bar: ["Work", "Issues", "More"], more: ["CI", "Quota", "Devices", "Switch display language EN/ZH"] } as const;
+
+function stripOverviewBadge(text: string): string {
+  const match = /^(总览|Work) (?:(?:至少 |At least )?\d+|查不到|Unavailable)$/u.exec(text);
+  return match?.[1] ?? text;
+}
 
 function summarizeBottomEntries(state: SidebarState): BottomEntriesSummary {
   const bar = state.bottomBars[0];
@@ -126,17 +131,17 @@ function summarizeBottomEntries(state: SidebarState): BottomEntriesSummary {
     tabs: state.tabs,
     bottomBars: 1,
     belowProjectRows: state.projectRows.length > 0 && bar.shown && bar.top >= lastRowBottom - 0.5,
-    entries: bar.entries,
+    entries: bar.entries.map((entry, index) => (index === 0 ? { ...entry, text: stripOverviewBadge(entry.text) } : entry)),
   };
 }
 
-it("#457 标准 7 底部入口（按 #648 U11 / #771 更新，真浏览器）：左栏移除 role=tablist/tab，所有项目行下方有一排底部入口「工单、更多」，可见且未禁用；CI、额度、设备、语言切换在「更多」里", async () => {
+it("#457 标准 7 底部入口（按 #648 U11 / #771 / #1843 更新，真浏览器）：左栏移除 role=tablist/tab，所有项目行下方有一排底部入口「总览、工单、更多」，可见且未禁用；CI、额度、设备、语言切换在「更多」里", async () => {
   const checked: BoardLocale[] = [];
   for (const locale of ["zh-CN", "en"] as const) {
     const labels = locale === "zh-CN" ? EXPECTED_ZH : EXPECTED_EN;
     await withRowsBoard({ locale, openByName: "alpha-lead" }, async ({ page }: RowsBoard) => {
       await expect.poll(async () => summarizeBottomEntries(await readSidebar(page)), {
-        message: `${locale}：左栏无 role=tablist/tab，底部一排「工单、更多」排在所有项目行下方`,
+        message: `${locale}：左栏无 role=tablist/tab，底部一排「总览、工单、更多」排在所有项目行下方`,
         timeout: 5_000,
       }).toEqual({
         tabLists: 0,
