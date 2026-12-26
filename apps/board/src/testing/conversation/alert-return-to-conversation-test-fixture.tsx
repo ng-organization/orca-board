@@ -72,13 +72,17 @@ export const PUBLISHER_AGENT: AgentSpec = {
 };
 
 export const OLD_SESSION_ID = "sess-old";
+export const OLD_BROKEN_BLOCK_ID = "b-old-broken";
 const CURRENT_SESSION_ID = "sess-cur";
 const OLD_SESSION_TEXT = "ARCHIVED_REVIEW_DONE";
 export const CURRENT_LATEST_TEXT = "CURRENT_LINKS_POSTED";
 const TERMINAL_READY_LINE = "TERM_LIVE_READY";
 
-/** 哪些对话看不到内容：都看得到、全读不出、只有旧会话读不出、当前的还是空的、当前的一直没读回来（后两种旧会话也读不出）。 */
-export type UnreadableConversations = "none" | "all" | "old_session" | "current_empty" | "current_loading";
+/**
+ * 哪些对话看不到内容：都看得到、全读不出、只有旧会话读不出、当前的还是空的、当前的一直没读回来（后两种旧会话也读不出）、
+ * 当前的读不出而旧会话只坏了一块（那一块自带「看终端画面」）。
+ */
+export type UnreadableConversations = "none" | "all" | "old_session" | "current_empty" | "current_loading" | "current_and_old_block";
 
 export type SubSurface = "terminal" | "old_session" | "session_list";
 
@@ -279,6 +283,24 @@ function buildEmptyConversationReply(rawAgentId: string): Response {
   );
 }
 
+/** 旧会话读得出来，只有一块坏了。 */
+function buildOldSessionWithBrokenBlockReply(rawAgentId: string): Response {
+  return jsonResponse(
+    GetConversationOutputSchema.parse({
+      agentId: rawAgentId,
+      serverTime: SERVER_TIME,
+      conversationSeq: 1,
+      hasPreviousSessions: true,
+      mode: "conversation",
+      sessionId: OLD_SESSION_ID,
+      isCurrentSession: false,
+      olderCursor: null,
+      hasMoreOlder: false,
+      blocks: [{ id: OLD_BROKEN_BLOCK_ID, sessionId: OLD_SESSION_ID, timestamp: SERVER_TIME, kind: "unreadable", count: 1 }],
+    }),
+  );
+}
+
 function answerConversation(
   rawAgentId: string,
   sessionId: string | null,
@@ -288,6 +310,9 @@ function answerConversation(
   if (unreadable === "current_loading" && !isOldSession) return new Promise<Response>(() => undefined);
   if (unreadable === "current_empty" && !isOldSession) return buildEmptyConversationReply(rawAgentId);
   const isUnreadable = unreadable === "all" || (unreadable !== "none" && isOldSession);
+  if (unreadable === "current_and_old_block") {
+    return isOldSession ? buildOldSessionWithBrokenBlockReply(rawAgentId) : buildUnreadableConversationReply(rawAgentId);
+  }
   return isUnreadable ? buildUnreadableConversationReply(rawAgentId) : buildConversationReply(rawAgentId, sessionId);
 }
 

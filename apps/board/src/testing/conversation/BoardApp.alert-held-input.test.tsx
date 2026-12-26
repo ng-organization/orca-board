@@ -5,6 +5,7 @@ import { act, createEvent, fireEvent, screen, within } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 import {
   COPYWRITER_AGENT,
+  OLD_BROKEN_BLOCK_ID,
   OLD_SESSION_ID,
   PUBLISHER_AGENT,
   mountAlertReturnScene,
@@ -23,7 +24,8 @@ afterEach(() => {
 
 /**
  * 终端画面是怎么来的：从菜单打开、对话读不出来整页退成、退成以后又从菜单打开、看着一段读不出来的旧会话、
- * 当前对话也读不出来时看旧会话、对话还是空的时从菜单打开、对话还没读回来时从菜单打开。
+ * 当前对话也读不出来时看旧会话、对话还是空的时从菜单打开、对话还没读回来时从菜单打开、
+ * 当前对话读不出来时看旧会话、从坏掉的那一块点「看终端画面」。
  */
 type TerminalView =
   | "menu"
@@ -32,7 +34,8 @@ type TerminalView =
   | "unreadable_old_session"
   | "all_unreadable_old_session"
   | "empty_then_menu"
-  | "loading_then_menu";
+  | "loading_then_menu"
+  | "old_session_broken_block";
 
 const UNREADABLE_BY_VIEW: Record<TerminalView, UnreadableConversations> = {
   menu: "none",
@@ -42,6 +45,7 @@ const UNREADABLE_BY_VIEW: Record<TerminalView, UnreadableConversations> = {
   all_unreadable_old_session: "all",
   empty_then_menu: "current_empty",
   loading_then_menu: "current_loading",
+  old_session_broken_block: "current_and_old_block",
 };
 
 const OPENED_FROM_MENU: ReadonlySet<TerminalView> = new Set([
@@ -50,7 +54,11 @@ const OPENED_FROM_MENU: ReadonlySet<TerminalView> = new Set([
   "empty_then_menu",
   "loading_then_menu",
 ]);
-const VIEWING_OLD_SESSION: ReadonlySet<TerminalView> = new Set(["unreadable_old_session", "all_unreadable_old_session"]);
+const VIEWING_OLD_SESSION: ReadonlySet<TerminalView> = new Set([
+  "unreadable_old_session",
+  "all_unreadable_old_session",
+  "old_session_broken_block",
+]);
 
 interface HalfTypedScene {
   readonly proxy: HTMLTextAreaElement;
@@ -70,6 +78,10 @@ async function typeHalfInTerminal(
     await scene.press(await screen.findByTestId("conversation-menu-sessions"));
     await scene.press(await screen.findByTestId(`session-item-${OLD_SESSION_ID}`));
     await screen.findByTestId("conversation-subpage-back");
+  }
+  if (view === "old_session_broken_block") {
+    const brokenBlock = await screen.findByTestId(`block-unreadable-${OLD_BROKEN_BLOCK_ID}`);
+    await scene.press(within(brokenBlock).getByRole("button"));
   }
   await screen.findByTestId("terminal-input-proxy");
   const proxy = screen.getByTestId("terminal-input-proxy");
@@ -219,4 +231,18 @@ it("在左栏点正开着的这个 AI：画面不离开终端，扣住的字照�
 
   expect(screen.getByTestId("terminal-input-proxy"), "还在同一个终端画面").toBe(proxy);
   expect(received()).toEqual([DRAFT]);
+});
+
+it("看旧会话时从坏掉的那一块打开终端、当前对话读不出来，点它自己的「等你」慢慢切走：原来那个输入框没了，半截字就不送", async () => {
+  const { proxy, received } = await typeHalfInTerminal("iphone_standalone", PUBLISHER_AGENT, "old_session_broken_block");
+  finishComposition(proxy);
+
+  await act(async () => {
+    tapSystemAlert(PUBLISHER_AGENT.id, "waiting");
+    await vi.advanceTimersByTimeAsync(PAST_HELD_DELAY_MS);
+  });
+  await waitPastHeldDelay();
+
+  const stillSameInput = screen.queryByTestId("terminal-input-proxy") === proxy;
+  expect(received()).toEqual(stillSameInput ? [DRAFT] : []);
 });
