@@ -225,10 +225,20 @@ it.each(CONVERTIBLE_NARROW_ENCODINGS)("设成 $encoding：转出来的说明和�
   expect(await findInBothPaths(root, shown)).toEqual({ quotes: true, leaks: inNames });
 });
 
+it("Linux 上这几种编码都转得出，一种都不落到转不出那一组", () => {
+  const missing = process.platform === "linux" ? UNCONVERTIBLE_NARROW_ENCODINGS.map(({ encoding }) => encoding) : [];
+  expect(missing).toEqual([]);
+});
+
 // 本机字符集转换不认这几种生僻编码时，git 会把原样字节吐出来，不会出现转码后写不出分隔空字节的情况；断言两条路仍能查到 source，证明没有漏查。
 it.each(UNCONVERTIBLE_NARROW_ENCODINGS)("设成 $encoding：本机转不出时原样的说明和名字照样查得到", async ({ encoding, source }) => {
   git(["config", "i18n.logOutputEncoding", encoding]);
-  expect((await readBothPaths(writeCommit({ parent: base, message: source }))).quotes).toContain(source);
+  const plain = writeCommit({ parent: base, message: source });
+  // git log 吐的那一份单独看：对象里那份永远是原样，混在一起查，探错了、git log 读坏了都看不出。
+  const added = await extractForQuotes(plain);
+  expect(added.ok ? added.commits[0]?.otherMessages?.[0] : added.message).toContain(source);
+  const range = await extractGitRangeContent({ revArgs: [`${base}..${plain}`], gitBin, cwd, env });
+  expect(range.ok ? range.virtualFiles[0]?.lines.map((l) => l.text) : range.message).toContain(source);
   const person = `${source} <${source.slice(0, 3)}>`;
   const root = writeCommit({ message: source, author: person, committer: person });
   expect(await findInBothPaths(root, source)).toEqual(SHOWN);
