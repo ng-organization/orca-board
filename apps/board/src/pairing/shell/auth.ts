@@ -1,3 +1,4 @@
+import { reportBackgroundFailure } from "../../shared/errors/report-background-failure.ts";
 import {
   tryGetBrowserStorage,
   tryReadStorageItem,
@@ -42,9 +43,9 @@ function isStorageLike(arg: StorageLike | BrowserCredentialStoreOptions): arg is
   return "getItem" in arg && typeof arg.getItem === "function";
 }
 
-function resolveDefaultStorage(): StorageLike | null {
+function resolveDefaultStorage(): { readonly storage: StorageLike | null; readonly failed: boolean } {
   const res = tryGetBrowserStorage("local");
-  return res.ok ? res.value : null;
+  return res.ok ? { storage: res.value, failed: false } : { storage: null, failed: true };
 }
 
 function resolveDefaultIndexedDb(): IndexedDbFactoryLike | null {
@@ -57,17 +58,23 @@ function resolveDefaultStorageManager(): PersistentStorageLike | null {
 
 function resolveStoreConfig(storageOrOptions?: StorageLike | BrowserCredentialStoreOptions | null) {
   if (storageOrOptions === undefined) {
+    const resolvedStorage = resolveDefaultStorage();
     return {
-      storage: resolveDefaultStorage(),
+      storage: resolvedStorage.storage,
+      defaultStorageFailed: resolvedStorage.failed,
       indexedDb: resolveDefaultIndexedDb(),
       storageManager: resolveDefaultStorageManager(),
     };
   }
   if (storageOrOptions === null || isStorageLike(storageOrOptions)) {
-    return { storage: storageOrOptions, indexedDb: null, storageManager: null };
+    return { storage: storageOrOptions, defaultStorageFailed: false, indexedDb: null, storageManager: null };
   }
+  const resolvedStorage = storageOrOptions.storage !== undefined
+    ? { storage: storageOrOptions.storage, failed: false }
+    : resolveDefaultStorage();
   return {
-    storage: storageOrOptions.storage !== undefined ? storageOrOptions.storage : resolveDefaultStorage(),
+    storage: resolvedStorage.storage,
+    defaultStorageFailed: resolvedStorage.failed,
     indexedDb: storageOrOptions.indexedDb !== undefined ? storageOrOptions.indexedDb : resolveDefaultIndexedDb(),
     storageManager:
       storageOrOptions.storageManager !== undefined ? storageOrOptions.storageManager : resolveDefaultStorageManager(),
@@ -96,9 +103,14 @@ interface AsyncCredentialState {
   mutationSeq: number;
   hydrated: boolean;
   persistRequested: boolean;
+  pendingLegacyReadFailure: boolean;
   lastError: string | null;
   opChain: Promise<void>;
   inFlightHydration: Promise<string | null> | null;
+}
+
+function reportHydrateStorageFailure(): void {
+  reportBackgroundFailure("credential_hydrate", undefined, "storage_error");
 }
 
 function recordAsyncError(state: AsyncCredentialState, err: unknown): void {
@@ -124,11 +136,17 @@ function enqueueDbStep<T>(state: AsyncCredentialState, step: () => Promise<T>): 
 
 async function runHydrationPass(state: AsyncCredentialState, seqAtEnqueue: number): Promise<string | null> {
   if (state.mutationSeq !== seqAtEnqueue) return state.cachedToken;
-  const legacyToken = readLegacyStorageToken(state.storage, (reason) => { state.lastError = reason; });
+  let hydrationFailed = state.pendingLegacyReadFailure;
+  state.pendingLegacyReadFailure = false;
+  const legacyToken = readLegacyStorageToken(state.storage, (reason) => {
+    state.lastError = reason;
+    hydrationFailed = true;
+  });
   const readRes = await readTokenFromIndexedDb(state.indexedDb);
   if (state.mutationSeq !== seqAtEnqueue) return state.cachedToken;
   if (!readRes.ok) {
     state.lastError = readRes.reason;
+    reportHydrateStorageFailure();
     return state.cachedToken;
   }
   ensurePersistentStorageOnce(state);
@@ -141,12 +159,15 @@ async function runHydrationPass(state: AsyncCredentialState, seqAtEnqueue: numbe
       removeLegacyCopy(state);
     } else {
       state.lastError = migrated.reason;
+      hydrationFailed = true;
     }
+    if (hydrationFailed) reportHydrateStorageFailure();
     return legacyToken;
   }
   state.cachedToken = readRes.token;
   state.hydrated = true;
   if (legacyToken !== null) removeLegacyCopy(state);
+  if (hydrationFailed) reportHydrateStorageFailure();
   return readRes.token;
 }
 
@@ -184,19 +205,29 @@ function scheduleClearToken(state: AsyncCredentialState): void {
 }
 
 function createIndexedDbCredentialStore(
-  storage: StorageLike | null, indexedDb: IndexedDbFactoryLike, storageManager: PersistentStorageLike | null,
+  storage: StorageLike | null,
+  indexedDb: IndexedDbFactoryLike,
+  storageManager: PersistentStorageLike | null,
+  defaultStorageFailed: boolean,
 ): CredentialStore {
   let initError: string | null = null;
-  const initialLegacy = readLegacyStorageToken(storage, (reason) => { initError = reason; });
+  let pendingLegacyReadFailure = defaultStorageFailed;
+  const initialLegacy = readLegacyStorageToken(storage, (reason) => {
+    initError = reason;
+    pendingLegacyReadFailure = true;
+  });
   const state: AsyncCredentialState = {
     storage, indexedDb, storageManager, cachedToken: initialLegacy, mutationSeq: 0,
-    hydrated: false, persistRequested: false, lastError: initError,
+    hydrated: false, persistRequested: false, pendingLegacyReadFailure, lastError: initError,
     opChain: Promise.resolve(), inFlightHydration: null,
   };
   return {
     read(): string | null {
       if (state.hydrated || state.cachedToken !== null) return state.cachedToken;
-      return readLegacyStorageToken(state.storage, (reason) => { state.lastError = reason; });
+      return readLegacyStorageToken(state.storage, (reason) => {
+        state.lastError = reason;
+        state.pendingLegacyReadFailure = true;
+      });
     },
     write(token: string): void {
       const trimmed = token.trim();
@@ -216,14 +247,25 @@ function createIndexedDbCredentialStore(
   };
 }
 
-function createStorageOnlyCredentialStore(storage: StorageLike | null): CredentialStore {
-  let storageBlocked = false;
-  let memoryToken = readLegacyStorageToken(storage, () => { storageBlocked = true; });
+function createStorageOnlyCredentialStore(
+  storage: StorageLike | null,
+  defaultStorageFailed: boolean,
+): CredentialStore {
+  let storageBlocked = defaultStorageFailed;
+  let pendingReadFailure = defaultStorageFailed;
+  let memoryToken = readLegacyStorageToken(storage, () => {
+    storageBlocked = true;
+    pendingReadFailure = true;
+  });
   const readCurrent = (): string | null => {
     if (storage === null) return null;
     if (storageBlocked) return memoryToken;
     const res = tryReadStorageItem(storage, OWNER_TOKEN_STORAGE_KEY);
-    if (!res.ok) { storageBlocked = true; return memoryToken; }
+    if (!res.ok) {
+      storageBlocked = true;
+      pendingReadFailure = true;
+      return memoryToken;
+    }
     return normalizeToken(res.value);
   };
   return {
@@ -238,7 +280,14 @@ function createStorageOnlyCredentialStore(storage: StorageLike | null): Credenti
       memoryToken = null;
       if (!tryRemoveStorageItem(storage, OWNER_TOKEN_STORAGE_KEY).ok) storageBlocked = true;
     },
-    hydrate: (): Promise<string | null> => Promise.resolve(readCurrent()),
+    hydrate: (): Promise<string | null> => {
+      const value = readCurrent();
+      if (pendingReadFailure) {
+        pendingReadFailure = false;
+        reportHydrateStorageFailure();
+      }
+      return Promise.resolve(value);
+    },
   };
 }
 
@@ -247,9 +296,14 @@ export function createBrowserCredentialStore(
 ): CredentialStore {
   const config = resolveStoreConfig(storageOrOptions);
   if (config.indexedDb !== null) {
-    return createIndexedDbCredentialStore(config.storage, config.indexedDb, config.storageManager);
+    return createIndexedDbCredentialStore(
+      config.storage,
+      config.indexedDb,
+      config.storageManager,
+      config.defaultStorageFailed,
+    );
   }
-  return createStorageOnlyCredentialStore(config.storage);
+  return createStorageOnlyCredentialStore(config.storage, config.defaultStorageFailed);
 }
 
 export function extractOneTimeCodeFromHash(hash: string): string | null {
