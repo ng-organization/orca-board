@@ -164,13 +164,37 @@ function findJobRow(page: HTMLElement, jobName: string): HTMLElement {
   return matched;
 }
 
-function accessibleHintsOf(el: HTMLElement): string {
-  const nodes = [el, ...Array.from(el.querySelectorAll<HTMLElement>("[aria-label], [title]"))];
+function visibleTextWithoutSrOnly(el: HTMLElement): string {
+  const clone = el.cloneNode(true);
+  if (clone instanceof Element) {
+    for (const hidden of clone.querySelectorAll(".sr-only, [hidden]")) {
+      hidden.remove();
+    }
+    return clone.textContent.replace(/\s+/gu, " ").trim();
+  }
+  return textOf(el);
+}
+
+function srOnlyTextOf(el: HTMLElement): string {
+  return Array.from(el.querySelectorAll<HTMLElement>(".sr-only"))
+    .map((node) => node.textContent.replace(/\s+/gu, " ").trim())
+    .filter((text) => text.length > 0)
+    .join(" ");
+}
+
+function titleHintsOf(el: HTMLElement): string {
+  const nodes = [el, ...Array.from(el.querySelectorAll<HTMLElement>("[title]"))];
   return nodes
-    .flatMap((node) => [node.getAttribute("aria-label") ?? "", node.getAttribute("title") ?? ""])
+    .map((node) => node.getAttribute("title") ?? "")
     .join(" ")
     .replace(/\s+/gu, " ")
     .trim();
+}
+
+function hasAriaHiddenLeafWithText(el: HTMLElement, expectedText: string): boolean {
+  return Array.from(el.querySelectorAll<HTMLElement>('[aria-hidden="true"]')).some(
+    (node) => node.textContent.replace(/\s+/gu, " ").trim() === expectedText,
+  );
 }
 
 describe("expected red before #2024 implementation", () => {
@@ -229,48 +253,60 @@ describe("expected red before #2024 implementation", () => {
     expect(offlineIdleRow.getAttribute("aria-label") ?? "").not.toMatch(/\bIdle\b/iu);
   });
 
-  it("GitHub 托管任务中英文都不再带机器名，读屏/悬停仍保留全称", async () => {
+  it("GitHub 托管任务中英文都不再带机器名，读屏通过 .sr-only 且悬停通过 title 各自保留全称", async () => {
     const { user, page } = await openCi("zh-CN", new FakeCiApi(buildProjects()));
     await waitForRun(page, URLS.running);
 
     const zhHosted = findJobRow(page, "job-hosted-check");
-    expect(textOf(zhHosted)).toContain("GitHub 托管");
-    expect(textOf(zhHosted)).not.toContain(GH_HOSTED_NAME);
-    expect(textOf(zhHosted)).not.toContain("GitHub 托管 ·");
-    expect(accessibleHintsOf(zhHosted)).toContain(GH_HOSTED_NAME);
+    const zhVisible = visibleTextWithoutSrOnly(zhHosted);
+    expect(zhVisible).toContain("GitHub 托管");
+    expect(zhVisible).not.toContain(GH_HOSTED_NAME);
+    expect(zhVisible).not.toContain("GitHub 托管 ·");
+    expect(hasAriaHiddenLeafWithText(zhHosted, "GitHub 托管")).toBe(true);
+    expect(srOnlyTextOf(zhHosted)).toContain(`GitHub 托管 · ${GH_HOSTED_NAME}`);
+    expect(titleHintsOf(zhHosted)).toContain(`GitHub 托管 · ${GH_HOSTED_NAME}`);
 
     await switchBoardLocale((el) => user.click(el));
     await waitFor(() => {
       const enHosted = findJobRow(page, "job-hosted-check");
-      expect(textOf(enHosted)).toContain("GitHub-hosted");
+      expect(visibleTextWithoutSrOnly(enHosted)).toContain("GitHub-hosted");
     });
 
     const enHosted = findJobRow(page, "job-hosted-check");
-    expect(textOf(enHosted)).not.toContain(GH_HOSTED_NAME);
-    expect(textOf(enHosted)).not.toContain("GitHub-hosted ·");
-    expect(accessibleHintsOf(enHosted)).toContain(GH_HOSTED_NAME);
+    const enVisible = visibleTextWithoutSrOnly(enHosted);
+    expect(enVisible).not.toContain(GH_HOSTED_NAME);
+    expect(enVisible).not.toContain("GitHub-hosted ·");
+    expect(hasAriaHiddenLeafWithText(enHosted, "GitHub-hosted")).toBe(true);
+    expect(srOnlyTextOf(enHosted)).toContain(`GitHub-hosted · ${GH_HOSTED_NAME}`);
+    expect(titleHintsOf(enHosted)).toContain(`GitHub-hosted · ${GH_HOSTED_NAME}`);
   });
 
-  it("合并队列分支中英文写成「合并队列 · #1534」/「Merge queue · #1534」，读屏/悬停保留完整分支名", async () => {
+  it("合并队列分支中英文写成「合并队列 · #1534」/「Merge queue · #1534」，读屏通过 .sr-only 且悬停通过 title 各自保留完整分支名", async () => {
     const { user, page } = await openCi("zh-CN", new FakeCiApi(buildProjects()));
     await waitForRun(page, URLS.queuedMerge);
 
     const zhLink = runLink(page, URLS.queuedMerge);
     if (zhLink === null) throw new Error("missing merge queue run link");
-    expect(textOf(zhLink)).toContain("合并队列 · #1534");
-    expect(textOf(zhLink)).not.toContain(MERGE_QUEUE_BRANCH);
-    expect(accessibleHintsOf(zhLink)).toContain(MERGE_QUEUE_BRANCH);
+    const zhVisible = visibleTextWithoutSrOnly(zhLink);
+    expect(zhVisible).toContain("合并队列 · #1534");
+    expect(zhVisible).not.toContain(MERGE_QUEUE_BRANCH);
+    expect(hasAriaHiddenLeafWithText(zhLink, "合并队列 · #1534")).toBe(true);
+    expect(srOnlyTextOf(zhLink)).toContain(MERGE_QUEUE_BRANCH);
+    expect(titleHintsOf(zhLink)).toContain(MERGE_QUEUE_BRANCH);
 
     await switchBoardLocale((el) => user.click(el));
     await waitFor(() => {
       const enLink = runLink(page, URLS.queuedMerge);
-      expect(enLink !== null ? textOf(enLink) : "").toContain("Merge queue · #1534");
+      expect(enLink !== null ? visibleTextWithoutSrOnly(enLink) : "").toContain("Merge queue · #1534");
     });
 
     const enLink = runLink(page, URLS.queuedMerge);
     if (enLink === null) throw new Error("missing merge queue run link in en");
-    expect(textOf(enLink)).not.toContain(MERGE_QUEUE_BRANCH);
-    expect(accessibleHintsOf(enLink)).toContain(MERGE_QUEUE_BRANCH);
+    const enVisible = visibleTextWithoutSrOnly(enLink);
+    expect(enVisible).not.toContain(MERGE_QUEUE_BRANCH);
+    expect(hasAriaHiddenLeafWithText(enLink, "Merge queue · #1534")).toBe(true);
+    expect(srOnlyTextOf(enLink)).toContain(MERGE_QUEUE_BRANCH);
+    expect(titleHintsOf(enLink)).toContain(MERGE_QUEUE_BRANCH);
   });
 
   it("CI 页头中英文以及筛选项目后都不再显示项目数和自托管机器数摘要行", async () => {
@@ -288,9 +324,49 @@ describe("expected red before #2024 implementation", () => {
     await switchBoardLocale((el) => user.click(el));
     await chooseFilter(user, page, ALPHA);
     await waitFor(() => {
-      expect(textOf(page)).toContain(ALPHA);
+      expect(page.querySelector(`[data-testid="ci-project-${BETA_ID}"]`)).toBeNull();
     });
     expect(readSubpageHeaderText()).not.toMatch(/个项目|台自托管机器/u);
+  });
+
+  it("不变量：任意在线离线与忙闲状态组合在中英文下离线永不带活动词且在线只用定稿词", async () => {
+    const runnerStates = [
+      { name: RUNNER_ONLINE_BUSY, online: true, busy: true },
+      { name: RUNNER_ONLINE_IDLE, online: true, busy: false },
+      { name: RUNNER_OFFLINE_IDLE, online: false, busy: false },
+      { name: RUNNER_OFFLINE_BUSY, online: false, busy: true },
+    ] as const;
+
+    for (const locale of ["zh-CN", "en"] as const) {
+      const { page } = await openCi(locale, new FakeCiApi(buildProjects()));
+      await waitForRun(page, URLS.running);
+
+      for (const state of runnerStates) {
+        const row = findRunnerRow(page, state.name);
+        const visible = visibleTextWithoutSrOnly(row);
+        const aria = row.getAttribute("aria-label") ?? "";
+        if (!state.online) {
+          expect(visible).toContain(locale === "zh-CN" ? "离线" : "Offline");
+          expect(visible).not.toMatch(/闲|空闲|忙|运行中|\b(?:Idle|Busy|In progress)\b|·/iu);
+          expect(aria).toContain(locale === "zh-CN" ? "离线" : "Offline");
+          expect(aria).not.toMatch(/闲|空闲|忙|运行中|\b(?:Idle|Busy|In progress)\b/iu);
+        } else {
+          const expectedActivity =
+            locale === "zh-CN"
+              ? state.busy
+                ? "运行中"
+                : "空闲"
+              : state.busy
+                ? "In progress"
+                : "Idle";
+          expect(visible).toContain(locale === "zh-CN" ? "在线" : "Online");
+          expect(visible).toContain(expectedActivity);
+          expect(visible).not.toMatch(/(?<![\u4e00-\u9fff])[忙闲](?![\u4e00-\u9fff])|\bBusy\b/iu);
+          expect(aria).toContain(expectedActivity);
+        }
+      }
+      cleanup();
+    }
   });
 });
 
