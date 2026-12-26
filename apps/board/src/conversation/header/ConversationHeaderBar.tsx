@@ -254,7 +254,14 @@ function useRenameDialogController(
   const [draft, setDraft] = useState<string>("");
   const [saving, setSaving] = useState<boolean>(false);
   const submittingRef = useRef<boolean>(false);
-  useEffect(() => questionFocus.subscribeCloseOverlays(() => { setOpen(false); setDraft(""); }), []);
+  const submitSeqRef = useRef<number>(0);
+  useEffect(() => questionFocus.subscribeCloseOverlays(() => {
+    submitSeqRef.current += 1;
+    submittingRef.current = false;
+    setSaving(false);
+    setOpen(false);
+    setDraft("");
+  }), []);
   const canRename = agent !== null && onRenameAgent !== undefined;
   if (!canRename && open && !saving) setOpen(false);
 
@@ -265,9 +272,14 @@ function useRenameDialogController(
   };
   const submit = (): void => {
     if (submittingRef.current || agent === null || onRenameAgent === undefined) return;
+    submitSeqRef.current += 1;
+    const seq = submitSeqRef.current;
     submittingRef.current = true; setSaving(true);
     const trimmed = draft.trim().slice(0, MAX_AGENT_NAME_LENGTH);
-    onRenameAgent(agent, trimmed).then(() => { finishSubmit(); setOpen(false); }, finishSubmit);
+    onRenameAgent(agent, trimmed).then(
+      () => { if (submitSeqRef.current === seq) { finishSubmit(); setOpen(false); } },
+      () => { if (submitSeqRef.current === seq) finishSubmit(); },
+    );
   };
   return { open, draft, saving, canRename, openForAgent, setOpen, setDraft, submit };
 }
