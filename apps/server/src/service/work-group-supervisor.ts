@@ -119,7 +119,7 @@ export class WorkGroupSupervisor {
   private readonly liaison: LiaisonBacklog;
   private readonly patrolState = createWatchdogPatrolState();
   private readonly sessionEndStore = createWatchdogSessionEndStore();
-  private pushOwner: ((notice: WatchdogPushNotice) => Promise<void>) | undefined;
+  private pushOwner: ((notice: WatchdogPushNotice) => Promise<boolean>) | undefined;
   private readonly pendingNotices = new Map<string, SupervisorNotice>();
   private readonly waiters = new Set<PendingWaiter>();
   private lastRosters: readonly WorkGroupRosterDoc[] = [];
@@ -315,7 +315,7 @@ export class WorkGroupSupervisor {
     this.sessionEndStore.record(terminalId, reason);
   }
 
-  setOwnerPush(push: (notice: WatchdogPushNotice) => Promise<void>): void {
+  setOwnerPush(push: (notice: WatchdogPushNotice) => Promise<boolean>): void {
     this.pushOwner = push;
   }
 
