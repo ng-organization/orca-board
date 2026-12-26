@@ -1169,3 +1169,128 @@ it("换到新版、正常连上以后又升级，这次查不到版本号也照�
   scene.triggerStreamVersionMismatch(null);
   await waitFor(() => { expect(scene.reloadSpy).toHaveBeenCalledTimes(2); });
 });
+
+it("自动刷新停下以后又打了字，横幅必须换成先复制再刷新那一句，清空后回到停下提示而不自动刷新", async () => {
+  enterView(DESKTOP_VIEW);
+  const scene = mountReloadableScene({ view: DESKTOP_VIEW });
+  await scene.openAgent(CODER_ID);
+
+  scene.triggerStreamVersionMismatch("contract-v2", "b2");
+  await waitFor(() => { expect(scene.reloadSpy).toHaveBeenCalledTimes(1); });
+
+  scene.backend.questionsMismatch = true;
+  scene.health.reply = versionHealthReply("contract-v2", "b2");
+  scene.reloadPage();
+  await waitFor(() => {
+    expect(screen.getByTestId("version-mismatch-banner")).toBeTruthy();
+  });
+  expect(screen.getByTestId("version-mismatch-banner").textContent).not.toMatch(ZH_HOLD_COPY.copyFirst);
+  expect(scene.reloadSpy).toHaveBeenCalledTimes(1);
+
+  const textarea = await findComposerTextarea();
+  fireEvent.change(textarea, { target: { value: REAL_DRAFT } });
+
+  const holdBanner = await findHoldMismatchBanner(ZH_HOLD_COPY);
+  expect(holdBanner.textContent).not.toMatch(ZH_HOLD_COPY.reloading);
+  expect(within(holdBanner).getByRole("button", { name: ZH_HOLD_COPY.button })).toBeTruthy();
+  expect(scene.reloadSpy).toHaveBeenCalledTimes(1);
+
+  fireEvent.change(textarea, { target: { value: "" } });
+  await flushAsync();
+  const blockedAgain = screen.getByTestId("version-mismatch-banner");
+  expect(blockedAgain.textContent).not.toMatch(ZH_HOLD_COPY.copyFirst);
+  expect(blockedAgain.textContent).not.toMatch(ZH_HOLD_COPY.reloading);
+  expect(scene.reloadSpy).toHaveBeenCalledTimes(1);
+});
+
+interface ReloadGuardMatrixCase {
+  readonly label: string;
+  readonly connectedAfterReload: boolean;
+  readonly nextVersion: string | null;
+  readonly expectedReloads: number;
+  readonly expectedBanner: "blocked" | "reloading";
+}
+
+const RELOAD_GUARD_MATRIX_CASES: readonly ReloadGuardMatrixCase[] = [
+  {
+    label: "刷完连得上，查到的还是同一个版本",
+    connectedAfterReload: true,
+    nextVersion: "contract-v2",
+    expectedReloads: 1,
+    expectedBanner: "blocked",
+  },
+  {
+    label: "刷完连不上，查到的还是同一个版本",
+    connectedAfterReload: false,
+    nextVersion: "contract-v2",
+    expectedReloads: 1,
+    expectedBanner: "blocked",
+  },
+  {
+    label: "刷完连得上，版本查不到",
+    connectedAfterReload: true,
+    nextVersion: null,
+    expectedReloads: 2,
+    expectedBanner: "reloading",
+  },
+  {
+    label: "刷完连不上，版本查不到",
+    connectedAfterReload: false,
+    nextVersion: null,
+    expectedReloads: 1,
+    expectedBanner: "blocked",
+  },
+  {
+    label: "刷完连上以后后台又换了版本",
+    connectedAfterReload: true,
+    nextVersion: "contract-v3",
+    expectedReloads: 2,
+    expectedBanner: "reloading",
+  },
+];
+
+describe("防反复刷新记号状态矩阵（是否连上 × 之后查到的版本）", () => {
+  it.each(RELOAD_GUARD_MATRIX_CASES)(
+    "$label",
+    async ({ connectedAfterReload, nextVersion, expectedReloads, expectedBanner }) => {
+      enterView(DESKTOP_VIEW);
+      const scene = mountReloadableScene({ view: DESKTOP_VIEW });
+      await scene.openAgent(HELPER_ID);
+      await screen.findByText(MAPLE_REPLY_TEXT);
+
+      scene.triggerStreamVersionMismatch("contract-v2", "b2");
+      await waitFor(() => { expect(scene.reloadSpy).toHaveBeenCalledTimes(1); });
+
+      scene.health.reply = nextVersion === null
+        ? { kind: "status", status: 503 }
+        : versionHealthReply(nextVersion, "b3");
+      if (connectedAfterReload) {
+        scene.reloadPage();
+        await waitFor(() => {
+          if (!openConversationText().includes(MAPLE_NAME)) throw new Error("conversation not restored");
+        });
+        scene.triggerStreamVersionMismatch(nextVersion, nextVersion === null ? null : "b3");
+      } else {
+        scene.reloadPage({ streamMismatchOnConnect: true, mismatchServerVersion: nextVersion });
+      }
+
+      await waitFor(() => {
+        expect(scene.reloadSpy).toHaveBeenCalledTimes(expectedReloads);
+      });
+      await flushAsync();
+      expect(scene.reloadSpy).toHaveBeenCalledTimes(expectedReloads);
+
+      const bannerText = findVisibleBanners().map((el) => el.textContent).join("\n");
+      const actualState = {
+        isReloading: ZH_HOLD_COPY.reloading.test(bannerText),
+        hasBlockedBanner: screen.queryByTestId("version-mismatch-banner") !== null,
+        hasReloadButton: screen.queryByRole("button", { name: "刷新看板" }) !== null,
+      };
+      expect(actualState).toEqual({
+        isReloading: expectedBanner === "reloading",
+        hasBlockedBanner: expectedBanner === "blocked",
+        hasReloadButton: expectedBanner === "blocked",
+      });
+    },
+  );
+});
