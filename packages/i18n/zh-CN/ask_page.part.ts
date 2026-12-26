@@ -1,6 +1,5 @@
 import type {} from "../src/message-parts.ts";
 
-/** 看板「等你定」页的界面文字。 */
 export const part = {
   "ask_page.tab_answer": "要回答",
   "ask_page.tab_action": "要操作",
@@ -16,7 +15,7 @@ export const part = {
   "ask_page.sending_in": "{v} 秒后发送",
   "ask_page.undo": "撤回",
   "ask_page.question_updated": "问题已更新",
-  "ask_page.question_updated_body": "回答「{v}」未送出。请查看新问题后重新回答。",
+  "ask_page.question_updated_body": "{time} 的回答「{v}」未送出。请查看新问题后重新回答。",
   "ask_page.failed_body": "你的回答：「{v}」。这个 AI 已关闭，问题仍待回答。",
   "ask_page.send_failed_body": "你的回答：「{v}」未送出，问题仍待回答。",
   "ask_page.forward_liaison": "转交对接",
@@ -26,7 +25,7 @@ export const part = {
   "ask_page.approvals_elsewhere": "{count} 个 AI 等你批准",
   "ask_page.empty_title": "暂无等你定的事",
   "ask_page.empty_body": "新事项会显示在这里",
-  "ask_page.unreadable_notice": "有 {count} 个工作组的问题读不出来，列表可能不全",
+  "ask_page.unreadable_notice": "有 {count} 处问题列表读不出来，列表可能不全",
   "ask_page.risk_cost": "产生费用",
   "ask_page.risk_external": "对外发送",
   "ask_page.risk_irreversible": "无法恢复",

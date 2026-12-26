@@ -12,25 +12,39 @@ import { AskPageCard } from "./AskPageCard.tsx";
 export type { AskPageProps } from "./ask-page-view.ts";
 
 function useServerNowMs(serverNow: string): number {
-  const baseMs = Date.parse(serverNow);
-  const [elapsedState, setElapsedState] = useState<{ readonly serverNow: string; readonly elapsedMs: number }>({
-    serverNow,
-    elapsedMs: 0,
+  const [nowState, setNowState] = useState<{ readonly serverNow: string; readonly offsetMs: number; readonly nowMs: number }>(() => {
+    const localNow = Date.now();
+    const baseMs = Date.parse(serverNow);
+    const offsetMs = Number.isFinite(baseMs) ? baseMs - localNow : 0;
+    return { serverNow, offsetMs, nowMs: localNow + offsetMs };
   });
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setElapsedState((previous) =>
-        previous.serverNow === serverNow
-          ? { serverNow, elapsedMs: previous.elapsedMs + 1_000 }
-          : { serverNow, elapsedMs: 1_000 },
-      );
-    }, 1_000);
-    return () => { clearInterval(timer); };
+    const sync = (): void => {
+      const localNow = Date.now();
+      const baseMs = Date.parse(serverNow);
+      const offsetMs = Number.isFinite(baseMs) ? baseMs - localNow : 0;
+      setNowState((previous) => {
+        const nextOffset = previous.serverNow === serverNow ? previous.offsetMs : offsetMs;
+        return { serverNow, offsetMs: nextOffset, nowMs: localNow + nextOffset };
+      });
+    };
+    const timer = globalThis.setInterval(sync, 1_000);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", sync);
+    }
+    return () => {
+      globalThis.clearInterval(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", sync);
+      }
+    };
   }, [serverNow]);
 
-  const elapsedMs = elapsedState.serverNow === serverNow ? elapsedState.elapsedMs : 0;
-  return baseMs + elapsedMs;
+  const parsedServerNow = Date.parse(serverNow);
+  return nowState.serverNow === serverNow
+    ? nowState.nowMs
+    : (Number.isFinite(parsedServerNow) ? parsedServerNow : nowState.nowMs);
 }
 
 function AskSection(props: {
@@ -71,14 +85,32 @@ function AskSection(props: {
   );
 }
 
-/** 「等你定」页组件：靠传入的数据渲染「要回答」「要操作」两段并处理点击防连点与倒计时。 */
 export function AskPage(props: AskPageProps): ReactElement {
   const { locale, serverNow, items, unreadable, approvalsCount, onAnswer, onUndo, onCheck, onOpenApprovals } = props;
   const serverNowMs = useServerNowMs(serverNow);
-  const guardUntilRef = useRef(0);
+  const guardRef = useRef<{ until: number; key: string | null }>({ until: 0, key: null });
+  const prevPendingKeysRef = useRef<Set<string>>(new Set());
   const inFlightRef = useRef<Set<string>>(new Set());
   const [inFlightKeys, setInFlightKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [actionFailed, setActionFailed] = useState(false);
+
+  useEffect(() => {
+    const nextPendingKeys = new Set<string>();
+    let newlyPendingKey: string | null = null;
+    for (const item of items) {
+      if (item.pending !== undefined) {
+        const key = askItemKey(item);
+        nextPendingKeys.add(key);
+        if (!prevPendingKeysRef.current.has(key)) {
+          newlyPendingKey = key;
+        }
+      }
+    }
+    prevPendingKeysRef.current = nextPendingKeys;
+    if (newlyPendingKey !== null) {
+      guardRef.current = { until: Date.now() + COLLAPSE_GUARD_MS, key: newlyPendingKey };
+    }
+  }, [items]);
 
   const decideItems = items.filter((item) => item.needs === "decide");
   const actItems = items.filter((item) => item.needs === "act");
@@ -97,9 +129,7 @@ export function AskPage(props: AskPageProps): ReactElement {
 
   const handlePickAnswer = (item: AskItemView, text: string, toLiaison?: boolean): void => {
     const key = askItemKey(item);
-    const now = Date.now();
-    if (now < guardUntilRef.current || inFlightRef.current.has(key)) return;
-    guardUntilRef.current = now + COLLAPSE_GUARD_MS;
+    if (Date.now() < guardRef.current.until || inFlightRef.current.has(key)) return;
     updateInFlight(key, true);
     setActionFailed(false);
 
@@ -113,16 +143,26 @@ export function AskPage(props: AskPageProps): ReactElement {
   };
 
   const handleUndo = (item: AskItemView): void => {
-    guardUntilRef.current = 0;
+    const key = askItemKey(item);
+    if (inFlightRef.current.has(key)) return;
+    if (guardRef.current.key === key) {
+      guardRef.current = { until: 0, key: null };
+    }
+    updateInFlight(key, true);
     setActionFailed(false);
     onUndo({ groupId: item.groupId, entryId: item.entryId })
-      .catch((error: unknown) => { handleActionFailure("undo", item.entryId, error); });
+      .catch((error: unknown) => { handleActionFailure("undo", item.entryId, error); })
+      .finally(() => { updateInFlight(key, false); });
   };
 
   const handleCheck = (item: AskItemView): void => {
+    const key = askItemKey(item);
+    if (inFlightRef.current.has(key)) return;
+    updateInFlight(key, true);
     setActionFailed(false);
     onCheck({ groupId: item.groupId, entryId: item.entryId })
-      .catch((error: unknown) => { handleActionFailure("check", item.entryId, error); });
+      .catch((error: unknown) => { handleActionFailure("check", item.entryId, error); })
+      .finally(() => { updateInFlight(key, false); });
   };
 
   return (

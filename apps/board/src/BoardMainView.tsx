@@ -42,10 +42,24 @@ function findAgentEntryInProjects(projects: readonly ProjectGroup[], agentId: Ag
   return { agent: null, projectName: null };
 }
 
+function isApprovalOrAnswerWaiting(agent: AgentSummary): boolean {
+  return agent.status === "waiting" && (agent.waitingKind === "approval" || agent.waitingKind === "answer");
+}
+
+function countApprovalOrAnswerWaiting(projects: readonly ProjectGroup[]): number {
+  let count = 0;
+  for (const group of projects) {
+    for (const agent of group.agents) {
+      if (isApprovalOrAnswerWaiting(agent)) count += 1;
+    }
+  }
+  return count;
+}
+
 function findFirstWaitingAgent(projects: readonly ProjectGroup[]): AgentSummary | null {
   for (const group of projects) {
     for (const agent of group.agents) {
-      if (agent.status === "waiting") return agent;
+      if (isApprovalOrAnswerWaiting(agent)) return agent;
     }
   }
   return null;
@@ -310,7 +324,9 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     onOpenAsks: () => { closeDrawer(); subpages.setSelectedIssue(null); props.onOpenMainPage("asks"); },
   };
   const asksModel: MainStageAsksModel = {
-    approvalsCount: props.snapshot.waitingAgentCount,
+    approvalsCount: countApprovalOrAnswerWaiting(props.snapshot.projects),
+    inboxSyncTrigger: props.snapshot.inboxSyncTrigger,
+    connectionState: props.snapshot.connectionState,
     onOpenApprovals: () => {
       const waitingAgent = findFirstWaitingAgent(props.snapshot.projects);
       if (waitingAgent !== null) listProps.onSelectAgent(waitingAgent);
