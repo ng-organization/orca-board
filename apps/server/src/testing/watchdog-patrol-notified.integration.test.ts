@@ -141,7 +141,10 @@ it("第一次等你推送还在路上时切去干活又进入第二次等你：�
   await waitUntil(() => {
     expect(rig.server.boardService.getAgentRuntime(agentId)?.summary.status).toBe("working");
   }, "等待切回干活生效");
-  await new Promise<void>((resolve) => { setTimeout(resolve, 20); });
+  const workingSinceWallMs = Date.now();
+  await waitUntil(() => {
+    expect(Date.now() - workingSinceWallMs).toBeGreaterThanOrEqual(20);
+  }, "等待切回干活超过提醒锁重置时间");
 
   const secondBlockedMs = NOW + 60_000;
   const secondSinceIso = new Date(secondBlockedMs).toISOString();
