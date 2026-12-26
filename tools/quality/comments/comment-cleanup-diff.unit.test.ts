@@ -208,4 +208,62 @@ describe("diffFileCommentCleanup 细节边界", () => {
     );
     expect(badRes.issues.length).toBeGreaterThan(0);
   });
+
+  it("TSX 含兄弟文本节点删 JSX 注释时篡改真实文本仍必须报错", async () => {
+    const result = await diffFileCommentCleanup({
+      filePath: "src/view-bad.tsx",
+      oldContent: "export const View = () => <div>Hello {/* old */} world</div>;\n",
+      newContent: "export const View = () => <div>Hell0  world</div>;\n",
+    });
+    expect(result.ok).toBe(false);
+    expect(result.issues.length).toBeGreaterThan(0);
+  });
+
+  it("TS 与 CSS 连续相邻块注释删除后未补空格必须报错", async () => {
+    const tsRes = await diffFileCommentCleanup({
+      filePath: "src/adj-bad.ts",
+      oldContent: "export function f(): number { return/* c1 *//* c2 */1; }\n",
+      newContent: "export function f(): number { return1; }\n",
+    });
+    expect(tsRes.ok).toBe(false);
+
+    const cssRes = await diffFileCommentCleanup({
+      filePath: "src/adj-bad.css",
+      oldContent: ".card { border: 1px/*a*//*b*/solid red; }\n",
+      newContent: ".card { border: 1pxsolid red; }\n",
+    });
+    expect(cssRes.ok).toBe(false);
+  });
+
+  it.each([
+    {
+      label: "$( ((true); cat <<'EOF'))",
+      header: "out=$( ((true); cat <<'EOF'))",
+    },
+    {
+      label: "$(((true); cat <<'EOF') )",
+      header: "out=$(((true); cat <<'EOF') )",
+    },
+  ])("shell 中 $label 嵌套子 shell 不得放过删除 here-doc 正文 # 行", async ({ header }) => {
+    const result = await diffFileCommentCleanup({
+      filePath: "tools/dollar-subshell-hd.sh",
+      oldContent: [
+        "#!/usr/bin/env bash",
+        header,
+        "# heredoc payload",
+        "body",
+        "EOF",
+        "",
+      ].join("\n"),
+      newContent: [
+        "#!/usr/bin/env bash",
+        header,
+        "body",
+        "EOF",
+        "",
+      ].join("\n"),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.issues.length).toBeGreaterThan(0);
+  });
 });

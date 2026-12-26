@@ -48,6 +48,7 @@ interface StrippedLine {
 interface MarkedSpan extends ExtraRemovedSpan {
   readonly commentIndex: number;
   readonly replacement: string;
+  readonly isJsxWrapper: boolean;
 }
 
 interface DiffEntry {
@@ -82,61 +83,42 @@ function resolveScriptKind(filePath: string): ts.ScriptKind {
   return ts.ScriptKind.TS;
 }
 
-function scanNonWhitespaceChunk(
-  content: string,
-  startOffset: number,
-  direction: -1 | 1,
-): string {
-  let pos = startOffset;
-  while (pos >= 0 && pos < content.length) {
-    const ch = content[pos];
-    if (ch === undefined || /\s/u.test(ch)) {
-      break;
-    }
-    pos += direction;
-  }
-  return direction === -1
-    ? content.slice(pos + 1, startOffset + 1)
-    : content.slice(startOffset, pos);
-}
-
-function scanTsTokens(text: string): readonly string[] {
-  const scanner = ts.createScanner(ts.ScriptTarget.Latest, true);
-  scanner.setText(text);
-  const tokens: string[] = [];
-  let kind = scanner.scan();
-  while (kind !== ts.SyntaxKind.EndOfFileToken) {
-    tokens.push(`${String(kind)}:${scanner.getTokenText()}`);
-    kind = scanner.scan();
-  }
-  return tokens;
-}
-
-function scanCssTokens(text: string): readonly string[] {
-  const tokenizer = tokenizeCss({ css: text }, { ignoreErrors: true });
-  const tokens: string[] = [];
-  let token = tokenizer.nextToken();
-  while (token !== undefined) {
-    if (token[0] !== "comment" && token[0] !== "space") {
-      tokens.push(`${token[0]}:${token[1]}`);
-    }
-    token = tokenizer.nextToken();
-  }
-  return tokens;
-}
-
-function stringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
+function codeTokenKeysEqual(a: readonly CodeToken[], b: readonly CodeToken[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
-    if (a[i] !== b[i]) return false;
+    if (a[i]?.key !== b[i]?.key) return false;
   }
   return true;
+}
+
+function shiftSkippedRanges(
+  ranges: readonly ExtraRemovedSpan[],
+  groupStart: number,
+  groupEnd: number,
+  replacementLength: number,
+): readonly ExtraRemovedSpan[] {
+  if (ranges.length === 0) return ranges;
+  const delta = replacementLength - (groupEnd - groupStart);
+  const shifted: ExtraRemovedSpan[] = [];
+  for (const range of ranges) {
+    if (range.endOffset <= groupStart) {
+      shifted.push(range);
+    } else if (range.startOffset >= groupEnd) {
+      shifted.push({
+        startOffset: range.startOffset + delta,
+        endOffset: range.endOffset + delta,
+      });
+    }
+  }
+  return shifted;
 }
 
 function wouldRemovingSpanGlueTokens(
   filePath: string,
   content: string,
-  span: ExtraRemovedSpan,
+  groupStart: number,
+  groupEnd: number,
+  jsxWrappers: readonly ExtraRemovedSpan[],
 ): boolean {
   const ext = extname(filePath).toLowerCase();
   const isTs = TS_EXTENSIONS.has(ext);
@@ -144,21 +126,28 @@ function wouldRemovingSpanGlueTokens(
   if (!isTs && !isCss) {
     return false;
   }
-  const removed = content.slice(span.startOffset, span.endOffset);
+  const removed = content.slice(groupStart, groupEnd);
   if (removed.includes("\n")) {
     return false;
   }
-  const prevChar = content[span.startOffset - 1];
-  const nextChar = content[span.endOffset];
+  const prevChar = content[groupStart - 1];
+  const nextChar = content[groupEnd];
   if (prevChar === undefined || nextChar === undefined || /\s/u.test(prevChar) || /\s/u.test(nextChar)) {
     return false;
   }
-  const leftChunk = scanNonWhitespaceChunk(content, span.startOffset - 1, -1);
-  const rightChunk = scanNonWhitespaceChunk(content, span.endOffset, 1);
-  const tokenize = isTs ? scanTsTokens : scanCssTokens;
-  return !stringArraysEqual(
-    tokenize(`${leftChunk} ${rightChunk}`),
-    tokenize(`${leftChunk}${rightChunk}`),
+  const prefix = content.slice(0, groupStart);
+  const suffix = content.slice(groupEnd);
+  const withSpace = `${prefix} ${suffix}`;
+  const withoutSpace = `${prefix}${suffix}`;
+  if (isTs) {
+    return !codeTokenKeysEqual(
+      collectTsCodeTokens(filePath, withSpace, shiftSkippedRanges(jsxWrappers, groupStart, groupEnd, 1)),
+      collectTsCodeTokens(filePath, withoutSpace, shiftSkippedRanges(jsxWrappers, groupStart, groupEnd, 0)),
+    );
+  }
+  return !codeTokenKeysEqual(
+    collectCssCodeTokens(withSpace),
+    collectCssCodeTokens(withoutSpace),
   );
 }
 
@@ -169,25 +158,62 @@ function pushChildrenReversed(stack: ts.Node[], children: readonly ts.Node[]): v
   }
 }
 
-function makeTsCodeToken(
+function isRangeInsideSkipped(
+  start: number,
+  end: number,
+  skippedRanges: readonly ExtraRemovedSpan[],
+): boolean {
+  return skippedRanges.some((range) => start >= range.startOffset && end <= range.endOffset);
+}
+
+function flushPendingJsxText(
+  tokens: CodeToken[],
+  pending: { text: string; line: number } | null,
+): null {
+  if (pending === null || pending.text.trim().length === 0) {
+    return null;
+  }
+  const normalized = pending.text.replace(/\s+/gu, " ");
+  tokens.push({
+    text: normalized,
+    key: `${String(ts.SyntaxKind.JsxText)}:${normalized}`,
+    line: pending.line,
+  });
+  return null;
+}
+
+function isJsxTextNode(node: ts.Node): boolean {
+  return (
+    node.kind === ts.SyntaxKind.JsxText ||
+    node.kind === ts.SyntaxKind.JsxTextAllWhiteSpaces
+  );
+}
+
+function appendPendingJsxText(
+  pending: { text: string; line: number } | null,
+  sourceFile: ts.SourceFile,
+  node: ts.Node,
+): { text: string; line: number } {
+  const rawText = sourceFile.text.slice(node.pos, node.end);
+  if (pending === null) {
+    const line = sourceFile.getLineAndCharacterOfPosition(node.pos).line + 1;
+    return { text: rawText, line };
+  }
+  pending.text += rawText;
+  return pending;
+}
+
+function shouldSkipTsNode(
   node: ts.Node,
   sourceFile: ts.SourceFile,
+  isJsxText: boolean,
   skippedRanges: readonly ExtraRemovedSpan[],
-): CodeToken | null {
-  if (node.kind === ts.SyntaxKind.SyntaxList || node.kind === ts.SyntaxKind.EndOfFileToken) {
-    return null;
+): boolean {
+  if (node.kind === ts.SyntaxKind.SyntaxList) {
+    return false;
   }
-  const start = node.getStart(sourceFile);
-  const end = node.end;
-  if (skippedRanges.some((range) => start >= range.startOffset && end <= range.endOffset)) {
-    return null;
-  }
-  const text = node.getText(sourceFile);
-  if (node.kind === ts.SyntaxKind.JsxText && text.trim().length === 0) {
-    return null;
-  }
-  const line = sourceFile.getLineAndCharacterOfPosition(start).line + 1;
-  return { text, key: `${String(node.kind)}:${text}`, line };
+  const checkStart = isJsxText ? node.pos : node.getStart(sourceFile);
+  return isRangeInsideSkipped(checkStart, node.end, skippedRanges);
 }
 
 function collectTsCodeTokens(
@@ -204,24 +230,42 @@ function collectTsCodeTokens(
   );
   const tokens: CodeToken[] = [];
   const stack: ts.Node[] = [sourceFile];
+  let pendingJsx: { text: string; line: number } | null = null;
   while (stack.length > 0) {
     const node = stack.pop();
-    if (
-      node === undefined ||
-      ts.isJSDoc(node) ||
-      node.kind === ts.SyntaxKind.JsxTextAllWhiteSpaces
-    ) {
+    if (node === undefined || ts.isJSDoc(node)) {
       continue;
     }
-    const children =
-      node.kind === ts.SyntaxKind.EndOfFileToken ? [] : node.getChildren(sourceFile);
+    if (node.kind === ts.SyntaxKind.EndOfFileToken) {
+      pendingJsx = flushPendingJsxText(tokens, pendingJsx);
+      continue;
+    }
+    const isJsxText = isJsxTextNode(node);
+    if (shouldSkipTsNode(node, sourceFile, isJsxText, skippedRanges)) {
+      continue;
+    }
+    if (isJsxText) {
+      pendingJsx = appendPendingJsxText(pendingJsx, sourceFile, node);
+      continue;
+    }
+    const children = node.getChildren(sourceFile);
     if (children.length > 0) {
       pushChildrenReversed(stack, children);
       continue;
     }
-    const token = makeTsCodeToken(node, sourceFile, skippedRanges);
-    if (token !== null) tokens.push(token);
+    if (node.kind === ts.SyntaxKind.SyntaxList) {
+      continue;
+    }
+    pendingJsx = flushPendingJsxText(tokens, pendingJsx);
+    const start = node.getStart(sourceFile);
+    const text = node.getText(sourceFile);
+    tokens.push({
+      text,
+      key: `${String(node.kind)}:${text}`,
+      line: sourceFile.getLineAndCharacterOfPosition(start).line + 1,
+    });
   }
+  flushPendingJsxText(tokens, pendingJsx);
   return tokens;
 }
 
@@ -285,11 +329,24 @@ function checkTokenSequenceEquality(
   return [];
 }
 
-function mergeMarkedSpans(
-  filePath: string,
-  content: string,
-  spans: readonly MarkedSpan[],
-): readonly MarkedSpan[] {
+function tryMergeOverlappingSpan(last: MarkedSpan, span: MarkedSpan): MarkedSpan | null {
+  if (span.startOffset > last.endOffset) {
+    return null;
+  }
+  const bothExtra = span.commentIndex < 0 && last.commentIndex < 0;
+  if (!bothExtra && span.startOffset === last.endOffset) {
+    return null;
+  }
+  return {
+    startOffset: last.startOffset,
+    endOffset: Math.max(last.endOffset, span.endOffset),
+    commentIndex: bothExtra ? -1 : last.commentIndex >= 0 ? last.commentIndex : span.commentIndex,
+    replacement: "",
+    isJsxWrapper: last.isJsxWrapper || span.isJsxWrapper,
+  };
+}
+
+function dedupeMarkedSpans(spans: readonly MarkedSpan[]): MarkedSpan[] {
   const valid = spans
     .filter((span) => span.endOffset > span.startOffset)
     .sort((a, b) =>
@@ -298,33 +355,60 @@ function mergeMarkedSpans(
   const merged: MarkedSpan[] = [];
   for (const span of valid) {
     const last = merged[merged.length - 1];
-    if (last !== undefined && span.startOffset <= last.endOffset) {
-      if (span.commentIndex < 0 && last.commentIndex < 0) {
-        merged[merged.length - 1] = {
-          startOffset: last.startOffset,
-          endOffset: Math.max(last.endOffset, span.endOffset),
-          commentIndex: -1,
-          replacement: "",
-        };
-        continue;
-      }
-      if (span.startOffset < last.endOffset) {
-        merged[merged.length - 1] = {
-          startOffset: last.startOffset,
-          endOffset: Math.max(last.endOffset, span.endOffset),
-          commentIndex: last.commentIndex >= 0 ? last.commentIndex : span.commentIndex,
-          replacement: "",
-        };
-        continue;
-      }
+    const combined = last === undefined ? null : tryMergeOverlappingSpan(last, span);
+    if (combined !== null) {
+      merged[merged.length - 1] = combined;
+    } else {
+      merged.push(span);
     }
-    merged.push(span);
   }
-  return merged.map((span) =>
-    wouldRemovingSpanGlueTokens(filePath, content, span)
-      ? { ...span, replacement: " " }
-      : span,
-  );
+  return merged;
+}
+
+function findAdjacentSpanGroup(
+  merged: readonly MarkedSpan[],
+  startIdx: number,
+): { readonly groupStart: number; readonly groupEnd: number; readonly endIdx: number; readonly hasJsxWrapper: boolean } {
+  const first = merged[startIdx];
+  if (first === undefined) {
+    return { groupStart: 0, groupEnd: 0, endIdx: startIdx, hasJsxWrapper: false };
+  }
+  let groupEnd = first.endOffset;
+  let hasJsxWrapper = first.isJsxWrapper;
+  let endIdx = startIdx;
+  while (endIdx + 1 < merged.length) {
+    const next = merged[endIdx + 1];
+    if (next === undefined || next.startOffset > groupEnd) {
+      break;
+    }
+    groupEnd = Math.max(groupEnd, next.endOffset);
+    hasJsxWrapper = hasJsxWrapper || next.isJsxWrapper;
+    endIdx += 1;
+  }
+  return { groupStart: first.startOffset, groupEnd, endIdx, hasJsxWrapper };
+}
+
+function mergeMarkedSpans(
+  filePath: string,
+  content: string,
+  spans: readonly MarkedSpan[],
+  jsxWrappers: readonly ExtraRemovedSpan[],
+): readonly MarkedSpan[] {
+  const merged = dedupeMarkedSpans(spans);
+  let idx = 0;
+  while (idx < merged.length) {
+    const group = findAdjacentSpanGroup(merged, idx);
+    const last = merged[group.endIdx];
+    if (
+      last !== undefined &&
+      !group.hasJsxWrapper &&
+      wouldRemovingSpanGlueTokens(filePath, content, group.groupStart, group.groupEnd, jsxWrappers)
+    ) {
+      merged[group.endIdx] = { ...last, replacement: " " };
+    }
+    idx = group.endIdx + 1;
+  }
+  return merged;
 }
 
 function collectJsxEmptyCommentWrappers(
@@ -380,9 +464,10 @@ function buildStrippedWithAnchors(
   filePath: string,
   content: string,
   rawSpans: readonly MarkedSpan[],
+  jsxWrappers: readonly ExtraRemovedSpan[],
   commentCount: number,
 ): { readonly lines: readonly StrippedLine[]; readonly commentAnchors: readonly string[] } {
-  const spans = mergeMarkedSpans(filePath, content, rawSpans);
+  const spans = mergeMarkedSpans(filePath, content, rawSpans, jsxWrappers);
   const rawLines: StrippedLine[] = [];
   const commentAnchors = Array<string>(commentCount).fill("");
   let lineNumber = 1;
@@ -546,14 +631,19 @@ function toMarkedSpans(
     endOffset: comment.endOffset,
     commentIndex,
     replacement: "",
+    isJsxWrapper: false,
   }));
-  const wrappers: MarkedSpan[] = jsxWrappers.map(
-    (span) => ({ ...span, commentIndex: -1, replacement: "" }),
-  );
+  const wrappers: MarkedSpan[] = jsxWrappers.map((span) => ({
+    ...span,
+    commentIndex: -1,
+    replacement: "",
+    isJsxWrapper: true,
+  }));
   const extras: MarkedSpan[] = extraSpans.map((span) => ({
     ...span,
     commentIndex: -1,
     replacement: "",
+    isJsxWrapper: false,
   }));
   return [...baseSpans, ...wrappers, ...extras];
 }
@@ -598,12 +688,14 @@ export async function diffFileCommentCleanup(options: {
     filePath,
     oldContent,
     toMarkedSpans(oldComments, oldJsxWrappers, yamlResult.extraOldSpans),
+    oldJsxWrappers,
     oldComments.length,
   );
   const newStripped = buildStrippedWithAnchors(
     filePath,
     newContent,
     toMarkedSpans(newComments, newJsxWrappers, []),
+    newJsxWrappers,
     newComments.length,
   );
 
@@ -687,6 +779,29 @@ async function readWorkingFileSafely(
   }
 }
 
+function makeStructuralIssue(
+  file: string,
+  message: string,
+): { readonly checked: true; readonly issues: readonly CommentCleanupDiffIssue[] } {
+  return { checked: true, issues: [{ file, line: 1, message }] };
+}
+
+function buildRenameStructuralMessage(
+  entry: DiffEntry,
+  oldIsChecked: boolean,
+  newIsChecked: boolean,
+): string {
+  const oldPath = entry.oldPath ?? "";
+  const newPath = entry.newPath ?? "";
+  if (oldIsChecked && !newIsChecked) {
+    return `受检文件被重命名为非受检文件（${newPath}）：禁止移出受检范围。`;
+  }
+  if (!oldIsChecked && newIsChecked) {
+    return `非受检文件被重命名为受检文件（${oldPath} -> ${newPath}）：注释清理禁止移入受检范围。`;
+  }
+  return `受检文件被重命名或移动（${oldPath} -> ${newPath}）：注释清理禁止重命名或挪动受检文件。`;
+}
+
 function checkGitStructuralChange(
   entry: DiffEntry,
   oldIsChecked: boolean,
@@ -695,34 +810,25 @@ function checkGitStructuralChange(
   if (!oldIsChecked && !newIsChecked) {
     return { checked: false, issues: [] };
   }
-  if (entry.status.startsWith("D")) {
-    return {
-      checked: true,
-      issues: [
-        {
-          file: entry.oldPath ?? "",
-          line: 1,
-          message: "受检文件被删除：注释清理禁止删除受检文件。",
-        },
-      ],
-    };
+  const code = entry.status[0];
+  const oldPath = entry.oldPath ?? "";
+  const newPath = entry.newPath ?? "";
+  if (code === "A") {
+    return makeStructuralIssue(newPath, "受检文件为新增文件：注释清理禁止新增受检文件。");
   }
-  if (entry.status.startsWith("R") && oldIsChecked && !newIsChecked) {
-    return {
-      checked: true,
-      issues: [
-        {
-          file: entry.oldPath ?? "",
-          line: 1,
-          message: `受检文件被重命名为非受检文件（${entry.newPath ?? ""}）：禁止移出受检范围。`,
-        },
-      ],
-    };
+  if (code === "C") {
+    return makeStructuralIssue(entry.newPath ?? entry.oldPath ?? "", `受检文件由复制产生（${oldPath} -> ${newPath}）：注释清理禁止复制受检文件。`);
   }
-  if (!newIsChecked) {
-    return { checked: false, issues: [] };
+  if (code === "D") {
+    return makeStructuralIssue(oldPath, "受检文件被删除：注释清理禁止删除受检文件。");
   }
-  return null;
+  if (code === "R") {
+    return makeStructuralIssue(oldIsChecked ? oldPath : newPath, buildRenameStructuralMessage(entry, oldIsChecked, newIsChecked));
+  }
+  if (code === "T") {
+    return makeStructuralIssue(entry.newPath ?? entry.oldPath ?? "", "受检文件类型发生变化（如改为符号链接），无法按普通文本比对。");
+  }
+  return newIsChecked ? null : { checked: false, issues: [] };
 }
 
 async function checkSingleGitEntry(
@@ -739,19 +845,6 @@ async function checkSingleGitEntry(
   const newPath = entry.newPath;
   if (newPath === null) {
     return { checked: false, issues: [] };
-  }
-
-  if (entry.status.startsWith("T")) {
-    return {
-      checked: true,
-      issues: [
-        {
-          file: newPath,
-          line: 1,
-          message: "受检文件类型发生变化（如改为符号链接），无法按普通文本比对。",
-        },
-      ],
-    };
   }
 
   const newFile = await readWorkingFileSafely(repoRoot, newPath);
