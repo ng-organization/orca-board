@@ -23,6 +23,7 @@ export { MIN, NOW, agyAt, claudeAt, herdrStatus, stopWatchdogScenes };
 
 const SCRIPTED_LABEL = "orca.scripted";
 export const PROJECT_ID = ProjectIdSchema.parse("repo:0123456789abcdef");
+export const FAST_PATROL_TOML = "[limits]\nsupervisor_interval_seconds = 1\nstall_minutes = 20\nbackground_wait_minutes = 60\n";
 const FAST_ALERT_RULES = {
   holdMs: { waiting: 20, error: 20, new_reply: 20 },
   mergeWindowMs: 25,
