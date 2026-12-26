@@ -1,4 +1,5 @@
 import {
+  LOCAL_MACHINE_CODE,
   MAX_AGENT_NAME_LENGTH,
   type AgentSummary,
   type ConversationTelemetry,
@@ -52,6 +53,11 @@ export interface ConversationHeaderBarProps {
 }
 
 const META_SEP_CLASS = "inline-flex shrink-0 items-center justify-center font-latin leading-none text-tree-guide select-none";
+const SUBTITLE_SEP_CLASS = "inline-flex w-3 shrink-0 items-center justify-center font-latin leading-none text-tree-guide select-none lg:w-auto";
+const DESKTOP_ONLY_SEP_CLASS = "hidden shrink-0 items-center justify-center font-latin leading-none text-tree-guide select-none lg:inline-flex lg:w-auto";
+const SUBTITLE_ITEM_CLASS = "inline-flex min-w-0 max-w-full items-center lg:gap-1.5";
+const SUBTITLE_FIRST_CLASS = "pl-3 lg:pl-0";
+const LONG_MACHINE_LABEL_THRESHOLD = 4;
 
 function HeaderBackButton(props: { readonly label: LocalizedText; readonly onClick: () => void }): ReactElement {
   return (
@@ -113,7 +119,7 @@ function resolveSubtitleParts(
   const role = roleLabel !== null && roleLabel.length > 0 ? roleLabel : null;
   const roleText = role !== null ? t(locale, "board.terminal_role_tag", { value: role }) : null;
   const rawMachineLabel = agent.machineLabel?.trim() ?? "";
-  const machineLabel = agent.machineCode !== "m1" && rawMachineLabel.length > 0 ? rawMachineLabel : null;
+  const machineLabel = agent.machineCode !== LOCAL_MACHINE_CODE && rawMachineLabel.length > 0 ? rawMachineLabel : null;
   const rawShortModel = telemetry?.modelShortName?.trim() ?? "";
   const modelShortName = rawShortModel.length > 0 ? rawShortModel : null;
   return {
@@ -126,6 +132,28 @@ function resolveSubtitleParts(
   };
 }
 
+function SubtitleSegment(props: {
+  readonly isFirst: boolean;
+  readonly separator: LocalizedText;
+  readonly desktopOnlySep?: boolean;
+  readonly children: ReactElement;
+}): ReactElement {
+  const showSep = !props.isFirst || props.desktopOnlySep === true;
+  const sepClass = props.desktopOnlySep === true ? DESKTOP_ONLY_SEP_CLASS : SUBTITLE_SEP_CLASS;
+  return (
+    <span className={mergeClassNames(SUBTITLE_ITEM_CLASS, props.isFirst ? SUBTITLE_FIRST_CLASS : undefined)}>
+      {showSep ? <span className={sepClass}>{props.separator}</span> : null}
+      {props.children}
+    </span>
+  );
+}
+
+function resolveMachineClass(machineLabel: string): string {
+  return machineLabel.length > LONG_MACHINE_LABEL_THRESHOLD
+    ? "min-w-12 max-w-14 shrink truncate lg:min-w-14 lg:max-w-none"
+    : "shrink-0";
+}
+
 function ConversationHeaderSubtitle(props: {
   readonly locale: Locale; readonly agent: AgentSummary; readonly displayName: string;
   readonly telemetry: ConversationTelemetry | null; readonly isDisconnected: boolean;
@@ -135,47 +163,53 @@ function ConversationHeaderSubtitle(props: {
   const parts = resolveSubtitleParts(locale, agent, displayName, telemetry);
   const separator = t(locale, "conversation.header_meta_separator");
   const replacementMeta = resolveHeaderWaitingOrAnomaly(locale, agent, agent.anomaly ?? null, isDisconnected, referenceNowMs);
-  const hasMobileBeforeModel = parts.visibleRoleText !== null || parts.machineLabel !== null;
+  const hasMobileBeforeMachine = parts.visibleRoleText !== null;
+  const hasMobileBeforeModel = hasMobileBeforeMachine || parts.machineLabel !== null;
   const hasMobileBeforeStatus = hasMobileBeforeModel || parts.modelShortName !== null;
-  const desktopOnlySepClass = mergeClassNames(META_SEP_CLASS, "hidden lg:inline-flex");
 
   return (
     <div
       data-testid="conversation-header-meta"
-      className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-compact leading-tight whitespace-nowrap text-text-muted lg:flex-nowrap lg:gap-1.5 lg:text-caption"
+      className="min-w-0 max-w-full overflow-x-clip text-compact leading-tight whitespace-nowrap text-text-muted lg:text-caption"
     >
-      {parts.role !== null && parts.hideRoleTag ? <span className="sr-only">{t(locale, "board.terminal_role_aria", { value: parts.role })}</span> : null}
-      {parts.visibleRoleText !== null ? (
-        <span title={parts.visibleRoleText} className={isLongRoleLabel(parts.visibleRoleText) ? "meta-role-long truncate" : "shrink-0"}>{parts.visibleRoleText}</span>
-      ) : null}
-      {parts.machineLabel !== null ? (
-        <>
-          {parts.visibleRoleText !== null ? <span className={META_SEP_CLASS}>{separator}</span> : null}
-          <span data-testid="conversation-header-machine" title={t(locale, "board.machine_label", { label: parts.machineLabel })} className="min-w-12 max-w-full shrink truncate">
-            {t(locale, "board.machine_label", { label: parts.machineLabel })}
-          </span>
-        </>
-      ) : null}
-      {hasMobileBeforeModel ? <span className={desktopOnlySepClass}>{separator}</span> : null}
-      <span className="hidden min-w-0 shrink truncate lg:inline">{formatProviderLabel(locale, agent.provider)}</span>
-      {parts.modelShortName !== null ? (
-        <>
-          <span className={hasMobileBeforeModel ? META_SEP_CLASS : desktopOnlySepClass}>{separator}</span>
-          <span className="shrink-0 tracking-tight text-text-secondary">{t(locale, "conversation.raw_text", { text: parts.modelShortName })}</span>
-        </>
-      ) : null}
-      {parts.effort !== null ? (
-        <>
-          <span className={META_SEP_CLASS}>{separator}</span>
-          <span className="shrink-0 text-text-secondary">{formatReasoningEffortLabel(locale, parts.effort)}</span>
-        </>
-      ) : null}
-      <span className={hasMobileBeforeStatus ? META_SEP_CLASS : desktopOnlySepClass}>{separator}</span>
-      {replacementMeta !== null ? (
-        <HeaderWaitingOrAnomalyMeta meta={replacementMeta} />
-      ) : (
-        <HeaderStatusGroup locale={locale} agent={agent} isDisconnected={isDisconnected} dotPaused={dotPaused} />
-      )}
+      <div className="-ml-3 flex flex-wrap items-center gap-y-0.5 lg:ml-0 lg:flex-nowrap lg:gap-1.5">
+        {parts.role !== null && parts.hideRoleTag ? <span className="sr-only">{t(locale, "board.terminal_role_aria", { value: parts.role })}</span> : null}
+        {parts.visibleRoleText !== null ? (
+          <SubtitleSegment isFirst separator={separator}>
+            <span title={parts.visibleRoleText} className={isLongRoleLabel(parts.visibleRoleText) ? "meta-role-long truncate" : "shrink-0"}>
+              {parts.visibleRoleText}
+            </span>
+          </SubtitleSegment>
+        ) : null}
+        {parts.machineLabel !== null ? (
+          <SubtitleSegment isFirst={!hasMobileBeforeMachine} separator={separator}>
+            <span data-testid="conversation-header-machine" title={t(locale, "board.machine_label", { label: parts.machineLabel })} className={resolveMachineClass(parts.machineLabel)}>
+              {t(locale, "board.machine_label", { label: parts.machineLabel })}
+            </span>
+          </SubtitleSegment>
+        ) : null}
+        <span className={mergeClassNames("hidden shrink-0 items-center lg:inline-flex lg:gap-1.5", !hasMobileBeforeModel ? SUBTITLE_FIRST_CLASS : undefined)}>
+          {hasMobileBeforeModel ? <span className={SUBTITLE_SEP_CLASS}>{separator}</span> : null}
+          <span>{formatProviderLabel(locale, agent.provider)}</span>
+        </span>
+        {parts.modelShortName !== null ? (
+          <SubtitleSegment isFirst={!hasMobileBeforeModel} separator={separator} desktopOnlySep={!hasMobileBeforeModel}>
+            <span className="shrink-0 tracking-tight text-text-secondary">{t(locale, "conversation.raw_text", { text: parts.modelShortName })}</span>
+          </SubtitleSegment>
+        ) : null}
+        {parts.effort !== null ? (
+          <SubtitleSegment isFirst={false} separator={separator}>
+            <span className="shrink-0 text-text-secondary">{formatReasoningEffortLabel(locale, parts.effort)}</span>
+          </SubtitleSegment>
+        ) : null}
+        <SubtitleSegment isFirst={!hasMobileBeforeStatus} separator={separator} desktopOnlySep={!hasMobileBeforeStatus}>
+          {replacementMeta !== null ? (
+            <HeaderWaitingOrAnomalyMeta meta={replacementMeta} />
+          ) : (
+            <HeaderStatusGroup locale={locale} agent={agent} isDisconnected={isDisconnected} dotPaused={dotPaused} />
+          )}
+        </SubtitleSegment>
+      </div>
     </div>
   );
 }
