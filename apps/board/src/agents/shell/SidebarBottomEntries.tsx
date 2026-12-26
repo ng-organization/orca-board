@@ -5,6 +5,7 @@ import { bottomNavButtonClass, bottomNavIconClass } from "../bottom-nav/bottom-n
 import type { BottomNavEntry, BottomNavHandlers, BottomNavLayout } from "../bottom-nav/bottom-nav-entry.ts";
 import { BottomNavIcon } from "../bottom-nav/BottomNavIcon.tsx";
 import { SidebarMoreMenu } from "../bottom-nav/SidebarMoreMenu.tsx";
+import { useOverviewWaitingCount } from "./MobileDrawerContext.tsx";
 
 export interface SidebarBottomEntriesProps extends BottomNavHandlers {
   readonly locale: Locale;
@@ -19,16 +20,31 @@ function BottomNavButton(props: {
   readonly layout: BottomNavLayout;
   readonly activeEntry: BottomNavEntry | null;
   readonly label: LocalizedText;
+  readonly badge?: LocalizedText | null;
   readonly onClick: () => void;
 }): ReactElement {
   const active = props.activeEntry === props.entry;
+  const badge = props.badge ?? null;
   return (
     <button
       type="button" data-testid={`${props.entry}-open-button`} aria-pressed={active} onClick={props.onClick}
-      className={bottomNavButtonClass(props.layout, active)}
+      className={mergeClassNames(bottomNavButtonClass(props.layout, active), props.layout === "phone" && badge !== null ? "relative" : undefined)}
     >
       <BottomNavIcon name={props.entry} className={bottomNavIconClass(props.layout)} />
       <span>{props.label}</span>
+      {badge !== null ? (
+        <span
+          data-testid={`${props.entry}-waiting-badge`}
+          className={mergeClassNames(
+            "pointer-events-none inline-flex items-center justify-center rounded-full px-1 py-0.5 text-caption leading-none font-medium whitespace-nowrap tabular-nums",
+            props.layout === "phone"
+              ? "absolute top-0.5 right-0.5 bg-status-waiting-bg text-status-waiting-fg"
+              : "ml-0.5 bg-status-waiting-bg text-status-waiting-fg",
+          )}
+        >
+          {badge}
+        </span>
+      ) : null}
     </button>
   );
 }
@@ -41,6 +57,7 @@ const BAR_LAYOUT_CLASS: Readonly<Record<BottomNavLayout, string>> = {
 
 export function SidebarBottomEntries(props: SidebarBottomEntriesProps): ReactElement {
   const { locale, layout, activeEntry } = props;
+  const overviewWaitingBadge = useOverviewWaitingCount();
   const shared = { layout, activeEntry };
   return (
     <nav
@@ -52,7 +69,7 @@ export function SidebarBottomEntries(props: SidebarBottomEntriesProps): ReactEle
         <BottomNavButton {...shared} entry="conversations" label={t(locale, "board.conversations_title")} onClick={props.onOpenConversations} />
       ) : null}
       {props.onOpenOverview !== undefined ? (
-        <BottomNavButton {...shared} entry="overview" label={t(locale, "board.overview_entry")} onClick={props.onOpenOverview} />
+        <BottomNavButton {...shared} entry="overview" label={t(locale, "board.overview_entry")} badge={overviewWaitingBadge} onClick={props.onOpenOverview} />
       ) : null}
       <BottomNavButton {...shared} entry="issues" label={t(locale, "board.issues_entry")} onClick={props.onOpenIssues} />
       <SidebarMoreMenu

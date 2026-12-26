@@ -15,6 +15,7 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { WorkGroupResult } from "./work-group-access.ts";
 import { DocBackendUnavailableError, casUpdateDoc } from "./work-group-doc-cas.ts";
+import { notifyInboxChanged } from "./work-group-inbox-changes.ts";
 import {
   buildMachineLookupFromViews,
   resolveTerminalRef,
@@ -301,6 +302,7 @@ export async function setWorkGroupQueueInDocs(
     nextIssue: headIssue,
     machineCtx,
   });
+  notifyInboxChanged(ctx.herdrClient, { projectId: updated.projectId, groupId: input.groupId });
   return {
     ok: true,
     output: {

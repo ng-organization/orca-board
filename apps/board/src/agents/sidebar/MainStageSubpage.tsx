@@ -14,6 +14,7 @@ import {
 } from "../../quota/quota-labels.ts";
 import { useQuotaList } from "../../quota/use-quota-list.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
+import { WorkOverviewPage, type WorkOverviewPageProps } from "../../work-groups/WorkOverviewPage.tsx";
 import { RecentErrorsPage, RecentErrorsRefreshButton } from "../alerts/RecentErrorsPage.tsx";
 import { useRecentErrorsList } from "../alerts/use-recent-errors.ts";
 import type { RecentErrorsViewModel } from "../alerts/use-recent-errors-nav.ts";
@@ -22,10 +23,10 @@ import { MainStageSubpageFrame } from "./MainStageSubpageFrame.tsx";
 import { SidebarProjectFilter, listRemoteRepoProjects } from "./SidebarProjectFilter.tsx";
 import type { MainSubpagesController } from "./use-sidebar-workspace.ts";
 
-export type MainStagePage = "issues" | "ci" | "quota" | "devices" | "recent_errors";
+export type MainStagePage = "overview" | "issues" | "ci" | "quota" | "devices" | "recent_errors";
 
 export function isMainStageSubpage(page: MainStagePage | null): boolean {
-  return page === "issues" || page === "ci" || page === "quota" || page === "recent_errors";
+  return page === "overview" || page === "issues" || page === "ci" || page === "quota" || page === "recent_errors";
 }
 
 /** 底栏上该亮哪个。没开哪一页时，手机上在看对话那一块，亮「对话」；电脑的底栏没有「对话」，都不亮。 */
@@ -199,6 +200,38 @@ function RecentErrorsStageSubpage(props: {
   );
 }
 
+export interface MainStageOverviewModel {
+  readonly state: WorkOverviewPageProps["state"];
+  readonly onOpenAgent: WorkOverviewPageProps["onOpenAgent"];
+  readonly onOpenIssue: WorkOverviewPageProps["onOpenIssue"];
+  readonly onRetry: WorkOverviewPageProps["onRetry"];
+}
+
+function OverviewStageSubpage(props: {
+  readonly locale: Locale;
+  readonly referenceNowMs: number;
+  readonly overview: MainStageOverviewModel;
+  readonly alertsNode?: ReactElement | null | undefined;
+}): ReactElement {
+  const { locale, referenceNowMs, overview, alertsNode } = props;
+  return (
+    <MainStageSubpageFrame
+      locale={locale}
+      title={t(locale, "work_overview.title")}
+      alertsNode={alertsNode}
+    >
+      <WorkOverviewPage
+        locale={locale}
+        nowMs={referenceNowMs}
+        state={overview.state}
+        onOpenAgent={overview.onOpenAgent}
+        onOpenIssue={overview.onOpenIssue}
+        onRetry={overview.onRetry}
+      />
+    </MainStageSubpageFrame>
+  );
+}
+
 export interface MainStageSubpageInput {
   readonly activeMainPage: MainStagePage | null;
   readonly locale: Locale;
@@ -206,6 +239,7 @@ export interface MainStageSubpageInput {
   readonly apiBundle: BoardApiClientBundle;
   readonly referenceNowMs: number;
   readonly serverTimeOffsetMs?: number;
+  readonly overview?: MainStageOverviewModel | undefined;
   readonly recentErrors?: RecentErrorsViewModel | undefined;
   readonly subpages: MainSubpagesController;
   readonly issueDetailNode: ReactElement | null;
@@ -251,6 +285,16 @@ function IssuesStageSubpage(props: {
 
 export function renderMainStageSubpage(input: MainStageSubpageInput): ReactElement | null {
   const { activeMainPage, locale, projects, apiBundle, referenceNowMs, subpages, issueDetailNode, alertsNode } = input;
+  if (activeMainPage === "overview") {
+    return input.overview === undefined ? null : (
+      <OverviewStageSubpage
+        locale={locale}
+        referenceNowMs={referenceNowMs}
+        overview={input.overview}
+        alertsNode={alertsNode}
+      />
+    );
+  }
   if (activeMainPage === "recent_errors") {
     return (
       <RecentErrorsStageSubpage
