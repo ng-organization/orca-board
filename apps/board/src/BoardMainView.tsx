@@ -26,7 +26,7 @@ import { IssueDetailView } from "./gh/issues/IssueDetailView.tsx";
 import type { QuestionsController } from "./questions/use-questions.ts";
 import type { BoardApiClientBundle } from "./shared/api/api-client.ts";
 import { RecentErrorsNavigationContext } from "./shared/errors/recent-errors-context.ts";
-import { PlainTerminalDetailView } from "./terminals/screen/TerminalScreenView.tsx";
+import { PlainTerminalDetailView, TerminalInputPausedContext } from "./terminals/screen/TerminalScreenView.tsx";
 import type { TerminalScreenStreamAdapter } from "./terminals/screen/terminal-screen-stream.ts";
 
 export type BoardSelection = WorkspaceSelection;
@@ -295,27 +295,29 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     <RecentErrorsNavigationContext value={recentErrorsContextValue}>
       <MobileDrawerContext value={canOpenDrawer ? drawerController : null}>
         <AlertMobileDrawerContext value={canOpenIssueDetailAlertDrawer ? openDrawerFromAlert : null}>
-          {fullScreenView ?? (
-            <div className="board-workspace" data-testid="board-workspace">
-              {props.isWideViewport ? <DesktopSidebar main={props} sidebarRef={sidebarRef} navHandlers={navHandlers} listProps={listProps} /> : null}
-              <div ref={stageRef} className="board-detail-stage">{renderStageBody(props, subpages, issueDetailNode)}</div>
-            </div>
-          )}
-          {hasPhoneBottomBar(props, fullScreenView !== null) ? <PhoneBottomBar {...bottomNav} /> : null}
-          {/* 手机上一直挂着、只管开合：换到不能拉抽屉的页时也照常收起，焦点才还得到页面上。 */}
-          {props.isAuthenticated && !props.isWideViewport ? (
-            <BoardListDrawer
-              {...bottomNav}
-              open={isDrawerOpen && canOpenDrawerFromAlert}
-              onOpenChange={setIsDrawerOpen}
-              waitingAgentCount={props.snapshot.waitingAgentCount}
-              isDisconnected={props.isDisconnected}
-              recentErrors={headerRecentErrors}
-              finalFocusElementRef={canOpenIssueDetailAlertDrawer ? alertReturnFocusRef : undefined}
-            >
-              {renderListColumnBody(props, listProps, false)}
-            </BoardListDrawer>
-          ) : null}
+          <TerminalInputPausedContext value={isDrawerOpen && canOpenDrawerFromAlert}>
+            {fullScreenView ?? (
+              <div className="board-workspace" data-testid="board-workspace">
+                {props.isWideViewport ? <DesktopSidebar main={props} sidebarRef={sidebarRef} navHandlers={navHandlers} listProps={listProps} /> : null}
+                <div ref={stageRef} className="board-detail-stage">{renderStageBody(props, subpages, issueDetailNode)}</div>
+              </div>
+            )}
+            {hasPhoneBottomBar(props, fullScreenView !== null) ? <PhoneBottomBar {...bottomNav} /> : null}
+            {/* 手机上一直挂着、只管开合：换到不能拉抽屉的页时也照常收起，焦点才还得到页面上。 */}
+            {props.isAuthenticated && !props.isWideViewport ? (
+              <BoardListDrawer
+                {...bottomNav}
+                open={isDrawerOpen && canOpenDrawerFromAlert}
+                onOpenChange={setIsDrawerOpen}
+                waitingAgentCount={props.snapshot.waitingAgentCount}
+                isDisconnected={props.isDisconnected}
+                recentErrors={headerRecentErrors}
+                finalFocusElementRef={canOpenIssueDetailAlertDrawer ? alertReturnFocusRef : undefined}
+              >
+                {renderListColumnBody(props, listProps, false)}
+              </BoardListDrawer>
+            ) : null}
+          </TerminalInputPausedContext>
         </AlertMobileDrawerContext>
       </MobileDrawerContext>
     </RecentErrorsNavigationContext>

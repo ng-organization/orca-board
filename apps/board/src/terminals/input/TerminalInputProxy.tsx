@@ -29,6 +29,7 @@ export interface TerminalInputProxyProps {
   readonly locale: Locale;
   readonly disabled: boolean;
   readonly ctrlActive: boolean;
+  readonly pauseCommitFlush?: boolean;
   readonly getModes?: () => TerminalInputModes;
   readonly onConsumeCtrl: () => void;
   readonly onSendInput: (data: string) => void;
@@ -37,6 +38,7 @@ export interface TerminalInputProxyProps {
 interface ProxyActionOptions {
   readonly disabled: boolean;
   readonly ctrlActive: boolean;
+  readonly pauseCommitFlush?: boolean | undefined;
   readonly getModes?: (() => TerminalInputModes) | undefined;
   readonly onConsumeCtrl: () => void;
   readonly onSendInput: (data: string) => void;
@@ -47,6 +49,7 @@ interface CompositionState {
   blurredWhileComposing: boolean;
   justCommitted: string | null;
   pendingCommit: string | null;
+  pendingTimer: ReturnType<typeof setTimeout> | null;
   heldCommit: string | null;
   holdTimer: ReturnType<typeof setTimeout> | null;
   pointerDown: boolean;
@@ -59,6 +62,7 @@ function createInitialCompositionState(): CompositionState {
     blurredWhileComposing: false,
     justCommitted: null,
     pendingCommit: null,
+    pendingTimer: null,
     heldCommit: null,
     holdTimer: null,
     pointerDown: false,
@@ -100,12 +104,19 @@ function clearHoldTimer(state: CompositionState): void {
   state.holdTimer = null;
 }
 
+function clearPendingTimer(state: CompositionState): void {
+  if (state.pendingTimer === null) return;
+  clearTimeout(state.pendingTimer);
+  state.pendingTimer = null;
+}
+
 function clearElementValue(el: HTMLTextAreaElement | null): void {
   if (el !== null) el.value = "";
 }
 
 function discardCompositionState(state: CompositionState, node: HTMLTextAreaElement | null): void {
   clearHoldTimer(state);
+  clearPendingTimer(state);
   state.isComposing = false;
   state.blurredWhileComposing = false;
   state.pendingCommit = null;
@@ -131,6 +142,7 @@ function flushHeldCommit(
   const held = state.heldCommit;
   if (held === null) return;
   state.heldCommit = null;
+  if (state.justCommitted === held) state.justCommitted = null;
   if (!canSendToElement(state, opts, el)) {
     clearElementValue(el);
     return;
@@ -143,9 +155,11 @@ function flushPendingCommit(
   opts: ProxyActionOptions,
   el: HTMLTextAreaElement | null,
 ): void {
+  clearPendingTimer(state);
   const pending = state.pendingCommit;
   if (pending === null) return;
   state.pendingCommit = null;
+  if (state.justCommitted === pending) state.justCommitted = null;
   if (!canSendToElement(state, opts, el) || el === null || el.ownerDocument.activeElement !== el) {
     clearElementValue(el);
     return;
@@ -168,13 +182,40 @@ function armHoldTimer(
   localElRef: RefObject<HTMLTextAreaElement | null>,
 ): void {
   clearHoldTimer(state);
-  if (state.pointerDown || state.heldCommit === null || !canSendToElement(state, optsRef.current, localElRef.current)) {
+  if (
+    state.pointerDown ||
+    optsRef.current.pauseCommitFlush === true ||
+    state.heldCommit === null ||
+    !canSendToElement(state, optsRef.current, localElRef.current)
+  ) {
     return;
   }
   state.holdTimer = setTimeout(() => {
     state.holdTimer = null;
+    if (optsRef.current.pauseCommitFlush === true) return;
     flushHeldCommit(state, optsRef.current, localElRef.current);
   }, HELD_COMMIT_DELAY_MS);
+}
+
+function armPendingTimer(
+  state: CompositionState,
+  optsRef: RefObject<ProxyActionOptions>,
+  localElRef: RefObject<HTMLTextAreaElement | null>,
+): void {
+  clearPendingTimer(state);
+  if (
+    state.pointerDown ||
+    optsRef.current.pauseCommitFlush === true ||
+    state.pendingCommit === null ||
+    !canSendToElement(state, optsRef.current, localElRef.current)
+  ) {
+    return;
+  }
+  state.pendingTimer = setTimeout(() => {
+    state.pendingTimer = null;
+    if (optsRef.current.pauseCommitFlush === true) return;
+    flushPendingCommit(state, optsRef.current, localElRef.current);
+  }, 0);
 }
 
 function holdCommit(
@@ -184,6 +225,7 @@ function holdCommit(
   text: string,
 ): void {
   if (!canSendToElement(state, optsRef.current, localElRef.current) || text.length === 0) {
+    if (state.justCommitted === text) state.justCommitted = null;
     clearElementValue(localElRef.current);
     return;
   }
@@ -274,26 +316,43 @@ function useTerminalProxyEvents(
     state.unmounted = false;
     const node = localElRef.current;
     const doc = node?.ownerDocument ?? document;
+    const win = doc.defaultView;
     const onPointerDown = (): void => {
       state.pointerDown = true;
       clearHoldTimer(state);
+      clearPendingTimer(state);
     };
     const onPointerUp = (): void => {
       if (!state.pointerDown) return;
       state.pointerDown = false;
       armHoldTimer(state, optsRef, localElRef);
+      armPendingTimer(state, optsRef, localElRef);
     };
     doc.addEventListener("pointerdown", onPointerDown, true);
     doc.addEventListener("pointerup", onPointerUp, true);
     doc.addEventListener("pointercancel", onPointerUp, true);
+    win?.addEventListener("blur", onPointerUp);
     return () => {
       state.unmounted = true;
+      state.pointerDown = false;
       doc.removeEventListener("pointerdown", onPointerDown, true);
       doc.removeEventListener("pointerup", onPointerUp, true);
       doc.removeEventListener("pointercancel", onPointerUp, true);
+      win?.removeEventListener("blur", onPointerUp);
       discardCompositionState(state, node);
     };
   }, [localElRef]);
+
+  useEffect(() => {
+    const state = stateRef.current;
+    if (opts.pauseCommitFlush === true) {
+      clearHoldTimer(state);
+      clearPendingTimer(state);
+      return;
+    }
+    armHoldTimer(state, optsRef, localElRef);
+    armPendingTimer(state, optsRef, localElRef);
+  }, [opts.pauseCommitFlush, localElRef]);
 
   useEffect(() => {
     if (!opts.disabled) return;
@@ -345,12 +404,9 @@ function useTerminalProxyEvents(
       holdCommit(state, optsRef, localElRef, committed);
       return;
     }
-    // Wait one microtask so a same-tick blur (Chromium) moves the commit into the held slot.
+    // Defer to a macrotask (and pause while pointer is down or drawer is open) so a following blur or unmount intercepts it.
     state.pendingCommit = committed;
-    queueMicrotask(() => {
-      flushPendingCommit(state, optsRef.current, localElRef.current);
-      if (state.justCommitted === committed) state.justCommitted = null;
-    });
+    armPendingTimer(state, optsRef, localElRef);
   };
 
   const handleBlur = (event: FocusEvent<HTMLTextAreaElement>): void => {
@@ -360,6 +416,7 @@ function useTerminalProxyEvents(
       return;
     }
     if (state.pendingCommit !== null) {
+      clearPendingTimer(state);
       event.currentTarget.value = "";
       const pending = state.pendingCommit;
       state.pendingCommit = null;
@@ -412,13 +469,14 @@ export function TerminalInputProxy({
   locale,
   disabled,
   ctrlActive,
+  pauseCommitFlush,
   getModes,
   onConsumeCtrl,
   onSendInput,
 }: TerminalInputProxyProps): ReactElement {
   const localRef = useRef<HTMLTextAreaElement | null>(null);
   const events = useTerminalProxyEvents(
-    { disabled, ctrlActive, getModes, onConsumeCtrl, onSendInput },
+    { disabled, ctrlActive, pauseCommitFlush, getModes, onConsumeCtrl, onSendInput },
     localRef,
     flushHeldRef,
   );
