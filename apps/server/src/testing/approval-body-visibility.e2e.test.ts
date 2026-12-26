@@ -398,54 +398,73 @@ interface NoticeScenario {
   readonly label: string;
   readonly preset: ViewportPreset;
   readonly keyboardPx: number | null;
-  readonly extraLongExplanation: boolean;
+  readonly payload: HookApprovalPayloadOptions;
   readonly copyKey: keyof typeof COPY_TABLE;
 }
+
+const PORTRAIT_BLOCKED_LONG_PATH =
+  `/workspace/${"nested-release-package/".repeat(22)}manifest.json`;
+
+const SIXTY_LINE_WRITE_CONTENT = [...Array(60).keys()]
+  .map((idx) => `export const line_${String(idx + 1).padStart(2, "0")} = ${String(idx + 1)};`)
+  .join("\n");
+
+const TWO_LINE_DESKTOP_WRITE_PATH =
+  `/workspace/release/packages/approval-card-visibility/${"very-long-segment-".repeat(6)}deploy-manifest.json`;
 
 const HOOK_PORTRAIT_KB_AND_LANDSCAPE_NOTICE_SCENARIOS: readonly NoticeScenario[] = [
   {
     label: "手机横屏（无键盘）",
     preset: PHONE_LANDSCAPE,
     keyboardPx: null,
-    extraLongExplanation: false,
+    payload: STANDARD_SIX_LINE_HOOK,
     copyKey: "rotate_portrait",
   },
   {
     label: "竖屏 390×844 弹着键盘剩 420",
     preset: PHONE_PORTRAIT,
     keyboardPx: PORTRAIT_KEYBOARD_VISIBLE_PX,
-    extraLongExplanation: false,
+    payload: STANDARD_SIX_LINE_HOOK,
     copyKey: "hide_keyboard",
   },
   {
     label: "竖屏 375×667 弹着键盘只剩 330（小于屏宽 375）",
     preset: PHONE_SE_PORTRAIT,
     keyboardPx: SE_PORTRAIT_KEYBOARD_VISIBLE_PX,
-    extraLongExplanation: false,
+    payload: STANDARD_SIX_LINE_HOOK,
     copyKey: "hide_keyboard",
   },
 ];
 
-const HOOK_COMBO_DESKTOP_AND_LONG_NOTICE_SCENARIOS: readonly NoticeScenario[] = [
+const HOOK_COMBO_DESKTOP_AND_TERMINAL_ONLY_SCENARIOS: readonly NoticeScenario[] = [
   {
     label: "横屏又弹着键盘",
     preset: PHONE_LANDSCAPE,
     keyboardPx: LANDSCAPE_KEYBOARD_VISIBLE_PX,
-    extraLongExplanation: false,
+    payload: STANDARD_SIX_LINE_HOOK,
     copyKey: "hide_keyboard_and_rotate",
   },
   {
     label: "电脑窗口拉得太矮（鼠标）",
     preset: DESKTOP_SHORT,
     keyboardPx: null,
-    extraLongExplanation: false,
+    payload: STANDARD_SIX_LINE_HOOK,
     copyKey: "taller_window",
   },
   {
-    label: "平常竖屏但说明特别长",
+    label: "竖屏下文件路径过长把正文顶出框外（放最高也露不满 4 行）",
     preset: PHONE_PORTRAIT,
     keyboardPx: null,
-    extraLongExplanation: true,
+    payload: {
+      toolName: "Write",
+      summary: "写入发布构建产物清单",
+      command: null,
+      inputPreview: JSON.stringify({
+        file_path: PORTRAIT_BLOCKED_LONG_PATH,
+        content: SIX_LINE_COMMANDS.join("\n"),
+      }),
+      suggestionLabel: SUGGESTION_LABEL,
+    },
     copyKey: "terminal_only",
   },
 ];
@@ -456,11 +475,9 @@ async function assertHookNoticeScenarios(
 ): Promise<void> {
   const langField = locale === "zh-CN" ? "zh" : "en";
   for (const scenario of scenarios) {
-    const summary = scenario.extraLongExplanation ? EXTRA_LONG_PORTRAIT_SUMMARY : TWO_LINE_SUMMARY;
-    const allowedDueToCappedSummary = scenario.extraLongExplanation;
     await withHookApprovalPage(
       scenario.preset,
-      { ...STANDARD_SIX_LINE_HOOK, summary },
+      scenario.payload,
       async ({ questionId, session }) => {
         await setSoftKeyboard(session.page, scenario.keyboardPx);
         const metrics = await inspectApprovalDock(session.page, questionId);
@@ -476,9 +493,9 @@ async function assertHookNoticeScenarios(
         ).toEqual({
           scenario: scenario.label,
           keyboardOpen: scenario.keyboardPx !== null,
-          enabledAllow: allowedDueToCappedSummary ? 2 : 0,
+          enabledAllow: 0,
           denyVisible: true,
-          notice: allowedDueToCappedSummary ? null : COPY_TABLE[scenario.copyKey][langField],
+          notice: COPY_TABLE[scenario.copyKey][langField],
         });
       },
       locale,
@@ -495,12 +512,31 @@ it.each(["zh-CN", "en"] as const)(
 );
 
 it.each(["zh-CN", "en"] as const)(
-  "受限情形（钩子卡：横屏又弹键盘、电脑矮窗口、平常竖屏长说明）在 %s 界面下各自显示对应原句",
+  "受限情形（钩子卡：横屏又弹键盘、电脑矮窗口、竖屏文件路径过长露不满 4 行）在 %s 界面下各自显示对应原句",
   async (locale) => {
     expect.hasAssertions();
-    await assertHookNoticeScenarios(HOOK_COMBO_DESKTOP_AND_LONG_NOTICE_SCENARIOS, locale);
+    await assertHookNoticeScenarios(HOOK_COMBO_DESKTOP_AND_TERMINAL_ONLY_SCENARIOS, locale);
   },
 );
+
+it("平常竖屏（390×844）说明特别长的钩子卡：说明限高后正文仍露够，两个允许按钮照常可点、无提示", async () => {
+  await withHookApprovalPage(
+    PHONE_PORTRAIT,
+    { ...STANDARD_SIX_LINE_HOOK, summary: EXTRA_LONG_PORTRAIT_SUMMARY },
+    async ({ questionId, session }) => {
+      const metrics = await inspectApprovalDock(session.page, questionId);
+      expect({
+        enabledAllow: metrics.enabledAllowCount,
+        denyVisible: metrics.denyVisible,
+        notice: metrics.clippedNoticeText,
+      }).toEqual({
+        enabledAllow: 2,
+        denyVisible: true,
+        notice: null,
+      });
+    },
+  );
+});
 
 it.each(["zh-CN", "en"] as const)(
   "受限情形（虚线框 ApprovalScreenBox：375×667 竖屏弹键盘只剩 330 低于屏宽与平常竖屏长说明）在 %s 界面下各自显示对应原句",
@@ -773,7 +809,7 @@ it("平常竖屏（390×844）钩子卡与虚线框卡说明折 4 行（去掉�
   }
 });
 
-it("横着看不全的不在本单（#1873）：真钩子卡 command 为空、inputPreview 是一整行超长不折行 JSON 时照旧能点、无提示", async () => {
+it("单行超长 JSON 参数（#1873）：结构化参数折行显示，竖屏照常能点，横屏 844×390 露不够 4 行时拿掉允许并提示竖过来", async () => {
   await withHookApprovalPage(
     PHONE_PORTRAIT,
     {
@@ -1382,4 +1418,92 @@ it.each([
     after: { allow: 2, notice: null },
   });
   expect(broken).toEqual([]);
+});
+
+it("手机横屏（844×390）、一行短说明、没有允许并应用按钮的 60 行 Write 卡：不给点允许，有原提示", async () => {
+  await withHookApprovalPage(
+    PHONE_LANDSCAPE,
+    {
+      toolName: "Write",
+      summary: "写入发布脚本",
+      command: null,
+      inputPreview: JSON.stringify({
+        file_path: "/workspace/release/deploy.ts",
+        content: SIXTY_LINE_WRITE_CONTENT,
+      }),
+      suggestionLabel: null,
+    },
+    async ({ questionId, session }) => {
+      const m = await inspectApprovalDock(session.page, questionId);
+      expect({
+        once: m.allowOnceCount,
+        sug: m.allowSuggestionCount,
+        enabled: m.enabledAllowCount,
+        noticeCount: m.clippedNoticeCount,
+        noticeText: m.clippedNoticeText,
+      }).toEqual({
+        once: 0,
+        sug: 0,
+        enabled: 0,
+        noticeCount: 1,
+        noticeText: COPY_TABLE.rotate_portrait.zh,
+      });
+    },
+  );
+});
+
+it("文件路径长到折成两行、框内高度只够露出路径和标签：不给点允许", async () => {
+  await withHookApprovalPage(
+    DESKTOP_NORMAL,
+    {
+      toolName: "Write",
+      summary: "写入发布清单",
+      command: null,
+      inputPreview: JSON.stringify({
+        file_path: TWO_LINE_DESKTOP_WRITE_PATH,
+        content: SIX_LINE_COMMANDS.join("\n"),
+      }),
+      suggestionLabel: SUGGESTION_LABEL,
+    },
+    async ({ questionId, session }) => {
+      const { page } = session;
+      const raw: unknown = await page.evaluate(`(() => {
+        const card = document.querySelector('[data-testid="approval-dock-${questionId}"]');
+        const box = card?.querySelector('[data-fields-box="true"]');
+        const pathVal = box?.querySelector('[data-field-key="file_path"] [data-field-value="true"]');
+        const bodyVal = box?.querySelector('[data-field-key="content"] [data-field-value="true"]');
+        if (!box || !pathVal || !bodyVal) throw new Error("missing fields box elements");
+        const boxSt = getComputedStyle(box);
+        const padTop = Number.parseFloat(boxSt.paddingTop) || 0;
+        const borderTop = Number.parseFloat(boxSt.borderTopWidth) || 0;
+        const lh = Number.parseFloat(getComputedStyle(pathVal).lineHeight) || 20.8;
+        const pathLines = pathVal.getBoundingClientRect().height / lh;
+        const boxContentTop = box.getBoundingClientRect().top + borderTop + padTop;
+        const headerOffsetH = bodyVal.getBoundingClientRect().top - boxContentTop;
+        const boxVisibleContentH = box.clientHeight - padTop - (Number.parseFloat(boxSt.paddingBottom) || 0);
+        return { pathLines, headerOffsetH, shrinkPx: Math.ceil(boxVisibleContentH - (headerOffsetH - 2)) };
+      })()`);
+      if (typeof raw !== "object" || raw === null) throw new Error("invalid layout metrics");
+      const pathLines = Number(Reflect.get(raw, "pathLines"));
+      const headerOffsetH = Number(Reflect.get(raw, "headerOffsetH"));
+      const shrinkPx = Number(Reflect.get(raw, "shrinkPx"));
+
+      expect(pathLines, "前提：文件路径确实折成两行").toBeGreaterThanOrEqual(1.8);
+      expect(headerOffsetH, "前提：路径加标签高度已接近或超过 4 行").toBeGreaterThan(70);
+
+      const targetWindowH = Math.max(220, DESKTOP_NORMAL.height - shrinkPx);
+      await resizeWindowHeight(page, DESKTOP_NORMAL.width, targetWindowH);
+      const m = await inspectApprovalDock(page, questionId);
+      expect(m.blocks[0]?.visibleLines ?? 0, "正文露出不足 1 行").toBeLessThan(0.5);
+      expect({
+        enabled: m.enabledAllowCount,
+        noticeCount: m.clippedNoticeCount,
+        noticeText: m.clippedNoticeText,
+      }).toEqual({
+        enabled: 0,
+        noticeCount: 1,
+        noticeText: COPY_TABLE.taller_window.zh,
+      });
+    },
+  );
 });

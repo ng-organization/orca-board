@@ -78,7 +78,7 @@ function parseApprovalFields(rawText: string): ParseApprovalFieldsOutcome {
   return { kind: "fields", fields };
 }
 
-export const WRAPPED_PRE_CLASS =
+const WRAPPED_PRE_CLASS =
   "m-0 max-h-(--size-code-pre-max-height) min-h-0 w-full max-w-full min-w-0 overflow-x-hidden overflow-y-auto rounded-lg border border-solid border-border-subtle bg-terminal-bg px-3 py-2 font-mono text-caption leading-body whitespace-pre-wrap wrap-anywhere text-terminal-fg";
 
 function renderMultilineValue(locale: Locale, valueText: string): readonly ReactElement[] {
@@ -113,13 +113,13 @@ export function ApprovalFieldsBox(props: {
           {idx > 0 ? (
             <hr className={FIELD_DIVIDER_CLASS} data-testid="approval-field-divider" />
           ) : null}
-          <div className="flex min-w-0 flex-col gap-0.5">
+          <div className="flex min-w-0 flex-col gap-0.5" data-field-key={field.key}>
             <span className="font-sans text-compact font-medium text-text-muted">
               {field.labelKey !== null
                 ? t(locale, field.labelKey)
                 : t(locale, "questions.raw_text", { text: field.labelText ?? field.key })}
             </span>
-            <div className="min-w-0 whitespace-pre-wrap wrap-anywhere">
+            <div className="min-w-0 whitespace-pre-wrap wrap-anywhere" data-field-value="true">
               {renderMultilineValue(locale, field.valueText)}
             </div>
           </div>
