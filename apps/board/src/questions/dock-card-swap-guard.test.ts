@@ -230,7 +230,7 @@ describe("useDockCardSwapGuard（受控双帧与单调时钟）", () => {
     env.nowMs = 2_499;
     expect(pressPointerAndClick(button, env.nowMs, onAction).blocked).toBe(true);
 
-    env.nowMs = 2_500;
+    env.nowMs = 2_999;
     expect(pressPointerAndClick(button, env.nowMs, onAction).blocked).toBe(false);
   });
 
@@ -282,7 +282,39 @@ describe("useDockCardSwapGuard（受控双帧与单调时钟）", () => {
     env.nowMs = 2_599;
     expect(pressPointerAndClick(button, env.nowMs, onAction).blocked).toBe(true);
 
-    env.nowMs = 2_600;
+    env.nowMs = 3_099;
+    expect(pressPointerAndClick(button, env.nowMs, onAction).blocked).toBe(false);
+  });
+
+  it("不连点时两帧跑完满 500ms 放行，连点则会把保护期往后延 500ms", () => {
+    const onAction = vi.fn<() => void>();
+    const cardA = makeApprovalQuestion(AGENT_ONE, "q:burst_a", "pnpm burst-a");
+    const cardB = makeApprovalQuestion(AGENT_ONE, "q:burst_b", "pnpm burst-b");
+    const cardC = makeApprovalQuestion(AGENT_ONE, "q:burst_c", "pnpm burst-c");
+
+    const { rerender } = renderGuard(AGENT_ONE, cardA, onAction);
+    const button = screen.getByTestId("guard-action");
+
+    rerender(createElement(GuardHarness, { agentId: AGENT_ONE, question: cardB, onAction }));
+    env.flushTwoFrameWaves();
+
+    env.nowMs = 1_500;
+    expect(pressPointerAndClick(button, env.nowMs, onAction).blocked).toBe(false);
+
+    rerender(createElement(GuardHarness, { agentId: AGENT_ONE, question: cardC, onAction }));
+    env.nowMs = 2_000;
+    env.flushTwoFrameWaves();
+
+    env.nowMs = 2_499;
+    expect(pressPointerAndClick(button, env.nowMs, onAction).blocked).toBe(true);
+
+    env.nowMs = 2_500;
+    expect(pressPointerAndClick(button, env.nowMs, onAction).blocked).toBe(true);
+
+    env.nowMs = 2_999;
+    expect(pressPointerAndClick(button, env.nowMs, onAction).blocked).toBe(true);
+
+    env.nowMs = 3_499;
     expect(pressPointerAndClick(button, env.nowMs, onAction).blocked).toBe(false);
   });
 
