@@ -1,23 +1,13 @@
 // #1606 打回的测试：改了 PR 正文以后重不重跑，看的是「最新一遍 ci 开跑时认的」跟现在的正文认出来的一不一样。
 import { expect, it } from "vitest";
-import { syncPrEditToCi } from "./check-pr-edit-sync.ts";
-import { LABEL_AT_MS, PR, iso } from "./fake-github-actions-test-fixture.ts";
-import { CI_RUN_ID, prEditCiState, recognize, type PrEditCiState } from "./pr-edit-ci-state-test-fixture.ts";
-
-/** 处理一次正文编辑。直接抛错也算没重跑成，留没留言由各条测试看假 GitHub。 */
-async function handleEdit(state: PrEditCiState, previousBody: string): Promise<void> {
-  const { client, github } = state;
-  await Promise.allSettled([
-    syncPrEditToCi({
-      client,
-      prNumber: PR,
-      editedAt: iso(LABEL_AT_MS),
-      hasBodyChange: true,
-      previousBody,
-      waitOptions: { now: github.now, sleep: github.sleep },
-    }),
-  ]);
-}
+import { PR } from "./fake-github-actions-test-fixture.ts";
+import {
+  CI_RUN_ID,
+  handleBodyEdit,
+  prEditCiState,
+  recognize,
+  type PrEditCiState,
+} from "./pr-edit-ci-state-test-fixture.ts";
 
 function wasRerun({ github }: PrEditCiState): boolean {
   return github.requests.some(({ action, runId }) => action === "rerun" && runId === CI_RUN_ID);
@@ -46,7 +36,7 @@ const EDITS: readonly {
 
 it.each(EDITS)("跟开跑时认的不一样才重跑，一样就不重跑：$name", async (edit) => {
   const state = prEditCiState(edit);
-  await handleEdit(state, edit.previousBody ?? edit.bodyWhenCiRan);
+  await handleBodyEdit(state, edit.previousBody ?? edit.bodyWhenCiRan);
   const differs = JSON.stringify(recognize(edit.bodyWhenCiRan)) !== JSON.stringify(recognize(edit.bodyNow));
   expect(wasRerun(state)).toBe(differs);
 });
@@ -57,7 +47,7 @@ it.each([
   { what: "关联工单的标签", unreadable: "/issues/12" },
 ])("一直读不到 $what 时，要么照样重跑，要么在 PR 上留言，不静悄悄留着旧结果", async ({ unreadable }) => {
   const state = prEditCiState({ bodyWhenCiRan: "Closes #10", bodyNow: "Closes #12", unreadable });
-  await handleEdit(state, "Closes #10");
+  await handleBodyEdit(state, "Closes #10");
   const told = state.github.comments.some(({ target, body }) => target === PR && body.includes("gh run"));
   expect(wasRerun(state) || told).toBe(true);
 });

@@ -7,6 +7,7 @@ import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { spawnCommand } from "../testing/fixtures/guard-runner.ts";
 import { REPO_ROOT } from "../testing/fixtures/ci-workflow-scenario.e2e-helper.ts";
+import { CI_NAMES } from "../ci-guards/github/pr-edit-ci-state-test-fixture.ts";
 import {
   evaluateExpression,
   isTruthy,
@@ -22,7 +23,7 @@ const WorkflowSchema = z.object({
     z.object({
       if: z.union([z.string(), z.boolean()]).default(true),
       env: EnvSchema,
-      steps: z.array(z.object({ run: z.string().default(""), env: EnvSchema })),
+      steps: z.array(z.object({ name: z.string().default(""), run: z.string().default(""), env: EnvSchema })),
     }),
   ),
 });
@@ -53,7 +54,7 @@ const CI_JOBS = [
   { id: 2, run_id: CI_RUN.id, name: "bug-regression", status: "completed", conclusion: "skipped", steps: [] },
 ];
 
-/** 子进程一启动就换掉 fetch：读的照表回，写的只记到标准错误里。 */
+/** 子进程一启动就换掉 fetch：读的照表回，写的只记到标准错误里。返回它要用的 NODE_OPTIONS。 */
 function fakeGitHubImport(bodyNow: string): string {
   const issue = (number: number, label: string): unknown => ({
     number,
@@ -67,6 +68,7 @@ function fakeGitHubImport(bodyNow: string): string {
     "/issues/10": issue(10, "ready-for-agent"),
     "/issues/12": issue(12, "bug"),
     "/issues/91/comments": [],
+    "/rules/branches/main": [{ type: "merge_queue", parameters: { grouping_strategy: "ALLGREEN" } }],
     "/actions/runs": { total_count: 1, workflow_runs: [CI_RUN] },
     "/actions/runs/4001": CI_RUN,
     "/actions/runs/4001/jobs": { total_count: CI_JOBS.length, jobs: CI_JOBS },
@@ -85,11 +87,13 @@ function fakeGitHubImport(bodyNow: string): string {
   return `--import=data:text/javascript,${encodeURIComponent(source)}`;
 }
 
+function loadWorkflow(file: string): z.infer<typeof WorkflowSchema> {
+  return WorkflowSchema.parse(parseYaml(readFileSync(join(REPO_ROOT, ".github/workflows", file), "utf8")));
+}
+
 /** 收到一次编辑事件以后，工作流请求重跑了哪几遍。 */
 async function rerunsAfterEdit(bodyNow: string, changes: unknown): Promise<readonly string[]> {
-  const workflow = WorkflowSchema.parse(
-    parseYaml(readFileSync(join(REPO_ROOT, ".github/workflows/sync-pr-edit-ci.yml"), "utf8")),
-  );
+  const workflow = loadWorkflow("sync-pr-edit-ci.yml");
   const context = {
     github: {
       event_name: "pull_request",
@@ -133,4 +137,31 @@ it("正文里的关联工单从普通单换成 bug 单，工作流真的请求�
 
 it("只改标题，工作流不请求重跑", async () => {
   expect(await rerunsAfterEdit("Closes #10", { title: { from: "旧标题" } })).toEqual([]);
+});
+
+it("认 ci 开跑时认成什么，靠的任务名和步骤名在 ci.yml 里都还在", () => {
+  const { jobs } = loadWorkflow("ci.yml");
+  expect(Object.keys(jobs)).toEqual(expect.arrayContaining([CI_NAMES.guard, CI_NAMES.regression, CI_NAMES.static]));
+  expect(jobs[CI_NAMES.static]?.steps.map(({ name }) => name)).toContain(CI_NAMES.normalStep);
+});
+
+it("合并队列守卫因为回归检查没跑过而判红，日志里写明是回归检查，不能只写通过", async () => {
+  const res = await spawnCommand({
+    bin: process.execPath,
+    args: [
+      "tools/check-pr-guard.ts",
+      "evaluate-merge-group",
+      "--head-ref=refs/heads/gh-readonly-queue/main/pr-91-abcdef0",
+      "--base-ref=refs/heads/main",
+    ],
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      GITHUB_REPOSITORY: "o/r",
+      GITHUB_TOKEN: "test-token",
+      NODE_OPTIONS: fakeGitHubImport("Closes #12"),
+    },
+  });
+  expect(res.code).not.toBe(0);
+  expect(res.stderr).toMatch(/bug-regression|回归/u);
 });
