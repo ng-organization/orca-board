@@ -1,0 +1,104 @@
+download_with_retry() {
+  local url=${1:-}
+  local output=${2:-}
+  local label=${3:-$url}
+
+  if [ -z "$url" ] || [ -z "$output" ]; then
+    echo "下载失败（${label}）：缺少下载地址或输出路径" >&2
+    return 1
+  fi
+
+  local max_attempts=4
+  local max_elapsed=30
+  local delay=1
+  local attempt=1
+  local start_seconds=$SECONDS
+  local err_file
+  err_file=$(mktemp "${output}.err.XXXXXX")
+
+  local http_code=""
+  local curl_exit=0
+  local err_text=""
+  local retryable=0
+  local last_error=""
+  local last_exit=1
+  local elapsed=0
+  local remaining=0
+  local sleep_secs=0
+
+  while true; do
+    rm -f "$output"
+    : >"$err_file"
+    http_code=""
+    curl_exit=0
+    http_code=$(curl -fsSL --connect-timeout 10 --max-time 60 -o "$output" -w '%{http_code}' "$url" 2>"$err_file") || curl_exit=$?
+    http_code=$(tr -d '[:space:]' <<< "$http_code")
+
+    if [ "$curl_exit" -eq 0 ]; then
+      case "$http_code" in
+        ""|2[0-9][0-9])
+          rm -f "$err_file"
+          return 0
+          ;;
+      esac
+    fi
+
+    rm -f "$output"
+    err_text=""
+    if [ -s "$err_file" ]; then
+      err_text=$(tr '\r\n' '  ' < "$err_file" | sed 's/[[:space:]][[:space:]]*/ /g; s/^ //; s/ $//')
+    fi
+
+    retryable=0
+    case "$http_code" in
+      403|408|429|5[0-9][0-9])
+        retryable=1
+        last_error="HTTP ${http_code}"
+        ;;
+      ""|000|2[0-9][0-9])
+        last_error="curl 退出码 ${curl_exit}"
+        case "$curl_exit" in
+          7|18|28|52|55|56)
+            retryable=1
+            ;;
+        esac
+        ;;
+      *)
+        last_error="HTTP ${http_code}"
+        ;;
+    esac
+    if [ -n "$err_text" ]; then
+      last_error="${last_error}（${err_text}）"
+    fi
+
+    if [ "$curl_exit" -ne 0 ]; then
+      last_exit=$curl_exit
+    else
+      last_exit=1
+    fi
+
+    if [ "$retryable" -ne 1 ] || [ "$attempt" -ge "$max_attempts" ]; then
+      break
+    fi
+
+    elapsed=$((SECONDS - start_seconds))
+    remaining=$((max_elapsed - elapsed))
+    if [ "$remaining" -le 0 ]; then
+      break
+    fi
+
+    sleep_secs=$delay
+    if [ "$sleep_secs" -gt "$remaining" ]; then
+      sleep_secs=$remaining
+    fi
+
+    echo "下载失败（${label}），第 ${attempt} 次尝试出错（${last_error}），${sleep_secs} 秒后重试" >&2
+    sleep "$sleep_secs"
+    delay=$((delay * 2))
+    attempt=$((attempt + 1))
+  done
+
+  rm -f "$err_file" "$output"
+  echo "下载失败（${label}）：试了 ${attempt} 次仍未成功，最后一次错误：${last_error}" >&2
+  return "$last_exit"
+}
