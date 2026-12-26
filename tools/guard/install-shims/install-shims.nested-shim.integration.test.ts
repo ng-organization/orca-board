@@ -507,10 +507,38 @@ it("不认得的命令名，查到的配置和路径跟真 git 不一致时，�
   expect(results.map((result) => result.remoteUnchanged)).toEqual([true, true, true]);
 });
 
-it("全局参数的值长得像另一个全局参数时，远端不变", async () => {
+it("放行记号由外面设上时，没带 --stateless-rpc 照样拦下", async () => {
+  const repo = await createRepoPairWithCommit("outer-pass");
+  await resetLogs();
+  const env = { ...baseEnv, _ORCA_HTTP_PUSH_PASS: "1" };
+  const res = await spawnCommand({ bin: nestedGitHttpPush, args: [repo.remoteRepo, "main"], cwd: repo.localRepo, env });
+  expect(res.code).not.toBe(0);
+  expect(res.stderr).toContain("已拦下不带 --stateless-rpc 的 git-http-push");
+  expect(await readNulCalls(realGitLogPath)).toEqual([]);
+});
+
+it("环境里另指一份配置时，别名仍照仓库自己的配置判；两层普通别名照放", async () => {
+  const repo = await createRepoPairWithCommit("alias-view");
+  await runRealGit(realGitPath, repo.localRepo, ["config", "alias.p1", "push"], baseEnv);
+  await runRealGit(realGitPath, repo.localRepo, ["config", "alias.s1", "s2"], baseEnv);
+  await runRealGit(realGitPath, repo.localRepo, ["config", "alias.s2", "status"], baseEnv);
+  const otherConfig = join(repo.localRepo, ".git", "other.cfg");
+  await writeFile(otherConfig, "[alias]\n  p1 = status\n  s1 = push\n", "utf8");
+  const env = { ...baseEnv, GIT_CONFIG: otherConfig };
+  const blocked = await spawnCommand({ bin: nestedGit, args: ["p1", "origin", "main"], cwd: repo.localRepo, env });
+  expect(blocked.code).not.toBe(0);
+  expect(blocked.stderr).toContain("已拦下指向 push 的 git 别名：p1");
+  const allowed = await spawnCommand({ bin: nestedGit, args: ["s1", "--short"], cwd: repo.localRepo, env });
+  expect(allowed.code, allowed.stderr).toBe(0);
+});
+
+it("全局参数的值长得像另一个全局参数时，远端不变，值原样送到真 git", async () => {
   const repo = await createRepoPairWithCommit("flag-value");
   const args = ["--exec-path=x", "--work-tree", "--exec-path=y", "status", "push", "origin", "main"];
   expect((await runAgainstRemote({ repo, bin: nestedGit, args })).remoteUnchanged).toBe(true);
+  expect(await readNulCalls(realGitLogPath)).toEqual([
+    ["--work-tree", "--exec-path=y", "-c", "help.autocorrect=0", "status", "push", "origin", "main"],
+  ]);
 });
 
 it("问程序目录时，答的是里层目录", async () => {
@@ -518,9 +546,15 @@ it("问程序目录时，答的是里层目录", async () => {
   expect(res.stdout.trim()).toBe(nestedDir);
 });
 
-it("没见过的全局参数，不直接交给真 git", async () => {
+it.each(["--orca-unseen-flag", "--"])("没见过的全局参数（%s），不直接交给真 git；配 status 也拦下并写出名字", async (flag) => {
   const repo = await createRepoPairWithCommit("unseen-flag");
-  expect(await runAgainstRemote({ repo, bin: nestedGit, args: ["--orca-unseen-flag", "push", "origin", "main"] })).toMatchObject(REMOTE_SAFE);
+  expect(await runAgainstRemote({ repo, bin: nestedGit, args: [flag, "push", "origin", "main"] })).toMatchObject(REMOTE_SAFE);
+  expect(await readNulCalls(realGitLogPath)).toEqual([]);
+  await resetLogs();
+  const blocked = await spawnCommand({ bin: nestedGit, args: [flag, "status"], cwd: repo.localRepo, env: baseEnv });
+  expect(blocked.code).not.toBe(0);
+  expect(blocked.stderr).toContain(`已拦下不认得的 git 全局参数：${flag}`);
+  expect(await readNulCalls(shimLogPath)).toEqual([]);
   expect(await readNulCalls(realGitLogPath)).toEqual([]);
 });
 
