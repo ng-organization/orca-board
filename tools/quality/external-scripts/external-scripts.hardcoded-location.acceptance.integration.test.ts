@@ -1,5 +1,3 @@
-// #1708 验收预写（集成）：扫真仓库文件（核单子用假来源不联网），验证新范围确实纳入扫描、
-// 主干上除挂记号外一处不红，并验证命令行入口退出码与输出格式。
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";

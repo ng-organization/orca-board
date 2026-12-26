@@ -10,9 +10,7 @@ const ScriptStampSchema = z.object({ lines: z.number().int().nonnegative(), sha2
 
 const RecordSchema = z.object({
   version: z.literal(1),
-  /** 上次每周检查：什么时候、当时每个脚本多少行、什么内容。 */
   lastAudit: z.object({ at: z.iso.datetime(), scripts: z.record(z.string(), ScriptStampSchema) }).nullable(),
-  /** 上次查完以后，什么时候提过「没配目录」；查过一次就清掉。 */
   noticeAt: z.iso.datetime().nullable(),
 });
 
@@ -26,7 +24,6 @@ export interface LoadedRecord {
   readonly damaged: boolean;
 }
 
-/** 记录坏了就当没有上次记录，不然每周那次永远查不成，也没机会写一份好的。 */
 export async function loadRecord(file: string): Promise<LoadedRecord> {
   try {
     return { record: parseJson(await readFile(file, "utf8"), RecordSchema), damaged: false };
@@ -37,7 +34,6 @@ export async function loadRecord(file: string): Promise<LoadedRecord> {
   }
 }
 
-/** 先写旁边的临时文件再换过去，权限只给自己。 */
 export async function writePrivateFile(file: string, content: string): Promise<void> {
   const dir = dirname(file);
   await mkdir(dir, { recursive: true, mode: 0o700 });

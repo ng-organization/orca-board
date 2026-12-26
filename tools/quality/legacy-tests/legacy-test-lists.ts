@@ -28,7 +28,6 @@ const SOURCE_READ_RULE = "orca/no-source-text-read-in-test";
 
 type SourceTextReadJudge = (filePath: string, text: string) => boolean;
 
-/** 解析器、ESLint 和那条规则导入很慢（目录检查每起一次进程都要付），真有文件要判时才导入。 */
 async function loadSourceTextReadJudge(): Promise<SourceTextReadJudge> {
   const [{ TSESLint }, { default: tseslint }, { noSourceTextReadInTestRule }] = await Promise.all([
     import("@typescript-eslint/utils"),
@@ -58,7 +57,6 @@ async function loadSourceTextReadJudge(): Promise<SourceTextReadJudge> {
 
 let sourceTextReadJudge: Promise<SourceTextReadJudge> | undefined;
 
-/** 跟 ESLint 里拦新文件用的是同一条规则，这里只是换成对一段文本跑。 */
 async function readsRepoSourceText(filePath: string, text: string): Promise<boolean> {
   if (!text.includes("readFile")) return false;
   sourceTextReadJudge ??= loadSourceTextReadJudge();
@@ -91,7 +89,6 @@ async function collectOffenders(
   return checked.filter((entry) => entry.isOffender).map((entry) => entry.filePath);
 }
 
-/** 按现有文件算出两份清单该是什么内容，键是清单路径。 */
 export async function buildLegacyListTexts(
   trackedFiles: readonly string[], readFileText: ReadFileText,
 ): Promise<ReadonlyMap<string, string>> {
@@ -112,7 +109,6 @@ function findAddedEntries(list: LegacyList, listed: readonly string[], base: rea
   }));
 }
 
-/** 分叉点上有这份清单、现在却读不到：不能当成没有清单，ESLint 那边可能正顺着符号链接读另一份。 */
 function missingListViolation(list: LegacyList): LegacyListViolation {
   return {
     path: list.path,
@@ -137,7 +133,6 @@ async function checkOneList(
   if (readBaselineFileText === undefined) return violations;
   try {
     const baseText = await readBaselineFileText(list.path);
-    // 基准上还没有这份清单：首次引入，放行。
     if (baseText === null) return violations;
     if (text === null) violations.push(missingListViolation(list));
     else violations.push(...findAddedEntries(list, listed, parseLegacyList(list.path, baseText)));
@@ -150,7 +145,6 @@ async function checkOneList(
   return violations;
 }
 
-/** 新增的带单号文件要拦；两份清单只准变短，过时的行要删。新增的读源码由 ESLint 规则拦，这里不重复报。 */
 export async function checkLegacyTestLists(
   sortedFiles: readonly string[],
   readFileText: ReadFileText,

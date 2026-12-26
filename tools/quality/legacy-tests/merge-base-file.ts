@@ -2,7 +2,6 @@ import { formatUnknownError, runCommandBuffer } from "../check-shared.ts";
 
 const COMMIT_ID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 
-/** 刚 git init、一个提交都没有的仓库；连这也查不出来就抛错。 */
 async function hasNoCommits(cwd: string): Promise<boolean> {
   return (await runCommandBuffer("git", ["rev-list", "--all", "--max-count=1"], cwd)).length === 0;
 }
@@ -20,10 +19,6 @@ async function readMergeBase(cwd: string): Promise<string | null> {
   return commit;
 }
 
-/**
- * 读 HEAD 跟 origin/main 分叉点上的文件：那个提交里没有这个文件、或仓库一个提交都没有给 null，算不出来就抛错。
- * 分叉点在一个读取器里只算一次。
- */
 export function createMergeBaseFileReader(cwd: string): (filePath: string) => Promise<string | null> {
   let mergeBase: Promise<string | null> | undefined;
   return async (filePath) => {

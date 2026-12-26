@@ -298,7 +298,6 @@ describe("script-audit-own-shim 边界", () => {
     expect(linesAbout(result.output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
   });
 
-  // 64 GB 稀疏文件几秒读不完：真去读了，时限内就查不完。
   it("假 git 替身指向含 64 GB 稀疏文件的目录时直接拦下，不去读那个目录", async () => {
     await installSyntheticShims();
     const bigDir = join(root, "big-dir");
@@ -483,7 +482,6 @@ describe("script-audit-own-shim 边界", () => {
     const ownTool = join(binDir, "own-tool.sh");
     await writeText(ownTool, script("echo own"), 0o755);
 
-    // 1. 登记路径的父目录变成普通文件（ENOTDIR）、绕圈软链接（ELOOP）
     const brokenFile = join(root, "broken-file");
     await writeText(brokenFile, "x");
     await writeShimInstallRecordAtomic(shimsDir, {
@@ -508,7 +506,6 @@ describe("script-audit-own-shim 边界", () => {
     expect(linesAbout(eloopRes.output, ".local/bin/gh")).toEqual([]);
     expect(linesAbout(eloopRes.output, "own-tool.sh")).toEqual([expect.stringContaining("没有记号")]);
 
-    // 2. 快照 manifest.json 变成目录（EISDIR）
     await writeShimInstallRecordAtomic(shimsDir, record);
     const manifestPath = join(releaseDir, "manifest.json");
     const originalManifest = await readFile(manifestPath, "utf8");

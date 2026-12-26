@@ -1,4 +1,3 @@
-// #1208 验收预写：负责人留言三、「怎么算成功」第 4 条。真跑 .githooks/pre-push；钩子里是真时钟，先用函数写一份几天前的记录来摆场景。
 import { join } from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -38,7 +37,6 @@ function records(): Promise<readonly FileSnapshot[]> {
   return snapshot(join(fx.tempDir, "xdg-state/orca-board"));
 }
 
-/** 摆场景：上次每周检查是几天前。返回那时的记录。 */
 async function auditedDaysAgo(days: number): Promise<readonly FileSnapshot[]> {
   const seeded = await runAudit({
     weekly: true,
@@ -54,7 +52,6 @@ async function auditedDaysAgo(days: number): Promise<readonly FileSnapshot[]> {
 async function push(content: string): Promise<Awaited<ReturnType<HooksTestFixture["runPrePush"]>>> {
   const oldSha = await fx.git(["rev-parse", "HEAD"]);
   const newSha = await fx.commitFile("change.txt", content, "change");
-  // 推送网址就是夹具给 origin 配的那个：防泄露问得到远端，不会多打改查全部历史的提示。
   return fx.runPrePush({ url: await fx.pushUrlOf("origin"), newSha, oldSha }, env);
 }
 

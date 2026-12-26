@@ -36,7 +36,6 @@ export interface OwnShimVerifier {
   readonly verify: (script: ScannedScript, signal?: AbortSignal) => Promise<OwnShimCheckResult>;
 }
 
-/** 正常生成的替身只有几 KB；超过这个大小不再整份读进内存。 */
 const MAX_SHIM_FILE_BYTES = 64 * 1024;
 const MAX_MANIFEST_BYTES = 256 * 1024;
 const READ_CHUNK_BYTES = 16 * 1024;
@@ -374,11 +373,6 @@ async function loadRecordSafely(shimsDir: string, signal?: AbortSignal): Promise
   }
 }
 
-/**
- * 核对文件是不是由 tools/install-shims.ts 或 orca setup / upgrade 安装、且一个字没被改过的自家 git / gh 替身。
- * 以账号替身安装目录里的 install-record.json 为准；没有记录、记录损坏、路径或摘要对不上，一律照列「替身被改过」，
- * 且绝不依据被查文件里写的路径去遍历外部目录。
- */
 export function createOwnShimVerifier(options: OwnShimVerifierOptions): OwnShimVerifier {
   const shimsDir = resolveShimsInstallDir(options);
   let recordPromise: Promise<ReadShimInstallRecordResult> | undefined;

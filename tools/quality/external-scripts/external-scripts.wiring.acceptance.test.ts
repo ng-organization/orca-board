@@ -1,4 +1,3 @@
-// #1208 验收预写：留言一.5 和二的命令名。只读真仓库的 package.json，不起子进程。
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";

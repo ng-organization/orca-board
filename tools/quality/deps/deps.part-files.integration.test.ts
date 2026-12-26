@@ -39,7 +39,6 @@ it("第 2 条：小文件引自己包的入口或 contract.ts 被拦下，报错
     "packages/contract/src/work-groups/own-feature.part.ts": importing("./schema.ts"),
     "packages/contract/src/work-groups/ordinary.ts": importing("../api-definition/contract.ts"),
     "packages/i18n/zh-CN/definition.part.ts": importing("../src/types.ts"),
-    // 别的包的入口照旧能引，拦的只是自己包的。
     "apps/server/src/service/other-package.part.ts": importing("@orca-board/contract"),
   };
   const outcome = await cruiseTempWorkspace({ ...base, ...blocked, ...allowed });

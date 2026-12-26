@@ -29,7 +29,6 @@ export interface ScriptAuditPaths {
   readonly reportFile: string;
 }
 
-/** 配置跟着账号走、不跟 ORCA_HOME，规矩同私人词配置；记录和结果放本机状态目录。 */
 export function resolveScriptAuditPaths(options: {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly homeDir: string;
@@ -58,7 +57,6 @@ function parseConfig(text: string, homeDir: string): ScriptAuditConfig {
   };
 }
 
-/** 没有配置文件、或目录列表是空的，返回 null；写错了就抛错，说明哪个文件、哪一项。 */
 export async function loadScriptAuditConfig(paths: ScriptAuditPaths): Promise<ScriptAuditConfig | null> {
   try {
     const config = parseConfig(await readFile(paths.configFile, "utf8"), paths.homeDir);

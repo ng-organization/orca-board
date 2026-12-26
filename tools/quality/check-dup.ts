@@ -62,12 +62,10 @@ export const DUP_GATES: readonly DupGate[] = [
 const gateArgs = (configPath: string): readonly string[] => ["--config", configPath, ...SCAN_TARGETS];
 
 function runPlainJscpd(args: readonly string[], cwd: string): DupRunnerResult {
-  // 主干工作流里的令牌能写仓库，量重复用不着，不带给第三方程序。
   const result = runJscpd(args, { cwd, stdio: "inherit", env: { ...process.env, GITHUB_TOKEN: undefined } });
   return { status: result.status, error: result.error };
 }
 
-/** 控制台那份照旧印，另要一份 JSON 报告取没取整的重复率。超过阈值退出码是 1，报告照样有。 */
 function runMeasuredJscpd(args: readonly string[], cwd: string): DupRunnerResult {
   const outDir = mkdtempSync(join(tmpdir(), "orca-check-dup-"));
   const reportPath = join(outDir, REPORT_FILE);
@@ -82,7 +80,6 @@ function runMeasuredJscpd(args: readonly string[], cwd: string): DupRunnerResult
   }
 }
 
-/** 用测试文件那道的配置量一遍，不判过没过。 */
 export function measureTestDup(cwd: string): DupRunnerResult {
   return runMeasuredJscpd(gateArgs(TESTS_CONFIG_PATH), cwd);
 }
@@ -105,7 +102,6 @@ const DEFAULT_IO: DupCheckIO = {
   },
 };
 
-/** 返回 null 是没超上限，否则是超了以后要写明的话。 */
 function judgeCeiling(measurement: DupMeasurement, inputs: DupCeilingInputs, io: DupCheckIO): string | null {
   if (!inputs.lowest.ok) {
     io.writeStdout(`[check:dup] 没读到主干最低实测的记录，上限用文件里的数。原因：${inputs.lowest.reason}\n`);

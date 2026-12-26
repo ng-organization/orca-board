@@ -1,13 +1,3 @@
-// #248（#239 拆出的 239-1）验收预写：标准 2「扫的范围不缩」，依赖检查（dependency-cruiser）这一份。
-// 用 pnpm run check:deps 同一个命令行、同一份 .dependency-cruiser.mjs、同样的 apps packages tools 三个目标，
-// 只把输出换成 json 写到临时文件，然后核对：
-// - 模块：扫到的本地模块，正好是 git ls-files（已跟踪和未跟踪、不含被忽略）里 apps/ packages/ tools/ 下的
-//   .ts .tsx .mts .cts .js .jsx .mjs .cjs 文件，一个不少、一个不多；
-// - 依赖：每个本地模块里，TypeScript 自带的词法扫描（ts.preProcessFile，会跳过注释和字符串）找到的每个
-//   import / export … from / import type / 动态 import / require，都出现在 depcruise 记下的这个模块的依赖里；
-// - 规则：用到的规则正好是 .dependency-cruiser.mjs 里 forbidden 的全部规则，且没有违规。
-// 这条在主干上就该过：它守的是「改快了以后扫的范围跟原来一样」，不是「先写成跑不过」。
-// 放在 e2e：它真跑一遍全仓 depcruise，慢机器上耗时跟被提速的那条测试同量级。
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

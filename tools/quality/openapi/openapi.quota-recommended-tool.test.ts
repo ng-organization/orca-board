@@ -1,5 +1,3 @@
-// 验收测试：#1019（#1014 子单 1）AC5——docs/reference/openapi.json 与契约一致：GET /quota 每个分组带可选、可为 null 的
-// recommendedTool（toolName / installCommand），提交的快照与从契约现生成的文档在这一处完全一致。只看快照文件与生成结果。
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { contract, parseJson } from "@orca-board/contract";
@@ -13,7 +11,6 @@ function child(node: unknown, key: string): unknown {
   return typeof node === "object" && node !== null ? Reflect.get(node, key) : undefined;
 }
 
-/** 把 `#/components/schemas/X` 引用就地展开（契约若把分组或推荐工具抽成公共 schema 也照样能比）。 */
 const REF_PREFIX = "#/components/schemas/";
 
 function deref(doc: unknown, node: unknown): unknown {

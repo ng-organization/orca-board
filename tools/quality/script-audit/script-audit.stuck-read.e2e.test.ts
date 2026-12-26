@@ -1,4 +1,3 @@
-// 读盘卡死（配置是个没人写的管道文件）时，命令也要按时结束。时限在程序里是 25 秒，这里换成 200 毫秒的小入口来跑。
 import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";

@@ -1,4 +1,3 @@
-// #1208 验收预写：负责人留言二.3（怎么判）、二.4 手动跑法、二.7，和「怎么算成功」第 3 条。
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { IssueLookupOutcome } from "../stopgap-github.ts";
 import { createAuditSandbox, day, linesAbout, markedScript, script, sg, snapshot, type AuditSandbox } from "./script-audit.acceptance-test-fixture.ts";

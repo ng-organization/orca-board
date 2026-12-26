@@ -1,8 +1,3 @@
-// #1208 验收预写：scripts:audit 用的沙箱——临时目录里的假家目录、假 XDG 目录，时间和查单子都由测试传入。
-// 测试假定入口是 tools/quality/audit-scripts.ts，导出（负责人留言二.8）：
-//   runScriptAudit({ weekly, env, homeDir, now, lookupIssue }): Promise<{ exitCode, output }>
-// 输出的约定：要处理的脚本每个占一行，这一行里有它的路径（写全或写成 ~/ 开头都行）和全部原因，
-//   原因照留言二.3 的字样：没有记号、新增、改过（多了 N 行 / 少了 N 行）、#号 已关闭、#号 不存在、#号 是 PR、#号 没核到。
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -28,12 +23,10 @@ export const runAudit: (params: AuditParams) => Promise<AuditResult> = runScript
 const DAY_MS = 24 * 60 * 60 * 1000;
 const START_MS = Date.parse("2026-12-01T08:00:00.000Z");
 
-/** 从起点算第几天；day(7, -1) 是差 1 毫秒满 7 天。 */
 export function day(days: number, offsetMs = 0): Date {
   return new Date(START_MS + days * DAY_MS + offsetMs);
 }
 
-/** 记号在源码里拆开拼，不然 check:stopgap 会当真。 */
 export function sg(suffix: string): string {
   return ["STOP", "GAP", suffix].join("");
 }
@@ -46,7 +39,6 @@ export function markedScript(issueNumber: number, ...body: readonly string[]): s
   return script(`# ${sg(`(#${String(issueNumber)})`)}`, ...body);
 }
 
-/** 输出里提到这个文件的行；path 是家目录下的相对路径，如 scripts/new.sh。 */
 export function linesAbout(output: string, path: string): readonly string[] {
   return output.split("\n").filter((line) => line.includes(path));
 }
@@ -118,7 +110,6 @@ export interface FileSnapshot {
   readonly content: string;
 }
 
-/** 目录下全部文件（递归）；目录不存在时是空的。 */
 export async function snapshot(dir: string): Promise<readonly FileSnapshot[]> {
   if (!existsSync(dir)) return [];
   const entries = await readdir(dir, { recursive: true, withFileTypes: true });

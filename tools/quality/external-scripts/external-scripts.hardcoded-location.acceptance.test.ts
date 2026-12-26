@@ -1,6 +1,3 @@
-// #1708 验收预写：扩大的扫描范围（.sh / .toml / .md / .githooks / 代码里拼进去的脚本）、
-// 平台/包管理器默认目录只许写在 packages/host-runtime/src/paths/、测试样例路径不误报、
-// 存量过渡记号（带单号）放行与关单报错。全部在内存里跑，不联网、不起子进程。
 import { describe, expect, it } from "vitest";
 import type { IssueLookupOutcome } from "../stopgap-github.ts";
 import {

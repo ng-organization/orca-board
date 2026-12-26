@@ -11,22 +11,18 @@ import {
   resolveXdgStateHome,
 } from "@orca-board/host-runtime";
 
-/** 算脚本的扩展名；盘点本机脚本（scripts:audit）也用这一份。 */
 export const SCRIPT_EXTENSIONS = [
   "sh", "bash", "zsh", "py", "ts", "mts", "cts", "js", "mjs", "cjs", "rb", "pl",
 ] as const;
 
 export interface ExternalPathHit {
-  /** 从 1 数，路径第一个字符所在的列。 */
   readonly column: number;
   readonly path: string;
 }
 
-/** 比对放行名单时，各种写法的家目录都先换成这个假的绝对路径。 */
 const HOME_STAND_IN = "/~";
 const STAND_IN_OPTIONS = { env: { HOME: HOME_STAND_IN } } as const;
 
-/** 产品自己装进 ~/.local/bin/ 的命令名，精确匹配放行（其中 git/gh/orca-claude-statusline 仅放行 ~/ 与 $HOME/ 写法）。 */
 export const ALLOWED_LOCAL_BIN_NAMES: ReadonlySet<string> = new Set([
   LAUNCHER_BIN_NAME,
   GIT_SHIM_BIN_NAME,
@@ -34,13 +30,11 @@ export const ALLOWED_LOCAL_BIN_NAMES: ReadonlySet<string> = new Set([
   CLAUDE_STATUSLINE_WRAPPER_BIN_NAME,
 ]);
 
-/** 即使写成 /home/<账号>/ 或 /Users/<账号>/ 也放行的位置（#1208 原有口径）。 */
 const ALLOWED_ABSOLUTE_HOME_LOCATIONS: readonly string[] = [
   `${resolveShimsInstallDir(STAND_IN_OPTIONS)}/`,
   `${HOME_STAND_IN}/.local/bin/${LAUNCHER_BIN_NAME}`,
 ];
 
-/** 仅在 ~/、$HOME/、${HOME}/ 相对家目录写法下放行的位置；真实个人主目录绝对路径仍照拦。 */
 const ALLOWED_HOME_VAR_LOCATIONS: readonly string[] = [
   GIT_SHIM_BIN_NAME,
   GH_SHIM_BIN_NAME,
@@ -54,11 +48,9 @@ const XDG_BASES: ReadonlyMap<string, string> = new Map([
   ["STATE", resolveXdgStateHome(STAND_IN_OPTIONS)],
 ]);
 
-/** 路径在这些字符前结束；花括号、尖括号、反斜杠要成组才算路径的一部分。 */
 const PATH_END_CHARS = "\\s\"'`()|&;,:<>{}\\\\，。；：、！？（）「」『』【】《》“”‘’…";
 const PATH_UNIT = `(?:\\$\\{\\{[^{}]*\\}\\}|\\{[^{}\\s]*\\}|<[^<>\\s]*>|\\\\.|[^${PATH_END_CHARS}])`;
 
-/** "$HOME"/x.sh：引号可以在变量后面就收；写在别的字符串里时引号前还有反斜杠。 */
 const VARIABLE_END = '(?:\\\\?")?/';
 
 const PREFIX_RE = new RegExp(
@@ -92,7 +84,6 @@ function matchesAnyLocation(normalized: string, locations: readonly string[]): b
 }
 
 function isAllowed(baseDir: string, body: string, isAbsoluteHome: boolean): boolean {
-  // {a,../b} 展开后会往外跳，按字面化 .. 化不对，不放行。
   if (/\{[^{}]*\.\.[^{}]*\}/u.test(body)) return false;
   const normalized = posix.normalize(`${baseDir}/${body}`);
   if (matchesAnyLocation(normalized, ALLOWED_ABSOLUTE_HOME_LOCATIONS)) return true;
@@ -105,14 +96,12 @@ function readPathBody(line: string, start: number): string {
   return PATH_BODY_RE.exec(line)?.[0] ?? "";
 }
 
-/** 违规的那一段；不算违规时返回 null。家目录的绝对路径不看扩展名，别的写法只认脚本扩展名。 */
 function cutReportedBody(body: string, isAbsoluteHome: boolean): string | null {
   if (isAbsoluteHome) return body.replace(/\.+$/u, "");
   const end = SCRIPT_END_RE.exec(body);
   return end === null ? null : body.slice(0, end.index + end[0].length);
 }
 
-/** 找出一行里指向仓库外脚本的路径，和家目录的绝对路径；放行名单里的不算。 */
 export function findExternalScriptPaths(line: string): readonly ExternalPathHit[] {
   const hits: ExternalPathHit[] = [];
   let resumeAt = 0;

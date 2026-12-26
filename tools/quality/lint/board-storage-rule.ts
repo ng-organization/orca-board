@@ -26,14 +26,10 @@ function staticStorageKeySelectors(
 }
 
 const RESTRICTED_BROWSER_STORAGE_SYNTAX_SELECTORS: readonly string[] = [
-  // 任意对象上的点访问与可选链访问（覆盖 globalThis.window.localStorage、document.defaultView?.localStorage、top?.localStorage、w.localStorage 等）
   `MemberExpression[computed=false][property.type="Identifier"][property.name=${RESTRICTED_STORAGE_NAME_REGEX}]`,
-  // 任意对象上的字面量或无插值模板字面量方括号访问
   ...staticStorageKeySelectors("MemberExpression[computed=true]", "property"),
-  // 解构提取（限定在 ObjectPattern 内，避免误报普通对象字面量或 TS 接口/类型属性；不限 computed 以同时拦住 { "localStorage": ls } 和 { ["localStorage"]: ls }）
   `ObjectPattern > Property[computed=false][key.type="Identifier"][key.name=${RESTRICTED_STORAGE_NAME_REGEX}]`,
   ...staticStorageKeySelectors("ObjectPattern > Property", "key"),
-  // Reflect.get / Object.getOwnPropertyDescriptor 读取存储属性
   ...RESTRICTED_REFLECTION_TARGETS.flatMap(({ object, property }) =>
     staticStorageKeySelectors(
       `CallExpression[callee.type="MemberExpression"][callee.computed=false][callee.object.type="Identifier"][callee.object.name="${object}"][callee.property.type="Identifier"][callee.property.name="${property}"]`,

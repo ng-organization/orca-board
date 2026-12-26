@@ -1,4 +1,3 @@
-// 预写测试没盖到的：查单子一直不回时按时收场、目录没权限读、记录坏了、查单子抛错、带控制字符的文件名。
 import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";

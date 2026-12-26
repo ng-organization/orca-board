@@ -1,4 +1,3 @@
-// #1708 验收打回：第一版检查漏过的常见写法。全部在内存里跑，不联网、不起子进程。
 import { expect, it } from "vitest";
 import { createMemorySource, runCheck } from "./external-scripts.acceptance-test-fixture.ts";
 
@@ -58,7 +57,6 @@ it.each([
   expect(await flaggedLines("apps/server/src/service/sample.ts", `export {};\n${line}\n`)).toEqual([2]);
 });
 
-// 这三处都在路径模块的默认表里（packages/host-runtime/src/paths/executable-paths.ts）。
 it.each(["/nix/var/nix/profiles/default/bin", "/run/current-system/sw/bin", "/etc/profiles/per-user/demo-user/bin"])(
   "路径模块默认表里的 %s 写到别处要拦，写在路径模块里不拦",
   async (dir) => {

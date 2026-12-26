@@ -1,5 +1,3 @@
-// #1208 验收预写：负责人留言三的先后和退出码。真跑 .githooks/pre-push，把 PATH 里的 node 换成假的：
-// 记下每次被叫的参数，按测试给的退出码结束。guard-shared.ts 那次算防泄露，别的都算盘点。
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";

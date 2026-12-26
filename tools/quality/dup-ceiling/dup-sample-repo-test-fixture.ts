@@ -1,5 +1,3 @@
-// 查重端到端测试共用的小样本仓库：拷 package.json 和 tools/ 下全部非测试文件，node_modules 指回本仓，
-// apps/ packages/ 里只放样例；另有跑 package.json 里那一行 check:dup 的办法。
 import { spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -28,7 +26,6 @@ async function checkDupLine(repo: string): Promise<string> {
   return line;
 }
 
-/** 不带 VITEST*、GITHUB_*：GitHub 上跑测试时自带的事件名、令牌不许漏进被测的命令，要哪个由测试明写。 */
 export function runShellLine(line: string, cwd: string, env: EnvOverrides = {}): ShellRun {
   const inherited = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !/^(?:VITEST|GITHUB_)/u.test(key)),
@@ -60,7 +57,6 @@ function keepInMirror(source: string): boolean {
   return name !== "node_modules" && !/\.test\.tsx?$/u.test(name);
 }
 
-/** 返回 work（用完整个删掉）和里面的 repo。repo 不是 git 仓库，也就没有远端可连。 */
 export async function buildMirrorRepo(): Promise<{ readonly work: string; readonly repo: string }> {
   const work = await mkdtemp(join(tmpdir(), "orca-dup-entry-"));
   const repo = join(work, "repo");
@@ -70,7 +66,6 @@ export async function buildMirrorRepo(): Promise<{ readonly work: string; readon
   return { work, repo };
 }
 
-// seed 不同，每行的字面量就不同，样例之间互不重复；整份照抄才算重复。
 export function sampleRows(name: string, rows: number, seed: number): string {
   const lines = [`export const ${name} = [`];
   for (let row = 0; row < rows; row += 1) {

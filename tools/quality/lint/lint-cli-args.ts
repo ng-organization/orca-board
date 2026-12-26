@@ -9,7 +9,6 @@ export type LintCliPlan =
     }
   | { readonly kind: "error"; readonly exitCode: number; readonly message: string };
 
-// 对齐当前仓库 ESLint 10.15 `eslint --help` 全部带独立值的选项（已移除 ESLint 10 废弃的 --env/--rulesdir/--resolve-plugins-relative-to）。
 const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "-c",
   "--config",
@@ -108,7 +107,6 @@ function parseCliTokens(argv: readonly string[]): ParsedCliTokens {
 }
 
 export function classifyLintCliArgs(rawArgv: readonly string[]): LintCliPlan {
-  // pnpm 12.22 会把 `pnpm run lint -- ...` 里的单个前导 `--` 原样传给脚本，须先剥离再做分类。
   const argv = rawArgv[0] === "--" ? rawArgv.slice(1) : rawArgv;
   const parsed = parseCliTokens(argv);
   if (!parsed.ok) {

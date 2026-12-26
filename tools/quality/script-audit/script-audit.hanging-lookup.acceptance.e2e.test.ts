@@ -1,6 +1,3 @@
-// #1208 验收打回：负责人留言三「整段最多 30 秒」。查单子的请求一直没回音时，盘点进程也要在 30 秒内自己退出。
-// 用本机假代理收下请求、永远不回；不连 GitHub。查单子的超时到了以后，结果已经写完，进程却还被那条连接吊着。
-// 不真等那次超时：假代理一收到请求，就通知进程「到点」。程序要的时限报回来核对，加上到点就退，整段在 30 秒内。
 import { spawn } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
@@ -12,9 +9,7 @@ import { createAuditSandbox, markedScript, type AuditSandbox } from "./script-au
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const ENTRY = join(REPO_ROOT, "tools/quality/audit-scripts.ts");
 const LIMIT_MS = 30_000;
-/** 进程不肯自己退出时的兜底，比 e2e 统一的 20 秒短，好让断言来报错；正常一两秒就退了。 */
 const STUCK_MS = 15_000;
-/** 先于入口加载：查单子的时限报给测试，什么时候到点听测试的；到点后断开跟测试的联系，免得它吊住进程。 */
 const EXPIRE_ON_MESSAGE = `AbortSignal.timeout = (ms) => {
   const controller = new AbortController();
   process.once("message", () => {
@@ -53,13 +48,10 @@ afterEach(async () => {
 });
 
 interface WeeklyRun {
-  /** 自己退出的，不是兜底强杀的。 */
   readonly exitedByItself: boolean;
-  /** 查单子要的时限，毫秒。 */
   readonly lookupLimits: readonly number[];
 }
 
-/** 真入口跑每周那次；假代理收到请求的那一刻，让查单子的时限到点。 */
 async function runWeekly(env: NodeJS.ProcessEnv): Promise<WeeklyRun> {
   const preload = join(box.root, "expire-on-message.mjs");
   await writeFile(preload, EXPIRE_ON_MESSAGE);

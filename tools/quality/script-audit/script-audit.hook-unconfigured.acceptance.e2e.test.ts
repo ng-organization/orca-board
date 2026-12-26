@@ -1,4 +1,3 @@
-// #1208 验收预写：负责人留言二.5、三。新装的机器第一次推送：主目录是全新的，没有盘点配置，也没有盘点记录。
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createHooksTestFixture, type HooksTestFixture } from "../../guard/scan/hooks-test-fixture.ts";

@@ -25,7 +25,6 @@ import { scanScripts, type ScannedScript } from "./script-audit/script-audit-sca
 import { fetchGitHubIssueStatus, resolveGitHubCredentialsAndRepo } from "./stopgap-github.ts";
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-/** 推送前那次整段最多 30 秒：查占 25 秒，剩下的留给启动和写记录。 */
 const WEEKLY_TIME_LIMIT_MS = 25_000;
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 
@@ -35,18 +34,15 @@ export interface ScriptAuditOptions {
   readonly homeDir: string;
   readonly now: Date;
   readonly lookupIssue: LookupIssue;
-  /** 只管 weekly：到点还没查完就收场，不写任何文件。 */
   readonly timeLimitMs?: number;
 }
 
 export interface ScriptAuditResult {
   readonly exitCode: number;
   readonly output: string;
-  /** 只在到点没查完时有。 */
   readonly timedOut?: true;
 }
 
-/** 查完的结论；要写的文件等确定没超时再写。 */
 interface AuditPlan {
   readonly exitCode: number;
   readonly lines: readonly string[];
@@ -55,7 +51,6 @@ interface AuditPlan {
 
 const SILENT: AuditPlan = { exitCode: 0, lines: [], writes: [] };
 
-/** 时钟往回拨过、上次的时间在将来时，也算到期。 */
 function isDue(lastIso: string, now: Date): boolean {
   const elapsed = now.getTime() - Date.parse(lastIso);
   return elapsed < 0 || elapsed >= WEEK_MS;
@@ -117,7 +112,6 @@ async function planWeekly(
 ): Promise<AuditPlan> {
   const loaded = await loadRecord(paths.recordFile);
   const { lastAudit, noticeAt } = loaded.record;
-  // 提过「没配」以后不看 7 天：一配好，下一次推送就查。
   if (noticeAt === null && lastAudit !== null && !isDue(lastAudit.at, options.now)) return SILENT;
   const at = options.now.toISOString();
   const config = await loadScriptAuditConfig(paths);
@@ -144,7 +138,6 @@ async function planWeekly(
   };
 }
 
-/** 到点就不再等，返回 null；没收尾的查询结果不要了。 */
 async function finishWithin(
   timeLimitMs: number,
   run: (signal: AbortSignal) => Promise<AuditPlan>,
@@ -168,7 +161,6 @@ function toOutput(lines: readonly string[]): string {
   return lines.map((line) => `${line}\n`).join("");
 }
 
-/** 列出本机指定目录里没有有效过渡记号的脚本，和上次每周检查以后改过的；只列，不动它们。 */
 export async function runScriptAudit(options: ScriptAuditOptions): Promise<ScriptAuditResult> {
   const paths = resolveScriptAuditPaths(options);
   const timeLimitMs = options.timeLimitMs ?? WEEKLY_TIME_LIMIT_MS;
@@ -196,7 +188,6 @@ function createGitHubLookup(): LookupIssue {
   };
 }
 
-/** 命令入口：接上真环境。时限做成参数，测试不用真等。 */
 export async function runAuditCommand(
   args: readonly string[],
   timeLimitMs: number = WEEKLY_TIME_LIMIT_MS,
@@ -214,13 +205,10 @@ export async function runAuditCommand(
     timeLimitMs,
   });
   if (weekly && result.timedOut !== true) {
-    // 查单子一直没回音时，查询超时以后那条连接还吊着进程，推送要多等几分钟：输出交出去就直接结束。
-    // 等写完的回调再退出：推送时接的是管道，立刻退出可能截掉后半截。
     process.stdout.write(result.output, () => process.exit(result.exitCode));
     return;
   }
   process.stdout.write(result.output);
-  // 卡在读盘上时（断开的网络盘、管道文件），process.exit 会一直等那次读盘；只有强杀才能让推送往下走。
   if (result.timedOut === true) process.kill(process.pid, "SIGKILL");
   process.exitCode = result.exitCode;
 }

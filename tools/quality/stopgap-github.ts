@@ -36,9 +36,6 @@ export type FetchLike = (
   init?: RequestInit,
 ) => Promise<Response>;
 
-/**
- * 从 GITHUB_REPOSITORY（owner/repo）或 git remote URL 解析出 GitHub 仓库标识并经 Zod 校验。
- */
 export function parseGitHubRepoSlug(rawInput: string): RepoSlug {
   const cleaned = RawCommandTextSchema.parse(rawInput);
 

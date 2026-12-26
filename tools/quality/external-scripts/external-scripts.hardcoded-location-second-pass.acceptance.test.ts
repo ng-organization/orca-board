@@ -1,4 +1,3 @@
-// #1708 第二次验收打回：改成「出现 python3 就拦」以后剩下的漏拦、退步和误报。全部在内存里跑，不联网、不起子进程。
 import { expect, it } from "vitest";
 import { createMemorySource, runCheck } from "./external-scripts.acceptance-test-fixture.ts";
 
@@ -35,7 +34,6 @@ it.each(["// 见 /home/demo-user/work/tool", "/** 先跑 ~/bin/sample.sh */"])(
   },
 );
 
-// 报错给的改法是「显式探测并给出提示」，#1703 也要求缺 python3 时说清楚；照着写得能过，别处直接调用仍要拦。
 it.each([
   ["packages/host-runtime/src/paths/sample.ts", 'export const found = findExecutableOnPath("python3", pathText);'],
   ["packages/i18n/zh-CN/sample.ts", 'export const sample = { missing: "这台机器没装 python3，装好再试" };'],

@@ -1,37 +1,3 @@
-// 测试文件重复率的上限由程序自己收紧（#1320）：纯计算这一半，只在内存里跑。
-//
-// 【给实现的人：接口】
-// 真正用的上限 = min(文件里写的数, 主干到过的最低实测 + 0.5)；实测「大于」上限才红，刚好等于算过
-// （核过 jscpd 5.4.3：--threshold 等于实测时退出码 0，小 0.00001 就是 1）。
-//
-// tools/quality/dup-ceiling/dup-ceiling.ts —— 纯计算，不碰 git、不起子进程、不读环境变量
-//   DUP_CEILING_MARGIN = 0.5
-//   type LowestDupReading =
-//     | { readonly ok: true; readonly percentage: number }
-//     | { readonly ok: false; readonly kind: "no-record" | "bad-content" | "unreachable" | "timeout"; readonly reason: string }
-//   interface DupCeilingInputs { readonly fileThreshold: number; readonly lowest: LowestDupReading }
-//   resolveDupCeiling(inputs: DupCeilingInputs): number
-//   parseLowestRecord(text: string): LowestDupReading        // 读到的原文 → 数，或 kind "bad-content"
-//   formatLowestRecord(percentage: number): string           // 写进引用的原文：{"percentage":3.2004}，原样存，不四舍五入
-//   refuseToRecord(params: {
-//     readonly eventName: string | undefined;                // GITHUB_EVENT_NAME
-//     readonly ref: string | undefined;                      // GITHUB_REF
-//   }): string | null                                        // null 是准写，否则是不准写的原因
-//   refuseMeasurement(measurement: DupMeasurement): string | null  // 一个测试文件都没扫到、数不在 0–100，都不准写
-//
-// tools/quality/dup-ceiling/lowest-record.ts —— 用 git 读写记录，约定写在 dup-ceiling.lowest-record.integration.test.ts 开头
-// tools/quality/dup-ceiling/record-lowest-dup.ts —— 主干工作流调的命令，约定写在 dup-ceiling.record-and-check.e2e.test.ts 开头
-//
-// tools/quality/check-dup.ts 要改的
-//   interface DupMeasurement { readonly percentage: number; readonly sources: number }  // jscpd 报告里 statistics.total 的两个数
-//   DupRunnerResult 多一个 readonly measurement?: DupMeasurement | undefined
-//   runDupChecks 变成异步，选项多一个 readCeilingInputs?: (cwd: string) => Promise<DupCeilingInputs>
-//     默认实现：读 cwd 下 tools/quality/jscpd-tests.json 的 threshold，再调 readLowestRecord({ cwd })。
-//   runner 收到的参数跟现在一样；默认 runner 自己另要一份 json 报告来取 measurement，控制台那份照旧印出来。
-//   测试文件那道：退出码不为 0 照旧红；退出码 0 但没有 measurement 也红；measurement 大于上限红。
-//   非测试代码那道不看 measurement、不看上限，跟现在一模一样。
-//   红的时候写清：实测多少、用的上限多少、怎么来的（文件里的数、主干最低、加的 0.5），并提示工作目录落后就先跟上主干。
-//   没读到记录时印一句含「没读到」的话，带上 reason。
 import { describe, expect, it } from "vitest";
 import { runDupChecks, type DupMeasurement } from "../check-dup.ts";
 import {
@@ -66,7 +32,6 @@ async function judge(input: JudgeInput): Promise<{ readonly ok: boolean; readonl
   return { ok: summary.ok, output };
 }
 
-/** 换掉的那条老检查：文件里的数最多比实测高 0.5，超了就红。 */
 const oldTightRuleIsRed = (fileThreshold: number, measured: number): boolean => fileThreshold - measured > 0.5;
 
 describe("标准 1、2：真正用的上限取「文件里的数」和「主干最低实测 + 0.5」里小的那个", () => {

@@ -1,11 +1,3 @@
-// #891 验收预写（母单 #888 第 4 条）：package.json 的 check:dup 这一个入口要依次跑两道重复代码检查。
-// - AC2：在本仓直接跑 package.json 里真实的 check:dup 那一行：返回 0，输出里非测试代码、测试文件两道都报了结果；
-//   本仓跑的时候 origin 改到本地的空裸仓库，不连真远端；
-// - AC3：搭一个小样本仓库（拷 package.json 和 tools/ 下全部非测试文件，node_modules 指回本仓），
-//   apps/ packages/ 里只放样例，在里面跑同一行 check:dup：非测试样例埋重复必红、测试样例埋重复必红，消除后都变绿。
-//   两道各红过一次，说明哪一道都没被跳过。
-// 不绑死入口脚本叫什么、放在哪：只认 package.json 里 check:dup 那一行，和 tools/quality 下的两份配置。
-// 要起整条检查的子进程，所以放 e2e。
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +10,6 @@ import {
 } from "../dup-ceiling/dup-sample-repo-test-fixture.ts";
 
 const CONFIG_PATHS = ["tools/quality/jscpd.json", "tools/quality/jscpd-tests.json"] as const;
-// 输出里认得出两道：要么印出各自的配置文件名，要么写明「非测试」和「测试」。
 const CODE_GATE_MARK = /jscpd\.json|非测试/u;
 const TESTS_GATE_MARK = /jscpd-tests\.json|(?<!非)测试/u;
 
@@ -49,7 +40,6 @@ afterEach(async () => {
   await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-// 样例的行数要同时超过两份配置的 minLines 和 minTokens（每行十来个记号），且不少于 10 行。
 async function rowsNeeded(repo: string): Promise<number> {
   const limits = await Promise.all(
     CONFIG_PATHS.map(async (rel) => parseJson(await readFile(join(repo, rel), "utf8"), LimitsSchema)),
@@ -87,7 +77,6 @@ interface PlantRuns {
   readonly after: ShellRun;
 }
 
-// 干净时跑一次 → 把 copyFrom 整份抄进 target 再跑一次 → 还原后再跑一次。
 async function runAroundPlant(
   sample: SampleRepo,
   target: SampleKey,
@@ -101,10 +90,6 @@ async function runAroundPlant(
   return { before, planted, after };
 }
 
-/**
- * 查重会去 origin 读主干最低实测（#1320）。在本仓跑时把 origin 的网址用 git 自己的 insteadOf 改到一个空的
- * 本地裸仓库，不连真远端；空仓库里没有记录，也就不会往本仓的 git 目录里取任何东西。
- */
 async function useLocalOrigin(): Promise<void> {
   const home = await mkdtemp(join(tmpdir(), "orca-dup-home-"));
   workDirs.push(home);

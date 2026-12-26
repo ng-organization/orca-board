@@ -90,11 +90,6 @@ async function lookupOutcomes(
   }));
 }
 
-/**
- * 挑出要处理的脚本：没有有效记号的，和上次每周检查以后改过的。
- * 核对过是自家安装且没被改过的替身跳过；被改过的替身照列。
- * 新增只是附带说明：记号有效的新脚本不列。没有上次记录时不说新增、改过。
- */
 export async function judgeScripts(
   scripts: readonly ScannedScript[],
   lastAudit: ScriptAuditRecord["lastAudit"],

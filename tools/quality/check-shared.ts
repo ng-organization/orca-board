@@ -62,9 +62,6 @@ function findMatchingBackticks(line: string, fromIndex: number, tickCount: numbe
   return -1;
 }
 
-/**
- * 按 CommonMark 规则扫描单行中所有成对反引号行内代码区间。
- */
 export function findBacktickCodeSpans(line: string): readonly CodeSpanRange[] {
   const spans: CodeSpanRange[] = [];
   let i = 0;

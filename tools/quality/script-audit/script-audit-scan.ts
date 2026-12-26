@@ -6,7 +6,6 @@ import { compareCodeUnitOrder, formatUnknownError, isEnoentError } from "../chec
 import { SCRIPT_EXTENSIONS } from "../external-scripts/external-script-paths.ts";
 import type { ScriptAuditConfig } from "./script-audit-config.ts";
 
-/** 记号要写在文件头，指前 20 行。 */
 const HEAD_LINES = 20;
 const HEAD_MAX_BYTES = 64 * 1024;
 const READ_CHUNK_BYTES = 64 * 1024;
@@ -93,7 +92,6 @@ async function readScript(path: string, isRecordedPath: RecordedPathCheck): Prom
   }
 }
 
-/** 查的过程中被删掉的不算出错，别的读不了都记下来。 */
 function recordReadError(state: ScanState, path: string, err: unknown): void {
   if (!isEnoentError(err)) state.errors.push(`${path} 读不了：${formatUnknownError(err)}`);
 }
@@ -118,7 +116,6 @@ async function walk(dir: string, isRoot: boolean, state: ScanState): Promise<voi
   } catch (err: unknown) {
     recordReadError(state, dir, err);
   }
-  // 嵌在里面的别的仓库、工作目录有自己的检查；工作目录里的 .git 是个文件。
   if (!isRoot && entries.some((entry) => entry.name === ".git")) return;
   for (const entry of entries) {
     state.signal.throwIfAborted();
@@ -138,7 +135,6 @@ async function describeRootProblem(dir: string): Promise<string | null> {
 
 const NEVER_RECORDED: RecordedPathCheck = () => Promise.resolve(false);
 
-/** 递归找出配置里各目录下的脚本，不跟软链接；有的目录坏了，好的照查。登记在安装记录里的路径不受「什么算脚本」限制。 */
 export async function scanScripts(
   config: ScriptAuditConfig,
   signal: AbortSignal,

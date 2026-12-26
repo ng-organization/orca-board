@@ -130,7 +130,6 @@ it("runWithConcurrency 出异常后不再取新批，等在跑任务完成后抛
   await Promise.all([startedSignals[0]?.promise, startedSignals[1]?.promise]);
   gates[0]?.resolve();
 
-  // 确认 batch-0 失败后 runner 仍在等 batch-1 结束，且未启动 batch-2 / batch-3。
   await Promise.resolve();
   expect(runnerSettled).toBe(false);
   expect(started).toEqual([0, 1]);
