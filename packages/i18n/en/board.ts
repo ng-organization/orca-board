@@ -42,6 +42,7 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.pairing_submit": "Pair",
   "board.pairing_submit_retry": "Retry pairing",
   "board.pairing_submitting": "Pairing…",
+  "board.pairing_expired": "Pairing expired; pair this device again",
   "board.pairing_tips_title": "How to get an 8-character short code",
   "board.pairing_tips_body":
     "Open Devices → Add device on an already paired board to scan or view a short code, or run orca pair on the host computer.",
@@ -250,8 +251,6 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.devices_name_value": "{name}",
   "board.devices_current_badge": "This device",
   "board.devices_stale_badge": "Inactive (30+ days)",
-  "board.devices_stale_revoke_hint":
-    "Unused for over 30 days — revoke it if no longer needed.",
   "board.devices_paired_at": "Paired {date}",
   "board.devices_last_used": "Last used {relative}",
   "board.devices_relative_just_now": "just now",
@@ -270,8 +269,7 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.devices_add_title": "Add device",
   "board.devices_add_hint":
     "Scan the QR code on the new device, or enter the 8-character short code in the Home Screen app.",
-  "board.devices_add_qr_unavailable":
-    "No Tailscale HTTPS address is detected on the backend yet, so a local address QR code cannot be opened on another device. Check Tailscale on the host computer and run orca tailscale check or orca pair, or enter the 8-character short code below if the board is already open on that device.",
+  "board.devices_add_qr_unavailable": "No Tailscale address available; enter the short code",
   "board.devices_add_loading": "Generating pairing code…",
   "board.devices_add_qr_aria": "New device pairing QR code",
   "board.devices_add_short_code_label": "8-character short code",
@@ -297,8 +295,10 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.devices_push_status_enabled": "Alerts on",
   "board.devices_push_status_disabled": "Alerts off",
   "board.devices_push_status_reenable": "Re-enable alerts needed",
-  "board.devices_push_stale_hint": "No alerts received in over 30 days — send a test alert to confirm",
-  "board.devices_test_push_button": "Send a test alert",
+  "board.devices_push_stale_hint": "No alerts in 30 days",
+  "board.devices_push_stale_hint_full": "No alerts received in over 30 days — send a test alert to confirm",
+  "board.devices_test_push_button": "Test alert",
+  "board.devices_test_push_button_full": "Send a test alert",
   "board.devices_test_push_sending": "Sending…",
   "board.devices_test_push_sent": "Test alert sent to device",
   "board.devices_test_push_failed": "Failed to send test alert",

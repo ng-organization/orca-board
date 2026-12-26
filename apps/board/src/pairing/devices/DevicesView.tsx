@@ -80,11 +80,7 @@ function DeviceRowInfo(props: {
           onSendTestPush={props.onSendTestPush}
         />
       ) : null}
-      {stale ? (
-        <p className="m-0 text-caption leading-body wrap-anywhere text-status-waiting-fg">
-          {t(locale, "board.devices_stale_revoke_hint")}
-        </p>
-      ) : null}
+
     </div>
   );
 }
@@ -108,7 +104,7 @@ function DeviceRow(props: DeviceRowProps): ReactElement {
           disabled={props.isAnyRevoking}
           aria-label={t(locale, "board.devices_revoke_button_aria", { name: device.name })}
           onClick={(event) => { props.onRequestRevoke(event.currentTarget); }}
-          className="shrink-0 cursor-pointer rounded-md border-0 bg-transparent px-2 py-1 text-caption leading-tight font-medium whitespace-nowrap text-text-muted hover:bg-danger-bg hover:text-danger-fg disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent px-2 py-1 text-caption leading-tight font-medium whitespace-nowrap text-text-muted hover:bg-danger-bg hover:text-danger-fg disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-0 lg:min-w-0"
         >
           {t(locale, "board.devices_revoke_button")}
         </button>
@@ -223,7 +219,7 @@ function DevicesHeader(props: {
         data-testid="devices-add-button"
         aria-expanded={props.isAddingDevice}
         onClick={props.onToggleAddDevice}
-        className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border-0 bg-text-primary px-3 py-1.5 text-caption leading-tight font-semibold whitespace-nowrap text-bg-page hover:opacity-90"
+        className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border-0 bg-text-primary px-3 py-1.5 text-caption leading-tight font-semibold whitespace-nowrap text-bg-page hover:opacity-90 lg:min-h-0 lg:min-w-0"
       >
         <svg
           aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"

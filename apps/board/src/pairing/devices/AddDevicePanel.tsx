@@ -161,7 +161,7 @@ function AddDeviceExpiredBody(props: {
       <button
         type="button"
         onClick={props.onRegenerate}
-        className="cursor-pointer rounded-lg border-0 bg-text-primary px-3 py-1.5 text-caption leading-body font-semibold whitespace-nowrap text-bg-page hover:opacity-90"
+        className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-text-primary px-3 py-1.5 text-caption leading-body font-semibold whitespace-nowrap text-bg-page hover:opacity-90 lg:min-h-0 lg:min-w-0"
       >
         {t(props.locale, "board.devices_add_regenerate")}
       </button>
@@ -236,7 +236,7 @@ function AddDeviceErrorAlert(props: {
     <button
       type="button"
       onClick={props.onRegenerate}
-      className="shrink-0 cursor-pointer rounded-md border border-border-subtle bg-bg-raised px-3 py-1 text-caption leading-body font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover"
+      className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border-subtle bg-bg-raised px-3 py-1 text-caption leading-body font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover lg:min-h-0 lg:min-w-0"
     >
       {t(props.locale, "board.devices_add_regenerate")}
     </button>
@@ -286,7 +286,7 @@ export function AddDevicePanel(props: AddDevicePanelProps): ReactElement {
         <button
           type="button"
           onClick={onClose}
-          className="shrink-0 cursor-pointer rounded-md border-0 bg-bg-raised px-3 py-1 text-caption leading-body font-medium whitespace-nowrap text-text-secondary hover:bg-bg-raised-hover hover:text-text-primary"
+          className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-bg-raised px-3 py-1 text-caption leading-body font-medium whitespace-nowrap text-text-secondary hover:bg-bg-raised-hover hover:text-text-primary lg:min-h-0 lg:min-w-0"
         >
           {t(locale, "board.devices_add_close")}
         </button>

@@ -114,7 +114,7 @@ describe("DevicesView list & stale indicators (#573 / #652)", () => {
 
     expect(staleRow.textContent).not.toMatch(/本机/u);
     expect(readRowStaticText(staleRow)).toMatch(/很久没用/u);
-    expect(readRowStaticText(staleRow)).toMatch(/撤/u);
+    expect(within(staleRow).getByRole("button", { name: /撤/u })).toBeTruthy();
     expect(readRowStaticText(edgeRow)).not.toMatch(/很久没用/u);
     expect(readRowStaticText(edgeRow)).not.toMatch(/撤|移除/u);
     expect(readRowStaticText(recentRow)).toMatch(/2 小时前/u);
@@ -132,7 +132,7 @@ describe("DevicesView list & stale indicators (#573 / #652)", () => {
     expect(selfRow.textContent).toMatch(/this device/iu);
     expect(within(selfRow).queryByRole("button", { name: /revoke/iu })).toBeNull();
     expect(readRowStaticText(staleRow)).toMatch(/inactive|unused|30/iu);
-    expect(readRowStaticText(staleRow)).toMatch(/revoke|remove/iu);
+    expect(within(staleRow).getByRole("button", { name: /revoke|remove/iu })).toBeTruthy();
     expect(readRowStaticText(edgeRow)).not.toMatch(/inactive|unused|stale|30\s*days/iu);
     expect(readRowStaticText(edgeRow)).not.toMatch(/revoke|remove/iu);
     expect(HAN_RE.test(screen.getByTestId("devices-view").textContent)).toBe(false);
