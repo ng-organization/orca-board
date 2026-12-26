@@ -1,6 +1,3 @@
-// #1107 补充守卫测试（与 #617 的验收测试分文件放）：
-// check 对 pr-guard 输出 is_bug 的显式校验，运行被取消时测试 job 不再起、check 照跑判红，以及任务名和超时上限不变。
-// 只读真仓库的 .github/workflows/ci.yml。
 import { describe, expect, it } from "vitest";
 import {
   ALL_OK,
@@ -20,14 +17,12 @@ const TEST_JOBS = ["test-unit", "test-integration", "test-e2e"] as const;
 const ci = loadCi();
 const CHECK_ID = checkJobIds(ci)[0] ?? "check";
 
-/** 这几个任务的超时上限是照实测定的，改动触发条件时不许顺手放宽。 */
 const TIMEOUT_MINUTES: Readonly<Record<string, number>> = {
   "pr-guard": 5, static: 10, "test-unit": 10, "test-integration": 10, "test-e2e": 12, "bug-regression": 12, check: 5,
 };
 
 const BAD_IS_BUG: readonly (string | undefined)[] = [undefined, "", "TRUE", "yes", "1"];
 
-/** is_bug 异常时，bug-regression 无论 success 还是 skipped（真实绕过路径）check 都必须判红。 */
 function badIsBugProblems(scenario: ScenarioName, required: Readonly<Record<string, NeedResult>>): string[] {
   const cases = BAD_IS_BUG.flatMap((isBug) => (["success", "skipped"] as const).map((bugResult) => ({ isBug, bugResult })));
   return cases.flatMap(({ isBug, bugResult }) => {

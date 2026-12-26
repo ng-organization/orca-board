@@ -1,10 +1,3 @@
-// #1256 第 1 件：合进主干那一遍不再跑检查和测试，只留装依赖和浏览器的缓存（别的分支只能取自己和主干的缓存）。
-// 按「每种触发跑哪些任务」的表（tools/testing/fixtures/ci-workflow-plan.e2e-helper.ts）逐格核，只读真仓库的 .github/workflows/ci.yml。
-// 约定：
-//   - 存缓存的任务叫 warm-cache，直接写在 ci.yml 的 steps 里，只在 push(main) 跑，并列进 check 的 needs。
-//   - 依赖用 actions/setup-node 的 pnpm 缓存存，参数和 test-e2e 里那步一样，并真的跑 pnpm install --frozen-lockfile。
-//   - 浏览器用 actions/cache（或 actions/cache/save）存，path、key 和装浏览器的命令跟 test-e2e 里的一字不差，机器也用同一种，
-//     不然存下的缓存别的分支取不到。
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { SCENARIOS, loadCi, needsOf, type CiStep } from "../testing/fixtures/ci-workflow-scenario.e2e-helper.ts";
@@ -30,7 +23,6 @@ function findStep(jobId: string, matches: (step: CiStep) => boolean): CiStep | u
   return ci.jobs[jobId]?.steps.find(matches);
 }
 
-/** 决定「存的缓存别处取不取得到」的几样：机器、pnpm 缓存的参数、浏览器缓存的位置和键、往那个位置装浏览器的命令。 */
 function cacheSetup(jobId: string): Readonly<Record<string, unknown>> {
   const browser = findStep(jobId, (s) => BROWSER_CACHE_RE.test(s.uses ?? ""));
   return {

@@ -1,15 +1,3 @@
-// #1256 第 3 件：只改文档的 PR 和合并队列，测试任务只跑会读真实文档的那组；认不出是不是纯文档，按不是算，跑全套。
-// 前半读真仓库的 .github/workflows/ci.yml 按行为核，后半在临时 git 仓库里真跑判范围的脚本。约定：
-//   - 判范围：node tools/testing/runner-isolation/decide-test-scope.ts --base <提交> --head <提交>，在当前工作目录的 git 仓库里比，
-//     往 $GITHUB_OUTPUT 追加一行 scope=docs 或 scope=full，退出码 0。只用 Node 自带模块和仓库里的相对引用，不装依赖就能跑。
-//     算得清楚、有改动、而且全是真实文档才写 docs；参数缺了或为空写 full，同时把原因打到 stderr。
-//   - test-unit、test-integration、test-e2e 里都有 id: scope 的一步跑它，放在装依赖之前。
-//     PR 比 pr-guard 给的 merge_base_sha 到 head_sha，合并队列比 merge_group.base_sha 到 head_sha。
-//     后面的步骤只有在 steps.scope.outputs.scope 恰好是 docs 时才走轻量，空的、别的值都跑全套。
-//   - 轻量时用 node tools/testing/runner-isolation/doc-reading-tests.ts --project <unit|integration|e2e> 列出要跑的测试文件
-//     （一行一个），只把这些文件交给 vitest；它退出码非 0 或一行都没有，任务必须红。
-//     e2e 六片各自带 --shard=i/6 跑这组；unit / integration 只在第 1 片跑这组（不带 --shard），其余片判完以后没有别的步骤。
-//   - 列文件和跑测试写在同一步里，或经 $RUNNER_TEMP 下的文件传；本机也要跑得动这段 bash（macOS 自带的是 3.2，没有 mapfile）。
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -44,7 +32,6 @@ const projectOf = (run: JobRun): string | undefined => DOC_TESTS_ONLY_JOBS[run.j
 const listReply = (project: string, stdout: string, exitCode: number) => ({ when: `${LIST_SCRIPT} --project ${project}`, stdout, exitCode });
 const LISTED = Object.entries(DOC_TESTS).map(([project, files]) => listReply(project, `${files.join("\n")}\n`, 0));
 
-/** 判范围没有输出时的整遍模拟（跑全套），几条测试共用一份。 */
 function fullRun(scenario: ScenarioName): readonly JobRun[] {
   const hit = fullRuns.get(scenario) ?? simulateWorkflow(ci, scenario, { replies: LISTED });
   fullRuns.set(scenario, hit);
@@ -55,12 +42,10 @@ function isRed(run: JobRun): boolean {
   return run.active && !run.continueOnError && run.steps.some((s) => s.active && !s.continueOnError && s.exitCode !== 0);
 }
 
-/** 交给 vitest 的测试文件（去掉选项和 --project 的值）。 */
 function filesOf(args: readonly string[]): readonly string[] {
   return args.filter((arg, i) => !arg.startsWith("-") && args[i - 1] !== "--project");
 }
 
-/** 判范围这一步：在、会跑、在装依赖之前、比的两个提交对。 */
 function scopeStepProblems(run: JobRun, scenario: ScenarioName): readonly string[] {
   const step = run.steps.find((s) => s.id === "scope");
   if (step?.active !== true) return ["没有会跑的 id: scope 步骤"];
@@ -70,7 +55,6 @@ function scopeStepProblems(run: JobRun, scenario: ScenarioName): readonly string
   return firstPnpm !== undefined && firstPnpm.index < step.index ? [...problems, "判范围放在了装依赖之后"] : problems;
 }
 
-/** 轻量时真正跑测试的那个任务：先装依赖，再只跑列出来的那些文件，不带放松或分片参数。 */
 function docTestProblems(run: JobRun, project: string, expectedShard: string | null): readonly string[] {
   const calls = callsOf(run, true);
   const vitestCalls = calls.flatMap((c, at) => vitestRunsOf(c).map((args) => ({ at, args })));
@@ -154,7 +138,6 @@ describe("#1256 第 3 件：纯文档走轻量检查", () => {
   });
 });
 
-/** 装依赖之前就要能跑：除了 Node 自带模块和相对引用，谁引别的包就报错。 */
 const ONLY_BUILTINS = `data:text/javascript,${encodeURIComponent(
   `import { isBuiltin, registerHooks } from "node:module";
 registerHooks({ resolve(specifier, context, next) {
@@ -199,7 +182,6 @@ async function decide(args: readonly string[]): Promise<{ readonly scope: string
   return { scope, stderr: res.stderr };
 }
 
-/** 从基准出发的一次改动：写（路径 → 内容）、删、改名（旧 → 新）、换成软链接（路径 → 指向）。 */
 interface Change {
   readonly write?: Readonly<Record<string, string>>;
   readonly remove?: readonly string[];
@@ -259,7 +241,7 @@ describe("#1256 第 3 件：判是不是纯文档（真 git 仓库，不装依�
       heads.push(head);
       cases.push({ name, args: ["--base", base, "--head", head], want: name in DOCS_CHANGES ? "scope=docs" : "scope=full" });
     }
-    const [one = "", other = ""] = heads; // 前两个是各自独立的纯文档改动
+    const [one = "", other = ""] = heads;
     const full = (name: string, from: string, to: string) => ({ name, args: ["--base", from, "--head", to], want: "scope=full" });
     cases.push(full("基准就是头", one, one), full("基准不是头的祖先", other, one), full("基准找不到", "f".repeat(40), one), full("头找不到", base, "f".repeat(40)));
     const got = await Promise.all(cases.map(async ({ name, args }) => [name, (await decide(args)).scope] as const));

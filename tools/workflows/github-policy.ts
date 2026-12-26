@@ -104,9 +104,6 @@ function matchesAnyPattern(
   return false;
 }
 
-/**
- * 判断一条 GitHub Actions Policy 的 workflow_path 条件是否作用于指定工作流文件。
- */
 export function matchesWorkflowPathCondition(
   workflowPath: string,
   policy: GitHubActionsPolicy,
@@ -160,10 +157,6 @@ function extractAllowedEventsFromPolicy(
   return [...first].filter((evt) => rest.every((set) => set.has(evt)));
 }
 
-/**
- * 核对仓库生效的 GitHub Actions Policies 是否确实放行所有 pull_request_target 工作流，
- * 复现并拦下公开仓库默认拦截 pull_request_target 导致的 startup_failure。
- */
 export function evaluateGitHubActionsPolicies(params: {
   readonly requiredPullRequestTargetWorkflows: readonly string[];
   readonly policies: readonly GitHubActionsPolicy[];

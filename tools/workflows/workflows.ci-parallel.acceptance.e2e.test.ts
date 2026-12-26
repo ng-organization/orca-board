@@ -1,18 +1,3 @@
-// #617 验收预写：验收标准 1（拆成并行 job、e2e 矩阵分片）、2（检查不放松：汇总 check fail-closed、ADR 0012 防改松、
-// #751 合并队列触发照旧）、3（超时收紧回 ≤ 15 分钟并更新注释）。「先查清哪几步变慢、出处写在单下」是工单文字，不在这里测。
-// 只读真仓库的 .github/workflows/ci.yml，按 push(main) / 普通 PR / 检查调整 PR / merge_group 四种触发求值 if / ${{ }}、
-// 展开 strategy.matrix，在 bash 里真跑相关步骤（pnpm / npx / git / gh / curl / wget 换成只记参数的替身）；
-// 汇总 job 的判红逻辑用真的 bash + node 跑；测试文件覆盖用仓库自己的 vitest list 算。不联网、不碰 GitHub 远端设置。
-// 模拟器在 tools/testing/fixtures/ci-workflow-*.e2e-helper.ts（#751 的表达式求值器已补上 needs.*.result、toJSON 等写法）。
-// 约定（job 名、矩阵键名、新加的脚本名随工人定）：
-//   - 主干必过检查名仍是 check：ci.yml 里正好一个检查名为 check 的 job，只做汇总（自己不跑检查和测试），needs 直接列出其余全部 job。
-//   - 检查、测试、PR 守卫步骤直接写在 ci.yml 的 job steps 里（不经本地 composite action / 可复用工作流转手）；
-//     check 的判红写成 run 步骤（bash / sh，可调 node、jq），不用第三方 action；步骤之间经 $GITHUB_ENV / $GITHUB_PATH 传的值测试看不到，
-//     要传就用 steps.<id>.outputs 或 needs.<job>.outputs。
-//   - 测试经 vitest 跑（pnpm run test …、pnpm exec vitest …、package.json 里新加的脚本都行），分片用 vitest 的 --shard i/N；
-//     注意 `pnpm run test -- --shard 1/3` 会把 `--` 原样传给 vitest，`--` 之后的参数 vitest 不认，等于没分片。
-//   - PR 守卫照旧用 tools/check-pr-guard.ts evaluate-local（输出 mode / base_sha / merge_base_sha / head_sha / is_bug）
-//     和 sync-base-config --base <base_sha>；测试把 evaluate-local 的输出当作 mode=normal（或 check-adjustment）、is_bug=true。
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -91,7 +76,6 @@ function reachableFrom(jobId: string): ReadonlySet<string> {
   return seen;
 }
 
-/** 真会生效的调用：在 check 可达的上游 job 里，job 与步骤都激活、都没 continue-on-error、步骤退出码 0。 */
 function usableCalls(scenario: ScenarioName): readonly Call[] {
   const reachable = reachableFrom(CHECK_ID);
   return simulated(scenario)
@@ -161,8 +145,6 @@ function coverageProblems(scenario: ScenarioName, full: ReadonlySet<string>): re
   return problems;
 }
 
-// 与改动前 ci.yml 一致：check:decisions 普通/调整 PR 比 merge-base、合并队列比 merge_group.base_sha（合进主干不再跑静态检查）；
-// check:glossary PR 下不带 --base 查全量。
 const DECISIONS_BASE: Readonly<Partial<Record<ScenarioName, string>>> = {
   "pr-normal": SHA.prMergeBase, "pr-check-adjustment": SHA.prMergeBase, "merge-group": SHA.mergeGroupBase,
 };

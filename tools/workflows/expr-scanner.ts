@@ -19,10 +19,6 @@ function consumeSingleQuotedLiteral(text: string, openIndex: number): number {
   return text.length;
 }
 
-/**
- * 使用字符状态机提取文本中全部 GitHub Actions `${{ ... }}` 表达式块，
- * 正确跳过单引号字符串字面量及其 `''` 转义，避免字面量内的 `}}` 提前截断表达式。
- */
 function extractExpressionBlocks(raw: string): readonly string[] {
   const blocks: string[] = [];
   let i = 0;
@@ -112,10 +108,6 @@ function scanDisallowedSecretsInExpression(exprBody: string): readonly string[] 
   return disallowed;
 }
 
-/**
- * 扫描任意工作流字符串中的所有 `${{ ... }}` 表达式，拦下除 `secrets.GITHUB_TOKEN`
- *（或 `secrets['GITHUB_TOKEN']`）外的全部 `secrets` 引用。
- */
 export function findDisallowedSecretsInString(raw: string): readonly string[] {
   const disallowed: string[] = [];
   for (const exprBody of extractExpressionBlocks(raw)) {

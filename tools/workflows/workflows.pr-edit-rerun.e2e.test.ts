@@ -1,6 +1,3 @@
-// #1606 验收测试：改 PR 标题或正文不重跑整套检查、不掐掉正在跑的那遍；
-// 只有关联工单变化导致「是不是 bug 单」或「是不是检查调整单」变化时才重跑整套，
-// 失败时在 PR 上留言说明怎么手动重跑；草稿转正式照旧自动跑全套，且合并队列守卫拦得住违规换单。
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";

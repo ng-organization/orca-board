@@ -68,9 +68,6 @@ export function extractWorkflowTriggerEvents(
   return [];
 }
 
-/**
- * 对单份 GitHub Actions 工作流执行策略与安全边界静态校验。
- */
 export function evaluateWorkflowFilePolicies(
   file: WorkflowFileInput,
 ): readonly WorkflowViolation[] {
@@ -95,9 +92,6 @@ export function evaluateWorkflowFilePolicies(
   return violations;
 }
 
-/**
- * 收集所有触发器含 pull_request_target 的工作流路径（供在线 Actions Policy 核对使用）。
- */
 export function collectPullRequestTargetWorkflows(
   files: readonly WorkflowFileInput[],
 ): readonly string[] {

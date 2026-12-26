@@ -1,6 +1,3 @@
-// 验收预写：单元测试、集成测试各拆成 2 片并行跑，写法同 test-e2e 的分片。
-// 只读真仓库的 ci.yml，按行为核：模拟各触发下每一片实际调的命令，跑到哪些文件用仓库自己的 vitest list 算。
-// 约定：任务名仍是 test-unit / test-integration，分片用 strategy.matrix 加 vitest 的 --shard i/2。
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { loadCi, needsOf, type ScenarioName } from "../testing/fixtures/ci-workflow-scenario.e2e-helper.ts";
@@ -27,7 +24,6 @@ const SPLIT_JOBS = [
 ] as const;
 const SHARD_NUMBERS = [1, 2] as const;
 const SHARDS = SHARD_NUMBERS.length;
-/** 合并和放行看的三种触发；草稿 PR 也跑单元和集成测试。 */
 const GATED_SCENARIOS = ["pr-normal", "pr-check-adjustment", "merge-group"] as const;
 const TESTING_SCENARIOS: readonly ScenarioName[] = [...GATED_SCENARIOS, "pr-draft"];
 
@@ -51,7 +47,6 @@ function isRed(run: JobRun): boolean {
   return !run.continueOnError && run.steps.some((s) => s.active && !s.continueOnError && s.exitCode !== 0);
 }
 
-/** 一个任务在一种触发下各片合起来跑的文件，跟不分片时的全部文件比。 */
 function coverageProblems(scenario: ScenarioName, jobId: string, project: string): readonly string[] {
   const full = listed(["--project", project]);
   const runs = activeRuns(simulateWorkflow(ci, scenario), jobId);
@@ -113,7 +108,6 @@ const DOC_REPLIES = Object.entries(DOC_FILE).map(([project, file]) => ({
   exitCode: 0,
 }));
 
-/** 纯文档时一片的样子：判范围之后还跑了哪些步骤、把哪些文件交给了 vitest、带没带分片、红没红。 */
 function lightShard(run: JobRun): { readonly stepsAfterScope: number; readonly files: readonly string[]; readonly sharded: boolean; readonly red: boolean } {
   const scopeAt = run.steps.findIndex((s) => s.id === "scope" && s.active);
   const args = vitestArgsOf(run).flat();
@@ -142,7 +136,6 @@ describe("要求 2：纯文档改动走轻量检查，两片里只有一片干�
   });
 });
 
-/** 只让第 n 片的测试命令失败。 */
 const failShard = (n: number) =>
   [`--shard=${String(n)}/${String(SHARDS)}`, `--shard ${String(n)}/${String(SHARDS)}`].map((when) => ({ when, stdout: "", exitCode: 1 }));
 
@@ -153,7 +146,6 @@ describe("要求 3：两片都过 check 才过", () => {
         const runs = activeRuns(simulateWorkflow(ci, scenario, { replies: failShard(shard) }), jobId);
         expect({ scenario, shard, shards: runs.length, red: runs.filter(isRed).length }).toEqual({ scenario, shard, shards: SHARDS, red: 1 });
       }
-      // 矩阵任务的结果由各片汇总：有一片红、被取消，整项就不是 success。
       const required = Object.fromEntries(needsOf(ci.jobs[CHECK_ID]).map((n): [string, NeedResult] => [n, requiredResult(scenario, n)]));
       expect(runGate(ci, scenario, required).red).toBe(false);
       for (const bad of ["failure", "cancelled", "skipped"] as const) {

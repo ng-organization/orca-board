@@ -55,12 +55,6 @@ async function verifyPinnedActionlintVersion(params: {
   }
 }
 
-/**
- * 按顺序查找并核验固定版本 actionlint 可执行文件：
- * 1) 显式参数或 ORCA_BOARD_ACTIONLINT_BIN；
- * 2) 仓内固定版本缓存 node_modules/.cache/orca-board/bin/actionlint；
- * 3) PATH 中的 actionlint（CI 安装到 $RUNNER_TEMP/bin 并写入 GITHUB_PATH）。
- */
 export async function resolveActionlintBinary(params: {
   readonly cwd: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -166,10 +160,6 @@ function parseStrictActionlintOutcome(params: {
   );
 }
 
-/**
- * 调用固定版本 actionlint（显式禁用外部 shellcheck/pyflakes 避免环境漂移）
- * 对指定工作流文件做语法、schema 与表达式静态检查。
- */
 export async function runActionlintOnFiles(params: {
   readonly cwd: string;
   readonly workflowPaths: readonly string[];

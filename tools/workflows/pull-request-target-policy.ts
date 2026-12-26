@@ -3,10 +3,7 @@ import { findDisallowedSecretsInString } from "./expr-scanner.ts";
 import { checkPullRequestTargetSteps } from "./pull-request-target-steps.ts";
 import type { WorkflowViolation } from "./types.ts";
 
-/**
- * 公开仓库自 2026-12-02 起默认拦截 pull_request_target，必须同时在仓库
- * Settings -> Actions -> Policies 显式放行并在此登记，避免新工作流静默 startup_failure。
- */
+// https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/
 export const ALLOWED_PULL_REQUEST_TARGET_WORKFLOWS: ReadonlySet<string> = new Set([
   ".github/workflows/pr-policy-guard.yml",
 ]);
@@ -161,9 +158,6 @@ function checkSinglePullRequestTargetJob(
   checkPullRequestTargetSteps(filePath, jobId, job["steps"], violations);
 }
 
-/**
- * 校验使用 pull_request_target 触发器的工作流白名单与全部安全底线。
- */
 export function checkPullRequestTargetRules(
   filePath: string,
   root: Readonly<Record<string, unknown>>,

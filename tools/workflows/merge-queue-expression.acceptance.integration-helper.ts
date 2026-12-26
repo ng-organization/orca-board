@@ -1,9 +1,3 @@
-// #751 验收测试用：GitHub Actions 表达式（if / ${{ }}）的小型求值器，只覆盖工作流里常见的写法：
-// 上下文取值、字符串/数字/true/false/null、! && || == != < > <= >=、括号，
-// 以及 success() always() failure() cancelled() contains() startsWith() endsWith() format() hashFiles()。
-// #617 起另认对象筛选（needs.*.result）、toJSON() fromJSON() join()，并可指定 success()/failure()/cancelled() 的取值
-// （默认按「前面全部成功」：success() 真、failure() 与 cancelled() 假）。
-// 遇到不认识的写法直接报错，不静默放过。比较、取值按 GitHub 规则不分大小写。
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 
@@ -62,7 +56,6 @@ export function toText(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/** success() / failure() / cancelled() 的取值；always() 恒为真。 */
 export interface StatusFlags {
   readonly success: boolean;
   readonly failure: boolean;
@@ -83,7 +76,6 @@ function valuesOf(value: unknown): readonly unknown[] {
   return rec.success ? Object.values(rec.data) : [];
 }
 
-/** 按 a.b.c 取值；段为 * 时按 GitHub 对象筛选展开成数组（如 needs.*.result）。 */
 export function lookupPath(root: unknown, segments: readonly string[]): unknown {
   let current: unknown = root;
   let filtered: readonly unknown[] | null = null;
@@ -220,7 +212,6 @@ class ExprParser {
   }
 }
 
-/** 按给定上下文求值一条 GitHub Actions 表达式（不含外层 ${{ }}）；status 不给时按前面全部成功算。 */
 export function evaluateExpression(
   expr: string,
   ctx: Readonly<Record<string, unknown>>,

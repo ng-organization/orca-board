@@ -1,11 +1,3 @@
-// #1256 第 2 件：草稿 PR 不跑浏览器那一类；转成正式时自动跑一遍全套；没跑过全套的提交进不了合并队列。
-// 按「每种触发跑哪些任务」的表（tools/testing/fixtures/ci-workflow-plan.e2e-helper.ts）逐格核，只读真仓库的 .github/workflows/ci.yml。
-// 约定：
-//   - 草稿按事件里的 github.event.pull_request.draft 认；转正式靠 pull_request 的 ready_for_review 触发。
-//   - 草稿的 check 照跑，而且一律判红：GitHub 把被跳过的必过检查当成通过，草稿留下绿的或跳过的 check，
-//     转正式后新一遍还没建出来的那几分钟里就能凭它进队列。
-//   - 草稿判红时印出的话里要有：「草稿」「转正式」（或「转成正式」「转为正式」）「自动」「全套」「不要重跑」。
-//     重跑沿用旧事件，永远是草稿。
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { loadCi, needsOf, type ScenarioName } from "../testing/fixtures/ci-workflow-scenario.e2e-helper.ts";
@@ -40,7 +32,6 @@ function activeRuns(scenario: ScenarioName, options: SimulationOptions): readonl
   return simulateWorkflow(ci, scenario, options).filter((run) => run.active);
 }
 
-/** 全部上游同一个结果、照表全部符合、照正式 PR 全部符合，以及从照表符合出发每次改一个任务的结果。 */
 function draftCombinations(): readonly Results[] {
   const base = planned(DRAFT);
   const uniform = ALL_RESULTS.map((result) => Object.fromEntries(UPSTREAM.map((id) => [id, result])));
