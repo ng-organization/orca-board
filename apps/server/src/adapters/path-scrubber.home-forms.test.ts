@@ -33,6 +33,10 @@ describe("主目录遮盖：不管前后接什么都成立", () => {
   });
 
   it.each([
+    `cat /home/./${ACCOUNT}/a.txt`,
+    `cat ../home/./${ACCOUNT}/a.txt`,
+    `cat /home/../home/${ACCOUNT}/a.txt`,
+    `cat ../home/../home/${ACCOUNT}/a.txt`,
     `cat /tmp/x/../../home/${ACCOUNT}/a.txt`,
   ])("路径中间带 ./、../：%s", (text) => {
     expect(hasUnscrubbedHomePath(text)).toBe(true);
@@ -59,7 +63,13 @@ describe("主目录遮盖：普通相对路径原样显示", () => {
   });
 });
 
-describe("主目录遮盖：拼成目录名的写法", () => {
+describe("主目录遮盖：拼成目录名的写法后面接标点", () => {
+  it.each([")", ",", ";", ":", "]", "}", ">", "|", "&"])("后面是 %s", (mark) => {
+    const linux = scrubHomePaths(`/tmp/claude/-home-${ACCOUNT}${mark} x`, LINUX_HOME);
+    const mac = scrubHomePaths(`/tmp/claude/-Users-${ACCOUNT}${mark} x`, MAC_HOME);
+    expect([linux, mac]).toEqual([`/tmp/claude/~${mark} x`, `/tmp/claude/~${mark} x`]);
+  });
+
   it.each([`-home-${ACCOUNT}7-x`, `-home-${ACCOUNT}_x`, `my-home-${ACCOUNT}-tools`])(
     "别的名字不动：%s",
     (text) => {
@@ -78,5 +88,25 @@ describe("主目录遮盖：长串 ./、../ 不变慢", () => {
     const startedAt = performance.now();
     expect(scrubHomePaths(text, LINUX_HOME)).toBe(text);
     expect(performance.now() - startedAt).toBeLessThan(1000);
+  });
+});
+
+describe("主目录遮盖：反斜杠和大小写", () => {
+  it.each([
+    `cat ..\\..\\Users\\${ACCOUNT}\\a.txt`,
+    `cat .\\..\\Users\\${ACCOUNT}\\a.txt`,
+    `cat C:\\tmp\\..\\Users\\${ACCOUNT}\\a.txt`,
+  ])("反斜杠的相对路径：%s", (text) => {
+    expect(hasUnscrubbedHomePath(text)).toBe(true);
+    expect(scrubHomePaths(text, `C:\\Users\\${ACCOUNT}`)).not.toContain(ACCOUNT);
+    expect(scrubHomePaths(text)).not.toContain(ACCOUNT);
+  });
+
+  it.each([
+    `cat ../users/${ACCOUNT}/a.txt`,
+    `cat ../../USERS/${ACCOUNT}/a.txt`,
+    `ls /tmp/claude/-users-${ACCOUNT}-demo/tasks`,
+  ])("自己的主目录不分大小写：%s", (text) => {
+    expect(scrubHomePaths(text, MAC_HOME)).not.toContain(ACCOUNT);
   });
 });
