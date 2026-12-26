@@ -268,14 +268,19 @@ async function watchSentTask(
   existing: WorkGroupMergeTaskRecord | undefined,
   headCommit: string,
   seenInQueue: boolean,
+  moveNote: string | undefined,
 ): Promise<WorkGroupMergeTaskRecord> {
-  const reorder = input.moveForward === true || input.jump === true;
-  if (existing !== undefined && reorder && canReuseWaitingTask(existing, headCommit, input.headCommit)) {
-    deps.watcher.trackAndPoll(existing);
-    return existing;
+  const sameWaiting = existing !== undefined && canReuseWaitingTask(existing, headCommit, input.headCommit);
+  let task: WorkGroupMergeTaskRecord;
+  if (sameWaiting) {
+    task = existing;
+  } else {
+    if (existing !== undefined) deps.watcher.cancelTask(existing.id);
+    task = await recordWaitingMergeTask(deps, input, ctx, headCommit, seenInQueue);
   }
-  if (existing !== undefined) deps.watcher.cancelTask(existing.id);
-  const task = await recordWaitingMergeTask(deps, input, ctx, headCommit, seenInQueue);
+  if (moveNote !== undefined || task.moveNote !== undefined) {
+    task = await setMergeTaskNoteInDoc(deps.watcherDeps, task, moveNote);
+  }
   deps.watcher.trackAndPoll(task);
   return task;
 }
@@ -306,7 +311,8 @@ async function enqueueOrReuseMergeTask(
     return handleAlreadyTerminalPr(deps, ctx, existingWaiting);
   }
   const wantsReorder = input.moveForward === true || input.jump === true;
-  if (existingWaiting !== undefined && !wantsReorder && canReuseWaitingTask(existingWaiting, ctx.inspected.headRefOid, input.headCommit)) {
+  const stillQueued = ctx.inspected.isInMergeQueue || ctx.inspected.autoMergeRequest !== null;
+  if (existingWaiting !== undefined && !wantsReorder && stillQueued && canReuseWaitingTask(existingWaiting, ctx.inspected.headRefOid, input.headCommit)) {
     deps.watcher.trackAndPoll(existingWaiting);
     return { ok: true, output: existingWaiting };
   }
@@ -336,9 +342,8 @@ async function enqueueOrReuseMergeTask(
       return { ok: true, output: await deliverImmediateMerge(deps, ctx, headCommit, meta) };
     }
     const queued = execRes.outcome === "queued" || execRes.outcome === "already_queued";
-    const task = await watchSentTask(deps, input, ctx, existingWaiting, headCommit, queued);
-    if (meta.moveNote === undefined && task.moveNote === undefined) return { ok: true, output: task };
-    return { ok: true, output: await setMergeTaskNoteInDoc(deps.watcherDeps, task, meta.moveNote) };
+    const task = await watchSentTask(deps, input, ctx, existingWaiting, headCommit, queued, meta.moveNote);
+    return { ok: true, output: task };
   } finally {
     await move?.finish(lost);
   }
