@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import {
+  Agent,
   createServer,
   request as httpRequest,
   type IncomingMessage,
@@ -463,25 +464,49 @@ interface PostRecordingProxyHandle {
   readonly close: () => Promise<void>;
 }
 
+function safeDecodePathname(rawUrl: string, base?: string): string {
+  let pathname: string;
+  try {
+    pathname = new URL(rawUrl, base).pathname;
+  } catch (err: unknown) {
+    if (!(err instanceof TypeError)) throw err;
+    const queryOrHashIndex = rawUrl.search(/[?#]/u);
+    pathname = queryOrHashIndex === -1 ? rawUrl : rawUrl.slice(0, queryOrHashIndex);
+  }
+  try {
+    return decodeURIComponent(pathname);
+  } catch (err: unknown) {
+    if (err instanceof URIError) return pathname;
+    throw err;
+  }
+}
+
 function forwardWithPostRecording(
   req: IncomingMessage,
   res: ServerResponse,
   target: URL,
+  agent: Agent,
   postRequests: TimestampedPostRequest[],
   aborters: Set<() => void>,
 ): void {
-  const pathname = decodeURIComponent(new URL(req.url ?? "/", target.origin).pathname);
+  const pathname = safeDecodePathname(req.url ?? "/", target.origin);
   const postRecord: TimestampedPostRequest | null =
     req.method === "POST"
       ? { atMs: monotonicWallMs(), path: pathname, bodyBytes: 0 }
       : null;
   if (postRecord !== null) {
     postRequests.push(postRecord);
-    req.on("data", (chunk: Buffer | string) => {
-      postRecord.bodyBytes += typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.byteLength;
-    });
   }
   const headers: IncomingMessage["headers"] = { ...req.headers, host: target.host };
+  let activeUpstreamRes: IncomingMessage | null = null;
+  const abortBoth = (): void => {
+    aborters.delete(abortBoth);
+    if (activeUpstreamRes !== null && !activeUpstreamRes.destroyed) {
+      activeUpstreamRes.destroy();
+    }
+    if (!upstream.destroyed) upstream.destroy();
+    if (!res.destroyed) res.destroy();
+  };
   const upstream = httpRequest(
     {
       hostname: target.hostname,
@@ -489,23 +514,43 @@ function forwardWithPostRecording(
       method: req.method ?? "GET",
       path: req.url ?? "/",
       headers,
+      agent,
     },
     (upstreamRes) => {
+      activeUpstreamRes = upstreamRes;
+      upstreamRes.once("error", abortBoth);
+      upstreamRes.once("aborted", abortBoth);
+      upstreamRes.once("close", () => {
+        if (!upstreamRes.complete) {
+          abortBoth();
+        }
+      });
+      if (res.destroyed) {
+        abortBoth();
+        return;
+      }
       const outHeaders: OutgoingHttpHeaders = { ...upstreamRes.headers };
       res.writeHead(upstreamRes.statusCode ?? 502, outHeaders);
       upstreamRes.pipe(res);
     },
   );
-  const abortBoth = (): void => {
-    aborters.delete(abortBoth);
-    if (!upstream.destroyed) upstream.destroy();
-    if (!res.destroyed) res.destroy();
-  };
   aborters.add(abortBoth);
-  res.once("close", abortBoth);
+  res.once("error", abortBoth);
+  res.once("close", () => {
+    if (res.writableFinished) {
+      aborters.delete(abortBoth);
+      return;
+    }
+    abortBoth();
+  });
   req.once("error", abortBoth);
   upstream.once("error", abortBoth);
   req.pipe(upstream);
+  if (postRecord !== null) {
+    req.on("data", (chunk: Buffer | string) => {
+      postRecord.bodyBytes += typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.byteLength;
+    });
+  }
 }
 
 async function startPostRecordingProxy(
@@ -513,14 +558,16 @@ async function startPostRecordingProxy(
   postRequests: TimestampedPostRequest[],
 ): Promise<PostRecordingProxyHandle> {
   const target = new URL(targetBaseUrl);
+  const agent = new Agent({ keepAlive: false });
   const aborters = new Set<() => void>();
   const proxyServer: Server = createServer((req, res) => {
-    forwardWithPostRecording(req, res, target, postRequests, aborters);
+    forwardWithPostRecording(req, res, target, agent, postRequests, aborters);
   });
   proxyServer.listen({ port: 0, host: target.hostname });
   await once(proxyServer, "listening");
   const bound = proxyServer.address();
   if (bound === null || typeof bound === "string") {
+    agent.destroy();
     throw new Error("post recording proxy did not bind");
   }
   const origin = `${target.protocol}//${target.hostname}:${String(bound.port)}`;
@@ -528,6 +575,7 @@ async function startPostRecordingProxy(
     origin,
     async close(): Promise<void> {
       for (const abortFn of [...aborters]) abortFn();
+      agent.destroy();
       proxyServer.closeAllConnections();
       await new Promise<void>((resolveClose) => {
         proxyServer.close(() => {
@@ -642,7 +690,7 @@ export async function withReturnBoard(
       if (onBrowserPost !== undefined) {
         page.on("request", (req) => {
           if (req.method() !== "POST") return;
-          const record = { receivedAtMs: monotonicWallMs(), path: decodeURIComponent(new URL(req.url()).pathname) };
+          const record = { receivedAtMs: monotonicWallMs(), path: safeDecodePathname(req.url()) };
           onBrowserPost(record, () => undefined);
         });
       }
