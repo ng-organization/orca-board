@@ -26,53 +26,45 @@ is_in_list() {
   esac
 }
 
-is_no_stateless_rpc() {
-  case "$1" in
-    --no-st|--no-sta|--no-stat|--no-state|--no-statel|--no-statele|--no-stateles|--no-stateless|--no-stateless-|--no-stateless-r|--no-stateless-rp|--no-stateless-rpc)
-      return 0
-      ;;
-    *)
-      return 1
-      ;;
-  esac
-}
-
 has_stateless_rpc() {
   local skip="$1"
   shift
   local idx=0
-  local found=0
-  local skip_opt_val=0
+  local first=1
   local arg
   for arg in "$@"; do
     if [ "$idx" -le "$skip" ]; then
       idx=$((idx + 1))
       continue
     fi
-    if [ "$skip_opt_val" -eq 1 ]; then
-      skip_opt_val=0
-      idx=$((idx + 1))
-      continue
+    if [ "$first" -eq 1 ]; then
+      if [ "$arg" != "--stateless-rpc" ]; then
+        return 1
+      fi
+      first=0
+    else
+      case "$arg" in
+        --no-st*)
+          return 1
+          ;;
+      esac
     fi
-    if [ "$arg" = "--" ]; then
-      break
-    fi
-    case "$arg" in
-      -o|--push-option|--receive-pack|--exec)
-        skip_opt_val=1
-        ;;
-      --stateless-rpc)
-        found=1
-        ;;
-      *)
-        if is_no_stateless_rpc "$arg"; then
-          found=0
-        fi
-        ;;
-    esac
     idx=$((idx + 1))
   done
-  [ "$found" -eq 1 ]
+  [ "$first" -eq 0 ]
+}
+
+has_exec_cmd() {
+  local cmd="$1"
+  local dir
+  local IFS=:
+  for dir in ${PATH:-}; do
+    [ -z "$dir" ] && dir=.
+    if [ -f "${dir}/${cmd}" ] && [ -x "${dir}/${cmd}" ]; then
+      return 0
+    fi
+  done
+  return 1
 }
 
 exec_real_git() {
@@ -271,7 +263,11 @@ for arg in "$@"; do
       ;;
     -p|--paginate|-P|--no-pager|--no-replace-objects|--no-lazy-fetch|--literal-pathspecs|--no-literal-pathspecs|--glob-pathspecs|--no-glob-pathspecs|--noglob-pathspecs|--no-noglob-pathspecs|--icase-pathspecs|--no-icase-pathspecs|--no-optional-locks|--no-advice)
       ;;
-    -v|--version|-h|--help|--html-path|--man-path|--info-path|--exec-path)
+    -h|--help)
+      subcmd_idx="$idx"
+      exec_real_git_clean "$@"
+      ;;
+    -v|--version|--html-path|--man-path|--info-path|--exec-path)
       exec "$real_git" "$@"
       ;;
     --)
@@ -322,7 +318,7 @@ fi
 
 check_alias_chain "$subcmd" ${repo_flags[@]+"${repo_flags[@]}"}
 
-if [ "$is_known_alias" -eq 0 ] && ! is_in_list "git-${subcmd}" "$_exec_names" && ! command -v "git-${subcmd}" >/dev/null 2>&1; then
+if [ "$is_known_alias" -eq 0 ] && ! is_in_list "git-${subcmd}" "$_exec_names" && ! has_exec_cmd "git-${subcmd}"; then
   echo "已拦下不认得的 git 子命令：${subcmd}" >&2
   exit 1
 fi
