@@ -120,14 +120,17 @@ function registerLead(
   deps: LeadRelaunchDeps, request: LeadLaunchRequest, lead: { readonly address: string; readonly dirPath: string; readonly token: string; readonly identity: Identity },
   state: LaunchedRoleRollbackState,
 ): void {
-  const { agentId, terminalId } = buildScopedIds(LOCAL_MACHINE_CODE, parseHerdrAddress(lead.address).rawLocalId);
+  const machineCode = request.target?.machineCode ?? LOCAL_MACHINE_CODE;
+  const hcMachineName = request.target?.hcMachineName ?? LOCAL_MACHINE_CODE;
+  const isLocal = request.target?.isLocal ?? true;
+  const { agentId, terminalId } = buildScopedIds(machineCode, parseHerdrAddress(lead.address).rawLocalId);
   state.agentId = agentId;
   deps.authService.registerPreparedCredential({
     token: lead.token, identity: lead.identity, origin: "restricted_role", boundAgentId: agentId, isWorkerRole: request.role.toolPolicy === "worker",
   });
   state.credentialRegistered = true;
   deps.cleanupTracker.track({
-    groupId: request.groupId, agentId, terminalId, address: lead.address, hcMachineName: LOCAL_MACHINE_CODE, isLocal: true, dirPath: lead.dirPath,
+    groupId: request.groupId, agentId, terminalId, address: lead.address, hcMachineName, isLocal, dirPath: lead.dirPath,
   });
   state.tracked = true;
 }

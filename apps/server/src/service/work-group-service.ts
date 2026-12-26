@@ -112,9 +112,12 @@ class WorkGroupServiceImpl implements WorkGroupService {
       boardService: this.opts.boardService, store: this.opts.store,
       ...(this.opts.authService !== undefined ? { authService: this.opts.authService } : {}),
       ...(this.opts.projectResolver !== undefined ? { projectResolver: this.opts.projectResolver } : {}),
+      ...(this.opts.quoteSync !== undefined ? { quoteSync: this.opts.quoteSync } : {}),
       cleanupTracker: this.cleanupTracker, baseTerminalFlight: this.baseTerminalFlight,
       roles: tables.roles, aiPrograms: tables.aiPrograms, accountBindings: tables.accountBindings,
       localCoreId: this.effectiveLocalCoreId(), getApiBaseUrl: this.opts.getApiBaseUrl ?? (() => ""),
+      ...(this.opts.getRemoteApiBaseUrl !== undefined ? { getRemoteApiBaseUrl: this.opts.getRemoteApiBaseUrl } : {}),
+      ...(this.opts.allowInsecureRemoteSpawnUrl !== undefined ? { allowInsecureRemoteSpawnUrl: this.opts.allowInsecureRemoteSpawnUrl } : {}),
       logger: this.opts.logger, nowIso: ctx.nowIso,
     };
   }

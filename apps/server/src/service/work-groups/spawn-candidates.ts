@@ -17,7 +17,7 @@ import { checkSpawnVendorRules, peerVendorMatches, type SpawnCheckRefusal } from
 import {
   checkRoleAccountCommands, resolveSelectionMachineId, selectAndValidateGeminiTarget, validateRoleAccountBinding,
 } from "../work-group-spawn-wiring.ts";
-import type { MachineLookupContext } from "../work-group-terminal-address.ts";
+import { resolveTerminalRef, type MachineLookupContext } from "../work-group-terminal-address.ts";
 import { collectUsableVendors } from "./spawn-candidate-vendors.ts";
 
 export interface SpawnCandidatesContext {
@@ -111,9 +111,21 @@ function vendorRuleParams(ctx: SpawnCandidatesContext, role: RoleEntry) {
 
 function locateCandidate(ctx: SpawnCandidatesContext, role: RoleEntry): ReturnType<typeof validateSpawnRoleAndTarget> {
   const { boardService, store, nowIso, localCoreId } = ctx.deps;
-  return validateSpawnRoleAndTarget({
+  const located = validateSpawnRoleAndTarget({
     input: ctx.input, role, aiPrograms: ctx.aiPrograms, machines: ctx.listed.machines, boardService, store, nowIso, localCoreId,
   });
+  if (!located.ok) return located;
+  const leadTerminalId = resolveTerminalRef(ctx.roster.leadTerminalId, ctx.machineCtx).terminalId;
+  const colonIdx = leadTerminalId.indexOf(":");
+  const leadMachineCode = colonIdx > 0 ? leadTerminalId.slice(0, colonIdx) : "m1";
+  if (leadMachineCode !== "m1" && located.value.target.machineCode !== leadMachineCode) {
+    const leadDevice = ctx.machineCtx.byCode.get(leadMachineCode);
+    const leadLabel = leadDevice !== undefined ? `${leadDevice.hcMachineName} (${leadMachineCode})` : leadMachineCode;
+    return invalidRole(
+      `Role "${role.id}" must run on the same machine as the work group lead: ${leadLabel}.`,
+    );
+  }
+  return located;
 }
 
 /**

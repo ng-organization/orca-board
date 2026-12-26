@@ -23,7 +23,8 @@ import {
   relaunchQuotaExhaustedLead,
   type QuotaRelaunchThrottle,
 } from "./work-group-supervisor-relaunch.ts";
-import type { MachineLookupContext } from "./work-group-terminal-address.ts";
+import type { ResolvedSpawnTargetMachine } from "./work-group-spawn-checks.ts";
+import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 export interface QuotaScanDeps extends LeadRelaunchWiring {
   readonly herdrClient: HerdrClientPort;
@@ -165,7 +166,7 @@ export async function checkAndRelaunchQuotaLead(params: {
   readonly nowIso: string;
 }): Promise<LeadQuotaCheckOutcome> {
   const { deps, roster, terminals, nowMs, nowIso } = params;
-  const lead = findLeadTerminal(terminals, roster.leadTerminalId);
+  const lead = findLeadTerminal(terminals, roster.leadTerminalId, params.machineCtx);
   const state = lead?.status?.state;
   if (lead === undefined || lead.state !== "live" || (state !== "error" && state !== "done" && state !== "blocked")) {
     return NO_QUOTA_ACTION;
@@ -185,14 +186,32 @@ export async function checkAndRelaunchQuotaLead(params: {
   if (resolved === null) {
     return { handledQuota: true, relaunched: false, notice: buildMissingRoleNotice(roster, lead, verdict.source, nowIso) };
   }
+  const localCoreId = deps.getLocalCoreId();
+  const leadResolved = resolveTerminalRef(lead.address, params.machineCtx);
+  const colonIdx = leadResolved.terminalId.indexOf(":");
+  const leadMachineCode = colonIdx > 0 ? leadResolved.terminalId.slice(0, colonIdx) : LOCAL_MACHINE_CODE;
+  const isLocalLead = leadMachineCode === LOCAL_MACHINE_CODE;
+  const remoteEntry = isLocalLead ? undefined : params.machineCtx.byCode.get(leadMachineCode);
+  const target: ResolvedSpawnTargetMachine = isLocalLead
+    ? { isLocal: true, machineCode: LOCAL_MACHINE_CODE, hcMachineName: LOCAL_MACHINE_CODE, hcMachineId: localCoreId }
+    : {
+        isLocal: false,
+        machineCode: remoteEntry?.machineCode ?? LOCAL_MACHINE_CODE,
+        hcMachineName: remoteEntry?.hcMachineName ?? lead.address.split("/")[0] ?? leadMachineCode,
+        hcMachineId: remoteEntry?.hcMachineId ?? null,
+      };
+  const machineId = isLocalLead
+    ? resolveMasterMachineId(deps.accountBindings, localCoreId)
+    : (remoteEntry?.hcMachineId ?? leadMachineCode);
   const outcome = await relaunchQuotaExhaustedLead({
     roster: mergeLiveGroupMembers(roster, terminals, params.machineCtx),
     inbox: params.inbox,
     leadTerminal: lead,
     leadRole: resolved.leadRole,
     aiProgram: resolved.aiProgram,
-    machineId: resolveMasterMachineId(deps.accountBindings, deps.getLocalCoreId()),
-    localCoreId: deps.getLocalCoreId(), // Current tables, not the pinned ones: they tell which account is the liaison's, and the one liaison follows no group.
+    machineId,
+    target,
+    localCoreId, // Current tables, not the pinned ones: they tell which account is the liaison's, and the one liaison follows no group.
     aiPrograms: deps.aiPrograms, allRoles: deps.roles,
     ...(deps.accountRuntime !== undefined ? { accountRuntime: deps.accountRuntime } : {}),
     accountBindings: deps.accountBindings,

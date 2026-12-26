@@ -5,6 +5,7 @@ import type {
   QuotaWindow,
 } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import { sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 export function normalizeLeadRef(ref: string): string {
   return ref.startsWith("m1:") ? ref.slice(3) : ref;
@@ -13,7 +14,11 @@ export function normalizeLeadRef(ref: string): string {
 export function findLeadTerminal(
   terminals: readonly HerdrTerminal[],
   leadTerminalId: string,
+  machineCtx?: MachineLookupContext,
 ): HerdrTerminal | undefined {
+  if (machineCtx !== undefined) {
+    return terminals.find((terminal) => sameTerminalRef(terminal.address, leadTerminalId, machineCtx));
+  }
   const normalized = normalizeLeadRef(leadTerminalId);
   return terminals.find(
     (terminal) => terminal.address === leadTerminalId || terminal.address === normalized,

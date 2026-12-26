@@ -98,9 +98,9 @@ export function normalizeRoleAccountAliases(
 }
 
 export function isMasterPinnedRole(
-  role: Pick<RoleEntry, "id" | "canSpawnChildren">,
+  role: Pick<RoleEntry, "id" | "layer" | "canSpawnChildren">,
 ): boolean {
-  return role.id === LIAISON_ROLE_ID || role.canSpawnChildren;
+  return role.id === LIAISON_ROLE_ID || (role.layer === 1 && role.canSpawnChildren);
 }
 
 export const RoleKindSchema = z.enum(ROLE_KINDS);
@@ -259,7 +259,7 @@ function checkRoleCandidates(role: RoleEntry, ctx: z.RefinementCtx): void {
       ctx.addIssue({
         code: "custom",
         path: machinePath,
-        message: `${describeRoleCandidate(candidate)} must run on "${LOCAL_MACHINE_CODE}" (liaison and roles with canSpawnChildren=true cannot be pinned to remote machine "${machine}")`,
+        message: `${describeRoleCandidate(candidate)} must run on "${LOCAL_MACHINE_CODE}" (liaison and layer 1 roles with canSpawnChildren=true cannot be pinned to remote machine "${machine}")`,
       });
     }
     const accountPath = roleCandidateIssuePath(role, candidate, ["accountAlias", "invocation", "aiProgram"]);
@@ -336,12 +336,12 @@ export const RoleTableSchema = z
 export type RoleTable = z.infer<typeof RoleTableSchema>;
 
 /**
- * Resolves the target execution machine for a role. Liaison and any role that
- * can spawn children are always pinned to `m1` regardless of the AI program's
- * remote `defaultMachine` (ADR 0026).
+ * Resolves the target execution machine for a role. Liaison and layer-1 roles
+ * that can spawn children (e.g. dispatcher) are always pinned to `m1`
+ * regardless of the AI program's remote `defaultMachine` (ADR 0026, #1854).
  */
 export function resolveRoleTargetMachine(
-  role: Pick<RoleEntry, "id" | "canSpawnChildren" | "machine">,
+  role: Pick<RoleEntry, "id" | "layer" | "canSpawnChildren" | "machine">,
   program: Pick<AiProgramEntry, "defaultMachine">,
 ): string {
   if (isMasterPinnedRole(role)) {

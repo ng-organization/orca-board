@@ -198,7 +198,8 @@ export async function handOverLead(input: LeadHandover): Promise<HandoverResult>
     ...input.prompt, roster: input.roster, inbox: input.inbox,
     members: listRunningMembers(input.roster, { terminals: [...input.terminals], machines: [] }, [input.previous.address]),
   });
-  const launched = await launchReplacementLead(input.deps, input.buildRequest(first));
+  const request = input.buildRequest(first);
+  const launched = await launchReplacementLead(input.deps, request);
   if (!launched.ok) return launched;
   const { lead } = launched;
   input.account.bind(lead.address);
@@ -210,7 +211,7 @@ export async function handOverLead(input: LeadHandover): Promise<HandoverResult>
     // The same way a first lead gets its first message: past its opening dialogs, sent once it takes input, taken up.
     await deliverFirstMessage({
       herdrClient: input.deps.herdrClient, herdrDispatch: input.deps.herdrDispatch, logger: input.deps.logger, address: lead.address,
-      prompt: prompt.text, program: input.program, place: { cwd: input.previous.cwd, machine: LOCAL_MACHINE_CODE },
+      prompt: prompt.text, program: input.program, place: { cwd: input.previous.cwd, machine: request.target?.hcMachineName ?? LOCAL_MACHINE_CODE },
     });
   } catch (err: unknown) {
     return abandonReplacement(input, lead, err);
