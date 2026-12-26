@@ -6,6 +6,7 @@ import {
   type AskAnswerInput,
   type AskItemView,
   type AskPageProps,
+  type AskPickResult,
 } from "./ask-page-view.ts";
 import { AskPageCard } from "./AskPageCard.tsx";
 
@@ -18,9 +19,6 @@ interface ActionFailureState {
   readonly entryKey: string;
 }
 
-export type AskPickResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly reason: "blocked" | "failed" };
 
 function useServerNowMs(serverNow: string): number {
   const [clock, setClock] = useState<{
