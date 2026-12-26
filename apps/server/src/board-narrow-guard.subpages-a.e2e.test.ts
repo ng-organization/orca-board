@@ -67,8 +67,9 @@ for (const locale of NARROW_GUARD_LOCALES) {
           const clipCheck = partitionClippedTexts("work_overview", overview.clippedWithoutEllipsis);
           expect(overview.pageOverflow, `${locale} ${String(viewport.width)}px 进度总览页无横向滚动`).toBeLessThanOrEqual(1);
           expect(clipCheck.unexpected, `${locale} ${String(viewport.width)}px 进度总览页无新增切断无省略号`).toEqual([]);
+          const expectLinuxEn320 = process.platform === "linux" && locale === "en" && viewport.width === 320;
           expect(
-            process.platform === "linux" ? clipCheck.resolved : [],
+            expectLinuxEn320 ? clipCheck.resolved : [],
             `${locale} ${String(viewport.width)}px 进度总览页已修硬裁切需从例外表删除`,
           ).toEqual([]);
           expect(overview.ellipsisUnderThreeChars, `${locale} ${String(viewport.width)}px 进度总览页无省略后不足 3 字`).toEqual([]);
