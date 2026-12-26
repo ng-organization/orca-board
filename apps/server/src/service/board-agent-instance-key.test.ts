@@ -115,6 +115,7 @@ async function runBoard(first: HerdrTerminal, ...later: readonly HerdrTerminal[]
     logger: createNoopLogger(),
     activityThrottleMs: 100,
     crashedAgentRetentionHours: 24,
+    extraKnownCommands: [{ provider: "claude_code", names: ["my-claude"] }],
     machinePollIntervalMs: 60_000,
     now,
   });
@@ -248,4 +249,27 @@ it("AI 崩了、底层不再给前台程序：还是原来那个，instanceKey �
   );
   expect(agents[1]?.status).toBe("error");
   expect(readInstanceKey(agents[1])).toBe(readInstanceKey(agents[0]));
+});
+
+/** 配置文件 known_commands 里自己加的命令起的 AI。 */
+function customTerminal(pid: number): HerdrTerminal {
+  return makeTerminal({
+    argv: ["my-claude"],
+    foreground: { pid, name: "my-claude", argv: ["/opt/bin/my-claude"], cwd: "/repo/demo" },
+  });
+}
+
+it("配置里自己加的命令起的 AI：也有 instanceKey，换了人就变", async () => {
+  const { agents } = await runBoard(customTerminal(4200), customTerminal(4999));
+  const [before, after] = agents.map(readInstanceKey);
+  expect(before).toEqual(expect.any(String));
+  expect(after).toEqual(expect.any(String));
+  expect(after).not.toBe(before);
+});
+
+it("同一终端里从 claude 换成配置里自己加的 AI：不许沿用上一个 AI 的 instanceKey", async () => {
+  const { agents } = await runBoard(makeTerminal(), customTerminal(4999));
+  const [before, after] = agents.map(readInstanceKey);
+  expect(before).toEqual(expect.any(String));
+  expect(after).not.toBe(before);
 });

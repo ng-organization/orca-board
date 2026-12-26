@@ -607,3 +607,126 @@ it("人在看别的 AI 时换了人：切回来原文还看得到，看过离开
   await settleSwAndTimers();
   expect(findMessageArticles(msg), "看过离开以后就删").toHaveLength(0);
 });
+
+it("后台先拒绝、名单后到：人看过离开以后就删，不挡自动换新版", async () => {
+  const user = setupTouchUser();
+  const server = createRosterServer();
+  const scene = await mountDutyScene(server);
+  const msg = "后台先说人不在了的话";
+  server.sendMode = "retryable_error";
+  await queueMessageInDuty(user, msg);
+  server.seatKey = INSTANCE_NEW;
+  server.sendMode = "ok";
+  await settleSwAndTimers(10_000);
+  expect(findMessageArticles(msg)[0]?.textContent).toMatch(UNSENT_OR_MISSING_RE);
+  act(() => { scene.feed().push(dutyUpsert(INSTANCE_NEW)); });
+  await settleSwAndTimers(1_000);
+  expect(server.deliveredTexts()).toEqual([]);
+  expect(findMessageArticles(msg), "还开着这一页，原文留着").toHaveLength(1);
+
+  await tapSwitchAgent(OTHER_AGENT);
+  await settleSwAndTimers();
+  expect(lastUnsentFlag(scene.pageToSwMessages), "看过离开以后没有东西挡着换新版").toBe(false);
+  await tapSwitchAgent(DUTY_AGENT);
+  await settleSwAndTimers();
+  expect(findMessageArticles(msg), "看过离开以后就删").toHaveLength(0);
+});
+
+it("换人以后发给新 AI 的话还在重试：离开那一页只删旧话，新话还看得到，挡着换新版", async () => {
+  const user = setupTouchUser();
+  const server = createRosterServer();
+  const scene = await mountDutyScene(server);
+  const oldMsg = "留给老助手的话";
+  const newMsg = "发给新助手的话";
+  server.sendMode = "retryable_error";
+  await queueMessageInDuty(user, oldMsg);
+  server.seatKey = INSTANCE_NEW;
+  act(() => { scene.feed().push(dutyUpsert(INSTANCE_NEW)); });
+  await settleSwAndTimers(1_000);
+  await queueMessageInDuty(user, newMsg);
+
+  await tapSwitchAgent(OTHER_AGENT);
+  await settleSwAndTimers();
+  const flagAfterLeaving = lastUnsentFlag(scene.pageToSwMessages);
+  await tapSwitchAgent(DUTY_AGENT);
+  await settleSwAndTimers();
+  expect({ flagAfterLeaving, old: findMessageArticles(oldMsg).length, fresh: findMessageArticles(newMsg).length })
+    .toEqual({ flagAfterLeaving: true, old: 0, fresh: 1 });
+  server.sendMode = "ok";
+  await settleSwAndTimers(10_000);
+  expect(server.deliveredTexts()).toEqual([newMsg]);
+});
+
+it("换人以后发给新 AI 的话还在重试，离开那一页又整页重开：新话照旧送到一次，旧话不送", async () => {
+  const user = setupTouchUser();
+  const server = createRosterServer();
+  let roster = makeRosterSnapshot(DUTY_AGENT, INSTANCE_OLD);
+  const scene = await mountConnectedAlertScene({ device: "iphone_standalone", server, get snapshot() { return roster; } });
+  onTestFinished(() => { scene.unmount(); });
+  await tapSwitchAgent(DUTY_AGENT);
+  server.sendMode = "retryable_error";
+  await queueMessageInDuty(user, "留给老助手的话");
+  server.seatKey = INSTANCE_NEW;
+  roster = makeRosterSnapshot(DUTY_AGENT, INSTANCE_NEW);
+  act(() => { scene.feed().push(dutyUpsert(INSTANCE_NEW)); });
+  await settleSwAndTimers(1_000);
+  await queueMessageInDuty(user, "发给新助手的话");
+  await tapSwitchAgent(OTHER_AGENT);
+  await settleSwAndTimers();
+  scene.reopenAtUrl("/");
+  await settleSwAndTimers();
+  server.sendMode = "ok";
+  await settleSwAndTimers(10_000);
+  expect(server.deliveredTexts()).toEqual(["发给新助手的话"]);
+});
+
+it("重试到期、已经标了未送出以后才换人：人看过离开就删，不挡自动换新版", async () => {
+  const user = setupTouchUser();
+  const server = createRosterServer();
+  const scene = await mountDutyScene(server);
+  const msg = "五分钟都没送成的话";
+  server.sendMode = "retryable_error";
+  await queueMessageInDuty(user, msg);
+  await settleSwAndTimers(6 * 60_000);
+  expect(findMessageArticles(msg)[0]?.textContent).not.toMatch(RETRYING_STATUS_RE);
+  server.seatKey = INSTANCE_NEW;
+  act(() => { scene.feed().push(dutyUpsert(INSTANCE_NEW)); });
+  await settleSwAndTimers(1_000);
+  expect(findMessageArticles(msg)).toHaveLength(1);
+  await tapSwitchAgent(OTHER_AGENT);
+  await settleSwAndTimers();
+  expect(lastUnsentFlag(scene.pageToSwMessages)).toBe(false);
+  await tapSwitchAgent(DUTY_AGENT);
+  await settleSwAndTimers();
+  expect(findMessageArticles(msg)).toHaveLength(0);
+});
+
+it("换人后已经标了未送出、又整页重开，交回旧话比名单先到：看过离开就删，不挡自动换新版", async () => {
+  const user = setupTouchUser();
+  const server = createRosterServer();
+  let roster: Segment5BoardEvent | null = makeRosterSnapshot(DUTY_AGENT, INSTANCE_OLD);
+  const scene = await mountConnectedAlertScene({ device: "iphone_standalone", server, get snapshot() { return roster; } });
+  onTestFinished(() => { scene.unmount(); });
+  await tapSwitchAgent(DUTY_AGENT);
+  const msg = "重开前就没送出的话";
+  server.sendMode = "retryable_error";
+  await queueMessageInDuty(user, msg);
+  await tapSwitchAgent(OTHER_AGENT);
+  server.seatKey = INSTANCE_NEW;
+  server.sendMode = "ok";
+  act(() => { scene.feed().push(dutyUpsert(INSTANCE_NEW)); });
+  await settleSwAndTimers(1_000);
+  roster = null;
+  scene.reopenAtUrl("/");
+  await settleSwAndTimers();
+  act(() => { scene.feed().push(makeRosterSnapshot(DUTY_AGENT, INSTANCE_NEW)); });
+  await settleSwAndTimers(1_000);
+
+  await tapSwitchAgent(DUTY_AGENT);
+  await settleSwAndTimers();
+  expect(findMessageArticles(msg), "重开以后原文要能看到一次").toHaveLength(1);
+  await tapSwitchAgent(OTHER_AGENT);
+  await settleSwAndTimers();
+  expect(server.deliveredTexts()).toEqual([]);
+  expect(lastUnsentFlag(scene.pageToSwMessages), "看过离开以后没有东西挡着换新版").toBe(false);
+});
