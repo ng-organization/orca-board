@@ -55,6 +55,11 @@ it("renders loading, empty, and highlighted entry states in zh-CN", () => {
   expect(row.textContent).toContain("读取对话失败");
   expect(row.textContent).toContain("E-7K9M2Q");
   expect(row.textContent).toContain("10 次");
+  expect(row.textContent).not.toContain("burst-1040 process snapshot failed");
+  const toggle = screen.getByRole("button", { name: "查看原因" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
   expect(row.textContent).toContain("burst-1040 process snapshot failed");
 });
 
@@ -200,6 +205,24 @@ it("#1648 多到放不下：少列几个名字，个数照实写", () => {
 
 it("#1648 没有原因码的老记录照旧显示原文", () => {
   const legacy: RecentErrorEntry = { ...SAMPLE_ENTRY, step: "workGroups.refreshRoleCli", summary: RAW_SUMMARY };
-  expect(rowText("zh-CN", legacy)).toContain(RAW_SUMMARY);
-  expect(rowText("zh-CN", SAMPLE_ENTRY)).toContain("burst-1040 process snapshot failed");
+  for (const [entry, expected] of [
+    [legacy, RAW_SUMMARY],
+    [SAMPLE_ENTRY, "burst-1040 process snapshot failed"],
+  ] as const) {
+    render(
+      <RecentErrorsPage
+        locale="zh-CN"
+        state={{ status: "ready", items: [entry], isRefreshing: false, refreshErrorCode: null, refreshErrorDetail: null }}
+        onRetry={vi.fn()}
+      />,
+    );
+    const row = screen.getByTestId(`recent-error-row-${entry.errorId}`);
+    expect(row.textContent).not.toContain(expected);
+    const toggle = screen.getByRole("button", { name: "查看原因" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(row.textContent).toContain(expected);
+    cleanup();
+  }
 });

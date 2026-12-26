@@ -49,6 +49,7 @@ it("对话报错条：「不建议重试」「查看原因」「收起原因」�
   const { rerender } = render(
     <RecentErrorsNavigationContext value={{ openRecentErrors: vi.fn(), notifyRecentError: vi.fn() }}>
       <DetailedErrorAlert
+        key="zh-CN"
         locale="zh-CN"
         detail={{ errorId: ERROR_ID, step: "quota.list", summary: RAW_SUMMARY, retryable: false }}
         testId="alert-zh"
@@ -71,6 +72,7 @@ it("对话报错条：「不建议重试」「查看原因」「收起原因」�
   rerender(
     <RecentErrorsNavigationContext value={{ openRecentErrors: vi.fn(), notifyRecentError: vi.fn() }}>
       <DetailedErrorAlert
+        key="en"
         locale="en"
         detail={{ errorId: ERROR_ID, step: "quota.list", summary: RAW_SUMMARY, retryable: false }}
         testId="alert-en"
