@@ -10,8 +10,9 @@ const BUILTIN_MERGE_STRATEGIES = [
   "subtree",
 ] as const;
 
-it("bisect：view 与 visualize（带或不带参数）一律拒绝；start、good、bad、log、reset 照常放行", () => {
+it("bisect：run、view 与 visualize（带或不带参数）一律拒绝；start、good、bad、log、reset 照常放行", () => {
   for (const args of [
+    ["bisect", "run", "make"],
     ["bisect", "view"],
     ["bisect", "view", "HEAD~2..HEAD"],
     ["bisect", "visualize"],
