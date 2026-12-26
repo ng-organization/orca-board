@@ -1,4 +1,1 @@
-export {
-  splitPlainTextHttpUrls,
-  type PlainTextSegment,
-} from "../shared/markdown/plain-text-http-urls.ts";
+export { splitPlainTextHttpUrls } from "../shared/markdown/plain-text-http-urls.ts";

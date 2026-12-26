@@ -7,44 +7,78 @@ const HTTP_SCHEME_PREFIX = /^https?:\/\//iu;
 const HTTP_SCHEME_START_RE = /https?:\/\//giu;
 const HIDDEN_OR_CONTROL_CHAR_RE = /[\p{Cc}\p{Cf}]/u;
 const HARD_STOP_CHAR_RE =
-  /[\s<>"'`\p{Pi}\p{Pf}\u00b7\u2013-\u2015\u2026\u3000-\u303f\uff00-\uffef\u3040-\u30ff\uac00-\ud7af]/u;
+  /[\s<>"`\p{Pi}\p{Pf}\u00b7\u2013-\u2015\u2026\u3000-\u303f\uff00-\uffef\u3040-\u30ff\uac00-\ud7af]/u;
 const HAN_CHAR_RE = /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/u;
-const TRAILING_ASCII_PUNCT_RE = /[.,;:!?*_~]/u;
+const TRAILING_ASCII_PUNCT_RE = /[.,;:!?*_~']/u;
 const UNICODE_PUNCT_RE = /\p{P}/u;
 
-function countChar(text: string, ch: string): number {
-  let count = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    if (text[i] === ch) count += 1;
-  }
-  return count;
+interface BracketBalance {
+  openParen: number;
+  closeParen: number;
+  openBracket: number;
+  closeBracket: number;
+  openBrace: number;
+  closeBrace: number;
 }
 
-function isUnmatchedClosingBracket(text: string, ch: string): boolean {
-  if (ch === ")") return countChar(text, ")") > countChar(text, "(");
-  if (ch === "]") return countChar(text, "]") > countChar(text, "[");
-  if (ch === "}") return countChar(text, "}") > countChar(text, "{");
+function countBracketBalance(text: string): BracketBalance {
+  const balance: BracketBalance = {
+    openParen: 0,
+    closeParen: 0,
+    openBracket: 0,
+    closeBracket: 0,
+    openBrace: 0,
+    closeBrace: 0,
+  };
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "(") balance.openParen += 1;
+    else if (ch === ")") balance.closeParen += 1;
+    else if (ch === "[") balance.openBracket += 1;
+    else if (ch === "]") balance.closeBracket += 1;
+    else if (ch === "{") balance.openBrace += 1;
+    else if (ch === "}") balance.closeBrace += 1;
+  }
+  return balance;
+}
+
+function consumeUnmatchedClosingBracket(balance: BracketBalance, ch: string): boolean {
+  if (ch === ")" && balance.closeParen > balance.openParen) {
+    balance.closeParen -= 1;
+    return true;
+  }
+  if (ch === "]" && balance.closeBracket > balance.openBracket) {
+    balance.closeBracket -= 1;
+    return true;
+  }
+  if (ch === "}" && balance.closeBrace > balance.openBrace) {
+    balance.closeBrace -= 1;
+    return true;
+  }
   return false;
 }
 
-function isTrailingUrlPunctuation(text: string, ch: string): boolean {
+function isTrailingUrlPunctuation(balance: BracketBalance, ch: string): boolean {
   if (TRAILING_ASCII_PUNCT_RE.test(ch)) return true;
-  if (isUnmatchedClosingBracket(text, ch)) return true;
+  if (consumeUnmatchedClosingBracket(balance, ch)) return true;
   const code = ch.codePointAt(0) ?? 0;
   return code > 0x7f && UNICODE_PUNCT_RE.test(ch);
 }
 
-function trimTrailingUrlPunctuation(raw: string): string {
+/** Trims trailing punctuation and unmatched closing brackets from a raw URL in O(n) time. */
+export function trimTrailingUrlPunctuation(raw: string): string {
+  const balance = countBracketBalance(raw);
   let end = raw.length;
   while (end > 0) {
     const ch = raw[end - 1];
-    if (ch === undefined || !isTrailingUrlPunctuation(raw.slice(0, end), ch)) break;
+    if (ch === undefined || !isTrailingUrlPunctuation(balance, ch)) break;
     end -= 1;
   }
   return raw.slice(0, end);
 }
 
-function isSafePlainTextHttpUrl(rawUrl: string): boolean {
+/** Checks whether a candidate bare http/https URL is structurally safe and valid. */
+export function isSafePlainTextHttpUrl(rawUrl: string): boolean {
   const trimmed = rawUrl.trim();
   if (
     trimmed.length === 0 ||
@@ -71,7 +105,7 @@ function pushTextSegment(segments: PlainTextSegment[], value: string): void {
   }
 }
 
-interface UrlScanState {
+export interface UrlScanState {
   seenRootSlash: boolean;
   hasPathSegment: boolean;
   inQueryOrHash: boolean;
@@ -79,7 +113,19 @@ interface UrlScanState {
   prevChar: string;
 }
 
-function advanceUrlScanState(state: UrlScanState, ch: string): boolean {
+/** Creates an initial state object for incremental bare URL scanning. */
+export function createUrlScanState(): UrlScanState {
+  return {
+    seenRootSlash: false,
+    hasPathSegment: false,
+    inQueryOrHash: false,
+    inAllowedHan: false,
+    prevChar: "",
+  };
+}
+
+/** Advances the bare URL scanner by one character, returning false when the URL must stop. */
+export function advanceUrlScanState(state: UrlScanState, ch: string): boolean {
   if (HARD_STOP_CHAR_RE.test(ch)) return false;
   if (HAN_CHAR_RE.test(ch)) {
     const canStartHan = (state.prevChar === "/" && state.hasPathSegment) || state.prevChar === "=";
@@ -113,13 +159,7 @@ function updateNonHanScanState(state: UrlScanState, ch: string): void {
  * continuing across consecutive Han characters.
  */
 function scanPlainTextUrlEnd(text: string, schemeEnd: number): number {
-  const state: UrlScanState = {
-    seenRootSlash: false,
-    hasPathSegment: false,
-    inQueryOrHash: false,
-    inAllowedHan: false,
-    prevChar: "",
-  };
+  const state = createUrlScanState();
   let i = schemeEnd;
   while (i < text.length) {
     const ch = String.fromCodePoint(text.codePointAt(i) ?? 0);
@@ -137,19 +177,26 @@ export function splitPlainTextHttpUrls(
   const wrapSet = wrapOffsets !== undefined && wrapOffsets.length > 0 ? new Set(wrapOffsets) : null;
   const segments: PlainTextSegment[] = [];
   let cursor = 0;
+  let skipUntil = 0;
   for (const match of text.matchAll(HTTP_SCHEME_START_RE)) {
     const start = match.index;
-    if (start < cursor) continue;
+    if (start < cursor || start < skipUntil) continue;
     const prevChar = start > 0 ? text.charAt(start - 1) : "";
     if (/[A-Za-z0-9]/u.test(prevChar)) continue;
     const schemeEnd = start + match[0].length;
     const rawEnd = scanPlainTextUrlEnd(text, schemeEnd);
-    if (rawEnd <= schemeEnd) continue;
+    if (rawEnd <= schemeEnd) {
+      skipUntil = Math.max(skipUntil, schemeEnd);
+      continue;
+    }
     const rawMatch = text.slice(start, rawEnd);
     const candidate = trimTrailingUrlPunctuation(rawMatch);
     const end = start + candidate.length;
     if (wrapSet?.has(rawEnd) === true) continue;
-    if (!isSafePlainTextHttpUrl(candidate)) continue;
+    if (!isSafePlainTextHttpUrl(candidate)) {
+      skipUntil = Math.max(skipUntil, rawEnd);
+      continue;
+    }
     pushTextSegment(segments, text.slice(cursor, start));
     segments.push({ kind: "url", value: candidate });
     cursor = end;
