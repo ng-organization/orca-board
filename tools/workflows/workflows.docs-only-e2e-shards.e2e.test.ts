@@ -21,14 +21,16 @@ import {
 import { requiredResult } from "../testing/fixtures/ci-workflow-plan.e2e-helper.ts";
 import {
   REPO_ROOT,
+  interpolateIn,
+  layerEnv,
   loadCi,
   needsOf,
   type ScenarioName,
 } from "../testing/fixtures/ci-workflow-scenario.e2e-helper.ts";
 
 const LIST_SCRIPT = "tools/testing/runner-isolation/doc-reading-tests.ts";
-const SHARD_COUNT = 6;
-const SHARD_INDICES = [1, 2, 3, 4, 5, 6] as const;
+const SHARD_COUNT = 8;
+const SHARD_INDICES = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 const DOCS_SCENARIOS = ["pr-normal", "pr-check-adjustment", "merge-group"] as const;
 const SYNTHETIC_E2E_DOC_LIST: readonly string[] = [
   "apps/server/src/board-observed-question-keys.adr.e2e.test.ts",
@@ -49,11 +51,19 @@ const RawE2eJobSchema = z.object({
   jobs: z.object({
     "test-e2e": z.object({
       "timeout-minutes": z.number(),
+      env: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
       strategy: z.object({
         matrix: z.object({ shard: z.array(z.number()) }),
         "fail-fast": z.boolean().optional(),
         "max-parallel": z.number().optional(),
       }),
+      steps: z.array(
+        z.object({
+          name: z.string().optional(),
+          if: z.string().optional(),
+          run: z.string().optional(),
+        }),
+      ),
     }),
   }),
 });
@@ -152,8 +162,8 @@ function compareShardCoverage(expectedFiles: readonly string[], runs: readonly J
   return problems;
 }
 
-describe("docs-only test-e2e six-shard execution", () => {
-  it("keeps test-e2e on 6 parallel shards with timeout-minutes unchanged at 12", () => {
+describe("docs-only test-e2e eight-shard execution", () => {
+  it("keeps test-e2e on 8 parallel shards with timeout-minutes unchanged at 12", () => {
     const e2e = RawE2eJobSchema.parse(ci.root).jobs["test-e2e"];
     expect({
       shards: e2e.strategy.matrix.shard,
@@ -168,7 +178,50 @@ describe("docs-only test-e2e six-shard execution", () => {
     });
   });
 
-  it("splits docs-only e2e tests across all 6 shards matching the full list with no gaps or duplicates", () => {
+  it("keeps matrix.shard length, env shard count, full-run and docs-only denominators aligned", () => {
+    const e2e = RawE2eJobSchema.parse(ci.root).jobs["test-e2e"];
+    const shards = e2e.strategy.matrix.shard;
+    const expectedCount = shards.length;
+    expect(expectedCount).toBe(SHARD_COUNT);
+    expect(e2e.env?.["E2E_SHARD_COUNT"]).toBe(String(expectedCount));
+
+    const testSteps = e2e.steps.filter((step) => step.run?.includes("--shard=") === true);
+    const fullSteps = testSteps.filter((step) => step.if?.includes("scope != 'docs'") === true);
+    const docsSteps = testSteps.filter((step) => step.if?.includes("scope == 'docs'") === true);
+    expect(fullSteps).toHaveLength(1);
+    expect(docsSteps).toHaveLength(1);
+
+    const problems: string[] = [];
+    for (const [kind, step] of [["full", fullSteps[0]], ["docs", docsSteps[0]]] as const) {
+      if (step === undefined) continue;
+      for (const shard of shards) {
+        const base = {
+          scenario: "merge-group" as const,
+          needs: {},
+          matrix: { shard },
+          strategy: {},
+          steps: {},
+          env: {},
+          status: { success: true, failure: false, cancelled: false },
+        };
+        const scope = { ...base, env: layerEnv([ci.env, ci.jobs["test-e2e"]?.env], base) };
+        const renderedName = interpolateIn(step.name ?? "", scope);
+        const renderedRun = interpolateIn(step.run ?? "", scope);
+        const expectedToken = `${String(shard)}/${String(expectedCount)}`;
+        const nameMatches = [...renderedName.matchAll(/shard\s+(\d+\/\d+)/gu)].map((match) => match[1]);
+        const runMatches = [...renderedRun.matchAll(/--shard=(\d+\/\d+)/gu)].map((match) => match[1]);
+        if (nameMatches.length === 0 || nameMatches.some((token) => token !== expectedToken)) {
+          problems.push(`${kind} shard ${String(shard)} name mismatch: ${renderedName}`);
+        }
+        if (runMatches.length === 0 || runMatches.some((token) => token !== expectedToken)) {
+          problems.push(`${kind} shard ${String(shard)} run mismatch: ${renderedRun}`);
+        }
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it("splits docs-only e2e tests across all 8 shards matching the full list with no gaps or duplicates", () => {
     const replies = [listReply(`${SYNTHETIC_E2E_DOC_LIST.join("\n")}\n`, 0)];
     const problems = DOCS_SCENARIOS.flatMap((scenario) => {
       const runs = e2eRuns(scenario, { scopeOutput: "docs", replies });
@@ -177,7 +230,7 @@ describe("docs-only test-e2e six-shard execution", () => {
     expect(problems).toEqual([]);
   });
 
-  it("covers the exact real doc-reading-tests.ts --project e2e list across the 6 shards", () => {
+  it("covers the exact real doc-reading-tests.ts --project e2e list across the 8 shards", () => {
     const docFiles = realE2eDocList();
     expect(docFiles.length).toBeGreaterThan(0);
     const runs = e2eRuns("merge-group", {
@@ -224,8 +277,8 @@ describe("docs-only test-e2e six-shard execution", () => {
       scopeOutput: "docs",
       replies: [
         listReply(`${SYNTHETIC_E2E_DOC_LIST.join("\n")}\n`, 0),
-        { when: "--shard=4/6", stdout: "", exitCode: 1 },
-        { when: "--shard 4/6", stdout: "", exitCode: 1 },
+        { when: `--shard=4/${String(SHARD_COUNT)}`, stdout: "", exitCode: 1 },
+        { when: `--shard 4/${String(SHARD_COUNT)}`, stdout: "", exitCode: 1 },
       ],
     });
     expect(failingShard.filter(isRed)).toHaveLength(1);

@@ -5,8 +5,11 @@
 // 假数据照 GitHub 上真的纯文档运行抄，认纯文档用得上的两样都给了，用哪样都行：
 //   日志里装依赖之前那行 `scope=docs：…` / `scope=full：…`；listJobs 返回的 steps（步骤名和结论）。
 // 纯文档时只有第 1 片（没分片的任务就是它自己）跑读文档的测试，别的片本来就不跑。
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import {
   DEFAULT_SETTINGS,
@@ -26,6 +29,11 @@ import { main } from "./slow-tests.ts";
 type Scope = "docs" | "full";
 type FakeJob = ReturnType<typeof rawJob>;
 
+const E2E_SHARDS = z
+  .object({ jobs: z.object({ "test-e2e": z.object({ strategy: z.object({ matrix: z.object({ shard: z.array(z.number().int().positive()).min(1) }) }) }) }) })
+  .parse(parseYaml(readFileSync(resolve(import.meta.dirname, "../../../.github/workflows/ci.yml"), "utf8")))
+  .jobs["test-e2e"].strategy.matrix.shard;
+const E2E_SHARD_COUNT = E2E_SHARDS.length;
 const SCOPE_LINES: Readonly<Record<Scope, string>> = {
   docs: "scope=docs：改动的 1 个文件全是真实文档",
   full: "scope=full：改到了真实文档以外的 3 个文件，例如 packages/sample/src/a.ts",
@@ -63,7 +71,7 @@ function shardJob(spec: ShardSpec): FakeJob {
   const log = ran ? job({ project, speed, files }).log : "2026-01-01T00:00:01.0000000Z Post job cleanup.\n";
   const suffix = shard === null ? "" : ` (${String(shard)})`;
   const made = rawJob(`test-${project}${suffix}`, "success", scoped(scope, log));
-  const total = project === "e2e" ? 6 : 2;
+  const total = project === "e2e" ? E2E_SHARD_COUNT : 2;
   const fullStep = shard === null ? `Test (${project})` : `Test (${project} shard ${String(shard)}/${String(total)})`;
   const steps = [
     ["Decide test scope (docs-only or full)", true],
@@ -83,7 +91,7 @@ function ciRun(scope: Scope, split: boolean, speed = 1, tests: readonly FakeTest
   return run([
     ...halves.map((shard) => shardJob({ scope, project: "unit", shard, speed, tests })),
     ...halves.map((shard) => shardJob({ scope, project: "integration", shard, speed })),
-    ...[1, 2, 3, 4, 5, 6].map((shard) => shardJob({ scope, project: "e2e", shard, speed })),
+    ...E2E_SHARDS.map((shard) => shardJob({ scope, project: "e2e", shard, speed })),
   ]);
 }
 
@@ -158,7 +166,7 @@ describe("标准 1：夹一遍纯文档的检查，清单照样出得来", () =>
     const result = await report(source, 3);
 
     expect(result.runsUsed).toEqual([first.id, second.id, third.id]);
-    expect(notRun).toHaveLength(split ? 7 : 5);
+    expect(notRun).toHaveLength((E2E_SHARD_COUNT - 1) + (split ? 2 : 0));
     // 原因只核写没写明「纯文档」，整句怎么写随实现。
     const skipped = result.skippedJobs.map((entry) => ({ ...entry, reason: entry.reason.includes("纯文档") ? "纯文档" : entry.reason }));
     expect(skipped).toEqual(expect.arrayContaining(notRun.map(({ id, name }) => ({ runId: docs.id, jobId: id, name, reason: "纯文档" }))));

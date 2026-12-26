@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { BaseSequencer } from "vitest/node";
 import { z } from "zod";
+import { loadCi } from "../fixtures/ci-workflow-scenario.e2e-helper.ts";
 import E2eDurationSequencer, {
   E2E_SHARD_DURATIONS_PATH,
   assignE2eShards,
@@ -23,7 +24,9 @@ import {
 
 const VITEST_BIN = join(REPO_ROOT, "node_modules", ".bin", "vitest");
 const UPDATE_SCRIPT = join(import.meta.dirname, "update-e2e-shard-durations.ts");
-const SHARD_COUNT = 6;
+const SHARD_COUNT = z
+  .object({ shard: z.array(z.number().int().positive()).min(1) })
+  .parse(loadCi().jobs["test-e2e"]?.strategy?.matrix).shard.length;
 const FILE_LIST_PREFIX = "[e2e] ";
 
 const vitestConfigModuleSchema = z.object({
@@ -116,7 +119,7 @@ describe("vitest.config.ts 与 Vitest 5.1.1 CLI 接线", () => {
     expect(E2eDurationSequencer.prototype instanceof BaseSequencer).toBe(true);
   });
 
-  it("真实 vitest list --project e2e --shard=1..6 与无分片全量一致且遵循按用时分片", async () => {
+  it(`真实 vitest list --project e2e --shard=1..${String(SHARD_COUNT)} 与无分片全量一致且遵循按用时分片`, async () => {
     const [allViaCli, actualShards] = await Promise.all([
       listE2eFilesViaCli([]),
       listAllShardsViaCli([]),
@@ -136,7 +139,7 @@ describe("vitest.config.ts 与 Vitest 5.1.1 CLI 接线", () => {
     expect(actualShards).toEqual(expectedShards);
   });
 
-  it("真实 vitest list 只改文档子集 --shard=1..6 并集与子集一份不差、一份不重", async () => {
+  it(`真实 vitest list 只改文档子集 --shard=1..${String(SHARD_COUNT)} 并集与子集一份不差、一份不重`, async () => {
     const docFiles = listDocReadingE2eFiles();
     expect(docFiles.length).toBeGreaterThanOrEqual(SHARD_COUNT);
     const actualShards = await listAllShardsViaCli(docFiles);

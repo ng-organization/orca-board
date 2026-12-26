@@ -36,8 +36,7 @@ const ConcurrencySchema = z.object({
   group: z.string().min(1),
   "cancel-in-progress": z.union([z.boolean(), z.string()]),
 });
-const ShardMatrixSchema = z.object({ shard: z.array(z.unknown()).min(6) });
-
+const E2eShardMatrixSchema = z.object({ shard: z.array(z.number().int().positive()).min(6) });
 const ci = loadCi();
 const CHECK_ID = checkJobIds(ci)[0] ?? "check";
 const UPSTREAM_JOBS = needsOf(ci.jobs[CHECK_ID]);
@@ -284,7 +283,7 @@ describe("#1107 验收标准 4：PR 并发去重不误杀队列与主干", () =>
 });
 
 describe("#1107 验收标准 5：检查与测试一条不少、策略合规与超时上限", () => {
-  it("验收标准 5：保留 15 项静态检查、git hooks 核对、unit / integration / e2e（6 分片），策略零违规且 action 钉 SHA 与超时受控", () => {
+  it("验收标准 5：保留 15 项静态检查、git hooks 核对、unit / integration / e2e（分片矩阵），策略零违规且 action 钉 SHA 与超时受控", () => {
     const staticJob = ci.jobs["static"];
     const e2eJob = ci.jobs["test-e2e"];
     const problems: string[] = [
@@ -300,8 +299,21 @@ describe("#1107 验收标准 5：检查与测试一条不少、策略合规与�
     ];
     if (!hasActiveStep(ci.jobs["test-unit"], /--project\s+unit\b/u)) problems.push("test-unit 缺少 --project unit");
     if (!hasActiveStep(ci.jobs["test-integration"], /--project\s+integration\b/u)) problems.push("test-integration 缺少 --project integration");
-    if (!ShardMatrixSchema.safeParse(e2eJob?.strategy?.matrix).success || !hasActiveStep(e2eJob, /--project\s+e2e\b[\s\S]*--shard=/u)) {
-      problems.push("test-e2e 缺少 6 分片矩阵或 --project e2e --shard=");
+    const parsedMatrix = E2eShardMatrixSchema.safeParse(e2eJob?.strategy?.matrix);
+    if (!parsedMatrix.success || !hasActiveStep(e2eJob, /--project\s+e2e\b[\s\S]*--shard=/u)) {
+      problems.push("test-e2e 缺少合法分片矩阵或 --project e2e --shard=");
+    } else {
+      const expectedCount = parsedMatrix.data.shard.length;
+      const baseScope: Scope = { scenario: "merge-group", needs: {}, matrix: {}, strategy: {}, steps: {}, env: {}, status: { success: true, failure: false, cancelled: false } };
+      const env = layerEnv([ci.env, e2eJob?.env], baseScope);
+      for (const step of e2eJob?.steps ?? []) {
+        if (step.run?.includes("--shard=") !== true) continue;
+        const rendered = interpolateIn(step.run, { ...baseScope, matrix: { shard: parsedMatrix.data.shard[0] ?? 1 }, env });
+        const denoms = [...rendered.matchAll(/--shard=\d+\/(\d+)/gu)].map((match) => match[1]);
+        if (denoms.length === 0 || denoms.some((denom) => denom !== String(expectedCount))) {
+          problems.push(`test-e2e 步骤「${step.name ?? ""}」分片分母与矩阵长度 ${String(expectedCount)} 不一致：${rendered}`);
+        }
+      }
     }
     expect(problems).toEqual([]);
   });
