@@ -2,7 +2,6 @@ import {
   advanceUrlScanState,
   createUrlScanState,
   isSafePlainTextHttpUrl,
-  splitPlainTextUrls,
   trimTrailingUrlPunctuation,
 } from "./plain-text-http-urls.ts";
 
@@ -336,71 +335,164 @@ function createPlainTextUrlFromMarkdownExtension(): FromMarkdownExtension {
   };
 }
 
-function stripGfmAutolinkTransform(extension: unknown): void {
+type MdastTransform = (tree: MdastNode) => void;
+
+const HTTP_OR_WWW_START_RE = /https?:\/\/|www\./giu;
+
+function collectGfmAutolinkExtensions(extension: unknown, matches: object[]): void {
   if (Array.isArray(extension)) {
-    for (const item of extension) stripGfmAutolinkTransform(item);
+    for (const item of extension) collectGfmAutolinkExtensions(item, matches);
     return;
   }
   if (typeof extension !== "object" || extension === null) return;
-  const transforms: unknown = Reflect.get(extension, "transforms");
-  if (!Array.isArray(transforms)) return;
-  const filtered = transforms.filter(
-    (fn: unknown) => typeof fn !== "function" || fn.name !== "transformGfmAutolinkLiterals",
-  );
-  if (filtered.length !== transforms.length) {
-    Reflect.set(extension, "transforms", filtered);
+  const enter: unknown = Reflect.get(extension, "enter");
+  if (typeof enter === "object" && enter !== null && Object.hasOwn(enter, "literalAutolink")) {
+    matches.push(extension);
   }
 }
 
-function textToFallbackNodes(text: string): MdastNode[] | null {
-  const segments = splitPlainTextUrls(text, { allowWww: true });
-  if (!segments.some((segment) => segment.kind !== "text")) return null;
-  return segments.map((segment): MdastNode => {
-    if (segment.kind === "http") {
-      return {
-        type: "link",
-        title: null,
-        url: segment.value,
-        data: { hProperties: { href: segment.value } },
-        children: [{ type: "text", value: segment.value }],
-      };
-    }
-    if (segment.kind === "www") {
-      return {
-        type: "link",
-        title: null,
-        url: `http://${segment.value}`,
-        children: [{ type: "text", value: segment.value }],
-      };
-    }
-    return { type: "text", value: segment.value };
-  });
+function extractGfmAutolinkTransform(extensions: unknown): MdastTransform {
+  const matches: object[] = [];
+  collectGfmAutolinkExtensions(extensions, matches);
+  if (matches.length !== 1) {
+    throw new Error(
+      `Expected exactly 1 GFM literalAutolink extension in fromMarkdownExtensions, found ${String(matches.length)}`,
+    );
+  }
+  const target = matches[0];
+  if (target === undefined) {
+    throw new Error("GFM literalAutolink extension missing");
+  }
+  const transforms: unknown = Reflect.get(target, "transforms");
+  if (!Array.isArray(transforms) || transforms.length !== 1 || typeof transforms[0] !== "function") {
+    const count = Array.isArray(transforms) ? String(transforms.length) : "none";
+    throw new Error(
+      `Expected exactly 1 transform function on GFM literalAutolink extension, found ${count}`,
+    );
+  }
+  const transformFn: unknown = transforms[0];
+  if (typeof transformFn !== "function") {
+    throw new Error("Expected GFM literalAutolink transform to be a function");
+  }
+  Reflect.set(target, "transforms", []);
+  return (tree: MdastNode): void => {
+    Reflect.apply(transformFn, undefined, [tree]);
+  };
 }
 
-function transformPlainTextUrlNodes(node: MdastNode): void {
+interface FallbackSegment {
+  readonly kind: "text" | "http" | "www" | "rejected";
+  readonly value: string;
+}
+
+function scanFallbackCandidateEnd(text: string, schemeEnd: number): number {
+  const scanState = createUrlScanState();
+  let index = schemeEnd;
+  while (index < text.length) {
+    const ch = String.fromCodePoint(text.codePointAt(index) ?? 0);
+    if (!advanceUrlScanState(scanState, ch)) break;
+    index += ch.length;
+  }
+  return index;
+}
+
+function resolveFallbackSegment(
+  text: string,
+  start: number,
+  prefix: string,
+): { readonly segment: FallbackSegment; readonly end: number } | null {
+  const prevCode = start > 0 ? (text.codePointAt(start - 1) ?? null) : null;
+  if (!previousAllowed(prevCode)) return null;
+  const schemeEnd = start + prefix.length;
+  const rawEnd = scanFallbackCandidateEnd(text, schemeEnd);
+  if (rawEnd <= schemeEnd) {
+    return { segment: { kind: "rejected", value: prefix }, end: schemeEnd };
+  }
+  const raw = text.slice(start, rawEnd);
+  const result: CandidateScanResult = { kind: "http", trimmedLength: 0, accepted: false };
+  if (!evaluateCandidate(raw, result) || !result.accepted) {
+    return { segment: { kind: "rejected", value: raw }, end: rawEnd };
+  }
+  const accepted = raw.slice(0, result.trimmedLength);
+  return { segment: { kind: result.kind, value: accepted }, end: start + accepted.length };
+}
+
+function splitFallbackText(text: string): FallbackSegment[] | null {
+  const segments: FallbackSegment[] = [];
+  let cursor = 0;
+  let foundUrl = false;
+  for (const match of text.matchAll(HTTP_OR_WWW_START_RE)) {
+    const start = match.index;
+    if (start < cursor) continue;
+    const resolved = resolveFallbackSegment(text, start, match[0]);
+    if (resolved === null) continue;
+    foundUrl = true;
+    if (start > cursor) {
+      segments.push({ kind: "text", value: text.slice(cursor, start) });
+    }
+    segments.push(resolved.segment);
+    cursor = resolved.end;
+  }
+  if (!foundUrl) return null;
+  if (cursor < text.length) {
+    segments.push({ kind: "text", value: text.slice(cursor) });
+  }
+  return segments;
+}
+
+function fallbackSegmentToNode(segment: FallbackSegment): MdastNode {
+  if (segment.kind === "http") {
+    return {
+      type: "link",
+      title: null,
+      url: segment.value,
+      data: { hProperties: { href: segment.value } },
+      children: [{ type: "text", value: segment.value }],
+    };
+  }
+  if (segment.kind === "www") {
+    return {
+      type: "link",
+      title: null,
+      url: `http://${segment.value}`,
+      children: [{ type: "text", value: segment.value }],
+    };
+  }
+  if (segment.kind === "rejected") {
+    return { type: REJECTED_URL_TOKEN, value: segment.value };
+  }
+  return { type: "text", value: segment.value };
+}
+
+function replaceAndProtectUrlNodes(node: MdastNode): void {
   if (node.children === undefined) return;
   const next: MdastNode[] = [];
   let changed = false;
   for (const child of node.children) {
-    if (child.type === REJECTED_URL_TOKEN) {
-      child.type = "text";
-      next.push(child);
-    } else if (child.type === "text" && typeof child.value === "string") {
-      const replaced = textToFallbackNodes(child.value);
-      if (replaced !== null) {
-        next.push(...replaced);
+    if (child.type === "text" && typeof child.value === "string") {
+      const segments = splitFallbackText(child.value);
+      if (segments !== null) {
+        next.push(...segments.map(fallbackSegmentToNode));
         changed = true;
-      } else {
-        next.push(child);
+        continue;
       }
-    } else {
-      if (!SKIP_FALLBACK_TYPES.has(child.type ?? "")) {
-        transformPlainTextUrlNodes(child);
-      }
-      next.push(child);
+    } else if (child.type !== REJECTED_URL_TOKEN && !SKIP_FALLBACK_TYPES.has(child.type ?? "")) {
+      replaceAndProtectUrlNodes(child);
     }
+    next.push(child);
   }
   if (changed) node.children = next;
+}
+
+function restoreRejectedUrlNodes(node: MdastNode): void {
+  if (node.children === undefined) return;
+  for (const child of node.children) {
+    if (child.type === REJECTED_URL_TOKEN) {
+      child.type = "text";
+    } else if (!SKIP_FALLBACK_TYPES.has(child.type ?? "")) {
+      restoreRejectedUrlNodes(child);
+    }
+  }
 }
 
 function pushDataExtension(data: object, key: string, extension: unknown): void {
@@ -415,14 +507,21 @@ function pushDataExtension(data: object, key: string, extension: unknown): void 
 /**
  * Remark plugin that parses bare http/https and www URLs using one shared
  * CJK-aware boundary rule across both micromark tokenization and mdast text
- * fallback (for unmatched `[` labels). Disables GFM's built-in protocolAutolink,
- * wwwAutolink, and post-parse transformGfmAutolinkLiterals.
+ * fallback (for unmatched `[` labels). Extracts GFM's built-in autolink
+ * transform by its `enter.literalAutolink` key (never function name), protects
+ * rejected URL candidates as placeholder nodes while running GFM's transform on
+ * the remaining text (preserving email/mailto autolinks), and restores
+ * rejected URLs back to literal text afterward.
  */
 export function remarkPlainTextUrls(this: ProcessorLike): (tree: MdastNode) => void {
   const data = this.data();
   const fromMarkdownExtensions: unknown = Reflect.get(data, "fromMarkdownExtensions");
-  stripGfmAutolinkTransform(fromMarkdownExtensions);
+  const gfmAutolinkTransform = extractGfmAutolinkTransform(fromMarkdownExtensions);
   pushDataExtension(data, "micromarkExtensions", createPlainTextUrlMicromarkExtension());
   pushDataExtension(data, "fromMarkdownExtensions", createPlainTextUrlFromMarkdownExtension());
-  return transformPlainTextUrlNodes;
+  return (tree: MdastNode): void => {
+    replaceAndProtectUrlNodes(tree);
+    gfmAutolinkTransform(tree);
+    restoreRejectedUrlNodes(tree);
+  };
 }
