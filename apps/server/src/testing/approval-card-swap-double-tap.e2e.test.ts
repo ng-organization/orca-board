@@ -27,10 +27,6 @@ import {
 } from "./approval-card-swap-double-tap-test-fixture.ts";
 import { HandStartedClaude, askCall, bashCall, keepOldList, pullUntil, type ClaudeCall } from "./stale-question-card-test-fixture.ts";
 
-// 永远成立的话：底部问题卡无论是刚从上一张直接换上来，还是答完一张后隔了任意久才取回下一张，
-// 500ms 保护期都必须从新卡真的画到屏幕上以后开始算；画出来之前或刚画出来 500ms 以内落下的第二下点击都不许发出新卡作答请求，
-// 画出来 500ms 以后重新点才生效；而页面上头一张不是换上来的卡一出现立刻点就生效。
-
 const ALLOW_BUTTON_NAME = /^(?:允许这一次|批准|允许)$/u;
 const SUBMIT_BUTTON_NAME = "提交";
 const YES_OUTCOME = { index: 0, label: "Yes", freeText: false };
@@ -524,7 +520,19 @@ const CONTROLLED_TIMING_CASES: readonly { readonly cardKind: SwapCardKind; reado
   { cardKind: "ask_user", device: "desktop" },
 ];
 
-describe("第 7 条（受控时序）：从新卡真正画出来算 500ms，迟到 1.2s 取回也要拦，画出来 600ms 后再点生效", () => {
+function makeWorkingSpec(address: string, name: string, pid: number): FakeAiSpec {
+  return {
+    address,
+    name,
+    pid,
+    status: { state: "working", app: "claude-code", msg: "Running" },
+    statusMs: Date.parse("2026-12-18T08:02:00.000Z"),
+    conversation: [],
+    screen: { kind: "text", text: "✻ Running… (esc to interrupt)" },
+  };
+}
+
+describe("第 7 条（受控时序，永远成立的话）：底部问题卡无论是刚从上一张直接换上来还是答完隔了任意久才取回下一张，500ms 保护期都从新卡真正画出来算，画出来 500ms 以内第二下不许发出新卡作答请求，画出来 500ms 后再点生效", () => {
   it.each(CONTROLLED_TIMING_CASES)(
     "场景①（$cardKind / $device）：换卡后主线程卡 650ms 才画出新卡，画出来马上点第二下不许发出作答请求",
     async ({ cardKind, device }) => {
@@ -547,58 +555,64 @@ describe("第 7 条（受控时序）：从新卡真正画出来算 500ms，迟�
     },
   );
 
-  it.each(CONTROLLED_TIMING_CASES)(
-    "场景②（$cardKind / $device）：答完第一张后真正进入无卡态并等待 1200ms 再取回第二张，新卡一画出来马上点第二下不许发出作答请求",
-    async ({ cardKind, device }) => {
-      if (cardKind === "approval") {
-        const ai = newReleaseClaude(STAGE_PACK.call);
-        await withSwapTestBoard([ai.spec], boardDist?.distDir ?? "", async (board) => {
-          await pullUntil(board, ai.agentId);
-          const firstHook = await registerQueuedHookCard(board, ai.agentId, {
-            source: "hook",
-            kind: "approval",
-            approval: { toolName: "Bash", summary: "打包暂存产物", command: STAGE_PACK.mark, inputPreview: null, suggestions: [] },
-          });
-          await withSwapBoardPage(board.server, device, async (page) => {
-            const dock = await openDockOnOldCard(page, device, ai, "approval-dock", STAGE_PACK.mark);
-            const allowButton = dock.getByRole("button", { name: ALLOW_BUTTON_NAME });
-            let secondHook: QueuedHookCard | null = null;
-            const swap = await doublePressAcrossDetachedGap({
-              page,
-              device,
-              dock,
-              firstButton: allowButton,
-              freshCardMarker: dock.getByText(PROD_SHIP.mark).first(),
-              freshButton: allowButton,
-              onDetached: async (dockHiddenAtMs) => {
-                await waitPastReadPause(page, dockHiddenAtMs, 1_200);
-                secondHook = await registerQueuedHookCard(board, ai.agentId, {
-                  source: "hook",
-                  kind: "approval",
-                  approval: { toolName: "Bash", summary: "推上线上环境", command: PROD_SHIP.mark, inputPreview: null, suggestions: [] },
-                });
-              },
-            });
-            const timing = `${formatSwapTiming(swap)}, detachedDurationMs=${swap.detachedDurationMs.toFixed(1)}ms`;
-            expect(swap.firstStatus, `第一张卡正常作答（${timing}）`).toBeLessThan(300);
-            expect(await firstHook.waitOutcome()).toMatchObject({ status: "answered", answer: { kind: "approval", decision: "allow" } });
-            expect(swap.detachedDurationMs, `无卡态持续至少 1100ms（${timing}）`).toBeGreaterThanOrEqual(1_100);
-            expect(swap.secondAnswerStatuses, `无卡超过 1s 后取回的新卡一出现立刻点不许发出请求（${timing}）`).toEqual([]);
-            if (secondHook === null) throw new Error("secondHook was not registered after dock detached");
-            expect(await secondHook.isPending(), `第二张卡在后台仍处于待答（${timing}）`).toBe(true);
-            expect(await dock.getByText(PROD_SHIP.mark).first().isVisible(), `第二张卡仍在屏幕上（${timing}）`).toBe(true);
-          });
+  it.each(["phone", "desktop"] as const)(
+    "场景②（approval / %s）：无观察卡干扰下答完第一张进入无卡态满 1200ms 再取回第二张，新卡一画出来马上点第二下不许发出作答请求",
+    async (device) => {
+      const aiSpec = makeWorkingSpec("t2", "claude-release", 159_201);
+      const agentId = "m1:t2";
+      await withSwapTestBoard([aiSpec], boardDist?.distDir ?? "", async (board) => {
+        const firstHook = await registerQueuedHookCard(board, agentId, {
+          source: "hook",
+          kind: "approval",
+          approval: { toolName: "Bash", summary: "打包暂存产物", command: STAGE_PACK.mark, inputPreview: null, suggestions: [] },
         });
-        return;
-      }
+        await withSwapBoardPage(board.server, device, async (page) => {
+          const view = await openSwapConversation(page, device, agentId, aiSpec.name);
+          const dock = view.getByTestId("approval-dock");
+          await dock.getByText(STAGE_PACK.mark).first().waitFor({ state: "visible" });
+          const allowButton = dock.getByRole("button", { name: ALLOW_BUTTON_NAME });
+          const holder: { card: QueuedHookCard | null } = { card: null };
+          const swap = await doublePressAcrossDetachedGap({
+            page,
+            device,
+            dock,
+            firstButton: allowButton,
+            freshCardMarker: dock.getByText(PROD_SHIP.mark).first(),
+            freshButton: allowButton,
+            onDetached: async (dockHiddenAtMs) => {
+              await view.getByTestId("message-composer").waitFor({ state: "visible" });
+              await waitPastReadPause(page, dockHiddenAtMs, 1_200);
+              holder.card = await registerQueuedHookCard(board, agentId, {
+                source: "hook",
+                kind: "approval",
+                approval: { toolName: "Bash", summary: "推上线上环境", command: PROD_SHIP.mark, inputPreview: null, suggestions: [] },
+              });
+            },
+          });
+          const timing = `${formatSwapTiming(swap)}, detachedDurationMs=${swap.detachedDurationMs.toFixed(1)}ms`;
+          expect(swap.firstStatus, `第一张卡正常作答（${timing}）`).toBeLessThan(300);
+          expect(await firstHook.waitOutcome()).toMatchObject({ status: "answered", answer: { kind: "approval", decision: "allow" } });
+          expect(swap.detachedDurationMs, `无卡态持续至少 1100ms（${timing}）`).toBeGreaterThanOrEqual(1_100);
+          expect(swap.secondAnswerStatuses, `无卡超过 1s 后取回的新卡一出现立刻点不许发出请求（${timing}）`).toEqual([]);
+          expect(holder.card, `第二张卡已注册（${timing}）`).not.toBeNull();
+          expect(await holder.card?.isPending(), `第二张卡在后台仍处于待答（${timing}）`).toBe(true);
+          expect(await dock.getByText(PROD_SHIP.mark).first().isVisible(), `第二张卡仍在屏幕上（${timing}）`).toBe(true);
+        });
+      });
+    },
+  );
 
-      const ai = newReleaseClaude(CLEAN_CACHE_CHOICE.call);
-      const neighbour = new HandStartedClaude({ address: "t3", name: "claude-helper", pid: 159_202 }, STAGE_PACK.call);
-      await withSwapTestBoard([ai.spec, neighbour.spec], boardDist?.distDir ?? "", async (board) => {
-        await pullUntil(board, ai.agentId);
-        const firstHook = await registerQueuedHookCard(board, ai.agentId, makeHookChoicePayload(CLEAN_CACHE_CHOICE.mark));
-        const secondHook = await registerQueuedHookCard(board, ai.agentId, makeHookChoicePayload(SHIP_PROD_CHOICE.mark));
-        const alertPath = buildAlertNavigationUrl({ agentId: ai.agentId, focus: "waiting", questionId: secondHook.id });
+  it.each(["phone", "desktop"] as const)(
+    "场景②（ask_user / %s）：无观察卡干扰下答完第一张进入无卡态满 1200ms 再取回带草稿的第二张，新卡一画出来马上点第二下不许发出作答请求",
+    async (device) => {
+      const aiSpec = makeWorkingSpec("t2", "claude-release", 159_201);
+      const neighbourSpec = makeWorkingSpec("t3", "claude-helper", 159_202);
+      const agentId = "m1:t2";
+      const neighbourAgentId = "m1:t3";
+      await withSwapTestBoard([aiSpec, neighbourSpec], boardDist?.distDir ?? "", async (board) => {
+        const firstHook = await registerQueuedHookCard(board, agentId, makeHookChoicePayload(CLEAN_CACHE_CHOICE.mark));
+        const secondHook = await registerQueuedHookCard(board, agentId, makeHookChoicePayload(SHIP_PROD_CHOICE.mark));
+        const alertPath = buildAlertNavigationUrl({ agentId, focus: "waiting", questionId: secondHook.id });
 
         await withSwapBoardPage(board.server, device, async (page) => {
           const secondDock = page.getByTestId("ask-user-dock");
@@ -606,18 +620,19 @@ describe("第 7 条（受控时序）：从新卡真正画出来算 500ms，迟�
           await press(device, secondDock.getByText(GO_LABEL, { exact: true }));
           await secondDock.locator('[data-selected="true"]').first().waitFor({ state: "visible" });
 
-          await openSwapConversation(page, device, neighbour.agentId, neighbour.spec.name);
-          const dock = await openDockOnOldCard(page, device, ai, "ask-user-dock", CLEAN_CACHE_CHOICE.mark);
+          await openSwapConversation(page, device, neighbourAgentId, neighbourSpec.name);
+          const view = await openSwapConversation(page, device, agentId, aiSpec.name);
+          const dock = view.getByTestId("ask-user-dock");
+          await dock.getByText(CLEAN_CACHE_CHOICE.mark).first().waitFor({ state: "visible" });
           await press(device, dock.getByText(GO_LABEL, { exact: true }));
           await dock.locator('[data-selected="true"]').first().waitFor({ state: "visible" });
 
-          await isolateFirstCardThenDelaySecond({
+          const isolated = await isolateFirstCardThenDelaySecond({
             page,
             board,
-            refreshAgentId: neighbour.agentId,
+            refreshAgentId: neighbourAgentId,
             firstQuestionId: firstHook.id,
             secondQuestionId: secondHook.id,
-            delayMs: 1_200,
           });
           const submitButton = dock.getByRole("button", { name: SUBMIT_BUTTON_NAME, exact: true });
           const swap = await doublePressAcrossDetachedGap({
@@ -627,6 +642,11 @@ describe("第 7 条（受控时序）：从新卡真正画出来算 500ms，迟�
             firstButton: submitButton,
             freshCardMarker: dock.getByText(SHIP_PROD_CHOICE.mark).first(),
             freshButton: submitButton,
+            onDetached: async (dockHiddenAtMs) => {
+              await view.getByTestId("message-composer").waitFor({ state: "visible" });
+              await waitPastReadPause(page, dockHiddenAtMs, 1_200);
+              isolated.releaseSecond();
+            },
           });
           const timing = `${formatSwapTiming(swap)}, detachedDurationMs=${swap.detachedDurationMs.toFixed(1)}ms`;
           expect(swap.firstStatus, `第一张卡正常作答（${timing}）`).toBeLessThan(300);

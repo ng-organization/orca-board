@@ -207,6 +207,23 @@ interface DoublePressAcrossSwapParams {
   readonly freshButton: Locator;
 }
 
+interface BrowserRafGlobal {
+  readonly requestAnimationFrame: (callback: () => void) => number;
+}
+
+interface BrowserObserver {
+  readonly observe: (target: unknown, options: Readonly<Record<string, boolean>>) => void;
+  readonly disconnect: () => void;
+}
+
+interface BrowserDockDomGlobal {
+  readonly document: {
+    readonly body: unknown;
+    readonly querySelector: (selector: string) => { readonly textContent: string | null } | null;
+  };
+  readonly MutationObserver: new (callback: () => void) => BrowserObserver;
+}
+
 export async function waitForFreshCardPainted(
   page: Page,
   freshCardMarker: Locator,
@@ -218,8 +235,9 @@ export async function waitForFreshCardPainted(
   return page.evaluate(
     () =>
       new Promise<number>((resolve) => {
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
+        const win = globalThis as unknown as BrowserRafGlobal;
+        win.requestAnimationFrame(() => {
+          win.requestAnimationFrame(() => {
             resolve(performance.now());
           });
         });
@@ -240,14 +258,15 @@ export async function armPrePaintStallOnMarker(
 ): Promise<void> {
   await page.evaluate(
     ({ testId, text, durationMs }: { readonly testId: string; readonly text: string; readonly durationMs: number }) => {
+      const win = globalThis as unknown as BrowserDockDomGlobal;
       const hasMarker = (): boolean => {
-        const dock = document.querySelector(`[data-testid="${testId}"]`);
+        const dock = win.document.querySelector(`[data-testid="${testId}"]`);
         return dock !== null && (dock.textContent ?? "").includes(text);
       };
       if (hasMarker()) {
         return;
       }
-      const observer = new MutationObserver(() => {
+      const observer = new win.MutationObserver(() => {
         if (!hasMarker()) {
           return;
         }
@@ -257,7 +276,7 @@ export async function armPrePaintStallOnMarker(
           void 0;
         }
       });
-      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      observer.observe(win.document.body, { childList: true, subtree: true, characterData: true });
     },
     { testId: dockTestId, text: markerText, durationMs: stallMs },
   );
@@ -273,11 +292,11 @@ export async function isolateFirstCardThenDelaySecond(params: {
   readonly refreshAgentId: string;
   readonly firstQuestionId: string;
   readonly secondQuestionId: string;
-  readonly delayMs: number;
-}): Promise<void> {
-  const { page, board, refreshAgentId, firstQuestionId, secondQuestionId, delayMs } = params;
+}): Promise<{ readonly releaseSecond: () => void }> {
+  const { page, board, refreshAgentId, firstQuestionId, secondQuestionId } = params;
+  const gate = Promise.withResolvers<void>();
   let firstAnswerSeen = false;
-  let secondHeld = false;
+  let released = false;
   const onRequest = (request: Request): void => {
     if (isAnswerHttpRequest(request)) {
       firstAnswerSeen = true;
@@ -294,7 +313,7 @@ export async function isolateFirstCardThenDelaySecond(params: {
         return;
       }
       const response = await route.fetch();
-      const parsed = QuestionsListFilterSchema.parse(JSON.parse(await response.text()));
+      const parsed = parseJson(await response.text(), QuestionsListFilterSchema);
       if (!firstAnswerSeen) {
         const onlyFirst = parsed.questions.filter((q) => q.id === firstQuestionId);
         await route.fulfill({
@@ -303,11 +322,9 @@ export async function isolateFirstCardThenDelaySecond(params: {
         });
         return;
       }
-      if (!secondHeld) {
-        secondHeld = true;
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, delayMs);
-        });
+      if (!released) {
+        await gate.promise;
+        released = true;
       }
       const onlySecond = parsed.questions.filter((q) => q.id === secondQuestionId);
       await route.fulfill({
@@ -327,11 +344,38 @@ export async function isolateFirstCardThenDelaySecond(params: {
   });
   await listRefreshed;
   await settleFrames(page);
+  return {
+    releaseSecond: () => {
+      gate.resolve();
+    },
+  };
 }
 
 export interface DetachedGapSwapOutcome extends DoublePressAcrossSwapOutcome {
   readonly dockHiddenAtMs: number;
   readonly detachedDurationMs: number;
+}
+
+async function pressSecondAndCollect(
+  page: Page,
+  device: BoardDevice,
+  point: ScreenPoint,
+): Promise<{ readonly secondPressedAtMs: number; readonly secondAnswerStatuses: readonly number[] }> {
+  const secondPending: Promise<Response | null>[] = [];
+  const onRequest = (request: Request): void => {
+    if (isAnswerHttpRequest(request)) secondPending.push(request.response());
+  };
+  page.on("request", onRequest);
+  let secondPressedAtMs: number;
+  try {
+    secondPressedAtMs = await page.evaluate(() => performance.now());
+    await pressAtPoint(page, device, point, 2);
+    await settleFrames(page);
+  } finally {
+    page.off("request", onRequest);
+  }
+  const secondAnswerStatuses = await collectStatuses(secondPending);
+  return { secondPressedAtMs, secondAnswerStatuses };
 }
 
 export async function doublePressAcrossDetachedGap(params: {
@@ -355,26 +399,11 @@ export async function doublePressAcrossDetachedGap(params: {
   }
   const freshCardPaintedAtMs = await waitForFreshCardPainted(page, freshCardMarker, point, freshButton);
   const detachedDurationMs = freshCardPaintedAtMs - dockHiddenAtMs;
-  const swappedAtMs = freshCardPaintedAtMs;
-
-  const secondPending: Promise<Response | null>[] = [];
-  const onRequest = (request: Request): void => {
-    if (isAnswerHttpRequest(request)) secondPending.push(request.response());
-  };
-  page.on("request", onRequest);
-  let secondPressedAtMs = 0;
-  try {
-    secondPressedAtMs = await page.evaluate(() => performance.now());
-    await pressAtPoint(page, device, point, 2);
-    await settleFrames(page);
-  } finally {
-    page.off("request", onRequest);
-  }
-  const secondAnswerStatuses = await collectStatuses(secondPending);
+  const { secondPressedAtMs, secondAnswerStatuses } = await pressSecondAndCollect(page, device, point);
   return {
     firstStatus,
     point,
-    swappedAtMs,
+    swappedAtMs: freshCardPaintedAtMs,
     dockHiddenAtMs,
     detachedDurationMs,
     freshCardPaintedAtMs,
@@ -383,10 +412,6 @@ export async function doublePressAcrossDetachedGap(params: {
   };
 }
 
-/**
- * Presses `firstButton` at its screen center `(x, y)`, waits until the swapped-in card is painted under that exact
- * `(x, y)` point, and immediately delivers the second tap / second click of a double-click at the same `(x, y)`.
- */
 export async function doublePressAcrossCardSwap(
   params: DoublePressAcrossSwapParams,
 ): Promise<DoublePressAcrossSwapOutcome> {
@@ -396,23 +421,15 @@ export async function doublePressAcrossCardSwap(
   await pressAtPoint(page, device, point, 1);
   const firstStatus = (await firstAnswer).status();
   const freshCardPaintedAtMs = await waitForFreshCardPainted(page, freshCardMarker, point, freshButton);
-  const swappedAtMs = freshCardPaintedAtMs;
-
-  const secondPending: Promise<Response | null>[] = [];
-  const onRequest = (request: Request): void => {
-    if (isAnswerHttpRequest(request)) secondPending.push(request.response());
+  const { secondPressedAtMs, secondAnswerStatuses } = await pressSecondAndCollect(page, device, point);
+  return {
+    firstStatus,
+    point,
+    swappedAtMs: freshCardPaintedAtMs,
+    freshCardPaintedAtMs,
+    secondPressedAtMs,
+    secondAnswerStatuses,
   };
-  page.on("request", onRequest);
-  let secondPressedAtMs = 0;
-  try {
-    secondPressedAtMs = await page.evaluate(() => performance.now());
-    await pressAtPoint(page, device, point, 2);
-    await settleFrames(page);
-  } finally {
-    page.off("request", onRequest);
-  }
-  const secondAnswerStatuses = await collectStatuses(secondPending);
-  return { firstStatus, point, swappedAtMs, freshCardPaintedAtMs, secondPressedAtMs, secondAnswerStatuses };
 }
 
 /** Waits on the page's monotonic clock until at least `minElapsedMs` have passed since `sinceMs`. */
