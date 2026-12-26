@@ -48,6 +48,9 @@ export type FakeGitMode =
   | "diff_tree_garbage"
   | "diff_tree_misaligned"
   | "diff_tree_no_commit_id"
+  | "diff_tree_drop_one"
+  | "diff_tree_exit_error"
+  | "diff_tree_garbage_after_commit"
   | "log_bad_fields"
   | "log_drop_one";
 
@@ -450,6 +453,16 @@ function buildFakeGitScriptBody(): string {
     "      exit 0 ;;",
     '    diff_tree_no_commit_id)',
     '      exec "$TEST_REAL_GIT" "$@" --no-commit-id ;;',
+    '    diff_tree_drop_one)',
+    '      sed "\\$d" > "$in_file"',
+    '      exec "$TEST_REAL_GIT" "$@" < "$in_file" ;;',
+    '    diff_tree_exit_error)',
+    '      "$TEST_REAL_GIT" "$@"',
+    "      exit 3 ;;",
+    '    diff_tree_garbage_after_commit)',
+    '      "$TEST_REAL_GIT" "$@"',
+    '      printf "garbage-not-a-diff-line\\0"',
+    "      exit 0 ;;",
     "  esac",
     '  exec "$TEST_REAL_GIT" "$@"',
     "fi",
