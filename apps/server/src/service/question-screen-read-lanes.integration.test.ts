@@ -5,9 +5,9 @@ import type { ScreenReadLane } from "../adapters/herdr-types.ts";
 import { withObservedBoard, type ObservedBoard } from "../board-observed-question-keys-test-fixture.ts";
 import { runDeviceRevokeCleanups } from "../device-revoke-test-fixture.ts";
 import {
-  HandStartedClaude, answerAs, askCall, bashCall, pullAllCards, pullCard, pullUntil, type ShownCard,
+  HandStartedClaude, answerAs, askCall, bashCall, pullAllCards, pullCard, type ShownCard,
 } from "../testing/stale-question-card-test-fixture.ts";
-import { answerReadsAfter } from "./question-slow-screen-test-fixture.ts";
+import { answerReadsAfter, readyToPress } from "./question-slow-screen-test-fixture.ts";
 
 /** 丢了的读屏 10 秒才断；别处的读屏不许跟着它等。 */
 const NOT_HELD_BACK_MS = 2_000;
@@ -19,7 +19,10 @@ const CHOICE = askCall("toolu_choice", {
   options: [{ label: "先停下", description: "什么都不做" }, { label: "继续", description: "只清本机缓存" }],
 });
 
-afterEach(runDeviceRevokeCleanups);
+afterEach(() => {
+  runDeviceRevokeCleanups();
+  vi.restoreAllMocks();
+});
 
 interface Scene {
   readonly board: ObservedBoard;
@@ -91,11 +94,9 @@ it.each(CASES)("$lost 这种用途丢了一次读屏：别的用途发起的读�
   const approving = new HandStartedClaude({ address: "t2", name: "claude-lane-approve", pid, recorded: false }, BUILD);
   const choosing = new HandStartedClaude({ address: "t3", name: "claude-lane-choice", pid: pid + 1, recorded: false }, CHOICE);
   await withObservedBoard([approving.spec, choosing.spec], "", async (board) => {
-    for (const ai of [approving, choosing]) {
-      await ai.stopNoticed(board);
-      await pullUntil(board, ai.agentId);
-    }
-    const scene: Scene = { board, approving, choosing, choice: await pullUntil(board, choosing.agentId) };
+    const [, choice] = await readyToPress(board, [approving, choosing]);
+    if (choice === undefined) throw new Error(`no card settled for ${choosing.agentId}`);
+    const scene: Scene = { board, approving, choosing, choice };
     const reads = answerReadsAfter(board, [approving, choosing], ({ nth }) => (nth === 1 ? null : 0));
     // 丢了的这两次不等它们；测试结束后台关掉时它们自己会断。
     const ended = vi.fn<(outcome: unknown) => void>();
