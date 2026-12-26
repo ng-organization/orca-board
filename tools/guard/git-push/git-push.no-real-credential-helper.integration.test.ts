@@ -6,6 +6,7 @@ import { sanitizeGitEnv } from "@orca-board/outbound-args";
 import { spawnCommand } from "../../testing/fixtures/guard-runner.ts";
 import { AskAgainRepos } from "../remote-history/remote-history-ask-again-test-fixture.ts";
 import { createRolePushLab } from "../role-push/role-push-test-fixture.ts";
+import { createHooksTestFixture } from "../scan/hooks-test-fixture.ts";
 import { createInstalledShimFixture } from "./git-push-shim-test-fixture.ts";
 import { createGitPushFixture } from "./git-push-test-fixture.ts";
 
@@ -41,6 +42,14 @@ it("安装替身夹具：清理环境变量后，credential.helper 含空值且�
   const installed = await createInstalledShimFixture();
   onTestFinished(installed.installer.cleanup);
   const values = await readCredentialHelpers(installed.realGitPath, installed.localRepo, installed.baseEnv);
+  expect(values).toContain("");
+  expect(values.at(-1)).toBe("");
+});
+
+it("扫描钩子夹具：清理环境变量后，credential.helper 含空值且最后一个为空值", async () => {
+  const fx = await createHooksTestFixture();
+  onTestFinished(fx.cleanup);
+  const values = await readCredentialHelpers(fx.realGitPath, fx.repoDir, fx.baseEnv);
   expect(values).toContain("");
   expect(values.at(-1)).toBe("");
 });
