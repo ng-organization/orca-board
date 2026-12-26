@@ -14,6 +14,7 @@ import {
 } from "../../quota/quota-labels.ts";
 import { useQuotaList } from "../../quota/use-quota-list.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
+import { AskPageConnected } from "../../work-groups/AskPageConnected.tsx";
 import { WorkOverviewPage, type WorkOverviewPageProps } from "../../work-groups/WorkOverviewPage.tsx";
 import { RecentErrorsPage, RecentErrorsRefreshButton } from "../alerts/RecentErrorsPage.tsx";
 import { useRecentErrorsList } from "../alerts/use-recent-errors.ts";
@@ -23,15 +24,16 @@ import { MainStageSubpageFrame } from "./MainStageSubpageFrame.tsx";
 import { SidebarProjectFilter, listRemoteRepoProjects } from "./SidebarProjectFilter.tsx";
 import type { MainSubpagesController } from "./use-sidebar-workspace.ts";
 
-export type MainStagePage = "overview" | "issues" | "ci" | "quota" | "devices" | "recent_errors";
+export type MainStagePage = "overview" | "asks" | "issues" | "ci" | "quota" | "devices" | "recent_errors";
 
 export function isMainStageSubpage(page: MainStagePage | null): boolean {
-  return page === "overview" || page === "issues" || page === "ci" || page === "quota" || page === "recent_errors";
+  return page === "overview" || page === "asks" || page === "issues" || page === "ci" || page === "quota" || page === "recent_errors";
 }
 
 /** 底栏上该亮哪个。没开哪一页时，手机上在看对话那一块，亮「对话」；电脑的底栏没有「对话」，都不亮。 */
 export function toBottomNavEntry(page: MainStagePage | null, isWideViewport: boolean): BottomNavEntry | null {
   if (page === null) return isWideViewport ? null : "conversations";
+  if (page === "asks") return "overview";
   return page === "recent_errors" ? null : page;
 }
 
@@ -205,6 +207,13 @@ export interface MainStageOverviewModel {
   readonly onOpenAgent: WorkOverviewPageProps["onOpenAgent"];
   readonly onOpenIssue: WorkOverviewPageProps["onOpenIssue"];
   readonly onRetry: WorkOverviewPageProps["onRetry"];
+  readonly onOpenAsks?: (() => void) | undefined;
+}
+
+export interface MainStageAsksModel {
+  readonly approvalsCount: number;
+  readonly onOpenApprovals: () => void;
+  readonly onBackToOverview: () => void;
 }
 
 function OverviewStageSubpage(props: {
@@ -227,8 +236,46 @@ function OverviewStageSubpage(props: {
         onOpenAgent={overview.onOpenAgent}
         onOpenIssue={overview.onOpenIssue}
         onRetry={overview.onRetry}
+        onOpenAsks={overview.onOpenAsks}
       />
     </MainStageSubpageFrame>
+  );
+}
+
+function AsksStageSubpage(props: {
+  readonly locale: Locale;
+  readonly apiBundle: BoardApiClientBundle;
+  readonly asks: MainStageAsksModel;
+  readonly subpages: MainSubpagesController;
+  readonly alertsNode?: ReactElement | null | undefined;
+  readonly onVersionMismatch: () => void;
+}): ReactElement {
+  const { locale, apiBundle, asks, subpages, alertsNode, onVersionMismatch } = props;
+  return (
+    <section className="main-subpage-view">
+      <header className="detail-header">
+        <div className="detail-header-left">
+          <button
+            type="button"
+            onClick={asks.onBackToOverview}
+            className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border-subtle bg-transparent px-3 text-agent font-medium whitespace-nowrap text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+          >
+            {t(locale, "ask_page.back_to_overview")}
+          </button>
+        </div>
+      </header>
+      {alertsNode ?? null}
+      <div className="main-subpage-scroll">
+        <AskPageConnected
+          locale={locale}
+          apiBundle={apiBundle}
+          approvalsCount={asks.approvalsCount}
+          onOpenApprovals={asks.onOpenApprovals}
+          onUnauthorized={subpages.onUnauthorized}
+          onVersionMismatch={onVersionMismatch}
+        />
+      </div>
+    </section>
   );
 }
 
@@ -240,6 +287,7 @@ export interface MainStageSubpageInput {
   readonly referenceNowMs: number;
   readonly serverTimeOffsetMs?: number;
   readonly overview?: MainStageOverviewModel | undefined;
+  readonly asks?: MainStageAsksModel | undefined;
   readonly recentErrors?: RecentErrorsViewModel | undefined;
   readonly subpages: MainSubpagesController;
   readonly issueDetailNode: ReactElement | null;
@@ -292,6 +340,18 @@ export function renderMainStageSubpage(input: MainStageSubpageInput): ReactEleme
         referenceNowMs={referenceNowMs}
         overview={input.overview}
         alertsNode={alertsNode}
+      />
+    );
+  }
+  if (activeMainPage === "asks") {
+    return input.asks === undefined ? null : (
+      <AsksStageSubpage
+        locale={locale}
+        apiBundle={apiBundle}
+        asks={input.asks}
+        subpages={subpages}
+        alertsNode={alertsNode}
+        onVersionMismatch={input.onVersionMismatch}
       />
     );
   }

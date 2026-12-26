@@ -8,7 +8,7 @@ import { BoardStateCard, DesktopSidebarChrome, NarrowListChrome, type SidebarChr
 import { DesktopEmptySelection } from "./agents/shell/DesktopEmptySelection.tsx";
 import { AlertMobileDrawerContext, MobileDrawerContext, OverviewWaitingCountContext, hasWaitingAgentOtherThan, type MobileDrawerController } from "./agents/shell/MobileDrawerContext.tsx";
 import { PhoneBottomBar } from "./agents/bottom-nav/PhoneBottomBar.tsx";
-import { isMainStageSubpage, renderMainStageSubpage, toBottomNavEntry, type MainStageOverviewModel, type MainStagePage } from "./agents/sidebar/MainStageSubpage.tsx";
+import { isMainStageSubpage, renderMainStageSubpage, toBottomNavEntry, type MainStageAsksModel, type MainStageOverviewModel, type MainStagePage } from "./agents/sidebar/MainStageSubpage.tsx";
 import { toggleIdInSet, useMainSubpagesState, usePendingSidebarRowFocus, useSidebarProjectExpandState, type MainSubpagesController, type WorkspaceSelection } from "./agents/sidebar/use-sidebar-workspace.ts";
 import { useSwipeOpenDrawer } from "./agents/sidebar/use-swipe-open-drawer.ts";
 import type { BoardStoreSnapshot } from "./agents/state/board-store.ts";
@@ -40,6 +40,15 @@ function findAgentEntryInProjects(projects: readonly ProjectGroup[], agentId: Ag
     }
   }
   return { agent: null, projectName: null };
+}
+
+function findFirstWaitingAgent(projects: readonly ProjectGroup[]): AgentSummary | null {
+  for (const group of projects) {
+    for (const agent of group.agents) {
+      if (agent.status === "waiting") return agent;
+    }
+  }
+  return null;
 }
 
 function findTerminalEntryInProjects(locale: Locale, projects: readonly ProjectGroup[], terminalId: TerminalId) {
@@ -172,12 +181,12 @@ function hasPhoneBottomBar(props: BoardMainViewProps, isFullScreenView: boolean)
   return isFullScreenView || props.activeMainPage !== null || (props.devicesView ?? null) !== null;
 }
 
-function renderStageBody(props: BoardMainViewProps, subpages: MainSubpagesController, issueDetailNode: ReactElement | null, overview: MainStageOverviewModel): ReactElement {
+function renderStageBody(props: BoardMainViewProps, subpages: MainSubpagesController, issueDetailNode: ReactElement | null, overview: MainStageOverviewModel, asks: MainStageAsksModel): ReactElement {
   if (props.devicesView !== undefined && props.devicesView !== null) return props.devicesView;
   const subpageNode = renderMainStageSubpage({
     activeMainPage: props.activeMainPage, locale: props.locale, projects: props.snapshot.projects,
     apiBundle: props.apiBundle, referenceNowMs: props.referenceNowMs, serverTimeOffsetMs: props.snapshot.serverTimeOffsetMs,
-    overview, recentErrors: props.recentErrors, subpages, issueDetailNode,
+    overview, asks, recentErrors: props.recentErrors, subpages, issueDetailNode,
     alertsNode: props.alertsNode, onVersionMismatch: props.onVersionMismatch,
   });
   if (subpageNode !== null) return subpageNode;
@@ -296,6 +305,19 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     onOpenAgent: handleOpenIssueAgent, onOpenIssue: subpages.openIssueFromOverview,
     onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,
   });
+  const overviewModel: MainStageOverviewModel = {
+    ...overview.stageModel,
+    onOpenAsks: () => { closeDrawer(); subpages.setSelectedIssue(null); props.onOpenMainPage("asks"); },
+  };
+  const asksModel: MainStageAsksModel = {
+    approvalsCount: props.snapshot.waitingAgentCount,
+    onOpenApprovals: () => {
+      const waitingAgent = findFirstWaitingAgent(props.snapshot.projects);
+      if (waitingAgent !== null) listProps.onSelectAgent(waitingAgent);
+      else navHandlers.onOpenConversations();
+    },
+    onBackToOverview: () => { closeDrawer(); subpages.setSelectedIssue(null); props.onOpenMainPage("overview"); },
+  };
   const issueDetailNode = activeIssue !== null ? (
     <IssueDetailView
       locale={props.locale} apiBundle={props.apiBundle} target={activeIssue} projects={props.snapshot.projects} alertsNode={props.alertsNode}
@@ -314,7 +336,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
             {fullScreenView ?? (
               <div className="board-workspace" data-testid="board-workspace">
                 {props.isWideViewport ? <DesktopSidebar main={props} sidebarRef={sidebarRef} navHandlers={navHandlers} listProps={listProps} /> : null}
-                <div ref={stageRef} className="board-detail-stage">{renderStageBody(props, subpages, issueDetailNode, overview.stageModel)}</div>
+                <div ref={stageRef} className="board-detail-stage">{renderStageBody(props, subpages, issueDetailNode, overviewModel, asksModel)}</div>
               </div>
             )}
             {hasPhoneBottomBar(props, fullScreenView !== null) ? <PhoneBottomBar {...bottomNav} /> : null}

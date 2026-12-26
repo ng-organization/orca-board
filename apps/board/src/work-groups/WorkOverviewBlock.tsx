@@ -114,9 +114,10 @@ export function OverviewBlock(props: {
   readonly isShowingAll: boolean;
   readonly onShowAll: () => void;
   readonly retry: RetryControl;
+  readonly headerAction?: ReactElement | null;
   readonly footer?: ReactElement | null;
 }): ReactElement {
-  const { locale, blockKey, block, sectionRef, rows, limit, isShowingAll, onShowAll, retry, footer = null } = props;
+  const { locale, blockKey, block, sectionRef, rows, limit, isShowingAll, onShowAll, retry, headerAction = null, footer = null } = props;
   const headingId = useId();
   const isDimmed = blockKey === "waiting" && !isWaitingLit(blockKey, block);
   const litClass = isWaitingLit(blockKey, block) ? "text-status-waiting-fg" : "";
@@ -130,6 +131,7 @@ export function OverviewBlock(props: {
         <span aria-hidden="true" className={mergeClassNames("size-2 shrink-0 rounded-full", isDimmed ? "bg-border-strong" : DOT_CLASSES[blockKey])} />
         <h3 id={headingId} className={mergeClassNames("m-0 text-agent leading-compact font-semibold", litClass)}>{formatBlockName(locale, blockKey)}</h3>
         <span className={mergeClassNames("text-caption text-text-muted tabular-nums", litClass)}>{formatBlockCount(locale, block)}</span>
+        {headerAction === null ? null : <div className="ml-auto shrink-0">{headerAction}</div>}
       </div>
       <BlockNotice locale={locale} blockKey={blockKey} block={block} retry={retry} />
       {isKnownEmpty ? <p className="m-0 px-2 pt-1.5 pb-2 text-agent leading-compact text-text-muted">{formatEmptyBlock(locale, blockKey)}</p> : null}

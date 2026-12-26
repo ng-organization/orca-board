@@ -35,6 +35,8 @@ export const part = {
   "ask_page.device_computer": "电脑",
   "ask_page.device_any": "手机或电脑",
   "ask_page.cancel": "取消",
+  "ask_page.view_all": "查看全部 {n} 件",
+  "ask_page.back_to_overview": "返回总览",
 } as const;
 
 declare module "../src/message-parts.ts" {
