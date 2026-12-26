@@ -1,6 +1,6 @@
 import type { InboxGroupId } from "./work-group-asks-read.ts";
 
-export const MAX_PENDING_RETRY_DELAY_MS = 60_000;
+const MAX_PENDING_RETRY_DELAY_MS = 60_000;
 const RECOVERY_RETRY_DELAY_MS = 5_000;
 
 export interface PendingTimerScheduler {
@@ -16,8 +16,9 @@ export function createPendingTimerScheduler(params: {
   readonly now: () => Date;
   readonly onDue: (groupId: InboxGroupId, entryId: string) => Promise<void>;
   readonly onRecover: () => Promise<void>;
+  readonly onError: (event: "due_failed" | "recover_failed", err: unknown) => void;
 }): PendingTimerScheduler {
-  const { now, onDue, onRecover } = params;
+  const { now, onDue, onRecover, onError } = params;
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
   let closed = false;
@@ -41,7 +42,7 @@ export function createPendingTimerScheduler(params: {
     const timer = setTimeout(() => {
       timers.delete(key);
       if (closed) return;
-      void onDue(groupId, entryId);
+      onDue(groupId, entryId).catch((err: unknown) => { onError("due_failed", err); });
     }, delayMs);
     timers.set(key, timer);
   };
@@ -62,7 +63,7 @@ export function createPendingTimerScheduler(params: {
     recoveryTimer = setTimeout(() => {
       recoveryTimer = null;
       if (closed) return;
-      void onRecover();
+      onRecover().catch((err: unknown) => { onError("recover_failed", err); });
     }, bounded);
   };
 

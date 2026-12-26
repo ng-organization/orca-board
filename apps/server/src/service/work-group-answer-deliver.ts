@@ -99,19 +99,21 @@ export function composeCheckMessage(ask: AskInInbox): string {
   ].join("\n");
 }
 
-async function copyToLiaison(deps: AnswerDeliveryDeps, ask: OpenAsk, text: string): Promise<boolean> {
-  if (ask.by.kind !== "owner" || ask.recipient === null || ask.recipient.viaLiaison) return false;
+type CopyResult = { readonly ok: true } | { readonly ok: false; readonly reason: "skipped" | "send_failed" };
+
+async function copyToLiaison(deps: AnswerDeliveryDeps, ask: OpenAsk, text: string): Promise<CopyResult> {
+  if (ask.by.kind !== "owner" || ask.recipient === null || ask.recipient.viaLiaison) return { ok: false, reason: "skipped" };
   const liaison = findLiaison(ask.now, projectOfAsk(ask));
-  if (liaison === null || liaison.address === ask.recipient.address) return false;
+  if (liaison === null || liaison.address === ask.recipient.address) return { ok: false, reason: "skipped" };
   try {
     await deps.herdrDispatch.sendToTerminal({
       terminal: liaison.address,
       text: `${describeQuestion(ask, text)}\nFor your information: the owner answered this and ${ask.recipient.terminalId} has received it.`,
     });
-    return true;
+    return { ok: true };
   } catch (err: unknown) {
     deps.logger.warn("work_group_answer_copy_failed", { groupId: ask.inbox.groupId, terminal: liaison.address, ...describeAnswerError(err) });
-    return false;
+    return { ok: false, reason: "send_failed" };
   }
 }
 
@@ -126,7 +128,7 @@ export async function sendThenRecord(deps: AnswerDeliveryDeps, ask: OpenAsk, tex
       return unavailableError(`The answer could not be delivered to ${recipient.terminalId}. The entry still counts as unanswered.`);
     }
   }
-  const copiedToLiaison = await copyToLiaison(deps, ask, text);
+  const copiedToLiaison = (await copyToLiaison(deps, ask, text)).ok;
   const notRecorded = unavailableError(recipient === null
     ? "The answer could not be recorded. The entry still counts as unanswered."
     : `The answer reached ${recipient.terminalId} but could not be recorded, so the entry still counts as unanswered. Answering again sends it a second time.`);
@@ -145,6 +147,23 @@ export async function sendThenRecord(deps: AnswerDeliveryDeps, ask: OpenAsk, tex
   }
 }
 
+async function readDueState(
+  deps: AnswerDeliveryDeps,
+  groupId: InboxGroupId,
+  entryId: string,
+): Promise<
+  | { readonly ok: true; readonly now: TerminalsNow; readonly read: Awaited<ReturnType<typeof readInbox>> }
+  | { readonly ok: false; readonly reason: "read_failed" }
+> {
+  try {
+    const [now, read] = await Promise.all([readTerminalsNow(deps), readInbox(deps, groupId)]);
+    return { ok: true, now, read };
+  } catch (err: unknown) {
+    deps.logger.warn("work_group_answer_due_read_failed", { groupId, entryId, ...describeAnswerError(err) });
+    return { ok: false, reason: "read_failed" };
+  }
+}
+
 /** Delivers a due `pending` entry after re-reading terminals and inbox inside the ask lane. */
 export async function deliverDuePending(
   deps: AnswerDeliveryDeps,
@@ -153,15 +172,9 @@ export async function deliverDuePending(
   scheduleRetry: () => void,
 ): Promise<void> {
   await runInAskLane(deps.herdrClient, groupId, entryId, async () => {
-    let now: TerminalsNow;
-    let read: Awaited<ReturnType<typeof readInbox>>;
-    try {
-      [now, read] = await Promise.all([readTerminalsNow(deps), readInbox(deps, groupId)]);
-    } catch (err: unknown) {
-      deps.logger.warn("work_group_answer_due_read_failed", { groupId, entryId, ...describeAnswerError(err) });
-      scheduleRetry();
-      return;
-    }
+    const loaded = await readDueState(deps, groupId, entryId);
+    if (!loaded.ok) { scheduleRetry(); return; }
+    const { now, read } = loaded;
     if (read.status === "unreadable") { scheduleRetry(); return; }
     if (read.status === "no_group") return;
     const entry = read.inbox.entries.find((item) => item.id === entryId);
