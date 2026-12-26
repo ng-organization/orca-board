@@ -30,7 +30,7 @@ export interface DisbandWorktreeInput {
   readonly branch: string;
   /** 三样没过、有没提交的改动也照删。 */
   readonly force: boolean;
-  /** 目录里有没有活着的终端；收没干过活的空分支目录、或按内容（`git_cherry`）判成已合入的目录时问。 */
+  /** 目录里有没有活着的终端，没查成也回 true；收没干过活的空分支目录、或按内容（`git_cherry`）判成已合入的目录时问。 */
   readonly occupied?: () => Promise<boolean>;
 }
 type WorktreeOutcome = Pick<WorkGroupDisbandWorktreeItem, "status" | "detail">;
@@ -41,6 +41,9 @@ const TREE_STATUS: Readonly<Record<TreeRefusalKind, WorkGroupWorktreeCleanupStat
   unpushed: "unpushed_preserved", unknown: "check_failed_preserved",
 };
 const SCRATCH_STATUS = { unpushed: "unpushed_preserved", unknown: "check_failed_preserved" } as const;
+
+/** 没查成的也不删，两种情况都说到。 */
+const OCCUPIED = "a terminal is still running inside, or it could not be checked";
 
 const clip = (detail: string): string => detail.slice(0, WORK_GROUP_CLEANUP_DETAIL_MAX);
 
@@ -73,8 +76,8 @@ async function refuseWorktree(git: GcRulesDeps, input: DisbandWorktreeInput): Pr
   const checkLive = !verdict.ok || verdict.evidence === "git_cherry";
   if (checkLive && await input.occupied?.() === true) {
     return kept !== null
-      ? { ...kept, detail: clip(`a terminal is still running inside; ${kept.detail}`) }
-      : { status: "check_failed_preserved", detail: clip(`a terminal is still running inside (registered branch ${branch})`) };
+      ? { ...kept, detail: clip(`${OCCUPIED}; ${kept.detail}`) }
+      : { status: "check_failed_preserved", detail: clip(`${OCCUPIED} (registered branch ${branch})`) };
   }
   return null;
 }
