@@ -84,4 +84,24 @@ describe("temp ledger write failure that the caller swallowed", () => {
     });
     expect(await silentLeftovers()).toEqual([]);
   });
+
+  it("hooks named imports from node:fs bound before openTempLedger via syncBuiltinESMExports", () => {
+    const childRun = join(root, "child-run");
+    fs.mkdirSync(childRun);
+    const ledgerUrl = new URL("./temp-ledger.ts", import.meta.url).href;
+    const target = join(shared, "orca-named-esm-sync");
+    const childScript = [
+      'import { mkdirSync } from "node:fs";',
+      `const { openTempLedger, closeTempLedger } = await import(${JSON.stringify(ledgerUrl)});`,
+      `openTempLedger({ runRoot: ${JSON.stringify(childRun)}, baseDirs: [${JSON.stringify(shared)}] });`,
+      `mkdirSync(${JSON.stringify(target)});`,
+      `console.log(JSON.stringify([...closeTempLedger(${JSON.stringify(childRun)})]));`,
+    ].join("\n");
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", childScript], {
+      encoding: "utf8",
+      env: { PATH: process.env["PATH"] },
+    });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout.trim()).toContain("orca-named-esm-sync");
+  });
 });

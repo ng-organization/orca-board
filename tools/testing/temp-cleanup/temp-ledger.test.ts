@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { recordMade } from "./temp-ledger-hooks-fs.ts";
 import { ledgerEnvChanges, literalPathsIn } from "./temp-ledger-hooks-process.ts";
-import { TEMP_LEDGER_ENV, decodeRuns, encodeRuns, ledgerFileOf } from "./temp-ledger-recorder.ts";
+import { TEMP_LEDGER_ENV, beginCreate, decodeRuns, encodeRuns, ledgerFileOf, voidFailed } from "./temp-ledger-recorder.ts";
 import { closeTempLedger, leaveTempLedger, openTempLedger } from "./temp-ledger.ts";
 
 interface LedgerSandbox {
@@ -315,5 +315,29 @@ describe("temp ledger hand-over to child processes", () => {
 
   it("ignores variables, globs and relative paths in command text", () => {
     expect(literalPathsIn("mkdir /s/orca-$X /s/orca-* rel/s/orca-f")).toEqual([]);
+  });
+});
+
+describe("temp ledger guards failed bindings, surviving partial outputs, and named node:fs imports", () => {
+  it("voids a unix socket entry immediately when listen fails to bind", async () => {
+    const server = createServer();
+    const errorEvent = once(server, "error");
+    server.listen(join(at("orca-missing-parent"), "sock"));
+    await errorEvent;
+    expect(recorded()).toEqual([]);
+  });
+
+  it("keeps a failed entry on the ledger when it already exists on disk, unless EEXIST", () => {
+    const existingPending = beginCreate(at("orca-half-made"));
+    fs.mkdirSync(at("orca-half-made"));
+    voidFailed(existingPending, new Error("EIO"));
+
+    const takenPending = beginCreate(at("orca-taken"));
+    fs.mkdirSync(at("orca-taken"));
+    voidFailed(takenPending, Object.assign(new Error("EEXIST"), { code: "EEXIST" }));
+
+    const lines = fs.readFileSync(ledgerFileOf(box.runRoot), "utf8").trim().split("\n");
+    expect(lines).not.toContain(`void ${existingPending[0]?.id ?? ""}`);
+    expect(lines).toContain(`void ${takenPending[0]?.id ?? ""}`);
   });
 });

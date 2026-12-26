@@ -3,7 +3,7 @@ import { parseJson } from "@orca-board/contract";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { fakeConfigs, fakeSource, job, run, type FakeConfigs } from "./slow-tests.acceptance-helper.ts";
-import { parseVitestLog } from "./slow-tests-log.ts";
+import { isDocsOnlyRun, parseVitestLog } from "./slow-tests-log.ts";
 import { main } from "./slow-tests.ts";
 
 const FILE_LINE = " ✓  unit  packages/sample/src/a.test.ts (2 tests) 900ms";
@@ -62,5 +62,12 @@ describe("#1699 翻页时同一遍运行出现两次", () => {
 
     expect(code).toBe(0);
     expect(parseJson(out, z.object({ runsUsed: z.array(z.number()) })).runsUsed).toEqual([first.id, second.id]);
+  });
+});
+
+describe("isDocsOnlyRun 只认开跑前的范围行", () => {
+  it("开跑前出现 scope=docs： 判为纯文档，开跑后出现同样的行不算", () => {
+    expect(isDocsOnlyRun("scope=docs：全是文档\n RUN  v5.1.1 /sample\n")).toBe(true);
+    expect(isDocsOnlyRun(" RUN  v5.1.1 /sample\nscope=docs：测试自己打的字\n")).toBe(false);
   });
 });

@@ -69,6 +69,10 @@ describe("ios-sim-checks 纯判定函数", () => {
       fontSizePx: 16, visualViewportScale: 1, keyboardVisible: true,
       composerRect: { x: 12, y: 10, width: 378, height: 44 }, viewportOffsetTop: 20, viewportHeight: 411,
     }).status).toBe("fail");
+    expect(evaluateLiveZoomCheck({
+      fontSizePx: 16, visualViewportScale: 1, keyboardVisible: true,
+      composerRect: { x: 12, y: 400, width: 378, height: 44 }, viewportOffsetTop: 50, viewportHeight: 411,
+    }).status).toBe("pass");
   });
 
   it("evaluateQuoteMenuCheck 拦截 0 个菜单项、任意相交项与预览条缺失", () => {

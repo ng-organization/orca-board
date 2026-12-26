@@ -195,6 +195,8 @@ describe("标准 1：createGuardRepoPair 给出的仓库", () => {
     expect(await git(pair.localRepo, ["rev-parse", "--is-bare-repository"])).toBe("false");
     expect(await git(pair.localRepo, ["remote"])).toBe("origin");
     expect(await git(pair.localRepo, ["rev-list", "--count", "HEAD"])).toBe("1");
+    expect(await git(pair.localRepo, ["diff-files", "--quiet"])).toBe("");
+    expect(await readdir(tempBase)).toEqual([basename(dir)]);
     expect(await git(pair.localRepo, ["rev-parse", "@{upstream}"])).toBe(pair.baseSha);
     await expectUntouchedPair(pair, pair.baseSha);
   });
