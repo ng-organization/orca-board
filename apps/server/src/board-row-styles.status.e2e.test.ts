@@ -135,6 +135,12 @@ async function openInSidebar(board: RowStylesBoard, name: string): Promise<void>
 
 function headerStatusTextOf(locale: BoardLocale, name: string): string {
   if (name === "deep-ai") return locale === "zh-CN" ? "等你" : "Waiting";
+  if (name === "busy-ai") return locale === "zh-CN" ? "等手下（1 个）" : "Waiting on 1";
+  return textOf(locale, name);
+}
+
+function headerFullTextOf(locale: BoardLocale, name: string): string {
+  if (name === "busy-ai") return locale === "zh-CN" ? "等手下（1 个：deep-ai）" : "Waiting on 1 (deep-ai)";
   return textOf(locale, name);
 }
 
@@ -144,7 +150,7 @@ it.each(BOTH)("#399 标准 6 对话页头状态：%s 界面下对话页头的状
     for (const name of HEADER_AIS) {
       await openInSidebar(board, name);
       const visibleText = headerStatusTextOf(board.locale, name);
-      const fullText = textOf(board.locale, name);
+      const fullText = headerFullTextOf(board.locale, name);
       const { verdict, detail } = await lookAt(board.page, { kind: "conversation-header" }, visibleText);
       const heard = (await board.page.getByTestId("conversation-view").ariaSnapshot()).includes(fullText);
       got[name] = { ...verdict, 读屏读得到: heard, 量到: detail };

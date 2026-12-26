@@ -3,7 +3,7 @@ import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import {
   formatAnomalyLabel,
-  resolveAnomalyBadgeColorClass,
+  resolveAnomalyTone,
   resolveRowWaitingText,
 } from "../../agents/state/activity-waiting.ts";
 import {
@@ -106,11 +106,30 @@ export function HeaderStatusGroup(props: {
   );
 }
 
+function resolveReplacementTextColorClass(
+  anomaly: AgentAnomaly | null,
+  isDisconnected: boolean,
+): string {
+  if (isDisconnected) return "text-text-muted";
+  if (anomaly === null) return "text-text-secondary";
+  switch (resolveAnomalyTone(anomaly)) {
+    case "danger":
+      return "font-semibold text-danger-fg";
+    case "waiting":
+      return "font-semibold text-status-waiting-fg";
+    case "muted":
+      return "font-semibold text-text-muted";
+  }
+}
+
 export interface ResolvedHeaderReplacementMeta {
   readonly visibleLabel: LocalizedText;
   readonly fullLabel: LocalizedText;
   readonly anomalyKind: AgentAnomaly["kind"] | undefined;
-  readonly colorClass: string;
+  readonly textColorClass: string;
+  readonly dotKind: SidebarStatusDotKind;
+  readonly dotColorClass: string;
+  readonly dotPaused: boolean;
 }
 
 export function resolveHeaderWaitingOrAnomaly(
@@ -122,39 +141,26 @@ export function resolveHeaderWaitingOrAnomaly(
 ): ResolvedHeaderReplacementMeta | null {
   if (agent.status === "waiting") return null;
   const nowMs = referenceNowMs ?? 0;
-  const colorClass = isDisconnected
-    ? "bg-bg-subtle text-text-muted"
-    : anomaly !== null
-      ? mergeClassNames("font-semibold", resolveAnomalyBadgeColorClass(anomaly))
-      : "bg-bg-raised text-text-secondary";
+  const dotKind = resolveAgentDotKind(agent.status);
+  const base = {
+    textColorClass: resolveReplacementTextColorClass(anomaly, isDisconnected),
+    dotKind,
+    dotColorClass: resolveStatusDotColorClass(dotKind, isDisconnected),
+    dotPaused: anomaly !== null,
+  };
   if (anomaly !== null) {
     const label = formatAnomalyLabel(locale, agent, anomaly, nowMs);
-    return {
-      visibleLabel: label,
-      fullLabel: label,
-      anomalyKind: anomaly.kind,
-      colorClass,
-    };
+    return { ...base, visibleLabel: label, fullLabel: label, anomalyKind: anomaly.kind };
   }
   const waitingOn = agent.waitingOn ?? null;
   if (waitingOn !== null && waitingOn.kind === "children") {
     const shortLabel = t(locale, "board.waiting_children", { count: waitingOn.count });
     const fullLabel = resolveRowWaitingText(locale, agent, null, nowMs) ?? shortLabel;
-    return {
-      visibleLabel: shortLabel,
-      fullLabel,
-      anomalyKind: undefined,
-      colorClass,
-    };
+    return { ...base, visibleLabel: shortLabel, fullLabel, anomalyKind: undefined };
   }
   const waitingLabel = resolveRowWaitingText(locale, agent, null, nowMs);
   if (waitingLabel === null) return null;
-  return {
-    visibleLabel: waitingLabel,
-    fullLabel: waitingLabel,
-    anomalyKind: undefined,
-    colorClass,
-  };
+  return { ...base, visibleLabel: waitingLabel, fullLabel: waitingLabel, anomalyKind: undefined };
 }
 
 export function HeaderWaitingOrAnomalyMeta(props: {
@@ -165,15 +171,28 @@ export function HeaderWaitingOrAnomalyMeta(props: {
     <span
       role="group"
       aria-label={meta.fullLabel}
-      data-testid="conversation-header-waiting-or-anomaly"
-      data-agent-anomaly={meta.anomalyKind}
       title={meta.fullLabel}
-      className={mergeClassNames(
-        "inline-flex max-w-full shrink-0 items-center rounded-sm px-1.5 py-0 text-compact leading-tight whitespace-nowrap",
-        meta.colorClass,
-      )}
+      className="inline-flex max-w-full shrink-0 items-center gap-0.5 lg:gap-1"
     >
-      {meta.visibleLabel}
+      <span
+        aria-hidden="true"
+        className={mergeClassNames(
+          "inline-flex size-3 shrink-0 items-center justify-center",
+          meta.dotColorClass,
+        )}
+      >
+        <StatusDotIcon kind={meta.dotKind} paused={meta.dotPaused} className="size-3 shrink-0" />
+      </span>
+      <span
+        data-testid="conversation-header-waiting-or-anomaly"
+        data-agent-anomaly={meta.anomalyKind}
+        className={mergeClassNames(
+          "min-w-0 truncate text-compact leading-tight whitespace-nowrap lg:text-caption",
+          meta.textColorClass,
+        )}
+      >
+        {meta.visibleLabel}
+      </span>
     </span>
   );
 }
