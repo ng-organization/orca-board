@@ -6,20 +6,19 @@ import {
   type OpenPullRequestSummary,
 } from "./github-actions-api.ts";
 import { fetchPullRequestDetails, type GitHubApiClientOptions } from "./github-api.ts";
-import {
-  commentOnFailedReruns,
-  describeFailedRun,
-  describeUnreadableRuns,
-  type RerunFailureNotice,
-} from "./label-sync-comment.ts";
+import { commentOnFailedReruns } from "./label-sync-comment.ts";
 import {
   createWaitPlan,
-  handleLatestRun,
-  listLatestCheckRuns,
   type HandledRun,
   type WaitPlan,
   type WaitRunCompletionOptions,
 } from "./rerun-after-label-change.ts";
+import {
+  collectRunOutcomes,
+  printSyncOutcome,
+  runCheckRound,
+  type CheckRoundResult,
+} from "./rerun-sync-shared.ts";
 import {
   WATCHED_ISSUE_LABELS,
   extractClosingIssueNumbers,
@@ -66,31 +65,20 @@ interface PrSyncReport {
   readonly errors: readonly string[];
 }
 
-type RoundResult =
-  | { readonly kind: "handled"; readonly headSha: string; readonly runs: readonly HandledRun[] }
-  | { readonly kind: "unreadable"; readonly headSha: string; readonly reason: string };
-
 /** 把这个提交上两个工作流最新的一遍各处理一次；earlier 是上一轮的结果。 */
-async function runRound(
+function runRound(
   job: LabelSyncJob,
   pr: { readonly number: number; readonly headSha: string },
   earlier: readonly HandledRun[],
-): Promise<RoundResult> {
-  const { headSha } = pr;
-  const { client, labelChangedAtMs, plan } = job;
-  const context = { client, prNumber: pr.number, labelChangedAtMs, plan };
-  try {
-    const latestRuns = await listLatestCheckRuns(client, headSha);
-    const runs = await Promise.all(
-      latestRuns.map(async (run) => ({
-        run,
-        outcome: await handleLatestRun(context, run, earlier),
-      })),
-    );
-    return { kind: "handled", headSha, runs };
-  } catch (err: unknown) {
-    return { kind: "unreadable", headSha, reason: formatUnknownError(err) };
-  }
+): Promise<CheckRoundResult> {
+  return runCheckRound({
+    client: job.client,
+    prNumber: pr.number,
+    headSha: pr.headSha,
+    changedAtMs: job.labelChangedAtMs,
+    plan: job.plan,
+    earlier,
+  });
 }
 
 async function readCurrentHead(
@@ -109,29 +97,14 @@ async function readCurrentHead(
 async function reportPr(
   job: LabelSyncJob,
   prNumber: number,
-  last: RoundResult,
+  last: CheckRoundResult,
 ): Promise<Omit<PrSyncReport, "triggeredRunIds">> {
-  const skippedMessages: string[] = [];
-  const errors: string[] = [];
-  const notices: RerunFailureNotice[] = [];
-  const prLabel = `PR #${String(prNumber)}`;
-  if (last.kind === "unreadable") {
-    errors.push(`${prLabel} 没能核对检查：${last.reason}`);
-    notices.push(describeUnreadableRuns(last.headSha, last.reason));
-  } else if (last.runs.length === 0) {
-    skippedMessages.push(
-      `${prLabel}（${last.headSha.slice(0, 8)}）尚无历史 ci/pr-policy-guard 运行记录。`,
-    );
-  }
-  for (const { run, outcome } of last.kind === "handled" ? last.runs : []) {
-    const label = `${prLabel} 的 ${run.path}（run ${String(run.id)}）`;
-    if (outcome.kind === "untouched") {
-      skippedMessages.push(`${label}${outcome.note}。`);
-    } else if (outcome.kind === "failed") {
-      errors.push(`重跑 ${label}失败：${outcome.reason}`);
-      notices.push(describeFailedRun(outcome));
-    }
-  }
+  const { skippedMessages, errors, notices } = collectRunOutcomes({
+    prNumber,
+    last,
+    unreadableLabel: "没能核对检查",
+    missingRunsMessage: `PR #${String(prNumber)}（${last.headSha.slice(0, 8)}）尚无历史 ci/pr-policy-guard 运行记录。`,
+  });
   const { client, issueNumber, labelName } = job;
   const commented = await commentOnFailedReruns({ client, prNumber, issueNumber, labelName, notices });
   return {
@@ -149,7 +122,7 @@ async function syncOnePr(job: LabelSyncJob, pr: OpenPullRequestSummary): Promise
   const first = await runRound(job, pr, []);
   const firstRuns = first.kind === "handled" ? first.runs : [];
   const now = await readCurrentHead(job, pr);
-  const last: RoundResult = now.closed
+  const last: CheckRoundResult = now.closed
     ? { kind: "handled", headSha: now.headSha, runs: [] }
     : await runRound(job, { number: pr.number, headSha: now.headSha }, firstRuns);
   const lastRuns = last.kind === "handled" ? last.runs : [];
@@ -242,18 +215,12 @@ async function runCli(): Promise<void> {
     outcome.matchedPrNumbers.length > 0
       ? outcome.matchedPrNumbers.map((n) => `#${String(n)}`).join("、")
       : "无";
-  process.stdout.write(
-    `工单 #${String(outcome.issueNumber)} 标签 "${outcome.labelName}" 变更同步完成：命中 ${String(outcome.matchedPrNumbers.length)} 个未关闭 PR（${prSummary}），已触发重跑 ${String(outcome.triggeredRunIds.length)} 个工作流。\n`,
-  );
-  for (const msg of outcome.skippedMessages) {
-    process.stdout.write(`- ${msg}\n`);
-  }
-  if (!outcome.ok) {
-    for (const err of outcome.errors) {
-      process.stderr.write(`错误：${err}\n`);
-    }
-    process.exitCode = 1;
-  }
+  printSyncOutcome({
+    summary: `工单 #${String(outcome.issueNumber)} 标签 "${outcome.labelName}" 变更同步完成：命中 ${String(outcome.matchedPrNumbers.length)} 个未关闭 PR（${prSummary}），已触发重跑 ${String(outcome.triggeredRunIds.length)} 个工作流。`,
+    skippedMessages: outcome.skippedMessages,
+    errors: outcome.errors,
+    ok: outcome.ok,
+  });
 }
 
 runCliIfMain(import.meta.url, "工单标签变动同步 PR CI", () =>

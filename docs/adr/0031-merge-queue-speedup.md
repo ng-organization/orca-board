@@ -1,6 +1,6 @@
 # 合并队列提速：去掉空转任务、同 PR 去重、同时构建数随检查机升到 60 台改回 5
 
-> 现行状态（照决定第 157 条）：GitHub 组织升到 Team 套餐，同时能用的检查机从 20 台变成 60 台。合并队列同时检查的张数已从 2 改回 **5**（现行 Ruleset：`max_entries_to_build=5`、`max_entries_to_merge=5`、`grouping_strategy=ALLGREEN`）。下文里「5 降为 2」是当时 20 台检查机时的做法，保留作历史；其余因检查机不够才立的限制哪些留着、哪些拆了，见「现行检查机限制核对（60 台）」。
+> 现行状态（照决定第 157 条）：GitHub 组织升到 Team 套餐，同时能用的检查机从 20 台变成 60 台。合并队列一次跑几组以仓库 Ruleset `main-merge-queue`（ID `29958705`）的实际设置为准，不在文档里抄死数；查看位置为 GitHub 仓库 Settings → Rules → Rulesets → `main-merge-queue`，或运行下文「正式上线与一键回退」里的 `gh api` 读取命令（`grouping_strategy=ALLGREEN`）。下文里「5 降为 2」是当时 20 台检查机时的做法，保留作历史；其余因检查机不够才立的限制哪些留着、哪些拆了，见「现行检查机限制核对（60 台）」。
 
 本页定下「把合并队列里一次检查的中位时长从 33.2 分钟压到 16 分钟以内，同时检查和测试一条不少」的方案（工单 #1107，属母单 #1096 子单 3；照决定第 103 条「CI 时长算进验收，交办人用的功能和安全检查一样不少」）。衔接合并队列接入时定下的触发与主干信任根做法（#751，`merge-group-guard.yml`）与 ADR 0012（PR 防改松守卫）。
 
@@ -74,7 +74,7 @@
 
 ### 3. 配套（拆为别的小单，不在本单）
 
-- Ruleset `max_entries_to_build`：当时 20 台检查机下方案 A 定为由 5 改为 2；后来升到 60 台检查机（照决定第 157 条），现行已改回 **5**（`max_entries_to_build=5`、`max_entries_to_merge=5`、`grouping_strategy=ALLGREEN`）。
+- Ruleset `max_entries_to_build`：当时 20 台检查机下方案 A 定为由 5 改为 2；后来升到 60 台检查机（照决定第 157 条），现行同时跑几组以仓库 Ruleset `main-merge-queue`（ID `29958705`）实际设置为准，不抄死数（查看方式见文首与「正式上线与一键回退」）。
 - 僵尸 `merge_group` 运行自动清理：#1104 已由 PR #1112 合入主干（新增 `merge-queue-cancel-stale.yml`），不在本单。
 - 偶发失败自动台账与自动开单：独立小单。
 - 合入后连续 50 次合并检查的中位、平均、P90 与被偶发失败踢出队列的比例，在母单 #1096 验收。
@@ -128,7 +128,7 @@
 
 照决定第 135 条。草稿 PR 跳过 `test-e2e` 和 `bug-regression`，静态、单元、集成照跑；转成正式（`ready_for_review`）自动跑一遍全套。合并队列不分草稿，照旧跑全套。
 
-**草稿的 `check` 为什么一律红。** 照 GitHub 文档，必过检查要在最新提交上通过，被跳过（`skipped`）也算通过，而且只看每个工作流最新的一组结果（原文 “only evaluate the latest check suite for each workflow”，见 [Troubleshooting required status checks](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks)，2026-12-22 查阅）。转正式不产生新提交，所以从点「转正式」到新一遍建出来之间，最新的一组还是草稿那遍：它要是绿的或跳过的，没跑过全套的提交就能进合并队列。判红就没有这个空档。同一个提交先红后绿能正常合入，#993 有先例。判红时的报错写明：这是草稿、转正式会自动跑全套、不要重跑这一遍（重跑沿用旧事件，永远按草稿算）；已经转了正式还看到这条，就改一下标题，或关掉再打开。给草稿关联的工单改 `bug`、`check-adjustment` 标签，会自动重跑草稿那遍，结果还是红。
+**草稿的 `check` 为什么一律红。** 照 GitHub 文档，必过检查要在最新提交上通过，被跳过（`skipped`）也算通过，而且只看每个工作流最新的一组结果（原文 “only evaluate the latest check suite for each workflow”，见 [Troubleshooting required status checks](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks)，2026-12-22 查阅）。转正式不产生新提交，所以从点「转正式」到新一遍建出来之间，最新的一组还是草稿那遍：它要是绿的或跳过的，没跑过全套的提交就能进合并队列。判红就没有这个空档。同一个提交先红后绿能正常合入，#993 有先例。判红时的报错写明：这是草稿、转正式会自动跑全套、不要重跑这一遍（重跑沿用旧事件，永远按草稿算）；已经转了正式还看到这条，就关掉再打开。给草稿关联的工单改 `bug`、`check-adjustment` 标签，会自动重跑草稿那遍，结果还是红。
 
 **什么时候省，什么时候反而多花。** 全套约 42 分钟机器时间，草稿那遍约 13 分钟（减去浏览器的 29 分钟）。转正式要再跑一遍全套，静态、单元、集成会重复，所以推两次以上才省；只打算推一次的，直接开正式 PR：
 
@@ -138,7 +138,7 @@
 | 2 | 84 | 68 | 省 16 |
 | 3 | 126 | 81 | 省 45 |
 
-**怎么退回。** `git revert` #1410 的实现和它的验收测试，走正常 PR 与合并队列合入，不依赖别的（#1654 合入后要先退 #1654）；退回后草稿恢复跑全套，`check` 按结果判。已经开着的草稿要推一次新提交、改一下标题或正文，或关掉再打开，才有新的一遍。
+**怎么退回。** `git revert` #1410 的实现和它的验收测试，走正常 PR 与合并队列合入，不依赖别的（#1654 合入后要先退 #1654）；退回后草稿恢复跑全套，`check` 按结果判。已经开着的草稿要推一次新提交，或关掉再打开，才有新的一遍。
 
 ## 纯文档走轻量检查（#1654）
 
@@ -179,7 +179,7 @@
 
 | 限制 | 现行状态 | 说明 |
 | :- | :- | :- |
-| 合并队列同时检查张数（`max_entries_to_build`） | **已拆回 5** | 现行 Ruleset 为 `max_entries_to_build=5`、`max_entries_to_merge=5`、`grouping_strategy=ALLGREEN` |
+| 合并队列同时检查张数（`max_entries_to_build`） | **已随 60 台放宽** | 现行值以仓库 Ruleset `main-merge-queue`（ID `29958705`）实际设置为准，不抄死数（查看方式见文首与「正式上线与一键回退」），`grouping_strategy=ALLGREEN` |
 | 合进主干只留 `warm-cache`（#1344） | **还在** | `.github/workflows/ci.yml` 中 `static` 与三类测试仍带 `github.event_name != 'push'`；照决定第 157 条，第 135 条少跑的那几处不变 |
 | 草稿 PR 不跑 `test-e2e` 和 `bug-regression`（#1410） | **还在** | `.github/workflows/ci.yml` 中两处仍带 `&& !github.event.pull_request.draft`，草稿下 `check` 一律判红；照决定第 157 条不变 |
 | 纯文档只跑读文档的那组测试（#1654） | **还在** | `.github/workflows/ci.yml` 中三类测试仍跑 `decide-test-scope.ts` / `doc-reading-tests.ts`，仅第 1 片运行；照决定第 157 条不变 |
