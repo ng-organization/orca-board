@@ -169,6 +169,7 @@ export const LAYER_ENTRY_FILES: Readonly<Record<string, readonly LayerEntryRegis
   ],
   "tools/quality": [
     { file: "audit-scripts.ts", usedBy: "package.json scripts:audit 与 .githooks/pre-push" },
+    { file: "check-comments.ts", usedBy: "package.json check:comments 与 tools/quality/push/check-push.ts" },
     { file: "check-dup.ts", usedBy: "package.json check:dup" },
     { file: "check-external-scripts.ts", usedBy: "package.json check:external-scripts" },
     { file: "check-openapi.ts", usedBy: "package.json generate:openapi / check:openapi" },
