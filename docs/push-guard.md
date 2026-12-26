@@ -198,7 +198,7 @@ HOME="$(mktemp -d)" PATH="$HOME/.local/bin" git --version
 
 ## 已知绕过与边界
 
-替身靠 `PATH` 拦截 `git` 调用，已按共用包 `@orca-board/outbound-args` 统一环境变量白名单、拒绝命令行全局改写项（`-c`、`--config-env`、`--exec-path`、`--git-dir`、`--work-tree`、`--bare`），并按从本机 `git` 帮助机械生成的选项表逐参数 fail-closed 校验（拦截 `!` shell 别名、底层远端写与间接执行子命令、以及 `grep -O`/`--open-files-in-pager`、`fetch`/`pull`/`clone`/`ls-remote` 的 `--upload-pack` 与 `clone -u`/`-c`/`--template`、`archive --exec`、`rebase -x`/`--exec`、`push --receive-pack`/`--exec`、`bisect run`、`submodule foreach` 与未知/缩写参数）。以下情况仍超出 `PATH` 替身边界：
+替身靠 `PATH` 拦截 `git` 调用，已按共用包 `@orca-board/outbound-args` 统一环境变量白名单、拒绝命令行全局改写项（`-c`、`--config-env`、`--exec-path`、`--git-dir`、`--work-tree`、`--bare`），并按从本机 `git` 帮助机械生成的选项表逐参数 fail-closed 校验（拦截 `!` shell 别名、底层远端写与间接执行子命令、以及 `grep -O`/`--open-files-in-pager`、`fetch`/`pull`/`clone`/`ls-remote` 的 `--upload-pack` 与 `clone -u`/`-c`/`--template`、`archive --exec`、`rebase -x`/`--exec`、`push --receive-pack`/`--exec`、`bisect run`/`view`/`visualize`、`merge-index`、`merge`/`pull`/`rebase` 的 `--strategy`、`-s` 与 `cherry-pick`/`revert` 的 `--strategy` 用了六个自带策略以外的名字、`submodule foreach` 与未知/缩写参数）。以下情况仍超出 `PATH` 替身边界：
 
 - 直接用绝对路径调用真 `git`（例如 `/usr/bin/git push ...`）。
 - 仓库 `.git/config` 或 `$HOME/.gitconfig` 中**预先写入**的可执行配置项（如 `core.pager`、`core.sshCommand`、`core.fsmonitor`、`diff.external` 等）在常规本地命令中被真 `git` 读取并拉起子进程（因 Git 会把 `exec-path` 放在子进程 `PATH` 最前面，替身只阻断命令行与环境变量注入，拦不住预先写进 git 配置的可执行项）。
