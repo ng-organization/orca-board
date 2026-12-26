@@ -84,8 +84,6 @@ export function identifyDevice<T extends NamedDevice>(ref: string, devices: read
   };
 }
 
-const REMOTE_SCOPED_PREFIX_PATTERN = /^m[2-9][0-9]{0,5}:/u;
-
 function buildLookupInternal(
   params: {
     readonly boardService: Pick<BoardService, "listMachineStates">;
@@ -166,13 +164,11 @@ export async function loadFreshMachineLookup(params: {
 
 function resolveRemoteScopedRef(
   rawRef: string,
+  machineCode: MachineCode,
+  localId: string,
   ctx: MachineLookupContext,
 ): ResolvedTerminalRef {
-  const colonIdx = rawRef.indexOf(":");
-  const rawCode = rawRef.slice(0, colonIdx);
-  const localId = rawRef.slice(colonIdx + 1);
-  const parsedCode = MachineCodeSchema.safeParse(rawCode);
-  const info = parsedCode.success ? ctx.byCode.get(parsedCode.data) : undefined;
+  const info = ctx.byCode.get(machineCode);
   if (info === undefined) {
     return { terminalId: rawRef, address: rawRef, machineState: "unreachable", isOffline: true };
   }
@@ -217,8 +213,12 @@ export function resolveTerminalRef(
     const localId = rawRef.slice(LOCAL_MACHINE_CODE.length + 1);
     return { terminalId: rawRef, address: localId, machineState: "connected", isOffline: false };
   }
-  if (REMOTE_SCOPED_PREFIX_PATTERN.test(rawRef)) {
-    return resolveRemoteScopedRef(rawRef, ctx);
+  const colonIdx = rawRef.indexOf(":");
+  if (colonIdx > 0) {
+    const parsedCode = MachineCodeSchema.safeParse(rawRef.slice(0, colonIdx));
+    if (parsedCode.success) {
+      return resolveRemoteScopedRef(rawRef, parsedCode.data, rawRef.slice(colonIdx + 1), ctx);
+    }
   }
   const slashIdx = rawRef.indexOf("/");
   if (slashIdx > 0) {
