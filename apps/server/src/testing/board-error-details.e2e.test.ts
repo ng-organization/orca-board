@@ -51,6 +51,8 @@ it("[AC-1] 读取对话抛带本机路径、账号、机器名与密钥的未预
 
     const view = await openRecentErrorsFromSidebar(page, ZH_ENTRY, ZH_TITLE);
     await expect.poll(async () => (await view.innerText()).includes(entry.errorId), { message: `「最近出错记录」页列出 ${entry.errorId}`, ...WAIT }).toBe(true);
+    await rowToggle(view, entry.errorId).click({ timeout: 8_000 });
+    await expect.poll(async () => (await view.innerText()).includes(entry.summary), { message: "记录里点开后看得见原因原文", ...WAIT }).toBe(true);
     expect(leaksIn(await view.innerText()), "出错记录页里没有本机路径、账号、机器名、域名、密钥").toEqual([]);
     await vi.waitFor(() => {
       expect(diagnosticLinesWith(server, entry.errorId).length, `diagnostic.jsonl 里查得到 ${entry.errorId}`).toBeGreaterThan(0);

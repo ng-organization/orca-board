@@ -47,8 +47,8 @@ const FAILURES: readonly FailureCase[] = [
   {
     label: "后台出错",
     texts: {
-      "zh-CN": "内部发生未预期错误。",
-      en: "An unexpected internal error occurred.",
+      "zh-CN": "提交回答失败",
+      en: "Failed to submit answer",
     },
     beforeAnswerArrives: async (route) => {
       await route.fulfill({

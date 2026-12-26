@@ -94,8 +94,8 @@ it("#771 验收 3（电脑鼠标）：点「刷新」发 refresh=true、刷新�
     await expect.poll(() => refresh.innerText(), { message: "刷新中按钮写「刷新中」", timeout: 3_000 }).toMatch(/刷新中/u);
 
     held.resolve(null);
-    await expect.poll(async () => (await probeRow(page, TITLE, [/失败/u])).found, { message: "Claude Code 刷新失败时出降级提示", timeout: 5_000 }).toBe(true);
-    const notice = await probeRow(page, TITLE, [/失败/u]);
+    await expect.poll(async () => (await probeRow(page, TITLE, [/请求受限/u])).found, { message: "Claude Code 刷新失败时出降级提示", timeout: 5_000 }).toBe(true);
+    const notice = await probeRow(page, TITLE, [/请求受限/u]);
     const first = await probeRow(page, TITLE, FIRST_ROW);
     expect.soft(notice.text, "降级提示是单独一条，不把账号行包进去").not.toContain("#1·主力");
     expect.soft(notice.top, "降级提示在页头下面").toBeGreaterThanOrEqual(notice.headerBottom - 1);
