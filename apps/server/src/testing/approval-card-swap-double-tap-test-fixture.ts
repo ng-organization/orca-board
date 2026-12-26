@@ -207,14 +207,132 @@ interface DoublePressAcrossSwapParams {
   readonly freshButton: Locator;
 }
 
+export interface SwapTimingRecorder {
+  readonly armSecondPress: () => Promise<void>;
+  readonly readPaintedAtMs: () => Promise<number>;
+  readonly readSecondPressedAtMs: () => Promise<number>;
+  readonly dispose: () => Promise<void>;
+}
+
+const SWAP_TIMING_RECORDER_GLOBAL = "__orcaSwapTimingRecorder";
+
+export async function armSwapTimingRecorder(page: Page): Promise<SwapTimingRecorder> {
+  await page.evaluate(`(() => {
+    const key = ${JSON.stringify(SWAP_TIMING_RECORDER_GLOBAL)};
+    const prev = window[key];
+    if (prev && typeof prev.dispose === "function") {
+      prev.dispose();
+    }
+    const panelSelector = '[data-testid^="approval-dock-"], [data-testid^="ask-user-dock-"]';
+    const dockSelector = '[data-testid="approval-dock"], [data-testid="ask-user-dock"]';
+    const readPanelId = () => {
+      const panel = document.querySelector(panelSelector);
+      return panel ? (panel.getAttribute("data-testid") ?? "") : "";
+    };
+    const initialDock = document.querySelector(dockSelector);
+    const initialPanelId = readPanelId();
+    let sawDetached = initialDock === null;
+    let paintTriggered = false;
+    let raf1 = 0;
+    let raf2 = 0;
+    let secondPressedAtMs = null;
+    let paintedResolve = null;
+    const paintedPromise = new Promise((resolve) => {
+      paintedResolve = resolve;
+    });
+    let pressListening = false;
+    const onPointerDown = (event) => {
+      if (!pressListening) return;
+      pressListening = false;
+      secondPressedAtMs = event.timeStamp;
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    const checkSwap = () => {
+      if (paintTriggered) return;
+      const dock = document.querySelector(dockSelector);
+      if (dock === null) {
+        sawDetached = true;
+        return;
+      }
+      const panelId = readPanelId();
+      const swappedByPanelId = panelId !== "" && panelId !== initialPanelId;
+      const swappedByDetached = sawDetached && panelId !== "";
+      if (!swappedByPanelId && !swappedByDetached) return;
+      paintTriggered = true;
+      observer.disconnect();
+      raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => {
+          if (paintedResolve !== null) {
+            paintedResolve(performance.now());
+          }
+        });
+      });
+    };
+    const observer = new MutationObserver(checkSwap);
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-testid"] });
+    const dispose = () => {
+      observer.disconnect();
+      if (raf1 !== 0) cancelAnimationFrame(raf1);
+      if (raf2 !== 0) cancelAnimationFrame(raf2);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      pressListening = false;
+      if (window[key] === recorder) {
+        delete window[key];
+      }
+    };
+    const recorder = {
+      armSecondPress: () => {
+        secondPressedAtMs = null;
+        pressListening = true;
+      },
+      readPaintedAtMs: () => paintedPromise,
+      readSecondPressedAtMs: () => secondPressedAtMs,
+      dispose,
+    };
+    window[key] = recorder;
+  })()`);
+  return {
+    armSecondPress: async () => {
+      await page.evaluate(`window[${JSON.stringify(SWAP_TIMING_RECORDER_GLOBAL)}]?.armSecondPress()`);
+    },
+    readPaintedAtMs: async () => {
+      const raw: unknown = await page.evaluate(`window[${JSON.stringify(SWAP_TIMING_RECORDER_GLOBAL)}]?.readPaintedAtMs()`);
+      return z.number().parse(raw);
+    },
+    readSecondPressedAtMs: async () => {
+      const raw: unknown = await page.evaluate(`window[${JSON.stringify(SWAP_TIMING_RECORDER_GLOBAL)}]?.readSecondPressedAtMs()`);
+      return z.number().parse(raw);
+    },
+    dispose: async () => {
+      await page.evaluate(`window[${JSON.stringify(SWAP_TIMING_RECORDER_GLOBAL)}]?.dispose()`);
+    },
+  };
+}
+
+export async function pressSecondWithRecordedTime(
+  page: Page,
+  device: BoardDevice,
+  point: ScreenPoint,
+  clickCount: number,
+  recorder: SwapTimingRecorder,
+): Promise<number> {
+  await recorder.armSecondPress();
+  await pressAtPoint(page, device, point, clickCount);
+  return recorder.readSecondPressedAtMs();
+}
+
 export async function waitForFreshCardPainted(
   page: Page,
   freshCardMarker: Locator,
   point: ScreenPoint,
   freshButton: Locator,
+  recorder?: SwapTimingRecorder,
 ): Promise<number> {
   await freshCardMarker.waitFor({ state: "visible" });
   await assertPointHitsTarget(point, freshButton);
+  if (recorder !== undefined) {
+    return recorder.readPaintedAtMs();
+  }
   const raw: unknown = await page.evaluate(
     "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(performance.now()))))",
   );
@@ -297,6 +415,7 @@ async function pressSecondAndCollect(
   page: Page,
   device: BoardDevice,
   point: ScreenPoint,
+  recorder: SwapTimingRecorder,
 ): Promise<{ readonly secondPressedAtMs: number; readonly secondAnswerStatuses: readonly number[] }> {
   const secondPending: Promise<Response | null>[] = [];
   const onRequest = (request: Request): void => {
@@ -305,8 +424,7 @@ async function pressSecondAndCollect(
   page.on("request", onRequest);
   let secondPressedAtMs: number;
   try {
-    secondPressedAtMs = await page.evaluate(() => performance.now());
-    await pressAtPoint(page, device, point, 2);
+    secondPressedAtMs = await pressSecondWithRecordedTime(page, device, point, 2, recorder);
     await settleFrames(page);
   } finally {
     page.off("request", onRequest);
@@ -326,27 +444,32 @@ export async function doublePressAcrossDetachedGap(params: {
 }): Promise<DetachedGapSwapOutcome> {
   const { page, device, dock, firstButton, freshCardMarker, freshButton, onDetached } = params;
   const point = await readCenterPoint(firstButton);
-  const firstAnswer = page.waitForResponse(isAnswerPost);
-  await pressAtPoint(page, device, point, 1);
-  const firstStatus = (await firstAnswer).status();
-  await dock.waitFor({ state: "detached" });
-  const dockHiddenAtMs = await page.evaluate(() => performance.now());
-  if (onDetached !== undefined) {
-    await onDetached(dockHiddenAtMs);
+  const recorder = await armSwapTimingRecorder(page);
+  try {
+    const firstAnswer = page.waitForResponse(isAnswerPost);
+    await pressAtPoint(page, device, point, 1);
+    const firstStatus = (await firstAnswer).status();
+    await dock.waitFor({ state: "detached" });
+    const dockHiddenAtMs = await page.evaluate(() => performance.now());
+    if (onDetached !== undefined) {
+      await onDetached(dockHiddenAtMs);
+    }
+    const freshCardPaintedAtMs = await waitForFreshCardPainted(page, freshCardMarker, point, freshButton, recorder);
+    const detachedDurationMs = freshCardPaintedAtMs - dockHiddenAtMs;
+    const { secondPressedAtMs, secondAnswerStatuses } = await pressSecondAndCollect(page, device, point, recorder);
+    return {
+      firstStatus,
+      point,
+      swappedAtMs: freshCardPaintedAtMs,
+      dockHiddenAtMs,
+      detachedDurationMs,
+      freshCardPaintedAtMs,
+      secondPressedAtMs,
+      secondAnswerStatuses,
+    };
+  } finally {
+    await recorder.dispose();
   }
-  const freshCardPaintedAtMs = await waitForFreshCardPainted(page, freshCardMarker, point, freshButton);
-  const detachedDurationMs = freshCardPaintedAtMs - dockHiddenAtMs;
-  const { secondPressedAtMs, secondAnswerStatuses } = await pressSecondAndCollect(page, device, point);
-  return {
-    firstStatus,
-    point,
-    swappedAtMs: freshCardPaintedAtMs,
-    dockHiddenAtMs,
-    detachedDurationMs,
-    freshCardPaintedAtMs,
-    secondPressedAtMs,
-    secondAnswerStatuses,
-  };
 }
 
 export async function doublePressAcrossCardSwap(
@@ -354,19 +477,24 @@ export async function doublePressAcrossCardSwap(
 ): Promise<DoublePressAcrossSwapOutcome> {
   const { page, device, firstButton, freshCardMarker, freshButton } = params;
   const point = await readCenterPoint(firstButton);
-  const firstAnswer = page.waitForResponse(isAnswerPost);
-  await pressAtPoint(page, device, point, 1);
-  const firstStatus = (await firstAnswer).status();
-  const freshCardPaintedAtMs = await waitForFreshCardPainted(page, freshCardMarker, point, freshButton);
-  const { secondPressedAtMs, secondAnswerStatuses } = await pressSecondAndCollect(page, device, point);
-  return {
-    firstStatus,
-    point,
-    swappedAtMs: freshCardPaintedAtMs,
-    freshCardPaintedAtMs,
-    secondPressedAtMs,
-    secondAnswerStatuses,
-  };
+  const recorder = await armSwapTimingRecorder(page);
+  try {
+    const firstAnswer = page.waitForResponse(isAnswerPost);
+    await pressAtPoint(page, device, point, 1);
+    const firstStatus = (await firstAnswer).status();
+    const freshCardPaintedAtMs = await waitForFreshCardPainted(page, freshCardMarker, point, freshButton, recorder);
+    const { secondPressedAtMs, secondAnswerStatuses } = await pressSecondAndCollect(page, device, point, recorder);
+    return {
+      firstStatus,
+      point,
+      swappedAtMs: freshCardPaintedAtMs,
+      freshCardPaintedAtMs,
+      secondPressedAtMs,
+      secondAnswerStatuses,
+    };
+  } finally {
+    await recorder.dispose();
+  }
 }
 
 /** Waits on the page's monotonic clock until at least `minElapsedMs` have passed since `sinceMs`. */

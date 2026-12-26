@@ -10,11 +10,13 @@ import { resolveObservedBoardDist, type FakeAiSpec, type ObservedBoard } from ".
 import {
   advanceAiBeforeFirstAnswerReturns,
   armPrePaintStallOnMarker,
+  armSwapTimingRecorder,
   doublePressAcrossCardSwap,
   doublePressAcrossDetachedGap,
   formatSwapTiming,
   openSwapConversation,
   pressAtPoint,
+  pressSecondWithRecordedTime,
   registerQueuedHookCard,
   runWithSwapPressDeadlineRetry,
   waitForFreshCardPainted,
@@ -639,38 +641,43 @@ describe("第 7 条（受控时序，永远成立的话）：底部问题卡无�
             await dock.locator('[data-selected="true"]').first().waitFor({ state: "visible" });
 
             const submitButton = dock.getByRole("button", { name: SUBMIT_BUTTON_NAME, exact: true });
-            const firstAnswer = page.waitForResponse(isAnswerPost);
-            await press(device, submitButton);
-            const firstStatus = (await firstAnswer).status();
-            await dock.waitFor({ state: "detached" });
-            await view.getByTestId("message-composer").waitFor({ state: "visible" });
-            const dockHiddenAtMs = await page.evaluate(() => performance.now());
-            await waitPastReadPause(page, dockHiddenAtMs, 1_200);
-            const secondHook = await registerQueuedHookCard(board, agentId, makeHookChoicePayload(SHIP_PROD_CHOICE.mark));
+            const recorder = await armSwapTimingRecorder(page);
+            try {
+              const firstAnswer = page.waitForResponse(isAnswerPost);
+              await press(device, submitButton);
+              const firstStatus = (await firstAnswer).status();
+              await dock.waitFor({ state: "detached" });
+              await view.getByTestId("message-composer").waitFor({ state: "visible" });
+              const dockHiddenAtMs = await page.evaluate(() => performance.now());
+              await waitPastReadPause(page, dockHiddenAtMs, 1_200);
+              const secondHook = await registerQueuedHookCard(board, agentId, makeHookChoicePayload(SHIP_PROD_CHOICE.mark));
 
-            const option = dock.getByText(GO_LABEL, { exact: true });
-            await option.waitFor({ state: "visible" });
-            const optionBox = await option.boundingBox();
-            if (optionBox === null) throw new Error("second ask_user option has no visible bounding box");
-            const optionPoint: ScreenPoint = { x: optionBox.x + optionBox.width / 2, y: optionBox.y + optionBox.height / 2 };
-            const freshCardPaintedAtMs = await waitForFreshCardPainted(
-              page,
-              dock.getByText(SHIP_PROD_CHOICE.mark).first(),
-              optionPoint,
-              option,
-            );
-            const detachedDurationMs = freshCardPaintedAtMs - dockHiddenAtMs;
-            const secondPressedAtMs = await page.evaluate(() => performance.now());
-            await pressAtPoint(page, device, optionPoint, 1);
-            if (!onMeasured({ freshCardPaintedAtMs, secondPressedAtMs })) return;
+              const option = dock.getByText(GO_LABEL, { exact: true });
+              await option.waitFor({ state: "visible" });
+              const optionBox = await option.boundingBox();
+              if (optionBox === null) throw new Error("second ask_user option has no visible bounding box");
+              const optionPoint: ScreenPoint = { x: optionBox.x + optionBox.width / 2, y: optionBox.y + optionBox.height / 2 };
+              const freshCardPaintedAtMs = await waitForFreshCardPainted(
+                page,
+                dock.getByText(SHIP_PROD_CHOICE.mark).first(),
+                optionPoint,
+                option,
+                recorder,
+              );
+              const detachedDurationMs = freshCardPaintedAtMs - dockHiddenAtMs;
+              const secondPressedAtMs = await pressSecondWithRecordedTime(page, device, optionPoint, 1, recorder);
+              if (!onMeasured({ freshCardPaintedAtMs, secondPressedAtMs })) return;
 
-            const timing = `${formatSwapTiming({ freshCardPaintedAtMs, secondPressedAtMs })}, detachedDurationMs=${detachedDurationMs.toFixed(1)}ms`;
-            expect(firstStatus, `第一张卡正常作答（${timing}）`).toBeLessThan(300);
-            expect(await firstHook.waitOutcome()).toMatchObject({ status: "answered" });
-            expect(detachedDurationMs, `无卡态持续至少 1100ms（${timing}）`).toBeGreaterThanOrEqual(1_100);
-            expect(await dock.locator('[data-selected="true"]').count(), `无卡超过 1s 后取回的新卡一出现立刻点选项不许选中（${timing}）`).toBe(0);
-            expect(await secondHook.isPending(), `第二张卡在后台仍处于待答（${timing}）`).toBe(true);
-            expect(await dock.getByText(SHIP_PROD_CHOICE.mark).first().isVisible(), `第二张卡仍在屏幕上（${timing}）`).toBe(true);
+              const timing = `${formatSwapTiming({ freshCardPaintedAtMs, secondPressedAtMs })}, detachedDurationMs=${detachedDurationMs.toFixed(1)}ms`;
+              expect(firstStatus, `第一张卡正常作答（${timing}）`).toBeLessThan(300);
+              expect(await firstHook.waitOutcome()).toMatchObject({ status: "answered" });
+              expect(detachedDurationMs, `无卡态持续至少 1100ms（${timing}）`).toBeGreaterThanOrEqual(1_100);
+              expect(await dock.locator('[data-selected="true"]').count(), `无卡超过 1s 后取回的新卡一出现立刻点选项不许选中（${timing}）`).toBe(0);
+              expect(await secondHook.isPending(), `第二张卡在后台仍处于待答（${timing}）`).toBe(true);
+              expect(await dock.getByText(SHIP_PROD_CHOICE.mark).first().isVisible(), `第二张卡仍在屏幕上（${timing}）`).toBe(true);
+            } finally {
+              await recorder.dispose();
+            }
           });
         });
       });
