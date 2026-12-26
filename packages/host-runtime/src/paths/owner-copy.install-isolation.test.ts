@@ -1,7 +1,3 @@
-// #825 验收预写：AC5（findOwnerCopyCollisions 拦截扩面）。
-// 交办人那份一律按系统账号家目录算（userInfo），不看 HOME 变量，跟 owner-copy.test.ts 同一个算法；
-// 交办人的默认安装根是 ~/.local/share/orca-board，upgrade-state.json 在 ~/.local/state/orca-board 下。
-// 纯路径判断：只在临时目录里建一个隔离用的 ORCA_HOME，不读写交办人那份的任何文件。
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";

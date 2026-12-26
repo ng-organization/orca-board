@@ -84,7 +84,6 @@ describe("exclusive-pid-lock concurrent dead-PID & corrupt-lock reclamation", ()
 it("removes the lock file it just created when it cannot finish writing it", () => {
   const dir = mkdtempSync(join(tmpdir(), "orca-lock-unfinished-"));
   tempRoots.push(dir);
-  // Creating files works, but the directory cannot be opened to flush the new entry to disk.
   chmodSync(dir, 0o300);
   try {
     expect(() => tryCreateExclusivePidLock(join(dir, "x.lock"), 2001, "2026-01-01T00:00:00.000Z")).toThrow(/EACCES/u);

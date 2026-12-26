@@ -1,5 +1,3 @@
-// #193 验收预写：第 1、4 条（扫源码），以及第 2 条里「两份 contract tar 测试原样搬进 host-runtime」那部分。不起进程。
-// 测试条数不减、全过，另在验收时整套跑一遍对基线核对。
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +11,6 @@ const HOST_RUNTIME_SRC = join(REPO_ROOT, "packages/host-runtime/src");
 const CONTRACT_SRC = join(REPO_ROOT, "packages/contract/src");
 const NON_SOURCE = /(?:\.test\.tsx?|-test-fixture\.tsx?|\.(?:integration|e2e)-helper\.tsx?)$|(?:^|\/)(?:testing|acceptance|node_modules|dist)\//u;
 
-// tar 代码的标识：ustar 头魔数，以及 Tar/TAR_ 开头或夹在中间的名字（不误伤 target、start、RELEASE_TARGETS）。
 const USTAR = /ustar/iu;
 const TAR_IDENTIFIER = /\b\w*(?:Tar(?![a-z])|TAR(?![A-Z])|\btar(?=[A-Z]))\w*/u;
 const SYMLINK_CREATION = /\bsymlink(?:Sync)?\s*\(/u;
@@ -47,7 +44,6 @@ function matching(files: readonly string[], pattern: RegExp): string[] {
   return files.filter((file) => pattern.test(readFileSync(file, "utf8"))).map((file) => relative(REPO_ROOT, file)).sort();
 }
 
-// 命令工具和发版工具各自的源码范围。
 function commandAndReleaseToolFiles(): string[] {
   const toolsRoot = join(REPO_ROOT, "tools");
   const releaseEntries = readdirSync(toolsRoot)
@@ -71,7 +67,6 @@ function hostRuntimeTestsWithBody(hash: string): string[] {
     .map((file) => relative(REPO_ROOT, file));
 }
 
-// 主干上 packages/contract/src/tar-inspect.test.ts 和 tar-audit3-repro.test.ts 去掉 import 之后正文的 SHA-256。
 const TAR_INSPECT_TEST_BODY = "b486a57b29ede116679b6bbb41c7d7f50d8dcff92a60ad4b160a91ce83a9edc5";
 const TAR_AUDIT3_TEST_BODY = "d62740d5e3a77145625fed6a0f1fa78f990800eb67c731c5c0f35f456f2cc0bb";
 

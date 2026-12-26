@@ -1,10 +1,3 @@
-// #1045 验收测试（标准 1 账号池与绑定配置校验、标准 2 本机 m1 ≡ localCoreId 重复绑定报错）。测试即约定，小单没写死的地方这样定：
-// - 本机覆盖照旧经 loadOrchestrationConfig({ localOverrideToml, localOverridePath }) 读入；报错沿用 OrchestrationConfigError.issues，
-//   source 是 localOverridePath，line 是出错那一行（单行数组写法），只要求能在 issues 里找到一条 source + line 都对上的。
-// - 角色 account_alias 加载后可以仍是原样（字符串或数组），测试按「字符串视为单元素列表」比对顺序。
-// - 新角色字段加载后叫 accountSelectionStrategy / allowBorrowExpiring；绑定新字段叫 lendable。
-// - 本机核心编号经 loadOrchestrationConfig 的 options.localCoreId 传入；同一短名在本机同时以 "m1" 和 localCoreId 绑定时，
-//   报在后出现的那一块 [[account_bindings]] 范围内。
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { OrchestrationConfigError, loadOrchestrationConfig, type LoadedOrchestrationConfig } from "../index.ts";

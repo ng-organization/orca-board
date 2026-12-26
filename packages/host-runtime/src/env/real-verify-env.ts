@@ -44,11 +44,6 @@ function readCurrentUid(): number | null {
   return typeof process.getuid === "function" ? process.getuid() : null;
 }
 
-/**
- * Derives a short per-instance XDG_RUNTIME_DIR under `/tmp` so herdr-core's
- * Unix domain socket path stays well within macOS's 103-byte sun_path limit
- * even when the caller has no XDG_RUNTIME_DIR set.
- */
 export function deriveRealVerifyRuntimeDir(
   orcaHome: string,
   uid: number | null = readCurrentUid(),
@@ -70,12 +65,6 @@ function isOwnedRealVerifyRuntimeDirPath(dirPath: string): boolean {
   );
 }
 
-/**
- * Keeps an existing absolute XDG_RUNTIME_DIR (e.g. Linux `/run/user/<uid>` for
- * `systemctl --user`, or a test sandbox's runtime dir), and falls back to a
- * short owned per-instance directory under `/tmp` when unset or when inherited
- * from another verify:real instance's `/tmp/ov-*` directory.
- */
 export function resolveRealVerifyRuntimeDir(
   orcaHome: string,
   env: Readonly<Record<string, string | undefined>> = {},
@@ -88,20 +77,6 @@ export function resolveRealVerifyRuntimeDir(
   return { dir: deriveRealVerifyRuntimeDir(orcaHome, uid), owned: true };
 }
 
-/**
- * Builds the subprocess environment for real-machine verification:
- * keeps the caller's real HOME, XDG_CONFIG_HOME (systemd looks up unit files there)
- * and any existing absolute XDG_RUNTIME_DIR (systemctl --user needs the user bus;
- * when unset, e.g. on macOS, assigns a short per-instance directory under `/tmp` so
- * herdr-core's socket path stays under macOS's 103-byte limit), pins ORCA_HOME to the
- * isolated verification directory, pins HC_SESSION to an instance-derived session and
- * XDG_STATE_HOME into the instance directory so herdr-core state is cleaned with the
- * instance, pins ORCA_BOARD_DIST_DIR to a board build inside the instance directory (so the
- * outer value never leaks in and `--clean` removes the build), sets ORCA_NO_BROWSER so
- * `orca open` never launches a desktop browser, strips external ORCA_DATA_DIR / ORCA_STATE_DIR / ORCA_LOG_DIR and
- * HC_SOCKET / HC_TERMINAL_SOCKET overrides, and always sets ORCA_ISOLATED_RUN itself
- * (never reading from process.env).
- */
 export function buildRealVerifyEnv(
   orcaHome: string,
   env: Readonly<Record<string, string | undefined>> = {},

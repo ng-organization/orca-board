@@ -1,4 +1,3 @@
-// 验收测试没管到的几处：分批才报出来的旧错、被杀留下的半份东西、写不成 TOML 的值、记录里的私密内容。
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -117,7 +116,6 @@ describe("改动本身", () => {
 });
 
 describe("值和键名里的私密内容不出去", () => {
-  // 拼出来的假密钥：写成整串会被防泄露扫描拦下。
   const FAKE_KEY = ["sk", "notarealkey0123456789"].join("-");
   const EMAIL = "someone@example.com";
   const VENDOR_RULES = ["ai_programs", "agy", "model_vendor_rules"];

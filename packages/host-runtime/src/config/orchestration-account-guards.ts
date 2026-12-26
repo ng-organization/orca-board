@@ -33,10 +33,6 @@ function toSnakeCase(key: string): string {
   return key.replace(/[A-Z]/gu, (ch) => `_${ch.toLowerCase()}`);
 }
 
-/**
- * The repository default table must spell out every known `[limits]` key so a limit added to the schema can
- * never silently fall back to a hidden schema default (config over memory).
- */
 export function findMissingDefaultLimitKeys(
   defaultsDoc: Readonly<Record<string, unknown>>,
   defaultsText: string,
@@ -58,16 +54,11 @@ export function findMissingDefaultLimitKeys(
   return issues;
 }
 
-/** Every account a role may run on: its own plus those named by its fallbacks. */
 function aliasesOf(role: RoleTable[number]): readonly string[] {
   const declared = [role.accountAlias, ...(role.fallbacks ?? []).map((fallback) => fallback.accountAlias)];
   return [...new Set(declared.flatMap((alias) => alias ?? []))];
 }
 
-/**
- * Liaison accounts must never be lendable (hard error with the binding line), and a liaison account that is
- * also written into another role's pool is allowed but reported once as a structured warning.
- */
 export function checkLiaisonAccountGuards(
   roles: RoleTable,
   bindings: AccountBindingTable,
@@ -101,10 +92,6 @@ export function checkLiaisonAccountGuards(
   return issues;
 }
 
-/**
- * A role (main config or fallback) on a swap-tool account needs AI program commands that start with the program the
- * tool runs, on whichever machine the account is bound. Reported once per setting, at the line that wrote it.
- */
 export function checkAccountCommandGuards(
   tables: { readonly roles: RoleTable; readonly aiPrograms: AiProgramTable; readonly accountBindings: AccountBindingTable },
   contract: { readonly resolveRoleCandidates: typeof resolveRoleCandidates; readonly findAccountCommandProblems: typeof findAccountCommandProblems },

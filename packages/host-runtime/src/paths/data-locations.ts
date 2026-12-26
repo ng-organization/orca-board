@@ -166,13 +166,6 @@ export function formatRemoteDefaultPath(
   return [homePrefix, ...segments].join("/");
 }
 
-/**
- * Resolves the target Claude Code config directory for statusline installation.
- * Normal mode defaults to `<effectiveHome>/.claude`, deliberately ignoring
- * inherited `CLAUDE_CONFIG_DIR` unless `claudeConfigDirOverride` is explicitly
- * supplied; isolated mode (`ORCA_HOME` or `orcaHomeOverride`) defaults to
- * `<orcaHomeRoot>/claude`.
- */
 export function resolveClaudeConfigDir(
   options?: ResolveClaudeConfigDirOptions,
 ): string {

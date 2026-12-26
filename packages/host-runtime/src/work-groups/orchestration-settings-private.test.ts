@@ -1,4 +1,3 @@
-// 「看」返回的内容里没有私密内容，被遮的项带标记；正常的项一个都不误遮。
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { ORCHESTRATION_DEFAULTS_TOML_PATH } from "../config/orchestration-config.ts";
@@ -7,7 +6,6 @@ import { readOrchestrationSettings, type OrchestrationSettingsOptions, type Orch
 
 type SettingsView = Extract<OrchestrationSettingsReadResult, { readonly ok: true }>;
 
-// 拼出来的假密钥：写成整串会被防泄露扫描拦下。
 const FAKE_KEY = ["sk", "notarealkey0123456789"].join("-");
 const EMAIL = "someone@example.com";
 const LOCAL_PATH = "/opt/example/notes";

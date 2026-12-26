@@ -1,5 +1,3 @@
-// 改编排设置中途出错（标准 5）、原文件有启动时不认的值（标准 7 的后一种）、返回值不带私密内容（标准 9）。接口约定见 orchestration-settings.test.ts 开头。
-// 被杀和两个进程同时改要真起子进程，这个包里不许，不在这份里。
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -34,14 +32,12 @@ const editEffort = (
   dirs: SettingsDirs, value: string, extra: Partial<EditOrchestrationSettingsOptions> = {},
 ): Promise<OrchestrationSettingsEditResult> => edit(dirs, [{ path: LEAD_EFFORT, action: "set", value }], extra);
 
-/** 跟系统真报的一样：错误信息里带着完整路径。 */
 const diskError = (code: string, path: string): Error => Object.assign(new Error(`${code}: write failed, open '${path}'`), { code });
 
 const isTemporary = (dirs: SettingsDirs, path: string): boolean => dirname(path) === dirs.configDir && path !== dirs.overrideFile;
 
 type Fault = (dirs: SettingsDirs) => Partial<OrchestrationSettingsFileActions>;
 
-/** 写进去一半，然后磁盘满。 */
 const diskFullWhen = (matches: (dirs: SettingsDirs, path: string) => boolean): Fault => (dirs) => ({
   writeFile: async (path, text) => {
     if (!matches(dirs, path)) return writeFile(path, text);
@@ -61,7 +57,6 @@ const historyDiskFull: Fault = () => ({
   },
 });
 
-/** 读回来的仍是合法的 TOML，只是值不一样：光看「能不能解析」查不出来。 */
 const readsBackDifferently: Fault = (dirs) => ({
   readFile: async (path) => {
     const text = await readFile(path, "utf8");

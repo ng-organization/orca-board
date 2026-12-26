@@ -19,7 +19,6 @@ interface RoleExpansionIssue {
 }
 
 export interface ExpandedRoles {
-  /** Role rows with `extends` resolved; `fallbacks` stays keyed by fallback id. */
   readonly rows: Record<string, Row>;
   readonly fieldOrigins: ReadonlyMap<string, MergedFieldOrigin>;
   readonly issues: readonly RoleExpansionIssue[];
@@ -33,11 +32,6 @@ function isRemoval(fallback: unknown): boolean {
   return isPlainObject(fallback) && fallback["remove"] === true;
 }
 
-/**
- * Merges a local role patch over the default row. A removed fallback is kept as a bare `remove = true` marker:
- * the parent's fallbacks are not known until `extends` is expanded, which is where the marker takes effect.
- * Writing the fallback again in a later layer cancels the marker.
- */
 export function mergeRoleRow(base: Row, patch: Row): Row {
   const merged = mergeConfigRecords(base, patch);
   const fallbacks = merged["fallbacks"];
@@ -87,7 +81,6 @@ function checkRoleRow(id: string, row: Readonly<Row>): RoleExpansionIssue[] {
   return issues;
 }
 
-/** Checks that every `extends` names an existing role and that no chain loops back on itself (one issue per loop). */
 function checkExtendsChains(rows: Readonly<Record<string, Row>>): RoleExpansionIssue[] {
   const issues: RoleExpansionIssue[] = [];
   const settled = new Set<string>();
@@ -115,7 +108,6 @@ function checkExtendsChains(rows: Readonly<Record<string, Row>>): RoleExpansionI
   return issues;
 }
 
-/** An alias is bound to one account tool per device, so whoever switches the AI program drops the accounts it would inherit. */
 function inheritedKeysToDrop(parentProgram: unknown, own: Readonly<Row>): readonly string[] {
   return own["ai_program"] !== undefined && own["ai_program"] !== parentProgram ? ["account_alias"] : [];
 }
@@ -131,7 +123,6 @@ function inheritFallbacks(parent: Readonly<Row> | null, own: unknown): Row {
     const base = result[id];
     const row = isPlainObject(fallback) ? fallback : {};
     const kept = row["remove"] === false ? omitKeys(row, ["remove"]) : row;
-    // A fallback that names no program runs the main config's one.
     result[id] = isPlainObject(base)
       ? mergeConfigRecords(omitKeys(base, inheritedKeysToDrop(base["ai_program"] ?? parent?.["ai_program"], kept)), kept)
       : kept;
@@ -139,7 +130,6 @@ function inheritFallbacks(parent: Readonly<Row> | null, own: unknown): Row {
   return result;
 }
 
-/** Forgets where a removed fallback was written, so nothing written later under the same id is traced back to it. */
 function dropRemovedOrigins(origins: Map<string, MergedFieldOrigin>, id: string, row: Readonly<Row>): void {
   const own = row["fallbacks"];
   for (const [fallbackId, fallback] of Object.entries(isPlainObject(own) ? own : {})) {
@@ -151,7 +141,6 @@ function dropRemovedOrigins(origins: Map<string, MergedFieldOrigin>, id: string,
   }
 }
 
-/** Copies the parent's field origins to the child for every field the child does not write, naming the role that does. */
 function inheritOrigins(origins: Map<string, MergedFieldOrigin>, id: string, parentId: string, ownRow: Readonly<Row>): void {
   const prefix = `${fieldOriginKey("roles", parentId)}\0`;
   const own = ownRow["fallbacks"];
@@ -167,7 +156,6 @@ function inheritOrigins(origins: Map<string, MergedFieldOrigin>, id: string, par
   }
 }
 
-/** Expands `extends` top-down. Must run on the fully merged rows, before environment overrides are applied. */
 export function expandRoleInheritance(merged: MergedSectionResult): ExpandedRoles {
   const fieldOrigins = new Map(merged.fieldOrigins);
   const issues = [
@@ -191,7 +179,6 @@ export function expandRoleInheritance(merged: MergedSectionResult): ExpandedRole
       root_role_id: parent?.["root_role_id"] ?? id,
     };
     row["kind"] ??= "work_group";
-    // A side role is not a reviewer, so deriving one from the reviewer does not turn its sandbox switch on.
     if (row["kind"] === "side" && !Object.hasOwn(own, "command_sandbox")) delete row["command_sandbox"];
     if (typeof parentId === "string" && parent !== null) {
       if (row["kind"] !== parent["kind"]) {
@@ -209,7 +196,6 @@ export function expandRoleInheritance(merged: MergedSectionResult): ExpandedRole
   return { rows, fieldOrigins, issues };
 }
 
-/** Turns the keyed `fallbacks` table of an expanded role into the camelCase array the contract schema expects. */
 export function fallbacksToArray(row: Readonly<Row>): { readonly ids: readonly string[]; readonly items: readonly Row[] } {
   const entries = Object.entries(isPlainObject(row["fallbacks"]) ? row["fallbacks"] : {});
   const items = entries.map(([id, fallback]): Row => {
@@ -227,7 +213,6 @@ const ROLE_ENV_FIELDS: readonly { readonly suffix: string; readonly field: strin
   { suffix: "ACCOUNT", field: "account_alias" },
 ];
 
-/** Applies `ORCA_ROLE_<ROLE>_*` to the main config of the named roles only, in place. */
 export function applyRoleEnvOverrides(
   roles: Record<string, Record<string, unknown>>,
   env: Readonly<Record<string, string | undefined>>,

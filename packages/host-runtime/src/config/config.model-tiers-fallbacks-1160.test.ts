@@ -1,19 +1,3 @@
-// #1160 验收测试（第 1 份：[model_tiers] 三档、min_model_tier 只升不降、键表备选 [roles.<id>.fallbacks.<fid>]）。
-// 测试即约定，工单与 ADR 0032 §4.1–§4.2 没写死的地方这样定：
-// - 一律经 loadOrchestrationConfig({ localOverrideToml, localOverridePath }) 读本机覆盖；要「默认层」自带备选时，
-//   传 defaultsToml = 仓库真实默认表全文 + 末尾追加的探针角色（defaultsSource 照旧叫 "orchestration-tables.toml"）。
-// - 报错沿用 OrchestrationConfigError.issues，只要求能找到一条 source 与 line 都对上的；可接受的行在每条用例里列明：
-//   · [model_tiers] 缺键报在该表的表头行，issue 的 path 或 message 里点名缺的档（如 medium）；空数组、空模式报在该档那一行；
-//     同一精确前缀跨档重名报在本机覆盖引入它的那一行（或默认表里另一档那一行）。
-//   · min_model_tier 违规报在「违规候选」那里：主配置报角色表头或它的 model 行；备选报该备选表头或它的 model 行
-//     （不是 min_model_tier 那一行）；min_model_tier 取值不在三档内报在它自己那一行，message 列出合法档名。
-//   · 备选 order 重复报在任一重复的 order 行；非正整数报在那条 order 行；超过 16 条报在该角色范围内任一行，message 带 16；
-//     禁止覆盖字段报在该字段那一行；非法 when.peer_vendor_is 报在 when 那一行。
-// - 加载结果：config.modelTiers = { strong, medium, light }（字符串数组）；角色条目带 minModelTier 与 fallbacks。
-//   fallbacks 按生效顺序（order 升序）给出：数组（每项带 id 或 fid）或以 <fid> 为键、插入顺序即生效顺序的记录都行；
-//   每项字段 camelCase 或 snake_case 都认；没覆盖的字段（如 ai_program）沿用角色主配置。
-// - resolveModelTier(model, modelTiers) 从 @orca-board/contract 导出，
-//   modelTiers 就是 config.modelTiers 的形状，返回 "light" | "medium" | "strong" | null。
 import { readFileSync } from "node:fs";
 import * as contract from "@orca-board/contract";
 import { describe, expect, it } from "vitest";

@@ -5,14 +5,6 @@ import * as contract from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
 import * as hostRuntime from "../index.ts";
 
-// #785 验收测试（编排三张表 · 默认表与三层加载）。测试即约定，小单没写死的地方这样定：
-// - 默认表 TOML 放在 packages/host-runtime/src/config/ 下（文件名不限，找含 liaison 的 .toml）。
-// - loadOrchestrationConfig(options?) 可同步可异步；本机覆写同时给 localOverrideToml（文本）
-//   与 localOverridePath（同内容的文件），实现认其中一个即可；环境变量从 options.env 读。
-// - 成功结果里能找到三张表（roles / aiPrograms / workflow，数组或按标识的记录都行）和一个
-//   SHA-256 版本串；失败可以返回 { ok: false, ... } 或抛错，报错里要带 TOML 行号。
-// - 本机覆写只写跟默认不同的地方：表的写法跟默认 TOML 一致（[roles.<id>] 或 [[roles]] + id），
-//   按标识合并，字段用 snake_case；删角色写 remove = true。
 
 type Json = Record<string, unknown>;
 type Outcome =

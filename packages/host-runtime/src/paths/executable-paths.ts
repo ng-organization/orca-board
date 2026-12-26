@@ -158,11 +158,6 @@ function appendBrewNixAndUserBinDirs(
   }
 }
 
-/**
- * Returns well-known CLI installation directories (nvm, fnm, Volta, pnpm,
- * Homebrew/Linuxbrew, Nix, and common user bin directories) without mutating state.
- * When `ORCA_ISOLATED_RUN` is set in `options.env`, system-wide directories are excluded.
- */
 export function resolveWellKnownBinDirs(options?: WellKnownBinDirsOptions): readonly string[] {
   const env = options?.env ?? {};
   const homeDir = normalizeHomeDir(options?.homeDir);
@@ -189,13 +184,6 @@ function resolveConfiguredExecutable(
   return configuredOnPath !== null ? normalizeFoundExecutable(configuredOnPath) : null;
 }
 
-/**
- * Resolves an executable path using an explicit configured path first, then
- * `PATH`, and optionally well-known install directories (nvm, fnm, Volta,
- * pnpm, Homebrew/Linuxbrew, Nix). Relative hits and `fnm_multishells` bin
- * directories are normalized to stable absolute paths without dereferencing
- * executable symlinks.
- */
 export function resolveExecutablePath(
   name: string,
   options?: ResolveExecutablePathOptions,
@@ -220,10 +208,6 @@ export function resolveExecutablePath(
   return null;
 }
 
-/**
- * Resolves `hc` honoring custom `herdr.bin` strictly (never falling back to a
- * different `hc` on `PATH` when a non-default `herdr.bin` is configured).
- */
 export function resolveHcExecutablePath(options?: Omit<ResolveExecutablePathOptions, "strictConfigured">): string | null {
   const configured = options?.configuredPath?.trim();
   const isCustom = configured !== undefined && configured.length > 0 && configured !== "hc";

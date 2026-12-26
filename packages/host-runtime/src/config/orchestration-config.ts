@@ -58,7 +58,6 @@ export const ORCHESTRATION_DEFAULTS_TOML_PATH = resolve(import.meta.dirname, "or
 export const ORCHESTRATION_OVERRIDE_FILE_NAME = "orchestration.toml";
 
 export interface LoadOrchestrationConfigOptions extends OrchestrationConfigWarningSink {
-  /** Test injection: replaces the bundled default table text (reported under `defaultsSource`). */
   readonly defaultsToml?: string;
   readonly defaultsSource?: string;
   readonly localOverrideToml?: string;
@@ -114,7 +113,6 @@ function rowsToArray(rows: Readonly<Record<string, Record<string, unknown>>>): {
   return { ids: entries.map(([id]) => id), items: entries.map(([id, row]) => convertRowKeysToCamel(id, row)) };
 }
 
-/** Resolves `extends` on the merged role rows; environment overrides come after it and never reach child roles. */
 function expandRolesOrThrow(roleMerged: ReturnType<typeof mergeSectionOrThrow>, lookup: OrchestrationPathLookup): ExpandedRoles {
   const expanded = expandRoleInheritance(roleMerged);
   if (expanded.issues.length > 0) {
@@ -193,7 +191,6 @@ export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigO
   return (await loadOrchestrationConfigWithOrigins(options)).config;
 }
 
-/** Same load, plus the layer and role each field was taken from (kept out of the config so its version does not depend on them). */
 export async function loadOrchestrationConfigWithOrigins(options?: LoadOrchestrationConfigOptions): Promise<{
   readonly config: LoadedOrchestrationConfig;
   readonly origins: Pick<OrchestrationPathLookup, "fieldOrigins" | "envOverrides">;

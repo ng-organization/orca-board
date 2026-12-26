@@ -1,6 +1,3 @@
-// #205 验收测试（host-runtime 一侧）：隔离运行标记、交办人那份的清单、判断函数；1a 的四种来路由判断函数给结论。
-// 纯函数测试，不起进程，也不读写交办人那份的任何文件（只在临时目录里建一个指向系统账号家目录的符号链接）。
-// 交办人那份一律按系统账号家目录算（userInfo），不看 HOME 变量。
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join, relative, sep } from "node:path";
@@ -59,7 +56,6 @@ interface CollisionSummary {
 
 const ONE_NAMED_COLLISION: CollisionSummary = { count: 1, hasCode: true, englishMessage: true, namesIt: true };
 
-/** One collision for the given input: with an error code, an English message, and naming one of `mentions`. */
 function summarize(input: Parameters<typeof findOwnerCopyCollisions>[0], mentions: readonly string[]): CollisionSummary {
   const found = findOwnerCopyCollisions(input);
   return {

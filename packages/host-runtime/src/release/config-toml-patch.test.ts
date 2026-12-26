@@ -32,7 +32,6 @@ it("inserts missing keys while preserving comments and hand-written values", () 
   expect(next).toContain('bin = "/custom/tailscale"');
   expect(next).not.toContain("/detected/tailscale");
 
-  // Re-applying is strictly idempotent.
   expect(
     applyMissingConfigTomlEntries(next ?? "", [
       { section: "herdr", key: "bin", value: "/stable/bin/hc" },

@@ -1,5 +1,3 @@
-// 读配置时就查：角色（含备选）配了账号、这个账号绑的是 cswap 或 agy_swap、用的又是对应的内置程序，
-// 那么 [ai_programs.<程序>] 的 command 和 model_check_command 第一个词必须是换号工具会起的程序（claude / agy）。
 import { describe, expect, it } from "vitest";
 import { OrchestrationConfigError, loadOrchestrationConfig, type OrchestrationConfigIssue } from "../index.ts";
 
@@ -45,7 +43,6 @@ async function load(...blocks: readonly string[]): Promise<readonly Orchestratio
 
 const wholeWord = (word: string): RegExp => new RegExp(`(?<![\\w-])${word}(?![\\w-])`, "u");
 
-/** 至少有一条报在本机覆盖的某一行写了东西的地方，说清哪一项、哪个程序、哪个号、写了什么、该写什么。 */
 function expectReported(issues: readonly OrchestrationConfigIssue[], blocks: readonly string[], swap: Swap, item: Item, word: string): void {
   const text = issues.map((issue) => `${issue.path} ${issue.message} ${issue.hint}`).join("\n");
   const lines = blocks.join("\n").split("\n");

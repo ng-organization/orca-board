@@ -20,14 +20,12 @@ import type {
 export interface SettingsEditPlan {
   readonly ok: true;
   readonly version: string;
-  /** New content of the override file. Nothing needs writing when `changes` is empty. */
   readonly text: string;
   readonly changes: readonly AppliedSettingChange[];
 }
 
 type Issues = readonly OrchestrationConfigIssue[];
 
-/** Settings the override file alone leads to. Environment overrides are left out: an edit cannot change them. */
 async function loadTree(options: EditOrchestrationSettingsOptions, doc: TomlTable): Promise<TomlTable | null> {
   const loaded = await loadSettings({ ...options, env: {} }, stringify(doc));
   return loaded.ok ? configToToml(loaded.config) : null;
@@ -38,7 +36,6 @@ async function valueWithout(options: EditOrchestrationSettingsOptions, doc: Toml
   return tree === null ? undefined : valueAt(tree, path);
 }
 
-/** Applies the changes in order, then drops every set value that would be in effect without being written. */
 async function applyChanges(options: EditOrchestrationSettingsOptions, before: TomlTable): Promise<TomlTable> {
   let doc = options.changes.reduce<TomlTable>((current, change) =>
     asTable(change.action === "set" ? withValueAt(current, change.path, change.value) : withoutValueAt(current, change.path)), before);
@@ -95,7 +92,6 @@ function lineInFile(text: string, path: readonly string[]): number | null {
   return null;
 }
 
-/** First table header that names the key at `path`. Line lookup alone would answer with the first value below that header. */
 function headerLineNaming(text: string, path: readonly string[]): number | null {
   let rowIndex = -1;
   for (const [index, line] of text.split(/\r?\n/u).entries()) {
@@ -109,7 +105,6 @@ function headerLineNaming(text: string, path: readonly string[]): number | null 
   return null;
 }
 
-/** `text` is the file to find the lines in. */
 function camelCaseIssues(doc: TomlTable, text: string): Issues {
   return findCamelCaseFields(doc).map(({ path, writtenPath, tomlKey, isWrittenTwice }) => {
     const key = path.at(-1) ?? "";
@@ -121,10 +116,6 @@ function camelCaseIssues(doc: TomlTable, text: string): Issues {
   });
 }
 
-/**
- * Problems of the original file that the edit did not solve. The loader checks in stages, so solving one problem can reveal
- * another that was already in the file; the loader saw that one in the rewritten text, so its line is looked up again.
- */
 function unsolvedIssues(original: string, before: TomlTable, broken: Issues, after: Issues, changes: readonly OrchestrationSettingChange[]): Issues {
   const revealed = after.flatMap((issue) => {
     if (broken.some((old) => old.path === issue.path) || changesNamedBy(issue, changes).length > 0) return [];
@@ -142,7 +133,6 @@ async function listAppliedChanges(
   const applied = new Map<string, AppliedSettingChange>();
   for (const { path } of options.changes) {
     const [writtenBefore, writtenAfter] = [valueAt(before, path), valueAt(after, path)];
-    // A file startup refuses has no effective values: show what it says, or what applies when it says nothing.
     const from = (treeBefore !== null ? valueAt(treeBefore, path) : undefined) ?? writtenBefore
       ?? (treeBefore === null ? await valueWithout(options, after, path) : undefined);
     const to = (treeAfter !== null ? valueAt(treeAfter, path) : undefined) ?? writtenAfter;
@@ -165,7 +155,6 @@ async function checkStartingPoint(
   return itemIssues.length > 0 ? { ok: false, code: "INVALID_SETTINGS", itemIssues, otherIssues: [] } : null;
 }
 
-/** Works out the new file content in memory and runs the startup checks on it. Throws when the original is not valid TOML. */
 export async function planSettingsEdit(
   options: EditOrchestrationSettingsOptions, original: string | null,
 ): Promise<SettingsEditPlan | OverrideFileInvalid | SettingsVersionConflict | InvalidSettings> {

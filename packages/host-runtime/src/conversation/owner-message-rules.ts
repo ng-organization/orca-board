@@ -156,20 +156,10 @@ function extractClaudeOwnerDetails(
   return extractClaudeOwnerFromArray(content, includeSlashCommands);
 }
 
-/**
- * Reports whether a Claude Code transcript record is metadata or sidechain
- * chatter that is never an owner-authored turn (excluded from owner quotes and
- * from direct conversation blocks; non-sidechain `isMeta` skill-load records
- * are handled separately to extract only the loaded skill name).
- */
 export function isClaudeIgnoredMetaOrSidechain(rec: ClaudeOwnerRecordLike): boolean {
   return rec.isMeta === true || rec.isSidechain === true;
 }
 
-/**
- * Reports whether a Claude Code transcript record represents an owner-authored
- * user turn (excluding meta, sidechain, and compact summary records).
- */
 export function isClaudeOwnerRecord(rec: ClaudeOwnerRecordLike): boolean {
   return (
     !isClaudeIgnoredMetaOrSidechain(rec) &&
@@ -178,50 +168,24 @@ export function isClaudeOwnerRecord(rec: ClaudeOwnerRecordLike): boolean {
   );
 }
 
-/**
- * Resolves the raw `content` payload of a Claude Code record, falling back
- * from `message.content` to top-level `content`.
- */
 export function getClaudeRecordContent(rec: ClaudeOwnerRecordLike): unknown {
   return rec.message?.["content"] ?? rec.content;
 }
 
-/**
- * Extracts owner-authored text from a Claude Code user `content` value
- * (string or content-item array) for owner-quote leak scanning. Drops
- * local-command wrappers, slash-command wrappers, system reminders, tool
- * results, and non-text blocks; joins remaining text parts with newlines.
- */
 export function extractClaudeOwnerTextFromContent(content: unknown): string | null {
   return extractClaudeOwnerDetails(content, false)?.text ?? null;
 }
 
-/**
- * Extracts owner-authored text from a Claude Code user `content` value for
- * conversation display, unwrapping `<command-name>` / `<command-args>` slash
- * commands into `/command` or `/command args` while still dropping local-command
- * stdout/stderr and `<system-reminder>` blocks.
- */
 export function extractClaudeConversationOwnerFromContent(
   content: unknown,
 ): ClaudeConversationOwnerText | null {
   return extractClaudeOwnerDetails(content, true);
 }
 
-/**
- * Extracts human-authored text from a Claude Code `queue-operation` payload,
- * unwrapping `<pasted_content>` and slash commands while filtering out
- * `<task-notification>` background notices and local-command wrappers.
- */
 export function extractClaudeQueuedHumanText(content: unknown): string | null {
   return extractClaudeConversationOwnerFromContent(content)?.text ?? null;
 }
 
-/**
- * Extracts only the skill name from a Claude Code `isMeta` skill-load record
- * (`Base directory for this skill: <path>`), never returning the directory path
- * or skill body. Returns `null` for non-skill-load meta records.
- */
 export function extractClaudeSkillLoadNameFromContent(content: unknown): string | null {
   const rawText =
     typeof content === "string"
@@ -273,12 +237,6 @@ function isHumanQueuedCommandAttachment(
   );
 }
 
-/**
- * Extracts the owner-authored message from a parsed Claude Code transcript
- * record (`user`, human `attachment` `queued_command`, or `queue-operation`
- * `enqueue`), or returns `null` if the record is not an owner message or has
- * no owner-authored text.
- */
 export function extractClaudeOwnerMessageFromRecord(
   rec: ClaudeOwnerRecordLike,
 ): string | null {
@@ -301,10 +259,6 @@ export function extractClaudeOwnerMessageFromRecord(
   return null;
 }
 
-/**
- * Unwraps `<USER_REQUEST>` or strips injected system metadata tags from an agy
- * `USER_INPUT` step content string.
- */
 export function stripAgyUserWrappers(rawContent: string): string {
   const match = AGY_USER_REQUEST_TAG_RE.exec(rawContent);
   if (match?.[1] !== undefined) {
@@ -318,18 +272,10 @@ export function stripAgyUserWrappers(rawContent: string): string {
   return withoutSystem.trim();
 }
 
-/**
- * Reports whether a parsed agy transcript step is an owner `USER_INPUT` turn.
- */
 export function isAgyOwnerStep(step: AgyOwnerStepLike): boolean {
   return step.type === "USER_INPUT";
 }
 
-/**
- * Extracts the owner-authored message from a parsed agy transcript step, or
- * returns `null` when the step is not `USER_INPUT` or becomes empty after
- * stripping wrappers.
- */
 export function extractAgyOwnerMessageFromStep(
   step: AgyOwnerStepLike,
 ): string | null {

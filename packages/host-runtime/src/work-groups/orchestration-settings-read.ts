@@ -22,7 +22,6 @@ import type {
 
 type LoadedSettings = Extract<SettingsLoad, { readonly ok: true }>;
 
-/** Computed by the loader (from `extends`, and from the model with `[model_tiers]`), so nobody can set them. */
 const COMPUTED_KEYS: ReadonlySet<string> = new Set(["root_role_id", "model_tier"]);
 
 function listRoleSettings(tree: TomlTable, roleId: string): readonly { readonly path: SettingPath; readonly value: unknown }[] {
@@ -35,10 +34,6 @@ function listRoleSettings(tree: TomlTable, roleId: string): readonly { readonly 
     Object.entries(row).filter(([key]) => !COMPUTED_KEYS.has(key)).map(([key, value]) => ({ path: [...prefix, key], value })));
 }
 
-/**
- * The role rows as the loader had them, built by its own steps, for the one thing the origins do not say: the order of the keys.
- * Only for text the loader has already accepted.
- */
 function writtenRoleRows(options: OrchestrationSettingsOptions, overrideText: string | null): TomlTable {
   const defaultsText = options.defaultsToml ?? readFileSync(ORCHESTRATION_DEFAULTS_TOML_PATH, "utf8");
   const defaults = parseTomlOrThrow("orchestration-tables.toml", defaultsText);
@@ -55,7 +50,6 @@ function camelName(key: string): string {
   return Object.keys(convertKeysToCamel({ [key]: null }))[0] ?? key;
 }
 
-/** A field may be written in camelCase too, and then the loader uses whichever of the two spellings stands last in the row. */
 function writtenKey(row: TomlTable, field: string): string {
   return Object.keys(row).findLast((key) => camelName(key) === camelName(field)) ?? field;
 }

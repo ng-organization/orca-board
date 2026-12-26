@@ -9,7 +9,6 @@ import {
   type RejectedPathReason,
 } from "./file-claims.ts";
 
-/** 同一个字的两种 Unicode 写法：一个码位，和「字母加重音」两个码位。 */
 const COMPOSED = "docs/caf\u00e9/\u8bf4\u660e.md";
 const DECOMPOSED = "docs/cafe\u0301/\u8bf4\u660e.md";
 
@@ -27,7 +26,6 @@ function rejectedOf(result: ClaimPathsResult): readonly string[] {
 const filesIn = (folder: string, count: number): readonly string[] =>
   [...Array(count).keys()].map((index) => `${folder}/file-${String(index)}.ts`);
 
-/** 几个文件夹谁先谁后没有规定，按路径排好再比。 */
 function tooWide(result: ClaimWidthResult): ClaimWidthResult {
   if (result.ok) throw new Error("expected the claim to be too wide");
   return { ...result, folders: [...result.folders].sort((a, b) => (a.path < b.path ? -1 : 1)) };

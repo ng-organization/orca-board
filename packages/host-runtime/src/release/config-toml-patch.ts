@@ -281,11 +281,6 @@ function computeTomlPatch(
   return { text: currentText, updatedKeys };
 }
 
-/**
- * Computes updated TOML text by inserting missing `[section]` keys while
- * preserving existing comments, formatting, and hand-written values.
- * Returns `null` when no change is needed or no entry can be applied safely.
- */
 export function applyMissingConfigTomlEntries(
   existingText: string,
   entries: readonly ConfigPathEntry[],

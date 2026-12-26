@@ -27,7 +27,6 @@ const waitFor = (...blockers: readonly FileClaimBlocker[]): FileClaimVerdict => 
 const claimed = (issueNumber: number, path: string): FileClaimBlocker => ({ kind: "claimed", issueNumber, path });
 const reserved = (issueNumber: number, path: string): FileClaimBlocker => ({ kind: "reserved", issueNumber, path });
 
-/** 20 号想占 `wants`，10 号已经占着 `holds`。 */
 const against = (holds: readonly string[], wants: readonly string[], generatedFiles: readonly string[] = []): FileClaimVerdict =>
   judgeFileClaim(stateOf([ticket(10, { holds }), ticket(20, { wants })], { generatedFiles }), 20);
 

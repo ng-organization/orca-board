@@ -1,7 +1,6 @@
 import type { ModelTier } from "@orca-board/contract";
 import type { LoadOrchestrationConfigOptions } from "../config/orchestration-config.ts";
 
-/** TOML key path. Role and project names may contain dots and slashes, so segments are never joined. */
 export type SettingPath = readonly string[];
 
 export interface OrchestrationSettingsOptions
@@ -12,7 +11,6 @@ export interface OrchestrationSettingsOptions
 
 export interface OrchestrationSettingOrigin {
   readonly layer: "defaults" | "override" | "env";
-  /** The role whose table really contains the value, or `null` when it was not inherited. */
   readonly inheritedFrom: string | null;
 }
 
@@ -21,10 +19,6 @@ export interface OrchestrationSetting {
   readonly value: unknown;
   readonly defaultValue: unknown;
   readonly origin: OrchestrationSettingOrigin;
-  /**
-   * Present when an email, local path or secret was hidden in this entry. Such a setting is for looking at only: never save the
-   * value seen here back, or the placeholder ends up in the config. Resetting it or setting a whole new value is fine.
-   */
   readonly hasHiddenContent?: true;
 }
 
@@ -34,7 +28,6 @@ export interface OrchestrationRoleSettings {
   readonly settings: readonly OrchestrationSetting[];
 }
 
-/** Names that contain private content are left out: hidden, they could not be chosen anyway. */
 export interface OrchestrationSettingChoices {
   readonly aiPrograms: readonly string[];
   readonly models: readonly string[];
@@ -46,7 +39,6 @@ interface SettingIssueText {
   readonly hint: string;
 }
 
-/** `line` refers to the override file on disk; `null` when the cause is not written there. */
 interface OverrideFileIssue extends SettingIssueText {
   readonly path: string;
   readonly line: number | null;
@@ -81,11 +73,9 @@ export interface OrchestrationSettingsFileActions {
 export interface EditOrchestrationSettingsOptions extends OrchestrationSettingsOptions {
   readonly changes: readonly OrchestrationSettingChange[];
   readonly actor: string;
-  /** The version the caller was looking at; the edit is refused when it is no longer current. */
   readonly expectedVersion?: string;
   readonly now?: () => Date;
   readonly fileActions?: Partial<OrchestrationSettingsFileActions>;
-  /** Called each time the lock is found taken, before trying again. */
   readonly waitForLock?: () => Promise<void>;
 }
 
@@ -115,10 +105,6 @@ export interface SettingsWriteFailed {
   readonly code: "WRITE_FAILED";
   readonly step: SettingsWriteStep;
   readonly errorCode: string | null;
-  /**
-   * Present only when putting the original file back failed as well: the override file may then hold the new content or be gone.
-   * `backupFile` still holds the original, `null` when there was no file before.
-   */
   readonly notRestored?: { readonly backupFile: string | null };
 }
 
@@ -127,7 +113,6 @@ export interface SettingsEdited {
   readonly version: string;
   readonly changes: readonly AppliedSettingChange[];
   readonly backupFile: string | null;
-  /** Absolute path for commands on this machine only: never send it to the web page. */
   readonly backupPathLocalOnly: string | null;
 }
 

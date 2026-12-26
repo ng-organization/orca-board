@@ -1,11 +1,3 @@
-// #1160 验收测试（第 2 份：extends 静态继承与环检测、旁活角色 kind = "side"、仓库默认表角色策略基线）。
-// 读法、报错行号与 fallbacks 加载形状的约定同第 1 份（config.model-tiers-fallbacks-1160.test.ts 文件头），另外这样定：
-// - extends 出错报在出错的那条 extends 行；父角色不存在时 message 点名缺的父角色，成环时 message 至少点名环上一个角色。
-// - 加载后的角色条目带 rootRoleId（根角色就是自己，子角色是继承链最顶上的那个根角色）和 kind。
-// - kind = "side" 违规：layer 不是 1 报在 layer 行或 kind 行且 message 提到 layer；can_spawn_children = true 报在该行或 kind 行
-//   且 message 提到 spawn/children；经 extends 改 kind 报在子角色的 kind 行；被 workflow.*.owner_role 引用报在那条 owner_role 行。
-// - 默认表按「工人是哪家」分支核对：某家分支 = [主配置, ...按 order 排好的备选] 里没有 when、或 when.peer_vendor_is.vendor
-//   等于该家，且自身厂商（resolveModelVendor）不等于该家的候选，顺序不变。
 import { readFileSync } from "node:fs";
 import { resolveModelVendor } from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
