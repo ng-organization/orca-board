@@ -5,7 +5,7 @@ import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import remarkGfmStrikethroughCjkFriendly from "remark-cjk-friendly-gfm-strikethrough/parseOnly";
 import remarkGfm from "remark-gfm";
 import { MarkdownCodeBlock } from "../markdown/MarkdownCodeBlock.tsx";
-import { splitPlainTextHttpUrls } from "../markdown/plain-text-http-urls.ts";
+import { remarkPlainTextUrls } from "../markdown/remark-plain-text-urls.ts";
 
 export interface HastTreeNode {
   type?: string;
@@ -244,103 +244,11 @@ export function createRehypeSafeMarkdown(
     };
 }
 
-interface MdastPositionPoint {
-  readonly offset?: number;
-}
-
-interface MdastNode {
-  type?: string;
-  url?: string;
-  value?: string;
-  data?: {
-    readonly hProperties?: Readonly<Record<string, unknown>>;
-  };
-  position?: {
-    readonly start?: MdastPositionPoint;
-    readonly end?: MdastPositionPoint;
-  };
-  children?: MdastNode[];
-}
-
-interface VFileLike {
-  readonly value?: unknown;
-}
-
-const SKIP_AUTO_LINK_TAGS: ReadonlySet<string> = new Set([
-  "code",
-  "inlineCode",
-  "html",
-  "yaml",
-  "definition",
-  "linkReference",
-]);
-
-function readVFileSource(file: VFileLike | undefined): string | null {
-  return typeof file?.value === "string" ? file.value : null;
-}
-
-function isBareHttpAutolink(node: MdastNode, source: string | null): boolean {
-  if (node.type !== "link" || typeof node.url !== "string") return false;
-  if (node.children?.length !== 1) return false;
-  const firstChild = node.children[0];
-  if (firstChild?.type !== "text" || typeof firstChild.value !== "string") return false;
-  if (firstChild.value !== node.url || !/^https?:\/\//iu.test(firstChild.value)) return false;
-  if (source !== null && node.position !== undefined) {
-    const start = node.position.start?.offset;
-    const end = node.position.end?.offset;
-    if (typeof start === "number" && typeof end === "number") {
-      const raw = source.slice(start, end);
-      if (raw.startsWith("[") || raw.startsWith("<")) return false;
-    }
-  }
-  return true;
-}
-
-function segmentsToMdastNodes(text: string): MdastNode[] {
-  return splitPlainTextHttpUrls(text).map((segment): MdastNode => {
-    if (segment.kind === "url") {
-      return {
-        type: "link",
-        url: segment.value,
-        data: { hProperties: { href: segment.value } },
-        children: [{ type: "text", value: segment.value }],
-      };
-    }
-    return { type: "text", value: segment.value };
-  });
-}
-
-function rewritePlainTextHttpLinks(children: readonly MdastNode[], source: string | null): MdastNode[] {
-  const next: MdastNode[] = [];
-  for (const child of children) {
-    const nodeType = child.type ?? "";
-    if (nodeType === "text" && typeof child.value === "string") {
-      next.push(...segmentsToMdastNodes(child.value));
-    } else if (isBareHttpAutolink(child, source)) {
-      const rawUrl = child.children?.[0]?.value ?? "";
-      next.push(...segmentsToMdastNodes(rawUrl));
-    } else if (!SKIP_AUTO_LINK_TAGS.has(nodeType) && nodeType !== "link" && child.children !== undefined) {
-      next.push({ ...child, children: rewritePlainTextHttpLinks(child.children, source) });
-    } else {
-      next.push(child);
-    }
-  }
-  return next;
-}
-
-function remarkPlainTextHttpUrls(): (tree: MdastNode, file?: VFileLike) => void {
-  return (tree: MdastNode, file?: VFileLike): void => {
-    if (tree.children === undefined) return;
-    const source = readVFileSource(file);
-    tree.children = rewritePlainTextHttpLinks(tree.children, source);
-  };
-}
-
 const REMARK_PLUGINS: NonNullable<MarkdownOptions["remarkPlugins"]> = [
   remarkGfm,
   remarkCjkFriendly,
   remarkGfmStrikethroughCjkFriendly,
-  remarkPlainTextHttpUrls,
+  remarkPlainTextUrls,
 ];
 
 interface SafeMarkdownCodeContextValue {
