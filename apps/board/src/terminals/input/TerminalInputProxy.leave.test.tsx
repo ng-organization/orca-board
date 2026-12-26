@@ -291,6 +291,7 @@ function DelayedBoardLeaveHarness(props: {
     unhandledAgentCount: 1,
     totalTerminalCount: 1,
     questionsSyncTrigger: 0,
+    inboxSyncTrigger: 0,
     latestVapidRotation: null,
     pushDeliveryAlerts: [],
   };
