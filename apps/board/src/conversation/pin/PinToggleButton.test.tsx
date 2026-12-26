@@ -26,6 +26,7 @@ type PinResponder = (req: { readonly terminalId: string; readonly pinned: boolea
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  globalThis.sessionStorage.clear();
 });
 
 function createFakeLocation(): { readonly target: LocationHistoryLike; readonly triggerCode: (code: string) => void } {
