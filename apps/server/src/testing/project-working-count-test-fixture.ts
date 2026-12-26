@@ -1,7 +1,15 @@
 // 浏览器测试夹具：项目标题处理中数量与「等你回应」颜色一致。
 // 复用真后台 + 假 herdr-core + 预打包看板，只用编造的项目名、机器名和假数据。
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { deriveLocalProjectId, type ProjectSummary } from "@orca-board/contract";
 import type { Page } from "playwright-core";
 import { z } from "zod";
+import type { HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { bootWithBoardClock } from "../board-browser-test-fixture.ts";
+import { startServer } from "../index.ts";
+import { MIN, NOW, terminal } from "../service/board-activity-1124-test-fixture.ts";
+import { FakeHerdrClient } from "../service/board-service-agent-writes-test-fixture.ts";
 import { openDesktopSidebar, openPhoneDrawer } from "./board-activity-waiting-1125-test-fixture.ts";
 import { bootStalledScene } from "./board-stalled-test-fixture.ts";
 import { withBoardTools } from "./project-other-group-board-test-fixture.ts";
@@ -193,4 +201,152 @@ export async function withWorkingCountScene(
       await rig.stop();
     }
   });
+}
+
+export interface BackgroundCommandSeed {
+  readonly address: string;
+  readonly name: string;
+  readonly status: HerdrStatus | null;
+  readonly records?: Readonly<Record<string, HerdrStatus>>;
+  readonly turn?: number;
+}
+
+interface BackgroundStatusUpdateInput {
+  readonly status: HerdrStatus | null;
+  readonly records?: Readonly<Record<string, HerdrStatus>>;
+}
+
+const BG_PROJECT_ID = deriveLocalProjectId("m1", "/work/demo-harbor");
+const BG_PROJECT: ProjectSummary = {
+  kind: "local",
+  id: BG_PROJECT_ID,
+  machineCode: "m1",
+  name: "widgets",
+};
+
+const BG_FAST_TOML = "[herdr]\nreconnect_initial_ms = 50\nreconnect_max_ms = 200\nmachine_poll_interval_ms = 200\n";
+
+class BackgroundCountCore extends FakeHerdrClient {
+  constructor(seeds: readonly BackgroundCommandSeed[], workDir: string) {
+    super(
+      [],
+      seeds.map((seed, index) =>
+        terminal(seed.address, {
+          name: seed.name,
+          cwd: workDir,
+          created_ms: NOW - 60 * MIN,
+          title: "Verify background task working count",
+          turn: seed.turn ?? 1,
+          reported: true,
+          pid: 720_000 + index,
+          cols: 120,
+          rows: 40,
+          status: seed.status,
+          status_ms: seed.status !== null ? NOW - MIN : null,
+          ...(seed.records !== undefined ? { records: { ...seed.records } } : {}),
+          foreground: { pid: 720_000 + index, name: "claude", argv: ["claude"], cwd: workDir },
+        }),
+      ),
+    );
+  }
+
+  async reportStatus(address: string, input: BackgroundStatusUpdateInput): Promise<void> {
+    const index = this.terminals.findIndex((item) => item.address === address);
+    const current = this.terminals[index];
+    if (current === undefined) {
+      throw new Error(`missing terminal ${address}`);
+    }
+    const leavingWorking = current.status?.state === "working" && input.status?.state !== "working";
+    const nextTurn = leavingWorking ? current.turn + 1 : current.turn;
+    const statusMs = NOW;
+    const nextTerminal: HerdrTerminal = {
+      ...current,
+      turn: nextTurn,
+      reported: true,
+      status: input.status,
+      status_ms: statusMs,
+    };
+    if (input.records !== undefined) {
+      nextTerminal.records = { ...input.records };
+    } else {
+      delete nextTerminal.records;
+    }
+    this.terminals[index] = nextTerminal;
+    await this.emit("status", address, {
+      status: input.status,
+      ...(input.records !== undefined ? { records: { ...input.records } } : {}),
+      reported: true,
+      status_ms: statusMs,
+    });
+    if (leavingWorking) {
+      await this.emit("turn", address, { turn: nextTurn, state: input.status?.state ?? null });
+    }
+  }
+}
+
+export async function withBackgroundCommandScene(
+  seeds: readonly BackgroundCommandSeed[],
+  body: (ctx: {
+    readonly core: BackgroundCountCore;
+    readonly openPage: (mode: ViewMode, locale: "zh-CN" | "en") => Promise<Page>;
+  }) => Promise<void>,
+): Promise<void> {
+  const { mkdtempSync, realpathSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-bg-count-")));
+  const workDir = join(root, "demo-harbor");
+  const homeDir = join(root, "demo-home");
+  const configDir = join(root, "orca-home", "config");
+  mkdirSync(workDir, { recursive: true });
+  mkdirSync(homeDir, { recursive: true });
+  mkdirSync(configDir, { recursive: true });
+  writeFileSync(join(configDir, "config.toml"), BG_FAST_TOML, "utf8");
+
+  const core = new BackgroundCountCore(seeds, workDir);
+  try {
+    await withBoardTools(async (tools) => {
+      const server = await bootWithBoardClock(
+        (now) =>
+          startServer({
+            configOptions: {
+              env: {
+                ORCA_HOME: join(root, "orca-home"),
+                ORCA_PORT: "0",
+                XDG_RUNTIME_DIR: join(root, "xdg-run"),
+                XDG_DATA_HOME: join(root, "xdg-data"),
+              },
+              homeDir,
+              readFileText: () => BG_FAST_TOML,
+            },
+            herdrClient: core,
+            projectResolver: {
+              resolveProject: () => Promise.resolve(BG_PROJECT),
+              clearCache: () => undefined,
+            },
+            sessionLocator: { locate: () => Promise.resolve({ kind: "empty" }) },
+            boardDistDir: tools.distDir,
+            now,
+          }),
+        () => new Date(NOW),
+      );
+      try {
+        await body({
+          core,
+          openPage: async (mode, locale) => {
+            const view = VIEW_CONFIG[mode];
+            const page = await tools.openBoard(server, locale, {
+              viewport: view.viewport,
+              hasTouch: view.hasTouch,
+            });
+            await view.open(page);
+            return page;
+          },
+        });
+      } finally {
+        await server.stop();
+      }
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }

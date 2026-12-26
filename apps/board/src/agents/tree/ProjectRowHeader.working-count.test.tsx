@@ -188,7 +188,8 @@ function renderSection(options: {
   );
 }
 
-// 留白说明：「这一轮说完了、只挂着后台命令空等的」算不算处理中——口径还在核，本文件暂不覆盖。
+// 后台命令口径（idle/done 但仍有未结束后台命令时算处理中）由后端统一计算后下发 status: "working"，
+// 端到端链路验证见 apps/server/src/testing/project-working-count.e2e.test.ts。
 const ALL_STATUS_CASES: readonly {
   readonly id: string;
   readonly label: string;

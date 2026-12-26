@@ -1,13 +1,14 @@
 // 浏览器验收测试：看板左栏项目标题右边显示处理中人数、实时更新与停住减数、收起展开一致、
 // 旁边有「1 个等你」不换行不被截、中英文读屏念得到「处理中」与两个数、
+// 后台还有命令在跑时算处理中且与转圈圆环同一判断，
 // 以及「等你回应」在电脑和手机上颜色一致而停住仍是灰字。
-// 留白：「这一轮说完了、只挂着后台命令空等的」算不算处理中口径还在核，暂不覆盖。
 import { afterEach, expect, it } from "vitest";
 import { stopStalledScenes } from "./board-stalled-test-fixture.ts";
 import {
   readProjectHeaderFacts,
   readWaitingAndStalledColors,
   toggleProjectCard,
+  withBackgroundCommandScene,
   withWorkingCountScene,
   type ViewMode,
 } from "./project-working-count-test-fixture.ts";
@@ -115,6 +116,103 @@ it("「等你回应」在电脑和手机上的颜色相等，停住那行仍是�
       expect(desktopColors.stalledColor).not.toBe(desktopColors.waitingOwnerColor);
       expect(phoneColors.stalledColor).not.toBeNull();
       expect(phoneColors.stalledColor).not.toBe(phoneColors.waitingOwnerColor);
+    },
+  );
+});
+
+function parseWorkingNumber(visibleText: string): number {
+  const pairMatch = /^(\d+)\s*\/\s*(\d+)$/u.exec(visibleText);
+  if (pairMatch?.[1] !== undefined) return Number.parseInt(pairMatch[1], 10);
+  if (/^\d+$/u.test(visibleText)) return 0;
+  throw new Error(`Unexpected project count text: "${visibleText}"`);
+}
+
+it("终端报停着或说完了但还有后台命令在跑：计入处理中且圆环在转，后台命令完成后不刷新减数并停转", async () => {
+  await withBackgroundCommandScene(
+    [
+      {
+        address: "t1",
+        name: "worker-bg-idle",
+        status: { state: "idle", app: "claude-code", msg: "Waiting for background command" },
+        records: { "bg-build": { state: "working", app: "claude-code", title: "Build check" } },
+      },
+      {
+        address: "t2",
+        name: "worker-bg-done",
+        status: { state: "done", app: "claude-code", msg: "Turn finished" },
+        records: { "bg-test": { state: "working", app: "claude-code", title: "Unit suite" } },
+      },
+      {
+        address: "t3",
+        name: "worker-ready",
+        status: { state: "idle", app: "claude-code", msg: "Ready" },
+      },
+    ],
+    async ({ core, openPage }) => {
+      const page = await openPage("desktop", "zh-CN");
+      await toggleProjectCard(page, "desktop", PROJECT_NAME);
+
+      await expect
+        .poll(async () => (await readProjectHeaderFacts(page, "desktop", PROJECT_NAME))?.visibleCountText ?? "", WAIT)
+        .toBe("2 / 3");
+      const initial = await readProjectHeaderFacts(page, "desktop", PROJECT_NAME);
+      expect(initial?.hasSpinner).toBe(true);
+      expect(initial?.spinningRowCount).toBe(2);
+
+      await core.reportStatus("t1", {
+        status: { state: "idle", app: "claude-code", msg: "Build done" },
+      });
+      await expect
+        .poll(async () => {
+          const facts = await readProjectHeaderFacts(page, "desktop", PROJECT_NAME);
+          return `${facts?.visibleCountText ?? ""}|${String(facts?.spinningRowCount ?? -1)}`;
+        }, WAIT)
+        .toBe("1 / 3|1");
+
+      await core.reportStatus("t2", {
+        status: { state: "done", app: "claude-code", msg: "All done" },
+        records: { "bg-test": { state: "done", app: "claude-code", title: "Unit suite" } },
+      });
+      await expect
+        .poll(async () => {
+          const facts = await readProjectHeaderFacts(page, "desktop", PROJECT_NAME);
+          return `${facts?.visibleCountText ?? ""}|${String(facts?.spinningRowCount ?? -1)}|${String(facts?.hasSpinner ?? true)}`;
+        }, WAIT)
+        .toBe("3|0|false");
+    },
+  );
+});
+
+it("后台命令场景下，标题上的处理中人数与同一画面转着的圆环数恒相等（同一判断）", async () => {
+  await withBackgroundCommandScene(
+    [
+      {
+        address: "t1",
+        name: "worker-bg-only",
+        status: { state: "done", app: "claude-code", msg: "Waiting for background command" },
+        records: { "bg-lint": { state: "working", app: "claude-code", title: "Run checks" } },
+      },
+      {
+        address: "t2",
+        name: "worker-active",
+        status: { state: "working", app: "claude-code", msg: "Editing files" },
+      },
+      {
+        address: "t3",
+        name: "worker-done",
+        status: { state: "idle", app: "claude-code", msg: "Ready" },
+      },
+    ],
+    async ({ openPage }) => {
+      const page = await openPage("desktop", "zh-CN");
+      await toggleProjectCard(page, "desktop", PROJECT_NAME);
+
+      await expect
+        .poll(async () => (await readProjectHeaderFacts(page, "desktop", PROJECT_NAME))?.visibleCountText ?? "", WAIT)
+        .toBe("2 / 3");
+      const facts = await readProjectHeaderFacts(page, "desktop", PROJECT_NAME);
+      expect(facts?.spinningRowCount).toBe(2);
+      expect(parseWorkingNumber(facts?.visibleCountText ?? "")).toBe(facts?.spinningRowCount);
     },
   );
 });
