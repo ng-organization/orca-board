@@ -172,7 +172,6 @@ export class WorkGroupSupervisor {
       seenHeadByWatchId: new Map<string, string>(),
       backgroundWaitTracker: new BackgroundWaitTracker(),
       unavailableStopLogKeys: new Map<AgentId, string>(),
-      skipLegacyLeadHealthNotices: true,
       ...(options.runGit !== undefined ? { runGit: options.runGit } : {}),
       logger: options.logger,
       now,
@@ -232,9 +231,14 @@ export class WorkGroupSupervisor {
 
   /** 这一轮用的依赖。只挑三张表：当前配置里还有 limits 等别的项，那些改了要重启。 */
   private roundDeps(): SupervisorScanDeps {
-    if (this.getOrchestration === undefined) return this.scanDeps;
+    const skipLegacy = this.pushOwner !== undefined;
+    if (this.getOrchestration === undefined) {
+      return skipLegacy ? { ...this.scanDeps, skipLegacyLeadHealthNotices: true } : this.scanDeps;
+    }
     const { roles, aiPrograms, accountBindings } = this.getOrchestration();
-    return { ...this.scanDeps, roles, aiPrograms, accountBindings };
+    return skipLegacy
+      ? { ...this.scanDeps, roles, aiPrograms, accountBindings, skipLegacyLeadHealthNotices: true }
+      : { ...this.scanDeps, roles, aiPrograms, accountBindings };
   }
 
   private async executeSingleScan(includeMainAhead: boolean): Promise<void> {
@@ -245,23 +249,6 @@ export class WorkGroupSupervisor {
       if (this.isClosed()) return;
       this.lastRosters = outcome.rosters;
       const machineCtx = outcome.machineCtx;
-      await runWholeMachinePatrol(
-        {
-          herdrClient: this.scanDeps.herdrClient,
-          herdrDispatch: this.scanDeps.herdrDispatch,
-          boardService: this.scanDeps.boardService,
-          store: this.store,
-          ...(this.knownCommands !== undefined ? { knownCommands: this.knownCommands } : {}),
-          limits: this.scanDeps.limits,
-          state: this.patrolState,
-          sessionEndStore: this.sessionEndStore,
-          ...(this.pushOwner !== undefined ? { pushOwner: this.pushOwner } : {}),
-          logger: this.logger,
-          nowMs: this.scanDeps.now().getTime(),
-        },
-        outcome.terminals,
-        outcome.rosters,
-      );
       const examined = outcome.rosters.map((roster) =>
         findLeadTerminal(
           outcome.terminals,
@@ -276,6 +263,31 @@ export class WorkGroupSupervisor {
       this.marks.delivered(await this.liaison.push(this.ingestNotices(outcome.notices), outcome));
       this.wakeMatchingWaiters();
       await this.marks.flush();
+      if (this.pushOwner !== undefined && !this.isClosed()) {
+        try {
+          await runWholeMachinePatrol(
+            {
+              herdrClient: this.scanDeps.herdrClient,
+              herdrDispatch: this.scanDeps.herdrDispatch,
+              boardService: this.scanDeps.boardService,
+              store: this.store,
+              ...(this.knownCommands !== undefined ? { knownCommands: this.knownCommands } : {}),
+              limits: this.scanDeps.limits,
+              state: this.patrolState,
+              sessionEndStore: this.sessionEndStore,
+              pushOwner: this.pushOwner,
+              logger: this.logger,
+              nowMs: this.scanDeps.now().getTime(),
+            },
+            outcome.terminals,
+            outcome.rosters,
+          );
+        } catch (err: unknown) {
+          this.logger.warn("watchdog_patrol_failed", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
     } catch (err: unknown) {
       this.logger.warn("supervisor_patrol_failed", {
         error: err instanceof Error ? err.message : String(err),

@@ -57,7 +57,7 @@ export interface AlertsServiceOptions {
   readonly alerts?: StartServerAlertsOptions;
 }
 
-export interface WatchdogPushRequest {
+interface WatchdogPushRequest {
   readonly title: string;
   readonly body: string;
   readonly tag: string;
