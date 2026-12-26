@@ -11,7 +11,6 @@ import {
   RepoRelativePathSchema,
   runCommandBuffer,
 } from "../../quality/check-shared.ts";
-import { readGitBlobText } from "../pr-policy/base-config-sync.ts";
 import type { ChangedFileEntry } from "../pr-policy/policy.ts";
 import { moduleCandidates, type ReplayContext } from "./replay-failures.ts";
 import {
@@ -109,7 +108,39 @@ export function parseCatFileBatch(params: {
   return contents;
 }
 
-function runCatFileBatch(cwd: string, input: string): Promise<Buffer> {
+interface CatFileBatchResult {
+  readonly code: number | null;
+  readonly stdout: Buffer;
+  readonly stderr: string;
+}
+
+/** 校验 `git cat-file --batch` 结果；非零退出时优先把 stderr 对象号或首个未完成条目对应回文件路径。 */
+export function parseCatFileBatchResult(params: {
+  readonly code: number | null;
+  readonly stdout: Buffer;
+  readonly stderr: string;
+  readonly sha: string;
+  readonly requests: readonly BatchBlobRequest[];
+}): ReadonlyMap<string, string> {
+  if (params.code === 0) {
+    return parseCatFileBatch({ output: params.stdout, sha: params.sha, requests: params.requests });
+  }
+  const suffix = params.stderr.length > 0 ? `：${params.stderr}` : "";
+  const exitDetail = `git cat-file 退出码 ${String(params.code)}${suffix}`;
+  const namedInStderr = params.requests.find((req) => params.stderr.includes(req.oid));
+  if (namedInStderr !== undefined) {
+    throw new Error(`无法从 ${params.sha} 读取 ${namedInStderr.path}（${exitDetail}）`);
+  }
+  try {
+    parseCatFileBatch({ output: params.stdout, sha: params.sha, requests: params.requests });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(`${message}（${exitDetail}）`, { cause: err });
+  }
+  throw new Error(exitDetail);
+}
+
+function runCatFileBatch(cwd: string, input: string): Promise<CatFileBatchResult> {
   return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn("git", ["cat-file", "--batch"], { cwd, stdio: ["pipe", "pipe", "pipe"] });
     const stdoutChunks: Buffer[] = [];
@@ -122,56 +153,58 @@ function runCatFileBatch(cwd: string, input: string): Promise<Buffer> {
     });
     child.on("error", rejectPromise);
     child.on("close", (code) => {
-      if (code !== 0) {
-        const stderrText = Buffer.concat(stderrChunks).toString("utf8").trim();
-        const suffix = stderrText.length > 0 ? `：${stderrText}` : "";
-        rejectPromise(new Error(`git cat-file 退出码 ${String(code)}${suffix}`));
-        return;
-      }
-      resolvePromise(Buffer.concat(stdoutChunks));
+      resolvePromise({
+        code,
+        stdout: Buffer.concat(stdoutChunks),
+        stderr: Buffer.concat(stderrChunks).toString("utf8").trim(),
+      });
     });
     child.stdin.end(input);
   });
 }
 
-async function readBlobs(cwd: string, sha: string, paths: readonly string[]): Promise<readonly SourceText[]> {
-  if (paths.length === 0) return [];
+async function readTreeBlobMap(cwd: string, sha: string): Promise<ReadonlyMap<string, string>> {
+  return parseTreeBlobs(await runCommandBuffer("git", ["ls-tree", "-r", "-z", "--full-tree", sha], cwd));
+}
+
+async function readBlobsFromMap(params: {
+  readonly cwd: string;
+  readonly sha: string;
+  readonly blobMap: ReadonlyMap<string, string>;
+  readonly paths: readonly string[];
+}): Promise<readonly SourceText[]> {
+  if (params.paths.length === 0) return [];
   // 先用 ls-tree -z 换成纯十六进制对象号再喂给 cat-file --batch，兼容老版本 Git 且路径里的换行不会拆行。
-  const blobMap = parseTreeBlobs(await runCommandBuffer("git", ["ls-tree", "-r", "-z", "--full-tree", sha], cwd));
   const requests: BatchBlobRequest[] = [];
   const seenOids = new Set<string>();
   const pathOids: string[] = [];
-  for (const path of paths) {
-    const oid = blobMap.get(path);
-    if (oid === undefined) throw new Error(`无法从 ${sha} 读取 ${path}`);
+  for (const path of params.paths) {
+    const oid = params.blobMap.get(path);
+    if (oid === undefined) throw new Error(`无法从 ${params.sha} 读取 ${path}`);
     pathOids.push(oid);
     if (!seenOids.has(oid)) {
       seenOids.add(oid);
       requests.push({ oid, path });
     }
   }
-  const output = await runCatFileBatch(cwd, requests.map((req) => `${req.oid}\n`).join(""));
-  const contents = parseCatFileBatch({ output, sha, requests });
-  return paths.map((path, index) => {
+  const result = await runCatFileBatch(params.cwd, requests.map((req) => `${req.oid}\n`).join(""));
+  const contents = parseCatFileBatchResult({ ...result, sha: params.sha, requests });
+  return params.paths.map((path, index) => {
     const oid = pathOids[index];
     const text = oid === undefined ? undefined : contents.get(oid);
-    if (text === undefined) throw new Error(`无法从 ${sha} 读取 ${path}`);
+    if (text === undefined) throw new Error(`无法从 ${params.sha} 读取 ${path}`);
     return { path, text };
   });
 }
 
-async function findMentioningSources(cwd: string, headSha: string, candidates: readonly string[]): Promise<readonly string[]> {
-  const needles = new Set(candidates.flatMap((path) => path.split("/")).filter((part) => !TOO_COMMON.has(part)));
-  const patterns = [...needles].flatMap((needle) => ["-e", needle]);
-  // 一个都没匹配到时 git grep 退出码是 1；多给一个必中的 import，免得当成出错。
-  const listed = await runCommandBuffer(
-    "git",
-    ["grep", "-l", "-z", "-F", ...patterns, "-e", "import", headSha, "--", "*.ts", "*.tsx", "*.js", "*.mjs", "*.cjs"],
-    cwd,
-  );
-  const paths = nulList(listed).map((entry) => entry.slice(headSha.length + 1));
-  const sources = await readBlobs(cwd, headSha, paths);
-  return sources.filter((source) => [...needles].some((needle) => source.text.includes(needle))).map((s) => s.path);
+async function readBlobs(cwd: string, sha: string, paths: readonly string[]): Promise<readonly SourceText[]> {
+  if (paths.length === 0) return [];
+  const blobMap = await readTreeBlobMap(cwd, sha);
+  return readBlobsFromMap({ cwd, sha, blobMap, paths });
+}
+
+function isManifestOrWorkflowPath(path: string): boolean {
+  return posix.basename(path) === "package.json" || path.startsWith(".github/");
 }
 
 export async function findChangedFixtureFiles(params: {
@@ -182,18 +215,27 @@ export async function findChangedFixtureFiles(params: {
 }): Promise<FixtureSelection> {
   const candidates = findFixtureCandidates(params.changedFiles);
   if (candidates.length === 0) return { carried: [], leftBehind: [] };
-  const sourcePaths = await findMentioningSources(params.cwd, params.headSha, candidates);
-  const manifestPaths = [...params.tree.files].filter(
-    (path) => posix.basename(path) === "package.json" || path.startsWith(".github/"),
-  );
-  const [sources, manifests] = await Promise.all([
-    readBlobs(params.cwd, params.headSha, sourcePaths.filter(isCodeFile)),
-    readBlobs(params.cwd, params.headSha, manifestPaths),
-  ]);
+  // 不再用 git grep 预筛：对象缺失时 git grep 只写 stderr 仍返回 0，会把文件悄悄漏掉。
+  const blobMap = await readTreeBlobMap(params.cwd, params.headSha);
+  const codePaths = [...blobMap.keys()].filter(isCodeFile);
+  const manifestPaths = [...blobMap.keys()].filter(isManifestOrWorkflowPath);
+  const allPaths = [...new Set([...codePaths, ...manifestPaths])];
+  const allBlobs = await readBlobsFromMap({ cwd: params.cwd, sha: params.headSha, blobMap, paths: allPaths });
+  const textByPath = new Map(allBlobs.map((item) => [item.path, item.text]));
+  const requireText = (path: string): string => {
+    const text = textByPath.get(path);
+    if (text === undefined) throw new Error(`无法从 ${params.headSha} 读取 ${path}`);
+    return text;
+  };
+  const needles = [...new Set(candidates.flatMap((path) => path.split("/")).filter((part) => !TOO_COMMON.has(part)))];
+  const sources = codePaths
+    .map((path) => ({ path, text: requireText(path) }))
+    .filter((source) => needles.some((needle) => source.text.includes(needle)));
+  const manifests = manifestPaths.map(requireText);
   return selectFixtureFiles({
     candidates,
     sources,
-    manifests: manifests.map((item) => item.text),
+    manifests,
     codeDirs: directoriesOf([...params.tree.files].filter(isCodeFile)),
   });
 }
@@ -207,17 +249,15 @@ interface WorkspacePackage {
 }
 
 async function readWorkspacePackages(cwd: string, sha: string): Promise<readonly WorkspacePackage[]> {
-  const listed = nulList(await runCommandBuffer("git", ["ls-tree", "-r", "-z", "--name-only", sha], cwd));
-  const manifests = listed.filter((path) => posix.basename(path) === "package.json");
-  const packages = await Promise.all(
-    manifests.map(async (path) => {
-      const text = await readGitBlobText(cwd, sha, path);
-      if (text === null) return null;
+  const blobMap = await readTreeBlobMap(cwd, sha);
+  const manifests = [...blobMap.keys()].filter((path) => posix.basename(path) === "package.json");
+  const blobs = await readBlobsFromMap({ cwd, sha, blobMap, paths: manifests });
+  return blobs
+    .map(({ path, text }) => {
       const { name, exports } = parseJson(text, ManifestSchema);
       return name === undefined ? null : { name, exports, dir: posix.dirname(path) };
-    }),
-  );
-  return packages.filter((item) => item !== null);
+    })
+    .filter((item) => item !== null);
 }
 
 /** 用 git 检出指定提交里的文件：字节、可执行位、符号链接都和该提交一样。 */
