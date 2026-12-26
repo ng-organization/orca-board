@@ -20,7 +20,7 @@ const UNSTARTED_CI_JOB_STATUSES: ReadonlySet<string> = new Set([
   "requested",
 ]);
 
-const MERGE_QUEUE_BRANCH_PR_RE = /^gh-readonly-queue\/[^/]+\/pr-(\d+)(?:-|$)/u;
+const MERGE_QUEUE_BRANCH_PR_RE = /^gh-readonly-queue\/.+\/pr-(\d+)(?:-[^/]+)?$/u;
 
 export const GH_ACTION_BUTTON_CLASS =
   "inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border-subtle bg-bg-raised px-3 py-1.5 text-caption leading-tight font-medium whitespace-nowrap text-text-primary no-underline transition-colors hover:border-border-strong hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-0 lg:min-w-0";

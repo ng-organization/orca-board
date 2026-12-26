@@ -206,14 +206,21 @@ it("#651 验收 2（#2024 页头不再显示「N 个项目 · M 台自托管机�
       await switchBoardLocale(page);
       await expect.poll(async () => (await page.getByTestId("sidebar-ci-page").textContent()) ?? "", { timeout: 5_000 }).toContain("运行中");
 
-      const filter = page.getByTestId("sidebar-ci-page").getByRole("combobox", { name: /按项目筛选/u }).first();
+      const ciPage = page.getByTestId("sidebar-ci-page").filter({ visible: true }).first();
+      const alphaCard = ciPage.getByTestId(`ci-project-${projectIds.alpha}`);
+      const betaCard = ciPage.getByTestId(`ci-project-${projectIds.beta}`);
+      const filter = ciPage.getByRole("combobox", { name: /按项目筛选/u }).first();
       await filter.selectOption(projectIds.alpha);
+      await expect.poll(() => betaCard.count(), { timeout: 5_000 }).toBe(0);
       await expect.poll(async () => (await readCiHeaderInfo(page)).text, { timeout: 5_000 }).not.toMatch(/个项目|台自托管机器/u);
 
       await filter.selectOption(projectIds.beta);
+      await expect.poll(() => alphaCard.count(), { timeout: 5_000 }).toBe(0);
       await expect.poll(async () => (await readCiHeaderInfo(page)).text, { timeout: 5_000 }).not.toMatch(/个项目|台自托管机器/u);
 
       await filter.selectOption("");
+      await alphaCard.waitFor({ state: "visible", timeout: 5_000 });
+      await betaCard.waitFor({ state: "visible", timeout: 5_000 });
       await expect.poll(async () => (await readCiHeaderInfo(page)).text, { timeout: 5_000 }).not.toMatch(/个项目|台自托管机器/u);
     },
   );
