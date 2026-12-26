@@ -455,7 +455,7 @@ describe("install-chromium-headless-shell.sh 下载重试与校验", () => {
       expect(server.requestPaths, debug).toEqual([EXPECTED_URL_PATH, EXPECTED_URL_PATH]);
       expectPositiveSleeps(res.sleepArgs, 1, debug);
       expect(res.stderr, debug).toMatch(
-        new RegExp(`下载失败（.+），第 1 次尝试出错（HTTP ${String(status)}[^）]*），\\d+ 秒后重试`, "u"),
+        new RegExp(`下载失败（.+），第 1 次尝试出错（HTTP ${String(status)}(?:[^（）]|（[^（）]*）)*），\\d+ 秒后重试`, "u"),
       );
       expect(res.elapsedMs, debug).toBeLessThan(10_000);
     } finally {
@@ -501,7 +501,7 @@ describe("install-chromium-headless-shell.sh 下载重试与校验", () => {
     expect(res.curlCalls, debug).toHaveLength(2);
     expectPositiveSleeps(res.sleepArgs, 1, debug);
     expect(res.stderr, debug).toMatch(
-      new RegExp(`下载失败（.+），第 1 次尝试出错（curl 退出码 ${String(exitCode)}[^）]*），\\d+ 秒后重试`, "u"),
+      new RegExp(`下载失败（.+），第 1 次尝试出错（curl 退出码 ${String(exitCode)}(?:[^（）]|（[^（）]*）)*），\\d+ 秒后重试`, "u"),
     );
     expect(res.stderr, debug).not.toContain("HTTP 302");
   });
