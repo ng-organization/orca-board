@@ -12,17 +12,21 @@ import { OutboundSendStore } from "../../conversation/delivery/outbound-send-sto
 import { notifyUnsentDraftChange, type UnsentDrafts } from "../../conversation/delivery/unsent-drafts.ts";
 import { useQuoteDraftsWithReloadHandoff } from "../../conversation/delivery/use-draft-reload-handoff.ts";
 import type { PairingDeviceEnvironment } from "../../pairing/exchange/device-environment.ts";
-import type { CredentialStore } from "../../pairing/shell/auth.ts";
+import { createBrowserCredentialStore, type CredentialStore } from "../../pairing/shell/auth.ts";
 import { useForegroundVersionUpdate } from "../../pairing/shell/foreground-version-update.ts";
+import type { IndexedDbFactoryLike } from "../../pairing/shell/indexed-db-credentials.ts";
 import {
   clearFallbackServiceWorkerTarget,
   postToFallbackOrControllerTarget,
   warmFallbackServiceWorkerTarget,
 } from "../../pairing/shell/service-worker-fallback-target.ts";
+import { SHELL_CACHE_PREFIX } from "../../pairing/shell/shell-assets.ts";
 import { AskDraftStore } from "../../questions/ask-user-draft.ts";
 import { createQuestionStore } from "../../questions/question-store.ts";
 import { createBoardApiClient, type BoardApiClientBundle } from "../../shared/api/api-client.ts";
+import { createFakeIndexedDb } from "../board-alerts/board-alerts-data-test-fixture.ts";
 import { BOARD_ORIGIN } from "../board-alerts/board-alerts-service-worker-test-fixture.ts";
+import { createMemoryStorage } from "../conversation/board-conversation-test-fixture.ts";
 
 const FAKE_CREDENTIAL = "orca-secret-token-xyz-789";
 const FAKE_DRAFT = "unsent-draft-body-alpha-456";
@@ -37,25 +41,35 @@ interface ConsoleSpyBundle {
   clear(): void;
 }
 
+function formatErrorForSpy(err: Error): string {
+  return `${err.name}: ${err.message} ${err.stack ?? ""}`;
+}
+
+function stringifyConsoleArg(item: unknown): string {
+  if (typeof item === "string") return item;
+  if (item instanceof Error) return formatErrorForSpy(item);
+  const attempt = (():
+    | { readonly ok: true; readonly text: string }
+    | { readonly ok: false; readonly reason: "unserializable" } => {
+    try {
+      return {
+        ok: true,
+        text: JSON.stringify(item, (_key, val: unknown) =>
+          val instanceof Error ? formatErrorForSpy(val) : val,
+        ),
+      };
+    } catch {
+      return { ok: false, reason: "unserializable" };
+    }
+  })();
+  return attempt.ok ? attempt.text : String(item);
+}
+
 function installConsoleSpies(): ConsoleSpyBundle {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const serialize = (calls: ReadonlyArray<readonly unknown[]>): string =>
-    calls
-      .flat()
-      .map((item) => {
-        if (typeof item === "string") return item;
-        if (item instanceof Error) return item.message;
-        const attempt = ((): { readonly ok: true; readonly text: string } | { readonly ok: false; readonly reason: "unserializable" } => {
-          try {
-            return { ok: true, text: JSON.stringify(item) };
-          } catch {
-            return { ok: false, reason: "unserializable" };
-          }
-        })();
-        return attempt.ok ? attempt.text : String(item);
-      })
-      .join(" ");
+    calls.flat().map(stringifyConsoleArg).join(" ");
   return {
     warn,
     error,
@@ -126,6 +140,37 @@ function makeUnsentDrafts(): UnsentDrafts {
 function makeSwContainer(overrides: Record<string, unknown> = {}): EventTarget & Record<string, unknown> {
   const target = new EventTarget();
   return Object.assign(target, overrides);
+}
+
+function makeErrorIndexedDb(err: Error): IndexedDbFactoryLike {
+  const fallbackDb = createFakeIndexedDb().open("stub").result;
+  return {
+    open: () => {
+      const errorListeners: Array<() => void> = [];
+      queueMicrotask(() => {
+        for (const fn of errorListeners) fn();
+      });
+      return {
+        result: fallbackDb,
+        error: err,
+        addEventListener: (type, listener) => {
+          if (type === "error") errorListeners.push(listener);
+        },
+      };
+    },
+  };
+}
+
+function mountHandoffWithCredentialStore(credentialStore: CredentialStore): void {
+  const unsent = makeUnsentDrafts();
+  const questionStore = createQuestionStore();
+  renderHook(() =>
+    useQuoteDraftsWithReloadHandoff(
+      unsent,
+      { questionStore, initialToken: credentialStore.read(), credentialStore },
+      () => undefined,
+    ),
+  );
 }
 
 async function flushMicrotasks(): Promise<void> {
@@ -389,57 +434,98 @@ describe("use-alert-navigation: alert_click_pickup & alert_click_clear", () => {
 });
 
 describe("use-draft-reload-handoff: credential_hydrate", () => {
-  it("stays silent when hydrate is absent or resolves", async () => {
-    const unsent = makeUnsentDrafts();
-    const questionStore = createQuestionStore();
+  it("stays silent when hydrate is absent, storage capability is unavailable, or hydration resolves cleanly", async () => {
     const noHydrateStore: CredentialStore = {
-      read: () => "tok",
+      read: () => null,
       write: () => undefined,
       clear: () => undefined,
     };
-    renderHook(() =>
-      useQuoteDraftsWithReloadHandoff(
-        unsent,
-        { questionStore, initialToken: null, credentialStore: noHydrateStore },
-        () => undefined,
-      ),
-    );
+    mountHandoffWithCredentialStore(noHydrateStore);
+    await flushMicrotasks();
+    expect(spies.totalCalls()).toBe(0);
+
+    const noCapabilityStore = createBrowserCredentialStore({
+      storage: null,
+      indexedDb: null,
+      storageManager: null,
+    });
+    mountHandoffWithCredentialStore(noCapabilityStore);
+    await flushMicrotasks();
+    expect(spies.totalCalls()).toBe(0);
+
+    const cleanEmptyStore = createBrowserCredentialStore({
+      storage: createMemoryStorage(),
+      indexedDb: createFakeIndexedDb(),
+      storageManager: null,
+    });
+    mountHandoffWithCredentialStore(cleanEmptyStore);
     await flushMicrotasks();
     expect(spies.totalCalls()).toBe(0);
 
     const okStore: CredentialStore = {
-      read: () => "tok",
+      read: () => null,
       write: () => undefined,
       clear: () => undefined,
       hydrate: () => Promise.resolve("tok"),
     };
-    renderHook(() =>
-      useQuoteDraftsWithReloadHandoff(
-        unsent,
-        { questionStore, initialToken: null, credentialStore: okStore },
-        () => undefined,
-      ),
-    );
+    mountHandoffWithCredentialStore(okStore);
     await flushMicrotasks();
     expect(spies.totalCalls()).toBe(0);
   });
 
   it("logs credential_hydrate without secrets when hydrate rejects", async () => {
-    const unsent = makeUnsentDrafts();
-    const questionStore = createQuestionStore();
     const failingStore: CredentialStore = {
       read: () => null,
       write: () => undefined,
       clear: () => undefined,
       hydrate: () => Promise.reject(secretError("hydrate_failed")),
     };
-    renderHook(() =>
-      useQuoteDraftsWithReloadHandoff(
-        unsent,
-        { questionStore, initialToken: null, credentialStore: failingStore },
-        () => undefined,
-      ),
-    );
+    mountHandoffWithCredentialStore(failingStore);
+    await waitFor(() => {
+      expectLoggedOpWithoutSecrets(spies, "credential_hydrate");
+    });
+    expect(spies.totalCalls()).toBeGreaterThanOrEqual(1);
+  });
+
+  it("logs credential_hydrate without secrets when real browser credential store fails on IndexedDB or blocked storage", async () => {
+    const idbThrowStore = createBrowserCredentialStore({
+      storage: null,
+      indexedDb: {
+        open: () => {
+          throw secretError("idb_open_throw");
+        },
+      },
+      storageManager: null,
+    });
+    mountHandoffWithCredentialStore(idbThrowStore);
+    await waitFor(() => {
+      expectLoggedOpWithoutSecrets(spies, "credential_hydrate");
+    });
+
+    spies.clear();
+    const idbErrorEventStore = createBrowserCredentialStore({
+      storage: null,
+      indexedDb: makeErrorIndexedDb(secretError("idb_open_error_event")),
+      storageManager: null,
+    });
+    mountHandoffWithCredentialStore(idbErrorEventStore);
+    await waitFor(() => {
+      expectLoggedOpWithoutSecrets(spies, "credential_hydrate");
+    });
+
+    spies.clear();
+    const blockedStorageStore = createBrowserCredentialStore({
+      storage: {
+        getItem: () => {
+          throw secretError("storage_get_blocked");
+        },
+        setItem: () => undefined,
+        removeItem: () => undefined,
+      },
+      indexedDb: null,
+      storageManager: null,
+    });
+    mountHandoffWithCredentialStore(blockedStorageStore);
     await waitFor(() => {
       expectLoggedOpWithoutSecrets(spies, "credential_hydrate");
     });
@@ -517,6 +603,48 @@ describe("foreground-version-update: version_check, shell_cache_clear, draft_fla
       expect(onReload).toHaveBeenCalledTimes(1);
       expectLoggedOpWithoutSecrets(spies, "shell_cache_clear");
     });
+
+    spies.clear();
+    setGlobalProperty("caches", {
+      keys: () => Promise.resolve([`${SHELL_CACHE_PREFIX}v1`]),
+      delete: () => Promise.reject(secretError("single_cache_delete_failed")),
+    });
+    act(() => {
+      result.current.reloadNow();
+    });
+    await waitFor(() => {
+      expect(onReload).toHaveBeenCalledTimes(2);
+      expectLoggedOpWithoutSecrets(spies, "shell_cache_clear");
+    });
+  });
+
+  it("logs shell_cache_clear without secrets when automatic foreground update reload hits cache clear failure", async () => {
+    let currentBuild = "b1";
+    const onReload = vi.fn();
+    setGlobalProperty("caches", {
+      keys: () => Promise.reject(secretError("auto_reload_caches_failed")),
+      delete: () => Promise.resolve(true),
+    });
+    renderHook(() =>
+      useForegroundVersionUpdate({
+        disabled: false,
+        hasUnsentDraft: () => false,
+        fetchHealth: () =>
+          Promise.resolve(new Response(JSON.stringify({ buildId: currentBuild }), { status: 200 })),
+        onReload,
+      }),
+    );
+    await flushMicrotasks();
+    spies.clear();
+    currentBuild = "b2";
+    act(() => {
+      window.dispatchEvent(new Event("pageshow"));
+    });
+    await waitFor(() => {
+      expect(onReload).toHaveBeenCalledTimes(1);
+      expectLoggedOpWithoutSecrets(spies, "shell_cache_clear");
+    });
+    expect(spies.totalCalls()).toBeGreaterThanOrEqual(1);
   });
 
   it("logs draft_flag_sync without secrets when post-effect draft flag sync throws", async () => {
