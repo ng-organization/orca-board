@@ -2,6 +2,7 @@ import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { ShellCollapsibleTrigger } from "../../shared/shell/ShellCollapsible.tsx";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
+import { StatusDotIcon } from "../../terminals/tree/TerminalTreeParts.tsx";
 import type { ProjectTreeSection } from "./terminal-tree.ts";
 
 export function projectDisplayName(
@@ -34,11 +35,33 @@ function ProjectItemCount(props: {
   readonly section: ProjectTreeSection;
 }): ReactElement {
   const { locale, section } = props;
+  if (section.agentCount <= 0) {
+    return (
+      <span className="shrink-0 text-caption leading-tight whitespace-nowrap text-text-muted">
+        {t(locale, "board.project_terminal_count", { count: section.plainCount })}
+      </span>
+    );
+  }
+  if (section.workingCount <= 0) {
+    return (
+      <span
+        className="shrink-0 text-caption leading-tight whitespace-nowrap text-text-muted tabular-nums"
+        aria-label={t(locale, "board.project_agent_count", { count: section.agentCount })}
+      >
+        {t(locale, "board.issues_group_count", { count: String(section.agentCount) })}
+      </span>
+    );
+  }
   return (
-    <span className="shrink-0 text-caption leading-tight whitespace-nowrap text-text-muted">
-      {section.agentCount > 0
-        ? t(locale, "board.project_agent_count", { count: section.agentCount })
-        : t(locale, "board.project_terminal_count", { count: section.plainCount })}
+    <span className="inline-flex shrink-0 items-center gap-1 text-caption leading-tight whitespace-nowrap text-text-muted tabular-nums">
+      <span className="status-dot status-dot--working" aria-hidden="true">
+        <StatusDotIcon kind="working" />
+      </span>
+      <span className="sr-only">{t(locale, "board.status_working")}</span>
+      {t(locale, "conversation.detail_context_ratio", {
+        used: String(section.workingCount),
+        limit: String(section.agentCount),
+      })}
     </span>
   );
 }

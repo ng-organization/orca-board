@@ -27,6 +27,7 @@ interface BaseTreeNode<TItem> {
   readonly collapsedPlainCount: number;
   readonly subtreeTerminalCount: number;
   readonly subtreeAgentCount: number;
+  readonly subtreeWorkingCount: number;
   readonly subtreeWaitingCount: number;
   readonly earliestWaitingSince: string | null;
   readonly unhandledTier: UnhandledPriorityTier;
@@ -50,7 +51,12 @@ export interface ProjectTreeSection {
   readonly earliestWaitingSince: string | null;
   readonly unhandledTier: UnhandledPriorityTier;
   readonly agentCount: number;
+  readonly workingCount: number;
   readonly plainCount: number;
+}
+
+function isAgentWorkingRingSpinning(agent: AgentSummary): boolean {
+  return agent.status === "working" && (agent.anomaly ?? null) === null;
 }
 
 const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -143,6 +149,7 @@ function partitionNodes(nodes: readonly AnyTreeNode[]) {
   let collapsedPlainCount = 0;
   let terminalCount = 0;
   let agentCount = 0;
+  let workingCount = 0;
   let waitingCount = 0;
   let earliestWaitingSince: string | null = null;
   let unhandledTier: UnhandledPriorityTier = 3;
@@ -151,6 +158,7 @@ function partitionNodes(nodes: readonly AnyTreeNode[]) {
   for (const node of nodes) {
     terminalCount += node.subtreeTerminalCount;
     agentCount += node.subtreeAgentCount;
+    workingCount += node.subtreeWorkingCount;
     waitingCount += node.subtreeWaitingCount;
     earliestWaitingSince = minTimestamp(earliestWaitingSince, node.earliestWaitingSince);
     unhandledTier = minUnhandledTier(unhandledTier, node.unhandledTier);
@@ -164,7 +172,7 @@ function partitionNodes(nodes: readonly AnyTreeNode[]) {
   }
   return {
     visible, collapsedPlain, collapsedPlainCount,
-    terminalCount, agentCount, waitingCount, earliestWaitingSince, unhandledTier, earliestPin, plainCount,
+    terminalCount, agentCount, workingCount, waitingCount, earliestWaitingSince, unhandledTier, earliestPin, plainCount,
   };
 }
 
@@ -187,11 +195,13 @@ function buildNode(
       containsPinned: s.earliestPin !== null, earliestPin: s.earliestPin,
       visibleChildren: s.visible, collapsedPlainChildren: s.collapsedPlain,
       collapsedPlainCount: s.collapsedPlainCount, subtreeTerminalCount: s.terminalCount,
-      subtreeAgentCount: s.agentCount, subtreeWaitingCount: s.waitingCount,
+      subtreeAgentCount: s.agentCount, subtreeWorkingCount: s.workingCount,
+      subtreeWaitingCount: s.waitingCount,
       earliestWaitingSince: s.earliestWaitingSince, unhandledTier: s.unhandledTier, subtreePlainCount: s.plainCount,
     };
   }
   const subtreeAgentCount = s.agentCount + (item.kind === "agent" ? 1 : 0);
+  const isWorking = item.kind === "agent" && isAgentWorkingRingSpinning(item.agent);
   const isWaiting = item.kind === "agent" && item.agent.status === "waiting";
   const selfAttentionSince =
     item.kind === "agent" ? attentionSinceOfAgent(item.agent) : null;
@@ -203,7 +213,8 @@ function buildNode(
     containsPinned: earliestPin !== null, earliestPin,
     visibleChildren: s.visible, collapsedPlainChildren: s.collapsedPlain,
     collapsedPlainCount: s.collapsedPlainCount, subtreeTerminalCount: s.terminalCount + 1,
-    subtreeAgentCount, subtreeWaitingCount: s.waitingCount + (isWaiting ? 1 : 0),
+    subtreeAgentCount, subtreeWorkingCount: s.workingCount + (isWorking ? 1 : 0),
+    subtreeWaitingCount: s.waitingCount + (isWaiting ? 1 : 0),
     earliestWaitingSince: minTimestamp(s.earliestWaitingSince, selfAttentionSince),
     unhandledTier: minUnhandledTier(s.unhandledTier, selfUnhandledTier),
     subtreePlainCount: s.plainCount + (item.kind === "plain" ? 1 : 0),
@@ -261,6 +272,7 @@ export function buildTerminalTree(
       earliestWaitingSince: s.earliestWaitingSince,
       unhandledTier: s.unhandledTier,
       agentCount: s.agentCount,
+      workingCount: s.workingCount,
       plainCount: s.plainCount,
     });
   }
