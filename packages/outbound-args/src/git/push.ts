@@ -10,6 +10,7 @@ import { parseGitPushRefspec, type ParsedGitRefspec } from "./refspec.ts";
 export type GitDenyCode =
   | "disallowed_subcommand"
   | "disallowed_subcommand_flag"
+  | "disallowed_merge_strategy"
   | "unrecognized_subcommand_flag"
   | "unrecognized_subcommand"
   | "unrecognized_global_flag"

@@ -41,6 +41,8 @@ function formatGitDenyReason(code: GitDenyCode, detail: string): string {
       return `已拦下 git ${detail}：禁止绕过 git push 直接调用底层远端写或间接执行子命令。`;
     case "disallowed_subcommand_flag":
       return `已拦下 git 受禁子命令参数（${detail}）：禁止使用可执行外部命令、pager 或传输程序的参数。`;
+    case "disallowed_merge_strategy":
+      return `已拦下 git 不允许的合并策略（${detail}）：只允许六个自带策略（ort、recursive、resolve、octopus、ours、subtree）。`;
     case "unrecognized_subcommand_flag":
       return `已拦下未识别的 git 子命令参数（${detail}）：不在已知安全参数表内，拒绝直接放行。`;
     case "unrecognized_subcommand":
