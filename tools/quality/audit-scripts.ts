@@ -179,7 +179,6 @@ export async function runScriptAudit(options: ScriptAuditOptions): Promise<Scrip
   }
 }
 
-/** 真去 GitHub 查；凭证只取一次，没有要查的单号就不取。只带单号，不带路径和文件名。 */
 function createGitHubLookup(): LookupIssue {
   let credentials: ReturnType<typeof resolveGitHubCredentialsAndRepo> | undefined;
   return async (issueNumber) => {
