@@ -10,12 +10,6 @@ import {
 } from "react";
 import { askDraftKey } from "./ask-user-draft.ts";
 
-/**
- * Human double-taps and OS mouse double-clicks typically land 50-350ms apart, and inhibiting an already-started
- * finger press after an unexpected card swap takes roughly 350-500ms of visual reaction time. Ignoring pointer
- * activations for 500ms right after one answerable dock card is replaced by another blocks accidental second taps
- * and race-condition taps right after an SSE swap, while reading a newly shown prompt takes longer than 500ms.
- */
 const CARD_SWAP_POINTER_GUARD_MS = 500;
 
 /**
@@ -25,14 +19,6 @@ const CARD_SWAP_POINTER_GUARD_MS = 500;
  * least 500ms and taps intentionally.
  */
 const CARD_SWAP_BURST_EXTENSION_MS = CARD_SWAP_POINTER_GUARD_MS;
-
-/**
- * Submitting a card removes it from local state before the follow-up `GET /api/questions` round-trip brings up the
- * next prompt, leaving the dock briefly without an active card for tens to a few hundred milliseconds. Retaining the
- * just-exited card identity for 1,000ms treats a different prompt arriving across that short refresh gap as a card
- * swap, whereas a prompt arriving more than 1 second after returning to the composer acts immediately with 0ms delay.
- */
-const RECENT_DOCK_CARD_EXIT_WINDOW_MS = 1_000;
 
 /**
  * Upper tolerance for `event.timeStamp` being slightly ahead of `performance.now()` due to rounding, while still
@@ -47,16 +33,15 @@ export interface DockCardSwapGuardHandlers {
   readonly onClickCapture: (event: ReactMouseEvent<HTMLElement>) => void;
 }
 
-interface ExitedDockCard {
-  readonly cardKey: string;
-  readonly exitedAtMs: number;
-}
-
 interface DockCardSwapGuardState {
   agentId: AgentId;
   currentCardKey: string | null;
-  lastExitedCard: ExitedDockCard | null;
+  lastExitedCardKey: string | null;
   guardUntilMs: number;
+  awaitingPaint: boolean;
+  paintGeneration: number;
+  firstFrameId: number | null;
+  secondFrameId: number | null;
   pointerDownBlocked: boolean;
   acceptedPointerOnCard: boolean;
 }
@@ -95,15 +80,68 @@ function resolveDockQuestionCardKey(question: PendingQuestion | null): string | 
   return null;
 }
 
-function hasRecentDifferentCardExit(
-  lastExitedCard: ExitedDockCard | null,
-  nextCardKey: string,
-  nowMs: number,
-): boolean {
-  if (lastExitedCard === null || lastExitedCard.cardKey === nextCardKey) {
-    return false;
+function cancelPendingPaintGuard(state: DockCardSwapGuardState): void {
+  state.paintGeneration += 1;
+  if (
+    state.firstFrameId !== null &&
+    typeof window !== "undefined" &&
+    typeof window.cancelAnimationFrame === "function"
+  ) {
+    window.cancelAnimationFrame(state.firstFrameId);
   }
-  return nowMs - lastExitedCard.exitedAtMs <= RECENT_DOCK_CARD_EXIT_WINDOW_MS;
+  state.firstFrameId = null;
+  if (
+    state.secondFrameId !== null &&
+    typeof window !== "undefined" &&
+    typeof window.cancelAnimationFrame === "function"
+  ) {
+    window.cancelAnimationFrame(state.secondFrameId);
+  }
+  state.secondFrameId = null;
+}
+
+function schedulePaintGuard(
+  state: DockCardSwapGuardState,
+  agentId: AgentId,
+  cardKey: string | null,
+): void {
+  if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+    state.awaitingPaint = false;
+    state.guardUntilMs = readMonotonicNowMs() + CARD_SWAP_POINTER_GUARD_MS;
+    return;
+  }
+  const generation = state.paintGeneration;
+  state.firstFrameId = window.requestAnimationFrame(() => {
+    state.firstFrameId = null;
+    if (
+      state.paintGeneration !== generation ||
+      !state.awaitingPaint ||
+      state.agentId !== agentId ||
+      state.currentCardKey !== cardKey
+    ) {
+      return;
+    }
+    state.secondFrameId = window.requestAnimationFrame(() => {
+      state.secondFrameId = null;
+      if (
+        state.paintGeneration !== generation ||
+        !state.awaitingPaint ||
+        state.agentId !== agentId ||
+        state.currentCardKey !== cardKey
+      ) {
+        return;
+      }
+      state.awaitingPaint = false;
+      state.guardUntilMs = readMonotonicNowMs() + CARD_SWAP_POINTER_GUARD_MS;
+    });
+  });
+}
+
+function hasDifferentExitedCard(
+  lastExitedCardKey: string | null,
+  nextCardKey: string,
+): boolean {
+  return lastExitedCardKey !== null && lastExitedCardKey !== nextCardKey;
 }
 
 function resetGuardStateForAgent(
@@ -111,10 +149,12 @@ function resetGuardStateForAgent(
   agentId: AgentId,
   cardKey: string | null,
 ): void {
+  cancelPendingPaintGuard(state);
   state.agentId = agentId;
   state.currentCardKey = cardKey;
-  state.lastExitedCard = null;
+  state.lastExitedCardKey = null;
   state.guardUntilMs = 0;
+  state.awaitingPaint = false;
   state.pointerDownBlocked = false;
   state.acceptedPointerOnCard = true;
 }
@@ -123,33 +163,37 @@ function syncDockCardSwapGuardState(
   state: DockCardSwapGuardState,
   agentId: AgentId,
   nextCardKey: string | null,
-  nowMs: number,
-): void {
+): boolean {
   if (state.agentId !== agentId) {
     resetGuardStateForAgent(state, agentId, nextCardKey);
-    return;
+    return false;
   }
   if (nextCardKey === state.currentCardKey) {
-    return;
+    return false;
   }
   if (nextCardKey === null) {
+    cancelPendingPaintGuard(state);
     if (state.currentCardKey !== null) {
-      state.lastExitedCard = { cardKey: state.currentCardKey, exitedAtMs: nowMs };
+      state.lastExitedCardKey = state.currentCardKey;
     }
     state.currentCardKey = null;
     state.guardUntilMs = 0;
+    state.awaitingPaint = false;
     state.pointerDownBlocked = false;
     state.acceptedPointerOnCard = true;
-    return;
+    return false;
   }
   const swapped =
     state.currentCardKey !== null ||
-    hasRecentDifferentCardExit(state.lastExitedCard, nextCardKey, nowMs);
+    hasDifferentExitedCard(state.lastExitedCardKey, nextCardKey);
+  cancelPendingPaintGuard(state);
   state.currentCardKey = nextCardKey;
-  state.lastExitedCard = null;
+  state.lastExitedCardKey = null;
   state.pointerDownBlocked = false;
-  state.guardUntilMs = swapped ? nowMs + CARD_SWAP_POINTER_GUARD_MS : 0;
+  state.guardUntilMs = 0;
+  state.awaitingPaint = swapped;
   state.acceptedPointerOnCard = !swapped;
+  return swapped;
 }
 
 /**
@@ -164,15 +208,28 @@ export function useDockCardSwapGuard(
   const stateRef = useRef<DockCardSwapGuardState>({
     agentId,
     currentCardKey: cardKey,
-    lastExitedCard: null,
+    lastExitedCardKey: null,
     guardUntilMs: 0,
+    awaitingPaint: false,
+    paintGeneration: 0,
+    firstFrameId: null,
+    secondFrameId: null,
     pointerDownBlocked: false,
     acceptedPointerOnCard: true,
   });
 
   useLayoutEffect(() => {
-    const nowMs = readMonotonicNowMs();
-    syncDockCardSwapGuardState(stateRef.current, agentId, cardKey, nowMs);
+    const state = stateRef.current;
+    const swapped = syncDockCardSwapGuardState(state, agentId, cardKey);
+    if (
+      swapped ||
+      (state.awaitingPaint && state.firstFrameId === null && state.secondFrameId === null)
+    ) {
+      schedulePaintGuard(state, agentId, cardKey);
+    }
+    return () => {
+      cancelPendingPaintGuard(state);
+    };
   }, [agentId, cardKey]);
 
   const onPointerDownCapture = useCallback((event: ReactPointerEvent<HTMLElement>): void => {
@@ -180,6 +237,10 @@ export function useDockCardSwapGuard(
       return;
     }
     const state = stateRef.current;
+    if (state.awaitingPaint) {
+      state.pointerDownBlocked = true;
+      return;
+    }
     const eventTimeMs = readEventTimeMs(event.nativeEvent);
     if (eventTimeMs < state.guardUntilMs) {
       state.pointerDownBlocked = true;
@@ -211,7 +272,12 @@ export function useDockCardSwapGuard(
     state.pointerDownBlocked = false;
     const eventTimeMs = readEventTimeMs(event.nativeEvent);
     const isCrossCardMultiClick = event.detail > 1 && !state.acceptedPointerOnCard;
-    if (wasBlockedPress || eventTimeMs < state.guardUntilMs || isCrossCardMultiClick) {
+    if (
+      state.awaitingPaint ||
+      wasBlockedPress ||
+      eventTimeMs < state.guardUntilMs ||
+      isCrossCardMultiClick
+    ) {
       event.preventDefault();
       event.stopPropagation();
       return;
