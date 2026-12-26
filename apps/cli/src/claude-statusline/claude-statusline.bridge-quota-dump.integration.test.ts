@@ -1,9 +1,3 @@
-// #978 验收预写（验收标准 2：白名单转存、by-pid、refreshInterval 防假刷新与埋错 #1）：
-// 直接起 packages/host-runtime/src/claude-statusline/bridge.ts，按小单的环境变量约定喂模拟的 statusLine JSON，只看落盘结果：
-// <stateDir>/claude-session-quota/<sessionId>.json 与 by-pid/<claudePid>.json 只含各自 5 个白名单字段、不含邮箱与家目录路径；
-// 埋错 #1 用预加载模块让待落盘的 JSON 文本带上邮箱与家目录路径（模拟白名单失效），防泄露门禁必须拒绝落盘、状态栏输出不受影响；
-// 连续喂相同额度时 receivedAt 不变，额度数值或 resets_at 变了才更新；另起子进程记下桥接脚本加载的全部模块，不得含 zod / @orpc，
-// 冷启动加转存的耗时也要在合理上限内。共用桩见 statusline-bridge.integration-helper.ts。
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -17,7 +11,6 @@ afterEach(removeBridgeDirs);
 
 const LEAK_EMAIL = "verify-978@example.com";
 const LEAK_HOME = "/Users/orca-verify-978/work/project";
-/** 喂进去的费用，也是「不许出现」的那一项。整数部分四位以上：时间戳里小数点前最多两位数字（秒），怎么都拼不出它（#1407）。 */
 const LEAK_COST_USD = 64_210.37;
 const NOISY_FIELDS = {
   cwd: LEAK_HOME,
@@ -64,7 +57,6 @@ it("AC2 白名单转存：喂入含邮箱、家目录路径、工作目录 / 对
   expect(await forbiddenHits(dirs)).toEqual([]);
 });
 
-/** 真的撞过的那一刻（#1407）：秒的个位是 9、毫秒以 78 开头，时间戳文本里正好含着 9.78。 */
 const COLLIDING_NOW = "2026-12-23T05:08:49.783Z";
 
 it("#1407 落盘时间停在会撞的那一刻：旧名单里的 9.78 会把时间戳当成泄露，现在的名单不会", async () => {
@@ -82,7 +74,6 @@ it("#1407 落盘时间停在会撞的那一刻：旧名单里的 9.78 会把时�
   expect(await forbiddenHits(dirs)).toEqual([]);
 });
 
-/** 模拟白名单失效：凡是序列化带 sessionId 的对象（即将落盘的额度记录与 by-pid 索引），都把邮箱与家目录路径塞进 JSON 文本。 */
 const LEAKY_SERIALIZER = `
 const original = JSON.stringify;
 const leak = { leakedEmail: ${JSON.stringify(LEAK_EMAIL)}, leakedCwd: ${JSON.stringify(LEAK_HOME)} };
@@ -131,7 +122,6 @@ it("AC2 refreshInterval 防假刷新：连续喂入相同 rate_limits 时 receiv
   });
 });
 
-/** 记下桥接进程解析过的每个模块地址（含 node: 内置与动态导入），写到 ORCA_VERIFY_978_MODULE_LOG 指的文件。 */
 const MODULE_LOGGER = `
 import { appendFileSync } from "node:fs";
 import { registerHooks } from "node:module";

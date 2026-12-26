@@ -24,7 +24,6 @@ export type SideStartArgsResult =
 
 const REQUIRED_FLAGS = ["role", "purpose", "prompt"] as const;
 
-// 可选参数：命令行名 -> 请求体字段名
 const OPTIONAL_FLAGS = [
   ["project-id", "projectId"],
   ["output-file", "outputFile"],

@@ -98,11 +98,6 @@ export function buildConfigFailure(params: {
   });
 }
 
-/**
- * Parses a TOML configuration layer without ever echoing raw source lines from
- * `TomlError.message` into stderr (prevents leaking sensitive file contents if
- * a malformed or non-TOML file is parsed).
- */
 export function parseTomlLayer(
   source: string,
   tomlText: string,

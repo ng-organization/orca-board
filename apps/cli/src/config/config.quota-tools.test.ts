@@ -1,7 +1,3 @@
-// 验收测试：#1020（#1014 子单 2）的静态部分，只读仓库文件、不跑命令。
-// AC3（埋错）：额度工具名与安装命令只许出现在仓库默认配置 defaults.toml 里；双语词典 packages/i18n/*/cli.ts 与 apps/cli/src/
-// 的源码（测试与测试夹具除外）一律不许写死，全部经配置模板参数注入。
-// AC5：本单的验收测试文件里没有邮箱、本机用户名或机器名（本机名字在运行时读取，不写进文件）。
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { join, resolve } from "node:path";

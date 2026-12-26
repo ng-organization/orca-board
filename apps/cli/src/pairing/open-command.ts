@@ -25,7 +25,6 @@ export interface BrowserOpenOutcome {
 
 const TRUTHY_ENV_VALUES: ReadonlySet<string> = new Set(["1", "true"]);
 
-/** Whether `ORCA_NO_BROWSER` asks `orca open` to print the link without launching a desktop browser. */
 function isBrowserDisabled(env: Readonly<Record<string, string | undefined>> | undefined): boolean {
   const raw = env?.[ORCA_NO_BROWSER_ENV];
   return raw !== undefined && TRUTHY_ENV_VALUES.has(raw.trim().toLowerCase());

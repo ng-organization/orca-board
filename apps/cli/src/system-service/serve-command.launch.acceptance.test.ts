@@ -1,5 +1,3 @@
-// #188 验收预写：命令工具读配置的入口和 `orca serve` 拼给后台的环境（D3、D4、D8）。
-// 期望端口与 apps/server/src/adapters/data-location.acceptance.test.ts 里后台对同一根目录算出的相同。
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
 import {

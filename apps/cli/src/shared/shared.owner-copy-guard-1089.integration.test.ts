@@ -1,9 +1,3 @@
-// #1089 验收预写：serve-command.owner-copy-guard.e2e.test.ts 的偶发超时要从根上修，不靠放宽时限、不靠自动重跑，守卫一条不减。
-// - 时限：单个子进程 9 秒、后台启动 12 秒、e2e 用例 20 秒都不调大，e2e 文件里不另写比 20 秒长的时限；
-// - 重跑：e2e 文件不写 retry，全仓 vitest 配置的 retry 仍是 0；
-// - 守卫：7 条用例按原标题都在、没被跳过；判「被拒」的标准没改松，5 条拒绝用例仍整份比对；
-//   两道安全探测（先确认守门生效再碰交办人那份）照跑；起得来的两条仍查健康检查、安全带记录和标记。
-// 只读源码文本、取一份导出的常量比对，不起进程（引用了起子进程的 e2e 辅助模块，按仓库规矩放在 integration）。
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -17,14 +11,12 @@ const SANDBOX_HELPER = join(HERE, "..", "shared", "owner-copy-sandbox.e2e-helper
 const GUARD_HELPER = join(HERE, "..", "shared", "owner-copy-guard.e2e-helper.ts");
 const VITEST_CONFIG = join(HERE, "..", "..", "..", "..", "vitest.config.ts");
 
-/** Limits on main before #1089: a fix may keep or tighten them, never raise them. */
 const MAX_RUN_TIMEOUT_MS = 9_000;
 const MAX_START_TIMEOUT_MS = 12_000;
 const MAX_E2E_TEST_TIMEOUT_MS = 20_000;
 
 interface RefusalCase {
   readonly title: string;
-  /** The test also proves this run's lock and database were never opened. */
   readonly checksNothingOpened: boolean;
 }
 
@@ -43,7 +35,6 @@ function toMs(raw: string): number {
   return Number(raw.replaceAll("_", ""));
 }
 
-/** The numeric value of `const <name> = <n>;` in `source`; throws if the constant is gone. */
 function constMs(source: string, name: string): number {
   const match = new RegExp(String.raw`\bconst ${name}\s*=\s*([\d_]+)\s*;`, "u").exec(source);
   if (match?.[1] === undefined) throw new Error(`const ${name} = <number>; not found`);
@@ -70,14 +61,12 @@ async function loadVitestGuardConfig(): Promise<z.infer<typeof VitestGuardConfig
   return VitestGuardConfigSchema.parse(Reflect.get(loaded ?? {}, "default"));
 }
 
-/** Every timeout written out in a test file: `testTimeout: n` / `timeout: n` / `hookTimeout: n`, or a trailing `}, n)` argument. */
 function explicitTimeouts(source: string): number[] {
   const keyed = [...source.matchAll(/timeout\s*:\s*([\d_]+)/giu)];
   const trailing = [...source.matchAll(/\}\s*,\s*([\d_]+)\s*\)/gu)];
   return [...keyed, ...trailing].map((m) => toMs(m[1] ?? ""));
 }
 
-/** Source of the `it(<title>, ...)` call, up to its closing `  });` line; empty if no such test. */
 function itBody(source: string, title: string): string {
   const start = source.indexOf(`it(${JSON.stringify(title)}`);
   if (start < 0) return "";

@@ -213,15 +213,10 @@ export function createOrcaOpenApiLink(
   });
 }
 
-/** Their `INVALID_INPUT` says which two devices a name points at and how to fix it; other failures stay generic. */
 const DEVICE_REFUSING_PROCEDURES: ReadonlySet<string> = new Set([
   "agents.launch", "workGroups.spawn", "workGroups.checkDevice", "slots.release",
 ]);
 
-/**
- * Only launching a lead, a dispatcher or a side task words its failures for people. Messages of every other procedure may still hold
- * raw error text and local paths, and so may `start` when it only registers a lead terminal that already runs.
- */
 function wordsFailuresForPeople(pathSegments: readonly string[], input: unknown, code: string): boolean {
   const procedure = pathSegments.join(".");
   if (DEVICE_REFUSING_PROCEDURES.has(procedure)) return code === "INVALID_INPUT";
@@ -235,7 +230,6 @@ function hasExplainedMessage(err: unknown): boolean {
   return parsed.success && parsed.data.explained === true;
 }
 
-/** The bare error code as message means the backend had nothing to add to the generic sentence. */
 function withServerMessage(failure: CliFailure, err: unknown): CliFailure {
   const { error } = failure.envelope;
   if (!(err instanceof ORPCError) || err.code !== error.code || err.message.length === 0 || err.message === error.code) return failure;

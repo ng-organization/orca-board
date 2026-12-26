@@ -18,7 +18,6 @@ const LANGS: readonly Lang[] = ["zh-CN", "en"];
 const ENTRY = "/opt/orca/server/index.js";
 const SERVICE_NAME = "orca-761";
 const EXIT_CODE = 78;
-// 假时钟兜底：超过 30 分钟仍在等就让 sleep 失败，避免实现无限等待时整组测试卡死。
 const HANG_GUARD_MS = 30 * 60_000;
 const SLOW_START: Scenario = { kind: "healthy_after", ms: 25_000 };
 const NEVER_HEALTHY: Scenario = { kind: "never_healthy" };
@@ -74,7 +73,6 @@ function createFakeServiceHost(platform: Platform) {
     const pid = alivePid();
     if (pid !== null) return `ActiveState=active\nSubState=running\nMainPID=${String(pid)}\nExecMainStatus=0`;
     if (!exited()) return "ActiveState=inactive\nSubState=dead\nMainPID=0\nExecMainStatus=0";
-    // 起不来：systemd 记为 failed；跑了一会儿又退出：Restart=on-failure 下处于 auto-restart。
     const state = scenario.kind === "fails_at_start" ? "ActiveState=failed\nSubState=failed" : "ActiveState=activating\nSubState=auto-restart";
     return `${state}\nMainPID=0\nExecMainStatus=${String(EXIT_CODE)}`;
   };

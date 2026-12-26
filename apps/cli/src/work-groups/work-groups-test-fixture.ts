@@ -25,7 +25,6 @@ interface SeenRequest {
   readonly endpoint: string;
   readonly origin: string;
   readonly authorization: string | null;
-  /** Parsed JSON body; null when the request had no body. */
   readonly body: unknown;
 }
 
@@ -40,10 +39,8 @@ export interface RunCliOptions {
   readonly lang?: "en";
   readonly orcaHome?: string;
   readonly env?: Readonly<Record<string, string>>;
-  /** Replies keyed by "METHOD /api/path"; any other endpoint answers 404. */
   readonly replies?: Readonly<Record<string, unknown>>;
   readonly networkDown?: boolean;
-  /** Runs when a request arrives, before it is answered. */
   readonly onRequest?: () => Promise<void>;
 }
 
@@ -61,7 +58,6 @@ export async function makeOrcaHome(token: string): Promise<string> {
   return dir;
 }
 
-/** Runs the real CLI entry in process, against an in-memory backend and a throwaway home. */
 export async function runCli(argv: readonly string[], options: RunCliOptions = {}): Promise<CliRun> {
   const orcaHome = options.orcaHome ?? (await makeOrcaHome(OWNER_TOKEN));
   const homeDir = join(orcaHome, "home");
@@ -109,7 +105,6 @@ export interface CliFailureReport {
   readonly field: unknown;
 }
 
-/** Reads the unified error envelope from stderr; throws when stderr holds anything else. */
 export function failureOf(run: CliRun): CliFailureReport {
   const { error } = parseJson(run.stderr, EnvelopeSchema);
   return {
@@ -122,7 +117,6 @@ export function failureOf(run: CliRun): CliFailureReport {
   };
 }
 
-/** What failureOf reports when the CLI itself stops a bad argument. */
 export function invalidOption(field: string): CliFailureReport {
   return { exit: 2, stdout: "", code: "INVALID_INPUT", retryable: false, detailKey: "cli.error.invalid_option", field };
 }

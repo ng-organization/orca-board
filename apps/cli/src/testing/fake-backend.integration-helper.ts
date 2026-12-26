@@ -273,7 +273,6 @@ export async function startOpenApiHttpServer(
   };
 }
 
-/** A handler answering BACKEND_UNAVAILABLE for every procedure of the contract that `written` leaves out. */
 function createUnavailableHandlers(written: AnyContractRouter) {
   const writtenPaths = new Set(listContractProcedures(written).map((entry) => entry.keyPath));
   return Object.fromEntries(

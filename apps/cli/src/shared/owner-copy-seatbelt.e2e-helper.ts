@@ -1,21 +1,9 @@
-/**
- * What keeps the child processes of the owner-copy guard tests contained: the "seatbelt" preloaded into them, and
- * stopping all of them before their sandbox is deleted.
- *
- * Source text of a Node `--import` preload ("seatbelt") for child processes in the owner-copy guard tests.
- * In every node process it is loaded into, it refuses and records:
- * - listen/connect on the given ports (any host), through net, http and fetch;
- * - file-system reads/writes and SQLite opens under the given directory trees / file prefixes.
- * Metadata calls (stat, lstat, realpath, access, readlink) stay untouched so path checks still work.
- * It makes the tests safe on code without the guard and gives the evidence that nothing was touched.
- */
 import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
 const EXIT_TIMEOUT_MS = 5_000;
 const POLL_INTERVAL_MS = 5;
-/** /proc/<pid>/stat fields after the command name, counted from the process state. */
 const STAT_THREADS = 17;
 const STAT_START_TICKS = 19;
 
@@ -78,7 +66,6 @@ export function seatbeltSource(config: SeatbeltConfig): string {
   ].join("\n");
 }
 
-/** ESM script for `node --input-type=module -e`: exercises the canary directory and port through the seatbelt. */
 export function seatbeltSelfTestSource(canaryDir: string, canaryPort: number): string {
   return [
     'import { writeFileSync } from "node:fs";',
@@ -95,7 +82,6 @@ export function seatbeltSelfTestSource(canaryDir: string, canaryPort: number): s
   ].join("\n");
 }
 
-/** Identity of a process that a reused pid does not share. */
 interface ProcessRef {
   readonly pid: number;
   readonly started: string;
@@ -105,7 +91,6 @@ function errorCode(err: unknown): unknown {
   return err instanceof Error && "code" in err ? err.code : undefined;
 }
 
-/** Reads a /proc file; null when the process is gone or belongs to someone else. */
 function readProc(pid: number, file: string): string | null {
   try {
     return readFileSync(`/proc/${String(pid)}/${file}`, "utf8");
@@ -115,7 +100,6 @@ function readProc(pid: number, file: string): string | null {
   }
 }
 
-/** Start time of a process that can still act; null once it has exited (a zombie whose other threads still run has not). */
 function linuxStarted(pid: number): string | null {
   const stat = readProc(pid, "stat");
   if (stat === null) return null;
@@ -133,7 +117,6 @@ function linuxProcesses(root: string): ProcessRef[] {
   });
 }
 
-/** macOS: `-E` appends the environment to the command column. */
 function darwinTable(): Array<ProcessRef & { readonly text: string }> {
   const run = spawnSync("ps", ["-axww", "-E", "-o", "pid=,stat=,lstart=,command="], {
     encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" },
@@ -147,7 +130,6 @@ function darwinTable(): Array<ProcessRef & { readonly text: string }> {
   });
 }
 
-/** Live processes started from the sandbox at `root`, plus those of `known` that have not exited yet. */
 function liveProcesses(root: string, known: readonly ProcessRef[]): ProcessRef[] {
   const linux = process.platform === "linux";
   const table = linux ? [] : darwinTable();
@@ -165,16 +147,9 @@ function kill(pid: number): void {
   }
 }
 
-/**
- * Kills every process started from the sandbox at `root` and returns once all of them have exited (#1089); throws if one
- * will not. A test only holds the process it spawned itself; when that one is SIGKILLed its children live on as orphans
- * and may still write into the sandbox while it is being deleted. All of them inherit an environment naming the sandbox's
- * unique temp dir, which finds orphans and detached process groups, and never other sandboxes or unrelated processes.
- */
 export async function stopSandboxProcesses(root: string): Promise<void> {
   const deadline = Date.now() + EXIT_TIMEOUT_MS;
   let live: ProcessRef[] = [];
-  // A process in the middle of exec shows an empty environment for an instant, so one empty look is not proof: ask for two.
   for (let emptyLooks = 0; emptyLooks < 2;) {
     live = liveProcesses(root, live);
     emptyLooks = live.length === 0 ? emptyLooks + 1 : 0;

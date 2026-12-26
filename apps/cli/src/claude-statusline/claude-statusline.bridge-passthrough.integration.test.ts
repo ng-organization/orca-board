@@ -1,7 +1,3 @@
-// #978 验收预写（验收标准 1 的桥接脚本部分）：
-// - 原命令不读 stdin、输入接近 4 MiB 时：无未捕获 EPIPE（stderr 为空）、正常退出 0，且本地照样完成转存；
-// - 桥接进程收到 SIGTERM 时把信号转发给下游整个进程组，下游听话或不理 SIGTERM 两种情况都要清理干净，不留孤儿进程。
-// 直接起 packages/host-runtime/src/claude-statusline/bridge.ts，共用桩见 statusline-bridge.integration-helper.ts。
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";

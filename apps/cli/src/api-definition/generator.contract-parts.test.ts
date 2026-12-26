@@ -1,5 +1,3 @@
-// 验收测试：接口小文件自带的别名和说明词典键，命令工具不改任何文件就认。
-// 在临时目录放一份命令工具和它依赖的包，只加一份契约小文件，再在本进程里跑副本的 runOrcaCli；仓库目录里不写任何 *.part.ts。
 import { cp, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
@@ -8,7 +6,6 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const COPIED = ["apps/cli", "packages/contract", "packages/host-runtime", "packages/i18n", "packages/leak-scan", "packages/outbound-args"];
-// 借一个两种语言都有、跟接口自己的 summary 不同的现成词条。
 const SUMMARY_KEY = "cli.help.command.doctor";
 const PART = `import { z } from "zod";
 import { defineContractPart } from "../api-definition/contract-part.ts";

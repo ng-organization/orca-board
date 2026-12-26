@@ -1,4 +1,3 @@
-// #188 验收预写：第 2 条「只剩一处」（命令工具这一侧）和 D8「接口前缀只在 packages/contract 定」。扫源码，不起进程。
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

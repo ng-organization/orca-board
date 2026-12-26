@@ -144,11 +144,6 @@ function buildSetupProviderCheck(params: {
   return buildNoPublicToolCheck(provider, translator);
 }
 
-/**
- * Probes recognized local quota CLI tools for `orca setup`, writes missing
- * `[providers.<provider>].quota_command` entries into the local `config.toml`
- * without overwriting existing user configuration, and reports per-provider results.
- */
 export function runQuotaToolsSetupStep(params: {
   readonly config: ResolvedCliConfig;
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -273,10 +268,6 @@ function buildDoctorProviderCheck(params: {
   return buildNoPublicToolCheck(provider, translator);
 }
 
-/**
- * Strictly read-only quota tool diagnostics for `orca doctor`. Never writes
- * files, never executes quota commands or installers, and never hits the network.
- */
 export function buildQuotaToolDoctorChecks(params: {
   readonly config: ResolvedCliConfig;
   readonly env: Readonly<Record<string, string | undefined>>;

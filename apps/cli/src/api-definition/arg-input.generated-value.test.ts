@@ -1,6 +1,3 @@
-// 守护（现在就绿）：#1351 给 `orca journal note` 加了「不带请求编号就由命令自己生成」，靠字段上的记号 `x-orca-cli-generate` 认。
-// 这里守的是没有这个记号的命令：入参、少了必填时的报错、帮助里的必填和可选、失败时的 stderr，都跟加之前一个字不差。
-// 预期值是从加之前的代码（91c012ce）跑出来写死的。「自动生成」本身由写代码的人测，这里不测。纯内存，不起子进程和后台。
 import { baseContract, defineProcedure, type AnyContractRouter } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -10,7 +7,6 @@ import { formatCommandHelp, generateCliCommands, type GeneratedCommandSpec } fro
 
 const REQUEST_ID = "7b1f3c52-6d0e-4a7b-9c35-0f2f8f0a1b2c";
 
-/** 自己造的命令：请求编号必填、是 UUID、字段名跟流水账那个一样，但没有记号；另一个 UUID 是选填。 */
 const PROBE_ROUTER = {
   probe: {
     save: defineProcedure({
@@ -28,14 +24,12 @@ function commandOf(keyPath: string, router: AnyContractRouter = baseContract): G
   return command;
 }
 
-/** 解析成功给入参，失败给退出码和「哪个字段、为什么」。 */
 function parse(command: GeneratedCommandSpec, ...args: readonly string[]): unknown {
   const parsed = parseGeneratedCommandArgs(command, args);
   if (!parsed.ok) return { exitCode: parsed.failure.exitCode, params: parsed.failure.envelope.error.params };
   return parsed.help ? "help" : { input: parsed.input };
 }
 
-/** 帮助里列参数的那几行，不含固定的 --input-json 和 --help。 */
 function optionLines(command: GeneratedCommandSpec): string[] {
   return formatCommandHelp(command, "v1-test").split("\n").filter((line) => /^ {2}--(?!input-json)/u.test(line));
 }
@@ -89,7 +83,6 @@ it("必填、内容是 UUID、但没有记号的字段：不带就照旧报错�
   ]);
 });
 
-/** 在内存里跑一次命令，后台一律回 503。返回退出码、stderr 原文、发出去几次请求。 */
 async function runFailing(router: AnyContractRouter, args: readonly string[]) {
   const stderr: string[] = [];
   let requests = 0;

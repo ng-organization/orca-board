@@ -1,13 +1,3 @@
-// 验收测试：#1020（#1014 子单 2）AC1–AC5 的命令行部分。只看外面看得到的：orca setup / orca doctor 的文本与 --json 输出、
-// 隔离 ORCA_HOME 下 config.toml 的内容、doctor 前后整棵沙盒的快照。全部经 setup-doctor.integration-helper.ts 的一次性沙盒跑
-// （临时 HOME + ORCA_HOME + 只含沙盒假命令与 /usr/bin:/bin 的 PATH，回环以外的外联一律拦下），绝不碰交办人真实目录、配置或外网。
-// 「setup 写好之后后台读出真实额度数」那半条在 apps/server/src/quota-setup-auto-detect.e2e.test.ts。
-// 本文件测配置读写与额度工具探测，随 config/ 功能目录就近放置。
-//
-// 对实现只做这几条黑盒约定：
-// 1. doctor --json 里每一家的额度诊断项是带 status 和 id 的对象，id 含这一家的键（claude_code / agy / codex），
-//    或对象里只点名这一家（如 "provider": "agy"）；文本输出里对应那一行点名这一家。
-// 2. setup 的额度部分（文本与 --json）点名 Claude Code（或 claude_code），缺工具时带出配置里的工具名与安装命令。
 import { existsSync } from "node:fs";
 import { QUOTA_PROVIDERS, type QuotaProvider } from "@orca-board/contract";
 import { parse as parseToml } from "smol-toml";
@@ -26,21 +16,17 @@ type Lang = (typeof LANGS)[number];
 const FORMATS = [{ label: "文本", flags: [] }, { label: "--json", flags: ["--json"] }] as const;
 const MATRIX = LANGS.flatMap((lang) => FORMATS.map((format) => ({ lang, ...format })));
 
-/** 仓库默认配置（defaults.toml）里 claude_code 的推荐工具。 */
 const DEFAULT_TOOL = { name: "claude-swap", install: "uv tool install claude-swap" } as const;
 const CUSTOM_INSTALL = "custom-pkg install my-quota-cli";
 const NO_PUBLIC_TOOL: Readonly<Record<Lang, RegExp>> = { "zh-CN": /暂时没有公开的查询工具/u, en: /no public query tool available yet/iu };
 const CONFIGURED_WORD: Readonly<Record<Lang, RegExp>> = { "zh-CN": /配好|配置|写入/u, en: /configur|set ?up|\bset\b|wrote|written|added|saved|updated|enabled|registered/iu };
-/** 说了「配好了」：先去掉「未配置」这类反义说法再找。 */
 const saysConfigured = (lang: Lang, text: string): boolean => CONFIGURED_WORD[lang].test(text.replace(/orca setup|not[_ -]?configured|unconfigured|未配置|没有配置|尚未配置/giu, ""));
 const MENTIONS: Readonly<Record<QuotaProvider, RegExp>> = { claude_code: /claude[ _-]?code/iu, agy: /(?:^|[^a-z])agy(?:[^a-z]|$)|antigravity/iu, codex: /codex/iu };
 const QUOTA_RE = /quota|额度/iu;
 const SKIP_RE = /^(?:not_applicable|n\/a|skipped|skip)$/iu;
 const CJK = /[一-鿿]/u;
-/** 只读诊断绝不能跑的：查额度命令本身（真工具会外联）、任何安装器、外联与提权命令。 */
 const FORBIDDEN = /^(?:cswap|agy-swap) (?:.*\s)?list\b|^(?:uv|pip|pipx|npm|brew|curl|wget|sudo) /u;
 
-/** 假 cswap：被执行时吐一份公开标准格式（orcaQuotaSchemaVersion: 1）的额度 JSON。 */
 const STANDARD_JSON = JSON.stringify({ orcaQuotaSchemaVersion: 1, accounts: [{ accountId: "1", active: true, planLabel: "Pro", fiveHour: { status: "measured", usedPct: 37.5, resetsAt: null }, sevenDay: { status: "measured", usedPct: 82, resetsAt: null } }] });
 const seedCswap = (sb: Sandbox): Promise<string> => fakeCommand(sb, "cswap", `printf '%s\\n' '${STANDARD_JSON}'`);
 const seedInstallerTraps = async (sb: Sandbox): Promise<void> => { for (const name of ["uv", "pip", "pipx", "npm", "brew"]) await fakeCommand(sb, name, "exit 1"); };
@@ -53,7 +39,6 @@ const ReportSchema = z.looseObject({ ok: z.boolean() });
 const run = (sb: Sandbox, host: FakeHost, argv: readonly string[], lang: Lang = "en"): Promise<CliRun> => runCli(sb, host, argv, { ORCA_LANG: lang });
 const normalizedId = (c: CheckView): string => c.id.toLowerCase().replace(/[^a-z0-9]+/gu, "_");
 
-/** 某一家的额度诊断项：id 就是 / 含这一家的键，否则取只点名这一家的额度项。 */
 function quotaItem(doc: unknown, provider: QuotaProvider): CheckView | undefined {
   const checks = listChecks(doc);
   const quoted = (c: CheckView, p: string): boolean => c.text.includes(`"${p}"`);
@@ -61,13 +46,10 @@ function quotaItem(doc: unknown, provider: QuotaProvider): CheckView | undefined
   return checks.find((c) => normalizedId(c) === provider || (QUOTA_RE.test(c.id) && normalizedId(c).includes(provider)))
     ?? checks.find((c) => QUOTA_RE.test(`${c.id} ${c.text}`) && quoted(c, provider) && !others.some((o) => quoted(c, o)));
 }
-/** setup --json 里所有额度相关检查项的原文。 */
 const quotaJsonText = (doc: unknown): string => listChecks(doc).filter((c) => QUOTA_RE.test(`${c.id} ${c.text}`)).map((c) => c.text).join("\n");
-/** 文本输出里和额度工具有关的行。 */
 const quotaLines = (stdout: string): readonly string[] => stdout.split("\n").filter((l) => QUOTA_RE.test(l) || /cswap|claude-swap|agy-swap|暂时没有公开|no public query tool/iu.test(l));
 const isNotAnomaly = (status: string): boolean => isPass(status) || SKIP_RE.test(status);
 
-// ---------- AC1：探到认得的工具时 setup 自动配好 ----------
 it.each(LANGS)("AC1: PATH 上有假 cswap、本机未配置时 orca setup --non-interactive（文本，%s）自动写入 [providers.claude_code].quota_command 并明确告知配好了 Claude Code，退出 0", async (lang) => {
   const { sb, host } = await createWorld();
   const cswap = await seedCswap(sb);
@@ -90,7 +72,6 @@ it("AC1: 同样场景下 orca setup --non-interactive --json 也写好隔离 con
   expect({ claude: MENTIONS.claude_code.test(text), configured: saysConfigured("en", text) }, JSON.stringify(doc)).toEqual({ claude: true, configured: true });
 });
 
-// ---------- AC2：已有配置绝不被覆盖（埋错：setup 覆盖已有配置则必红） ----------
 const HAND_HEADER = "# owner note: hand-picked quota tool, keep as is";
 const HAND_BLOCK = ["[providers.claude_code]", "# custom wrapper, do not replace", 'quota_command = ["/custom/my-quota-tool", "--json"] # trailing note'].join("\n");
 
@@ -111,7 +92,6 @@ it.each(FORMATS)("AC2: 隔离 config.toml 已手写 claude_code 的 quota_comman
   expect(await configText(sb)).toBe(written);
 });
 
-// ---------- AC3：缺工具时 setup 与 doctor 写清装什么、怎么装，且随配置变化（埋错：写死安装命令则必红） ----------
 it.each(MATRIX)("AC3: PATH 上没有 cswap 时 orca setup（$lang，$label）仍退出 0，额度部分给出配置里的工具名与安装命令", async ({ lang, flags }) => {
   const { sb, host } = await createWorld();
   const result = await run(sb, host, [...SETUP, ...flags], lang);
@@ -145,7 +125,6 @@ it.each(LANGS)("AC3: 隔离 config.toml 覆盖 [quota_tools.claude_code].install
   }, `${textRun.stdout}\n${jsonRun.stdout}`).toEqual({ text: true, textOld: false, item: true, jsonOld: false });
 });
 
-// ---------- AC4：无公开工具的程序照实提示；doctor 零写入、零外联 ----------
 it.each(LANGS)("AC4: 未配置且未装 agy-swap 时 orca doctor --json（%s）对 agy 与 codex 照实报「暂时没有公开的查询工具」，不报为异常", async (lang) => {
   const { sb, host } = await createWorld();
   const doc = parseDoc((await run(sb, host, ["doctor", "--json"], lang)).stdout);
@@ -185,7 +164,6 @@ it.each(READONLY_SCENES.flatMap((scene) => FORMATS.map((format) => ({ ...scene, 
   expect(checked, `doctor 应当确实做了 claude_code 的额度工具检查（零写入要在检查跑过时成立）\n${result.stdout}`).toBe(true);
 });
 
-// ---------- AC5：符合 docs/ui-copy.md（中英分开、称呼与标点、中英文之间留空格） ----------
 const UI_COPY_ZH = [
   { rule: "称呼用「你」不用「您」", bad: /您/u },
   { rule: "省略号用 … 不用 ...", bad: /\.\.\./u },

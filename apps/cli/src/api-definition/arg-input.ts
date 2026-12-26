@@ -6,7 +6,6 @@ import { invalidOptionFailure } from "./arg-router.ts";
 import type { CliOptionSpec, GeneratedCommandSpec } from "./generator.ts";
 import type { CliFailure, CliTranslator } from "../shared/messages.ts";
 
-/** A value the command made up itself, to be shown when sending fails so that the same one can be sent again. */
 export interface GeneratedOptionValue {
   readonly flagName: string;
   readonly value: string;
@@ -18,7 +17,6 @@ export type ParseProcedureInputResult =
       readonly ok: true;
       readonly help: false;
       readonly input: unknown;
-      /** Only set when the command made up at least one value. */
       readonly generated?: readonly GeneratedOptionValue[];
       readonly urlOverride?: string;
       readonly orcaHomeOverride?: string;

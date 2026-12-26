@@ -1,6 +1,3 @@
-// #1089：删守卫沙箱之前，从这个沙箱起的进程必须全部退出。
-// CI 上的失败：后台被 SIGKILL 后，它刚起的假 hc 成了孤儿、还在启动，预装的安全带在 seatbelt.log 被删之后又把它建了回来，
-// 于是 rmdir 沙箱根目录报 ENOTEMPTY。这里让孤儿不停地往沙箱根目录写新文件，把那几毫秒的空档变成必中。
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { rm } from "node:fs/promises";
@@ -13,7 +10,6 @@ afterEach(async () => {
   for (const fn of undo.splice(0).reverse()) await fn();
 });
 
-/** Whether `pid` can still act: an exited orphan the system has not reaped yet (state Z) cannot, though signal 0 still finds it. */
 function isRunning(pid: number): boolean {
   const ps = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
   if (ps.error !== undefined) throw ps.error;
@@ -21,7 +17,6 @@ function isRunning(pid: number): boolean {
   return stat !== "" && !stat.startsWith("Z");
 }
 
-/** Keeps creating new files directly under the sandbox root; gives up by itself after 10s in case nobody stops it. */
 function writerSource(root: string): string {
   return [
     'const { writeFileSync } = require("node:fs");',
@@ -30,7 +25,6 @@ function writerSource(root: string): string {
   ].join("\n");
 }
 
-/** Starts a parent in the sandbox that starts the writer, then SIGKILLs the parent only; returns the orphaned writer's pid. */
 async function orphanWriter(root: string, env: Readonly<Record<string, string>>, detached: boolean): Promise<number> {
   const parentSource = `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(writerSource(root))}], { stdio: ["ignore", "inherit", "ignore"], detached: ${String(detached)} }); setInterval(() => {}, 1000);`;
   const parent = spawn(process.execPath, ["-e", parentSource], { env: { ...env }, stdio: ["ignore", "pipe", "ignore"] });

@@ -1,10 +1,3 @@
-// #342 验收预写：第 5 条（配置），命令工具一侧。#342 = 308-2 删中枢、快车道、合入门和中枢边界检查。
-// 用户配置（config.toml）里写了已经删掉的段（[hub]、[isolation]、[front_gate]）时，orca 命令读配置的两个入口都报错，
-// 报错文字里有这一段的段名和删掉这一段的意思（英文 remove / delete，或中文「删」）；没写时照常：
-//   - 连后台的命令读配置用的 resolveCliConfig（data-location 验收里叫 connect）；
-//   - orca serve（不真起后台，launchServer 换成记录参数的假实现；data-location 验收里叫 listen）。
-// 另跑一条要连后台的命令，确认读配置就停下、不发请求。
-// 后台一侧见 apps/server/src/testing/hub-config-rejected.acceptance.test.ts，两边用同一组配置。
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -94,7 +87,6 @@ async function agentsListOutcome(env: Readonly<Record<string, string>>): Promise
   return { exitCode, stderr, requested };
 }
 
-// 被拦下的样子：报错、报错文字里点名这一段、写明删掉这一段。
 function rejectionOf(outcome: Outcome, section: string): { readonly failed: boolean; readonly namesSection: boolean; readonly saysDelete: boolean } {
   const text = outcome.kind === "error" ? outcome.text : "";
   return { failed: outcome.kind === "error", namesSection: text.includes(section), saysDelete: SAYS_DELETE_RE.test(text) };

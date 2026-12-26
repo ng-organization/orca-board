@@ -1,8 +1,3 @@
-// #258 C①：清单里放一个只许交办人调、exposeToOwnerCli: true 的夹具接口，
-// 生成出 orca 子命令，用交办人凭证调得通；用角色凭证（ORCA_TOKEN）调，后台拒（401 或 403）。
-// 夹具清单是测试里自己拼的；后台按清单里写的访问规则（access.allowedIdentities）判身份，
-// 规则跟真后台的接口鉴权一致（apps 之间不许互相引用，所以不直接引服务端的中间件）。
-// 凭证和 ORCA_HOME 全在临时目录，不读本机真凭证。
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -183,7 +178,6 @@ it("#258 C① 同一个子命令用角色凭证（ORCA_TOKEN）调，后台拒�
   expect(res.exitCode).toBe(CLI_EXIT_CODES.AUTH);
   expect(["UNAUTHORIZED", "FORBIDDEN"]).toContain(parseJson(res.stderr, ErrEnvelopeSchema).error.code);
   expect(res.stdout).toBe("");
-  // 是后台拒的：请求确实带着角色凭证到了后台
   expect(backend.requests.map((r) => r.authorization)).toEqual([`Bearer ${TEST_ROLE_TOKEN}`]);
 });
 

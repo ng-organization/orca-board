@@ -1,7 +1,3 @@
-// #258 C③：现有命令的帮助输出和子命令列表不变（快照）。
-// 快照在主干上生成，所以这条现在就是绿的；它防的是以后改坏现有命令的外观。
-// 清单版本号会随接口清单变，快照里统一替换成占位，免得加接口就误报。
-// 根帮助会列出全部接口，所以只用旧的大文件里的 baseContract 生成：写在小文件里的新接口不用来改这份快照。
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as contractExports from "@orca-board/contract";

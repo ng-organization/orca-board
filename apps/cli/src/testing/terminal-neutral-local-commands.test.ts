@@ -1,8 +1,3 @@
-// Acceptance tests for sub-ticket 176-1 (issue #176), criterion AC5, owner
-// commands that run locally (no backend call): `orca serve`,
-// `orca service status`, `orca tailscale check`. Run from the CLI entry inside a
-// herdr-core terminal they behave exactly as outside one. Every terminal
-// variable value here is fake; nothing talks to herdr-core.
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

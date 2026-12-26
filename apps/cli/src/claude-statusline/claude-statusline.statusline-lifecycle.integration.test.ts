@@ -1,9 +1,3 @@
-// #978 验收预写（验收标准 3：生命周期安全；验收标准 4：真机隔离核对）：orca setup 改 settings.json 时保留其他键、statusLine 的
-// padding / refreshInterval / hideVimModeIndicator、dotfiles 软链与缩进换行，包装脚本 0700，重跑幂等不覆盖 previousStatusLine；
-// orca uninstall（含服务用自定义 ORCA_STATE_DIR 而终端没设、以及不带 --purge）精确还原 settings.json，使用者手动改过就绝不覆盖，
-// 状态文件丢失还原不了时保留包装脚本并报 warn；orca doctor 核对权限、所指文件与状态目录一致性，且绝不输出原命令或本机路径；
-// 隔离运行只动 <ORCA_HOME>/claude，不跟继承来的 CLAUDE_CONFIG_DIR 走，绝不碰本机真实 ~/.claude/settings.json 与 ~/.local/bin/orca-claude-statusline。
-// 全部经 runOrcaCli 跑在 setup-doctor.integration-helper.ts 的一次性隔离安装里，共用桩见 statusline-world.integration-helper.ts。
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { chmod, rm } from "node:fs/promises";
 import { userInfo } from "node:os";
@@ -40,7 +34,6 @@ async function managedWorld(settings = SETTINGS): Promise<StatuslineWorld> {
   return w;
 }
 
-// ---------- AC3：orca setup ----------
 it("AC3 orca setup：保留其他键与 statusLine 的 padding / refreshInterval / hideVimModeIndicator，保持 dotfiles 软链与缩进换行，包装脚本 0700，重跑幂等不覆盖 previousStatusLine", async () => {
   const w = await createStatuslineWorld();
   await writeSettings(w, SETTINGS, { indent: "\t", viaDotfiles: true });
@@ -60,7 +53,6 @@ it("AC3 orca setup：保留其他键与 statusLine 的 padding / refreshInterval
     .toEqual({ text, link, wrapperMode: 0o700, previous: ORIGINAL_STATUS });
 });
 
-// ---------- AC3：orca uninstall ----------
 it("AC3 orca uninstall（不带 --purge）：服务用自定义 ORCA_STATE_DIR 而终端没设该变量时，仍把 settings.json 精确恢复原样", async () => {
   const w = await createStatuslineWorld();
   const original = await writeSettings(w, SETTINGS);
@@ -102,8 +94,6 @@ it("AC3 orca uninstall：状态文件丢失导致还原失败时保留包装脚�
   expect(byteView(runStatusCommand(w, managed, stdin))).toEqual(byteView(runStatusCommand(w, PREV_COMMAND, stdin)));
 });
 
-// ---------- AC3：orca doctor ----------
-/** doctor 输出里不许出现的东西：原命令（含其中的标记）与状态栏相关的本机路径；状态栏检查项本身不许带任何本机路径。 */
 function doctorLeaks(w: StatuslineWorld, runs: readonly CliRun[], checks: readonly CheckView[]): readonly string[] {
   const all = runs.map(outOf).join("\n");
   const statusText = [...checks.map((c) => c.text), ...all.split("\n").filter((line) => /status_?line/iu.test(line))].join("\n");
@@ -148,7 +138,6 @@ it.each([
   expect(leaks).toEqual([]);
 });
 
-// ---------- AC4：真机隔离核对 ----------
 it("AC4 隔离运行（ORCA_HOME + ORCA_ISOLATED_RUN=1）：setup 只改 <ORCA_HOME>/claude，不跟继承来的 CLAUDE_CONFIG_DIR 走，绝不碰本机真实 Claude Code 设置与包装脚本", async () => {
   const w = await createStatuslineWorld();
   await writeSettings(w, SETTINGS);

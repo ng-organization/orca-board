@@ -1,4 +1,3 @@
-// orca journal 的三个查询：项目编号照原文填就行，不用写成 JSON；写错的照样拒绝。
 import { contract } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { parseGeneratedCommandArgs } from "../api-definition/arg-input.ts";

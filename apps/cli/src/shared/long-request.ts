@@ -4,7 +4,6 @@ import { extractPortFromUrl } from "@orca-board/host-runtime";
 import { assertOwnerCopyAllowed } from "./owner-copy-guard.ts";
 
 export const DEFAULT_FETCH_HEADERS_TIMEOUT_MS = 300_000;
-/** Matches OrchestrationMergeConfigSchema.pollIntervalSeconds maximum (600s). */
 export const MAX_MERGE_POLL_INTERVAL_MS = 600_000;
 export const DEFAULT_LONG_WAIT_GRACE_MS = 60_000;
 export const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
@@ -55,10 +54,6 @@ export function isLongWaitMergeRequest(pathSegments: readonly string[], input: u
   return readRecordField(input, "wait") !== false;
 }
 
-/**
- * Only `workGroups.merge` (when waiting) and `workGroups.waitAll` get extended client timeouts.
- * All other procedures, including `workGroups.wait`, keep the default request behavior.
- */
 export function resolveLongWaitTimeoutMs(
   pathSegments: readonly string[],
   input: unknown,
@@ -294,8 +289,6 @@ function sendNodeRequest(params: {
     }
     params.signal.addEventListener("abort", onAbort, { once: true });
 
-    // Keep the default globalAgent so NODE_USE_ENV_PROXY / setGlobalProxyFromEnv stay honored,
-    // while clearing the agent socket idle timeout and sending Connection: close per request.
     const req = requestFn(params.url, { method: params.method, headers: params.headers }, (res) => {
       markConnected();
       clearTimer(headersTimer);

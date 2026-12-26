@@ -1,7 +1,3 @@
-// Acceptance tests for sub-ticket 176-1 (issue #176), criterion AC5, commands
-// that need a credential: run from the CLI entry inside a herdr-core terminal
-// they behave exactly as outside one and send the owner credential file's token.
-// Every terminal variable value here is fake; nothing talks to herdr-core.
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

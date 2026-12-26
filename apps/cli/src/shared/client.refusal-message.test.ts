@@ -6,7 +6,6 @@ import { createI18nCliTranslator } from "./messages.ts";
 
 const REFUSAL = "It is unclear which device is meant. Rename that device on the controller.";
 
-/** 后台拿 `message` 回这个错误时，命令行打给人看的那句。 */
 async function printed(procedure: string, code: string, status: number, message: string): Promise<string> {
   const body = { defined: true, code, status, message, data: { params: {}, retryable: false, aiHint: "fix_input" } };
   const res = await callContractProcedure({

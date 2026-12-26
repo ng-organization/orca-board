@@ -1,4 +1,3 @@
-// 验收打回的测试（#1958）。后台什么时候回话由后台说了算，命令端不能抢在前面掐断。
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { BearerTokenSchema, contract } from "@orca-board/contract";
@@ -32,7 +31,6 @@ async function listen(server: Server): Promise<string> {
   return `http://127.0.0.1:${String(addr.port)}`;
 }
 
-/** 后台收到请求后过了 `afterMs`（假钟）才回话，返回命令端拿到的结果。 */
 async function replyAfter(procedure: readonly string[], input: unknown, body: unknown, afterMs: number): Promise<unknown> {
   let arrived: (res: ServerResponse) => void = () => undefined;
   const request = new Promise<ServerResponse>((resolve) => { arrived = resolve; });
@@ -52,7 +50,6 @@ async function replyAfter(procedure: readonly string[], input: unknown, body: un
 }
 
 it("merge --wait-minutes 10：后台到点后下一次轮询才回话（轮询间隔最多配 600 秒），命令端仍拿到结果", async () => {
-  // 后台只在轮询时判超时（work-group-merge-watcher 的 keepUnlessTimedOut），回话时间是 waitMinutes 之后再加最多一个轮询间隔。
   const result = await replyAfter(["workGroups", "merge"], { groupId: GROUP, pr: 42, wait: true, waitMinutes: 10 }, MERGED, (10 * 60 + 600) * 1_000);
   expect(result).toMatchObject({ ok: true, data: { status: "merged" } });
 });
@@ -83,7 +80,6 @@ it("中途断线：不叫人退避重试，说清不知道后台收没收下，�
   expect.soft(error.aiHint, "同一条报错里不能又说不要重送、又给退避重试的提示").not.toBe("retry_with_backoff");
   expect.soft(error.aiHintText).not.toMatch(/退避重试/u);
   expect.soft(error.detail).toMatch(/不知道|无法确认|不确定|未知/u);
-  // 上一次送被移出队列也会在收件箱留一条 orca:merge，只有这次送之后的记录才算数。
   expect.soft(error.detail).toMatch(/之后|以后/u);
 });
 

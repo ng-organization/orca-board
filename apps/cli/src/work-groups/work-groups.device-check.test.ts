@@ -1,4 +1,3 @@
-// `orca device check <机器>`：工作组检查设备接口的手写入口，经整条命令行跑。参数解析的细枝末节在 pairing/device-check-command.test.ts。
 import { expect, it } from "vitest";
 import { HAN, OWNER_TOKEN, failureOf, invalidOption, makeOrcaHome, runCli } from "./work-groups-test-fixture.ts";
 

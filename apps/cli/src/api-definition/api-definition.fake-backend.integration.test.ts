@@ -1,5 +1,3 @@
-// 验收测试：命令行测试用的假后台，对契约里有、它没写处理函数的接口，一律回「后台不可用」（BACKEND_UNAVAILABLE）。
-// 「以后加接口不用改假后台」在临时目录里测：放一份契约包和假后台的副本，只多放一份接口小文件，假后台一字不改。
 import { cp, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -40,11 +38,9 @@ async function get(backend: FakeBackendHandle, path: string): Promise<{ readonly
     headers: { [AUTHORIZATION_HEADER]: `Bearer ${TEST_OWNER_TOKEN}`, [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION },
   });
   const text = await res.text();
-  // 没有这条路由时假后台回的是纯文字，不是 JSON。
   return { status: res.status, body: res.headers.get("content-type")?.includes("json") === true ? parseJson(text, z.unknown()) : text };
 }
 
-/** 副本：契约包（多一份接口小文件）和假后台，第三方依赖链接到仓库装好的那份。返回副本里的 startFakeContractBackend。 */
 async function loadCopiedFakeBackend(): Promise<typeof startFakeContractBackend> {
   const root = await realpath(await mkdtemp(join(tmpdir(), "orca-fake-backend-")));
   cleanups.push(() => rm(root, { recursive: true, force: true }));

@@ -181,7 +181,6 @@ type AllErrorMessageI18nKey =
 type AllAiHintI18nKey =
   (typeof ALL_AI_HINT_I18N_KEYS)[AllAiHintCode];
 
-/** Dictionary entries that are one plain string in both languages; plural entries cannot be a command summary. */
 export type PlainTextKey = {
   [Key in MessageKey]: ZhCnMessages[Key] extends string ? (EnMessages[Key] extends string ? Key : never) : never;
 }[MessageKey];
