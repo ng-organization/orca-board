@@ -83,3 +83,34 @@ it("收件箱编号里的代号换回设备名：设备名优先，m1 是本机�
       .toEqual({ entryId: expected, report: { replaces: expected } });
   }
 });
+
+it("1 开头的两位以上远端代号冒号地址（m10、m19、m100）认成对应的远端设备，不当成主控机", () => {
+  const ctx = lookup(["m10", "box10"], ["m19", "box19"], ["m100", "box100"]);
+  for (const [ref, address] of [
+    ["m10:t1", "box10/t1"],
+    ["m19:t1", "box19/t1"],
+    ["m100:t1", "box100/t1"],
+  ] as const) {
+    expect(resolveTerminalRef(ref, ctx), ref).toEqual({ terminalId: ref, address, ...connected });
+  }
+});
+
+it("查不到的 m10、m100 冒号地址按连不上处理，不当成主控机", () => {
+  const ctx = lookup(["m2", "box2"]);
+  for (const ref of ["m10:t1", "m100:t1"]) {
+    expect(resolveTerminalRef(ref, ctx), ref).toEqual({ terminalId: ref, address: ref, ...unknown });
+  }
+});
+
+it("m1 冒号地址仍认成主控机，查不到的远端代号仍按连不上处理", () => {
+  const ctx = lookup(["m2", "box2"]);
+  expect(resolveTerminalRef("m1:t1", ctx)).toEqual({ terminalId: "m1:t1", address: "t1", ...connected });
+  expect(resolveTerminalRef("m9:t1", ctx)).toEqual({ terminalId: "m9:t1", address: "m9:t1", ...unknown });
+});
+
+it("不像设备代号的前缀（m0:、m01:）保持当前行为", () => {
+  const ctx = lookup(["m2", "box2"]);
+  for (const ref of ["m0:t1", "m01:t1"]) {
+    expect(resolveTerminalRef(ref, ctx), ref).toEqual({ terminalId: `m1:${ref}`, address: ref, ...connected });
+  }
+});
