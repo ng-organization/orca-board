@@ -1,5 +1,4 @@
 // #1836 预写测试（状态判定与埋错防护）：
-// 先验永远成立的状态性质（任意步骤红绿组合与失败形态下，八步全跑、零 pnpm、退出码与失败步骤集合一一对应），再验单步、多步与命令参数对齐。
 import { chmod, readFile, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
@@ -83,7 +82,7 @@ const PROPERTY_SAMPLES: readonly PropertySample[] = [
     },
   },
   {
-    label: "八步全红（覆盖非零退出、信号终止、起不来三种失败）",
+    label: "九步全红（覆盖非零退出、信号终止、起不来三种失败）",
     sabotage: { unused: "non-executable" },
     plan: {
       lint: { kind: "exit", code: 1, message: "ERR_ALL8_LINT" },
@@ -170,7 +169,7 @@ function evaluateSampleViolation(
   return missingMsg.length === 0 ? null : `${sample.label}：丢了子步骤报错内容 ${JSON.stringify(missingMsg)}`;
 }
 
-it("性质：不管哪几步红、哪几步绿及何种失败形态，八步都跑完且零 pnpm、不改仓库、结论与列出的失败步骤同真红集合一一对应", async () => {
+it("性质：不管哪几步红、哪几步绿及何种失败形态，九步都跑完且零 pnpm、不改仓库、结论与列出的失败步骤同真红集合一一对应", async () => {
   const failures = await Promise.all(
     PROPERTY_SAMPLES.map(async (sample) => {
       const isolated = await prepareIsolatedRun(suite, { ownNodeModulesCopy: sample.sabotage !== undefined });
@@ -186,7 +185,7 @@ it("性质：不管哪几步红、哪几步绿及何种失败形态，八步都�
   expect(failures.filter((item): item is string => item !== null)).toEqual([]);
 });
 
-it("全绿与配置对齐：直接 node 跑八步全过退出 0，每步命令参数、CI 环境变量与 package.json check:push 简称一致且不经 pnpm", async () => {
+it("全绿与配置对齐：直接 node 跑九步全过退出 0，每步命令参数、CI 环境变量与 package.json check:push 简称一致且不经 pnpm", async () => {
   const pkgRaw = await readFile(join(REPO_ROOT, "package.json"), "utf8");
   const { scripts } = parseJson(pkgRaw, PackageScriptsSchema);
   expect(scripts["check:push"]).toMatch(/^(?:node tools\/run-with-ci-env\.ts )?node tools\/quality\/push\/check-push\.ts$/u);
@@ -222,7 +221,7 @@ it("全绿与配置对齐：直接 node 跑八步全过退出 0，每步命令�
   expect(boardTc?.args.some((arg) => arg.includes("apps/board/tsconfig.json"))).toBe(true);
 });
 
-it.each(ALL_STEPS)("单子第 1 / 4 条：步骤 %s 单独有毛病（含子进程不自报步名）时命令必红、跑完其余七步并准确指出该步", async (failingStep) => {
+it.each(ALL_STEPS)("单子第 1 / 4 条：步骤 %s 单独有毛病（含子进程不自报步名）时命令必红、跑完其余八步并准确指出该步", async (failingStep) => {
   const marker = `packages/sample/src/changed.ts:1:1: DIAG_SINGLE_${failingStep.toUpperCase().replace(/-/gu, "_")}`;
   const isolated = await prepareIsolatedRun(suite);
   const result = await runCheckPush(isolated, {
@@ -236,7 +235,7 @@ it.each(ALL_STEPS)("单子第 1 / 4 条：步骤 %s 单独有毛病（含子进�
   expect([...detectReportedFailedSteps(result.output)]).toEqual([failingStep]);
 });
 
-it("单子第 2 条：多步（lint、重复率、词汇、看板类型检查）同时红时前面红了照样跑完八步，一次全列出来", async () => {
+it("单子第 2 条：多步（lint、重复率、词汇、看板类型检查）同时红时前面红了照样跑完九步，一次全列出来", async () => {
   const isolated = await prepareIsolatedRun(suite);
   const result = await runCheckPush(isolated, {
     plan: {

@@ -209,10 +209,6 @@ export async function writeShimBinDir(
 const DEPENDENCY_CONFIG =
   '{"compilerOptions":{"noEmit":true,"strict":true,"target":"ES2022","module":"ESNext","moduleResolution":"bundler"},"include":';
 
-/**
- * 样例仓库本身是干净的：八步检查全过。照本仓库的样子分工作区，packages/app 有自己的依赖目录，
- * 里面一个外部依赖、一个指向同仓库另一个包的链接。
- */
 const SAMPLE_BASE_FILES: Readonly<Record<string, string>> = {
   ".gitignore": "node_modules/\n",
   "package.json": '{"name":"hook-accept","private":true,"type":"module"}\n',
@@ -269,7 +265,6 @@ export async function createSampleHookFixture(): Promise<HookAcceptanceFixture> 
   return fx;
 }
 
-/** 放行必须是因为八步都查过了，不是因为检查跑不起来；干净的工作目录也不许报有改动。 */
 export function expectAllStepsPassed(output: string): void {
   expect(output).toContain("全部 9 步检查通过");
 }

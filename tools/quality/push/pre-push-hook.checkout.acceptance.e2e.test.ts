@@ -86,7 +86,7 @@ it("#1670 从附属工作目录推另一条分支：查的是那条分支里的�
   expectAllStepsPassed(good.combined);
 });
 
-it("#1670 工作目录里删掉了一个包（没提交）：查的还是要推的提交，照样八步全过", async () => {
+it("#1670 工作目录里删掉了一个包（没提交）：查的还是要推的提交，照样九步全过", async () => {
   const newSha = await fx.commitFiles({ "packages/sample/src/changed.ts": "export const changed = 4;\n" }, "clean");
   await rm(join(fx.repoDir, "packages/sample"), { recursive: true });
 

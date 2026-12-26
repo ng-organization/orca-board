@@ -8,5 +8,8 @@ declare module "postcss/lib/tokenize" {
   interface PostcssTokenizer {
     nextToken: () => PostcssToken | undefined;
   }
-  export default function tokenize(input: { readonly css: string }): PostcssTokenizer;
+  export default function tokenize(
+    input: { readonly css: string },
+    options?: { readonly ignoreErrors?: boolean },
+  ): PostcssTokenizer;
 }
