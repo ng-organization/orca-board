@@ -327,3 +327,24 @@ it("opens and closes an isolated dedicated connection for dedicated execOnMachin
   await client.close();
   expect(closeSpies[0]).toHaveBeenCalledTimes(1);
 });
+
+it("sends text verbatim when source is owner and wraps product text by default", async () => {
+  const sentParams: Record<string, unknown>[] = [];
+  const dispatch = createHerdrDispatch({
+    bin: "fake-hc",
+    logger: createNoopLogger(),
+    openConnection(): HerdrConnection {
+      return makeFakeConnection((method, params) => {
+        expect(method).toBe("terminal.send");
+        sentParams.push(params);
+        return { started: true, status: "working", turn: 1 };
+      }).conn;
+    },
+  });
+
+  await dispatch.sendToTerminal({ terminal: "t1", text: "raw owner <hc> text", source: "owner" });
+  await dispatch.sendToTerminal({ terminal: "t1", text: "product text" });
+
+  expect(sentParams[0]?.["text"]).toBe("raw owner <hc> text");
+  expect(sentParams[1]?.["text"]).toBe('<hc from="orca-board">product text</hc>');
+});

@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { z } from "zod";
 import { createHerdrClient } from "./herdr-client.ts";
+import { connectFailureReason } from "./herdr-sync.ts";
 import type { HerdrConnection, HerdrConnectionOptions } from "./herdr-connection.ts";
 import type { HerdrSnapshotPayload } from "./herdr-types.ts";
 import { createNoopLogger, type ServerLogger } from "./logger.ts";
@@ -155,4 +156,10 @@ it("logs a warning and omits localCore when hello RPC fails on the rpc connectio
   expect(snapshots).toHaveLength(1);
   expect(snapshots[0]?.localCore).toBeUndefined();
   expect(warns).toContain("herdr_hello_unavailable");
+});
+
+it("connectFailureReason reports client_stopped when clientStopped is true", () => {
+  const err = Object.assign(new Error("closed during stop"), { code: "ECONNRESET" });
+  expect(connectFailureReason(err, true)).toBe("client_stopped");
+  expect(connectFailureReason(err, false)).toBe("ECONNRESET");
 });

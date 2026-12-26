@@ -117,3 +117,37 @@ it("#1035 第 5 条：子进程到点后忽略 SIGTERM 迟迟不退时，调用�
     expect(isPidGone(childPid)).toBe(true);
   }, { timeout: 2_000, interval: 25 });
 });
+
+it("#1035 第 5 条：超时清理整个进程组，子进程拉起的孙进程也不留孤儿", async () => {
+  const run = await loadRunner();
+  const dir = mkdtempSync(join(tmpdir(), "orca-1035-bounded-group-"));
+  tempDirs.push(dir);
+  const grandchildPidFile = join(dir, "grandchild.pid");
+  const grandScript = [
+    "require('node:fs').writeFileSync(process.argv[1], String(process.pid));",
+    "setTimeout(() => {}, 5000);",
+  ].join("\n");
+  const parentScript = [
+    "const { spawn } = require('node:child_process');",
+    "const grand = spawn(process.execPath, ['-e', process.argv[1], process.argv[2]], { stdio: 'ignore' });",
+    "setTimeout(() => { grand.unref(); }, 5000);",
+  ].join("\n");
+  const pending = settle(
+    run({
+      argv: [process.execPath, "-e", parentScript, grandScript, grandchildPidFile],
+      timeoutMs: 600,
+    }),
+  );
+  const grandchildPid = await vi.waitFor(() => {
+    expect(existsSync(grandchildPidFile)).toBe(true);
+    const pid = Number.parseInt(readFileSync(grandchildPidFile, "utf8").trim(), 10);
+    expect(Number.isInteger(pid) && pid > 0).toBe(true);
+    return pid;
+  }, { timeout: SETTLE_LIMIT_MS, interval: 10 });
+  spawnedPids.push(grandchildPid);
+  const outcome = await pending;
+  expect(isTimedOutOutcome(outcome)).toBe(true);
+  await vi.waitFor(() => {
+    expect(isPidGone(grandchildPid)).toBe(true);
+  }, { timeout: 2_000, interval: 25 });
+});
