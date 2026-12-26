@@ -1,7 +1,3 @@
-// 附着帧通道边界测试（随 #765 同步更新）：
-// 1. 低层 sendFrame 依然严厉拦截向非 0 通道直接发送 DATA（0）、AUTOMATIC_INPUT（6）或未知帧类型且不写出字节；
-// 2. observe 模式（只看）的 HerdrAttachSession 不暴露 sendResize / sendInput；
-// 3. 交互式附着（传 cols/rows）仅暴露受控的 sendInput 写出 HERDR_FRAME_DATA（kind=0），关闭后拒绝发送，且绝不发出 AUTOMATIC_INPUT（6）。
 import { parseJson } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";

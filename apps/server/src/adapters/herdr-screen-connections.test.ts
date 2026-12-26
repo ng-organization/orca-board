@@ -1,4 +1,3 @@
-// #1588 同一个终端的读屏连接：画面变了要拿到新画面，关连接慢时不卡住读屏，终端不答时不越堆越多连接。
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createHerdrClient } from "./herdr-client.ts";
 import { startSlowScreenTerminal } from "./herdr-slow-screen-test-fixture.ts";
@@ -84,4 +83,40 @@ it("读屏连接关不掉时，客户端的日志里记得下来", async () => {
   await expect(client.readTerminalScreen?.({ terminal: "t2" })).rejects.toThrow("timed out");
   await vi.advanceTimersByTimeAsync(0);
   expect(debug).toHaveBeenCalledWith("herdr_screen_connection_close_failed", expect.anything());
+});
+
+it("同一个终端同一个 lines 的多次排队读屏合并成一次后续新读", async () => {
+  let calls = 0;
+  let releaseFirst: (() => void) | undefined;
+  const reader = (await import("./herdr-screen-connections.ts")).createHerdrScreenReader(() => ({
+    call: <T>(
+      method: string,
+      params: Record<string, unknown>,
+      schema: { parse: (v: unknown) => T },
+    ): Promise<T> => {
+      expect(method).toBe("terminal.read");
+      expect(params["terminal"]).toBe("t1");
+      calls += 1;
+      const num = calls;
+      if (num === 1) {
+        return new Promise<T>((resolve) => {
+          releaseFirst = () => {
+            resolve(schema.parse({ text: "first", complete: true, how: "screen" }));
+          };
+        });
+      }
+      return Promise.resolve(schema.parse({ text: `read-${String(num)}`, complete: true, how: "screen" }));
+    },
+    isClosed: () => false,
+    close: () => Promise.resolve(),
+  }));
+
+  const p1 = reader({ terminal: "t1", lines: 20 });
+  const p2 = reader({ terminal: "t1", lines: 20 });
+  const p3 = reader({ terminal: "t1", lines: 20 });
+  const p4 = reader({ terminal: "t1", lines: 20 });
+  releaseFirst?.();
+  const results = await Promise.all([p1, p2, p3, p4]);
+  expect(calls).toBe(2);
+  expect(results.map((r) => r.text)).toEqual(["first", "read-2", "read-2", "read-2"]);
 });

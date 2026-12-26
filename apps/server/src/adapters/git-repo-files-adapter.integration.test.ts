@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { writeFakeHc } from "../agent-slash-commands-fakes-test-fixture.ts";
 import { listGitRepoFiles, resolveGitRepoRoot, type ListGitRepoFilesResult } from "./git-repo-files-adapter.ts";
 import { createHerdrClient } from "./herdr-client.ts";
@@ -144,6 +144,69 @@ it("reports terminal_cwd_unavailable on both local and remote machines when work
       }),
     ).toEqual({ ok: false, code: "AGENT_FILES_UNAVAILABLE", reason: "terminal_cwd_unavailable" });
   } finally {
+    await herdrClient.close();
+    rmSync(sandboxRoot, { recursive: true, force: true });
+  }
+});
+
+it("truncates local ls-files output at 24 MiB, terminates fake git with SIGTERM, and keeps only complete entries", async () => {
+  const sandboxRoot = realpathSync(mkdtempSync(join(tmpdir(), "orca-2121-git-trunc-")));
+  const binDir = join(sandboxRoot, "bin");
+  mkdirSync(binDir, { recursive: true });
+  const fakeGit = join(binDir, "git");
+  const entryPadLength = 985;
+  const totalBytes = 25 * 1024 * 1024;
+  const emittedCount = Math.ceil(totalBytes / 1000);
+  const fullEntryRe = /^f-\d{6}-a{985}\.ts$/u;
+  const fakeGitScript = [
+    "#!/usr/bin/env node",
+    'const fs = require("node:fs");',
+    'if (process.argv[2] !== "ls-files") process.exit(1);',
+    `const pad = "a".repeat(${String(entryPadLength)});`,
+    `const chunks = [];`,
+    `for (let i = 0; i < ${String(emittedCount)}; i += 1) {`,
+    "  chunks.push(Buffer.from(`? f-${String(i).padStart(6, \"0\")}-${pad}.ts\\0`));",
+    "}",
+    "const payload = Buffer.concat(chunks);",
+    "let offset = 0;",
+    "try {",
+    "  while (offset < payload.length) {",
+    "    offset += fs.writeSync(1, payload, offset, Math.min(65536, payload.length - offset));",
+    "  }",
+    "} catch (err) {",
+    '  if (err && err.code === "EPIPE") process.exit(2);',
+    "  throw err;",
+    "}",
+    "setTimeout(() => { process.exit(2); }, 5_000);",
+    "",
+  ].join("\n");
+  writeFileSync(fakeGit, fakeGitScript, "utf8");
+  chmodSync(fakeGit, 0o755);
+
+  const herdrClient = createFakeBox2Client(sandboxRoot);
+  vi.stubEnv("PATH", [binDir, process.env["PATH"] ?? ""].join(delimiter));
+  try {
+    const result = await listGitRepoFiles({
+      herdrClient,
+      machineName: null,
+      machineCode: LOCAL_MACHINE_CODE,
+      cwd: sandboxRoot,
+      timeoutSeconds: 10,
+      logger: createNoopLogger(),
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected ok result");
+    expect(result.indexTruncated).toBe(true);
+    expect(result.paths.length).toBeGreaterThan(0);
+    expect(result.paths.length).toBeLessThan(emittedCount);
+    expect(result.paths.every((entry) => fullEntryRe.test(entry))).toBe(true);
+    expect(
+      result.paths.every(
+        (entry, index) => entry === `f-${String(index).padStart(6, "0")}-${"a".repeat(entryPadLength)}.ts`,
+      ),
+    ).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
     await herdrClient.close();
     rmSync(sandboxRoot, { recursive: true, force: true });
   }

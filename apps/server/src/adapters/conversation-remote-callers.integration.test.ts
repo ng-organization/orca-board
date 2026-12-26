@@ -1,6 +1,3 @@
-// #1356 读对话不跟认项目抢连接：三处真入口（一轮的批量读、对话页的读、找对话文件）都得走读对话那条连接。
-// 连接池会分开、调用的地方却忘了说走哪条，等于没分开；那种漏法只有从真入口发起才看得出来。
-// 真的 HerdrClient、真的子进程，假 herdr-core 由 startFakeHerdrServer 起；每开一条连接就多一个进程。
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

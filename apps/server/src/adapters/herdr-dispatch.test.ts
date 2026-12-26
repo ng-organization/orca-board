@@ -289,11 +289,9 @@ it("opens and closes an isolated dedicated connection for dedicated execOnMachin
     openConnection: openSpy,
   });
 
-  // 1. Open shared connection (idx 0)
   await client.execOnMachine({ machineName: "remote1", machineCode: "m2", argv: ["pwd"], timeoutSeconds: 5 });
   expect(closeSpies[0]).not.toHaveBeenCalled();
 
-  // 2. Failing dedicated call (idx 1) closes only its own connection, not shared conn 0
   await expect(
     client.execOnMachine({
       machineName: "remote1",
@@ -307,7 +305,6 @@ it("opens and closes an isolated dedicated connection for dedicated execOnMachin
   expect(closeSpies[1]).toHaveBeenCalledTimes(1);
   expect(closeSpies[0]).not.toHaveBeenCalled();
 
-  // 3. Successful dedicated call (idx 2) opens and closes its own connection, still keeping shared conn 0 open
   const okProbe = await client.execOnMachine({
     machineName: "remote1",
     machineCode: "m2",
@@ -320,10 +317,30 @@ it("opens and closes an isolated dedicated connection for dedicated execOnMachin
   expect(closeSpies[2]).toHaveBeenCalledTimes(1);
   expect(closeSpies[0]).not.toHaveBeenCalled();
 
-  // 4. Shared connection 0 is still reused for subsequent non-dedicated exec
   await client.execOnMachine({ machineName: "remote1", machineCode: "m2", argv: ["pwd"], timeoutSeconds: 5 });
   expect(openSpy).toHaveBeenCalledTimes(3);
 
   await client.close();
   expect(closeSpies[0]).toHaveBeenCalledTimes(1);
+});
+
+it("sends text verbatim when source is owner and wraps product text by default", async () => {
+  const sentParams: Record<string, unknown>[] = [];
+  const dispatch = createHerdrDispatch({
+    bin: "fake-hc",
+    logger: createNoopLogger(),
+    openConnection(): HerdrConnection {
+      return makeFakeConnection((method, params) => {
+        expect(method).toBe("terminal.send");
+        sentParams.push(params);
+        return { started: true, status: "working", turn: 1 };
+      }).conn;
+    },
+  });
+
+  await dispatch.sendToTerminal({ terminal: "t1", text: "raw owner <hc> text", source: "owner" });
+  await dispatch.sendToTerminal({ terminal: "t1", text: "product text" });
+
+  expect(sentParams[0]?.["text"]).toBe("raw owner <hc> text");
+  expect(sentParams[1]?.["text"]).toBe('<hc from="orca-board">product text</hc>');
 });

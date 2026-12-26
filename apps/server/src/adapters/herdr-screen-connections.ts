@@ -1,7 +1,3 @@
-/**
- * Screen reads run on connections of their own. A connection runs one command at a time, so a
- * terminal that does not answer would otherwise hold back every call queued behind its read.
- */
 import { callReadTerminalScreen } from "./herdr-actions.ts";
 import { HerdrRpcError } from "./herdr-rpc-protocol.ts";
 import type { HerdrConnection } from "./herdr-rpc-protocol.ts";
@@ -64,7 +60,6 @@ class HerdrScreenConnections {
       this.idle.push(conn);
       return result;
     } catch (err: unknown) {
-      // An unanswered command may still be running on the other end; only an answered one frees the connection.
       if (err instanceof HerdrRpcError) this.idle.push(conn);
       else this.closeInBackground(conn);
       throw err;
@@ -83,7 +78,6 @@ class HerdrScreenConnections {
     while (slot.nextQueue.length > 0) {
       const entry = slot.nextQueue.shift();
       if (entry === undefined) continue;
-      // Remove before starting the RPC so callers arriving later wait for a fresh read instead of joining an in-flight one.
       if (slot.nextByLines.get(entry.linesKey) === entry) {
         slot.nextByLines.delete(entry.linesKey);
       }
@@ -108,11 +102,6 @@ class HerdrScreenConnections {
     });
   }
 
-  /**
-   * A terminal has one queue per purpose, each on a connection of its own. A queue holds at most one
-   * running read and one follow-up per `lines` value, so a stalled terminal never piles up
-   * connections and a later read is still a fresh one.
-   */
   read(params: HerdrReadParams): Promise<HerdrReadResult> {
     const slotKey = readSlotKey(params);
     const existingSlot = this.slots.get(slotKey);
@@ -146,7 +135,6 @@ class HerdrScreenConnections {
   }
 }
 
-/** A connection is reused once its read is answered; there are as many as reads that overlap. */
 export function createHerdrScreenReader(
   open: () => HerdrConnection,
   logger?: Pick<ServerLogger, "debug">,

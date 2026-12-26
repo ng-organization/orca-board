@@ -1,13 +1,8 @@
-// #1045 验收测试（标准 2：config.toml 的 [accounts.<machineId>.<provider>] 与 orchestration.toml 的 [[account_bindings]] 过渡期一致性）。
-// 测试即约定，小单没写死的地方这样定：
-// - 校验在 loadServerConfig 里做；它经 readFileText 读同目录的 config.toml 与 orchestration.toml（现有 [models] 角色校验已这样读）。
-// - 编号对齐只看 adapter 推出的额度来源：cswap ↔ [accounts.*.claude_code]、agy_swap ↔ [accounts.*.agy]。
-// - 报错抛带 issues 的错误（ConfigValidationError 或 OrchestrationConfigError 均可），某条 issue 的 source 是两份文件之一、
-//   line 指向冲突的那一行：config.toml 里冲突短名那一行，或 orchestration.toml 里冲突绑定那一块。
 import { basename } from "node:path";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { loadServerConfig } from "./config.ts";
+import { resolveAccountNumberByShortName } from "./config-accounts.ts";
 
 const IssuesSchema = z.array(z.object({ source: z.string(), line: z.number().int().nullable() }));
 const BINDING_HEADER = "[[account_bindings]]";
@@ -91,4 +86,21 @@ it("标准 2 同一机器上同一短名同时出现在两个 provider 下时配
   const [first, second] = [lineOf(configText, 'shared-a = "1"'), lineOf(configText, 'shared-a = "2"')];
   const hit = issues.some((issue) => basename(issue.source) === "config.toml" && (issue.line === first || issue.line === second));
   expect(hit, JSON.stringify(issues)).toBe(true);
+});
+
+it("resolveAccountNumberByShortName 拒绝原型链继承的字符串键", () => {
+  const providerTable: Record<string, string> = { "own-alias": "1" };
+  Object.setPrototypeOf(providerTable, { "proto-alias": "99" });
+  const machineTable: { claude_code: Record<string, string>; agy?: Record<string, string> } = {
+    claude_code: providerTable,
+  };
+  Object.setPrototypeOf(machineTable, { agy: { "proto-provider": "88" } });
+  const accounts: Record<string, { claude_code?: Record<string, string>; agy?: Record<string, string> }> = {
+    m1: machineTable,
+  };
+  Object.setPrototypeOf(accounts, { m2: { agy: { "proto-machine": "77" } } });
+  expect(resolveAccountNumberByShortName(accounts, "m1", "claude_code", "own-alias")).toBe("1");
+  expect(resolveAccountNumberByShortName(accounts, "m1", "claude_code", "proto-alias")).toBeNull();
+  expect(resolveAccountNumberByShortName(accounts, "m1", "agy", "proto-provider")).toBeNull();
+  expect(resolveAccountNumberByShortName(accounts, "m2", "agy", "proto-machine")).toBeNull();
 });

@@ -1,4 +1,3 @@
-// [artifacts] 的边角：留几天有上限。
 import { expect, it } from "vitest";
 import { loadServerConfig } from "./config.ts";
 

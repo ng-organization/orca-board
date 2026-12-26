@@ -13,16 +13,10 @@ export type LocalCoreFetchResult =
   | { readonly ok: true; readonly core: HerdrCoreInfo }
   | { readonly ok: false; readonly reason: string };
 
-/** Why connecting failed. Stopping the client also breaks a connect in progress, which is no fault of herdr-core. */
 export function connectFailureReason(err: unknown, clientStopped: boolean): string {
   return clientStopped ? "client_stopped" : failureCode(err);
 }
 
-/**
- * Fetches local core identity via the RPC connection (never the subscribed
- * events connection, which switches to notification-only mode after
- * `events.subscribe`). Logs a visible warning when unavailable.
- */
 export async function fetchLocalCoreInfo(
   rpcConn: HerdrConnection,
   timeoutMs: number,

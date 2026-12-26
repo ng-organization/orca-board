@@ -203,12 +203,6 @@ function runSpawnedChild(
   });
 }
 
-/**
- * Runs an external command directly (no shell) with a hard wall-clock timeout:
- * once `timeoutMs` expires, the returned promise resolves immediately without
- * waiting for a stubborn child process to exit, while terminating its process
- * group in the background (SIGTERM followed by SIGKILL after a short grace period).
- */
 export function runBoundedCommand(
   options: RunBoundedCommandOptions,
 ): Promise<BoundedCommandResult> {
@@ -220,6 +214,7 @@ export function runBoundedCommand(
   try {
     const child = spawn(executable, args, {
       shell: false,
+      // https://nodejs.org/api/child_process.html#optionsdetached
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
     });

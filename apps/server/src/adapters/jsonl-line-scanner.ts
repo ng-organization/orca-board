@@ -16,11 +16,7 @@ function stripTrailingCr(buf: Buffer): Buffer {
     : buf;
 }
 
-/**
- * Splits a raw byte buffer strictly on LF (`0x0A`) boundaries so Unicode line
- * separators (U+2028/U+2029) inside JSON strings are never misinterpreted as
- * newlines, and any trailing partial line (without LF) is left unconsumed.
- */
+// https://jsonlines.org/
 export function splitCompleteLinesFromBuffer(
   buf: Buffer,
   baseOffset: number,
@@ -42,14 +38,6 @@ export function splitCompleteLinesFromBuffer(
   return { lines, consumedBytes: lineStart };
 }
 
-/**
- * Continues scanning forward in `sliceBytes` increments when a single JSONL
- * line spans past the initial slice window (`initialBytes` had no `0x0A` yet
- * `startOffset + initialBytes.length < fileSizeBytes`). Lines `<= 8 MiB` are
- * reassembled and parsed; lines `> 8 MiB` drop their buffer and advance past
- * the terminating `0x0A` as `oversized: true`. Returns `null` if EOF is reached
- * without `0x0A` (genuine partial trailing write).
- */
 export async function scanWideLineForward(params: {
   readonly reader: FileSliceReaderPort;
   readonly filePath: string;
@@ -128,11 +116,6 @@ async function readLineBytesRange(
   return Buffer.concat(parts);
 }
 
-/**
- * Locates and reads one complete line immediately ending at or before
- * `clampedEnd` when that line is wider than a single backward chunk window.
- * Guarantees strict backward progress (`chunkStartOffset < clampedEnd`).
- */
 export async function scanWideLineBackward(params: {
   readonly reader: FileSliceReaderPort;
   readonly filePath: string;

@@ -1,14 +1,3 @@
-// 验收测试：#834（#746 M2）第 1 条——herdr-actions.ts 只读版本 / 模型探针窄白名单，不放宽禁跑保护。
-// 纯函数测试：只调 assertRemoteExecCommandAllowed，不起进程、不碰本机真实 herdr。
-//
-// 契约（照 #449 CLAUDE_SLASH_COMMANDS_PROBE_ARGS 的精确匹配模式）：
-//   - FORBIDDEN_REMOTE_EXEC_BINS（claude、agy、antigravity、antigravity-cli、codex、hc、herdr、herdr-core）仍默认拒绝；
-//   - 只放行下列 argv 原样（参数一个不多、一个不少）：
-//       hc --version | hc -V
-//       agy|antigravity|antigravity-cli  models | models --plain | --version
-//       claude --version，以及既有 claude + CLAUDE_SLASH_COMMANDS_PROBE_ARGS
-//       codex --version
-//   - 以上二进制的其余一切调用（含经 env / nohup / timeout 等包装的）一律抛 RemoteExecCommandDeniedError。
 import { describe, expect, it } from "vitest";
 import {
   CLAUDE_SLASH_COMMANDS_PROBE_ARGS,

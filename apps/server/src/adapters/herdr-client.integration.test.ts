@@ -174,7 +174,6 @@ it("isolates slow remote machine.exec from main RPC channel and reconnects with 
         if (snapshot.source === "reconnect") reconnectedSignal.trigger();
       },
       onEvent() {
-        // no-op
       },
     });
 
@@ -186,7 +185,6 @@ it("isolates slow remote machine.exec from main RPC channel and reconnects with 
     await reconnectedSignal.promise;
     expect(snapshots.map((s) => s.source)).toEqual(["initial", "missed", "reconnect"]);
 
-    // Slow remote exec on dedicated connection must NOT block main RPC channel (#66)
     let slowFinished = false;
     const slowExec = client
       .execOnMachine({ machineName: "remote1", argv: ["git", "slow"], timeoutSeconds: 3 })

@@ -9,11 +9,6 @@ import { createGithubCliAdapter } from "./github-cli.ts";
 const REMOTE = "github.com/acme/widgets";
 const tempDirs: string[] = [];
 
-/**
- * 预加载进假 gh：在写 calls.jsonl 那一刻停住。
- * - 若 gh.pid 已存在（先写进程号、后记调用的旧次序），原地卡住等待被 dispose() 停掉，稳定复现 0 次调用；
- * - 若 gh.pid 尚未存在（先记调用、后写进程号的新次序），停顿一下再继续写日志和进程号，验证新次序下仍稳定绿。
- */
 function writeCallsPausePreload(logFile: string, pidFile: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "orca-gh-calls-pause-")));
   tempDirs.push(dir);

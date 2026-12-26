@@ -1,4 +1,3 @@
-// orca setup 会往 config.toml 写 [ai_programs]，服务端读的是同一份文件：认不得这一节，看板服务就起不来。
 import { applyMissingConfigTomlEntries } from "@orca-board/host-runtime";
 import { expect, it } from "vitest";
 import { loadServerConfig } from "./config.ts";

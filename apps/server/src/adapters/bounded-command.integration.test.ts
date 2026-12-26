@@ -1,10 +1,3 @@
-// #1035 验收测试 第 5 条：外部命令的等待真有上限——到点就返回「暂时查不到」，不等被杀的子进程慢慢退出，事后也不留孤儿进程。
-// 找对话文件用的外部命令（ps、lsof 等）统一经「有上限的外部命令执行器」跑。本测试约定它的对外入口是：
-//   apps/server/src/adapters/bounded-command.ts 导出 runBoundedCommand({ argv, timeoutMs })，返回 Promise；
-//   正常跑完时结果里带子进程的 stdout（字符串、Buffer，或 { stdout } 对象均可）；
-//   超时时要么 reject，要么 resolve 为 ok: false 的结果（与同目录 runQuotaCommand 的约定一致）。
-// 入口经动态导入取得，执行器还没写时本测试照样能通过类型检查，跑起来则失败。
-// 「到点不退」的子进程是真进程：注册空的 SIGTERM 处理（忽略 SIGTERM）后把自己的 pid 写进文件，再睡 5 秒。
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -115,5 +108,42 @@ it("#1035 第 5 条：子进程到点后忽略 SIGTERM 迟迟不退时，调用�
   expect(elapsedMs).toBeLessThan(SETTLE_LIMIT_MS);
   await vi.waitFor(() => {
     expect(isPidGone(childPid)).toBe(true);
+  }, { timeout: 2_000, interval: 25 });
+});
+
+it("#1035 第 5 条：超时清理整个进程组，子进程拉起的孙进程也不留孤儿", async () => {
+  const run = await loadRunner();
+  const dir = mkdtempSync(join(tmpdir(), "orca-1035-bounded-group-"));
+  tempDirs.push(dir);
+  const grandchildPidFile = join(dir, "grandchild.pid");
+  const grandScript = [
+    "const fs = require('node:fs');",
+    "const tmp = process.argv[1] + '.' + String(process.pid) + '.tmp';",
+    "fs.writeFileSync(tmp, String(process.pid));",
+    "fs.renameSync(tmp, process.argv[1]);",
+    "setTimeout(() => {}, 5000);",
+  ].join("\n");
+  const parentScript = [
+    "const { spawn } = require('node:child_process');",
+    "const grand = spawn(process.execPath, ['-e', process.argv[1], process.argv[2]], { stdio: 'ignore' });",
+    "setTimeout(() => { grand.unref(); }, 5000);",
+  ].join("\n");
+  const pending = settle(
+    run({
+      argv: [process.execPath, "-e", parentScript, grandScript, grandchildPidFile],
+      timeoutMs: 600,
+    }),
+  );
+  const grandchildPid = await vi.waitFor(() => {
+    expect(existsSync(grandchildPidFile)).toBe(true);
+    const pid = Number.parseInt(readFileSync(grandchildPidFile, "utf8").trim(), 10);
+    expect(Number.isInteger(pid) && pid > 0).toBe(true);
+    return pid;
+  }, { timeout: SETTLE_LIMIT_MS, interval: 10 });
+  spawnedPids.push(grandchildPid);
+  const outcome = await pending;
+  expect(isTimedOutOutcome(outcome)).toBe(true);
+  await vi.waitFor(() => {
+    expect(isPidGone(grandchildPid)).toBe(true);
   }, { timeout: 2_000, interval: 25 });
 });

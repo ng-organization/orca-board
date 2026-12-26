@@ -1,8 +1,3 @@
-// `[projects.remote_aliases]`: maps a remote URL a repository used to have to the URL it uses now, so the board
-// keeps one project when an `origin` moves. Read through the existing loader (`loadServerConfig`): the bundled
-// defaults carry the ng-technology-llc → ng-organization mapping, a user `config.toml` may add its own (any URL
-// form `normalizeGitRemoteUrl` accepts), and an unusable URL or a loop is refused when the config is loaded.
-// Whether a mapping takes effect on the board is checked in server.repo-remote-migration.e2e.test.ts.
 import { readFileSync } from "node:fs";
 import { normalizeGitRemoteUrl } from "@orca-board/contract";
 import { DEFAULTS_TOML_PATH } from "@orca-board/host-runtime";

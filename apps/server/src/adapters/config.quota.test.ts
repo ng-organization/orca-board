@@ -1,5 +1,3 @@
-// 验收测试：#769（#738 额度页 3/5）标准 5——服务端 [quota] 段与按机器 id 的 [accounts.<machineId>.<provider>] 短名映射校验。
-// 只看配置加载对外的结果；载入后的 [quota] 字段名兼容 snake_case 与 camelCase 两种写法。
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DEFAULTS_TOML_PATH } from "@orca-board/host-runtime";

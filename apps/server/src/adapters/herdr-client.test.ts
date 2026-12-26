@@ -186,7 +186,6 @@ it("keeps source as initial after reconnect if the first connection closes befor
       sources.push(snapshot.source);
     },
     onEvent() {
-      // no-op
     },
     onConnectionState(connected) {
       if (connected && !disconnectedFirst) {
@@ -229,10 +228,8 @@ it("opens rpc connection in parallel with events.subscribe to avoid serial cold-
 
   const startPromise = client.start({
     onSnapshot() {
-      // no-op
     },
     onEvent() {
-      // no-op
     },
   });
 
@@ -279,7 +276,6 @@ it("does not double-schedule reconnect when events closes during initial subscri
       sources.push(snapshot.source);
     },
     onEvent() {
-      // no-op
     },
   });
 

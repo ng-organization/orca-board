@@ -107,10 +107,6 @@ function buildBackspaceKeys(count: number): string[] {
 
 const ENVELOPE_TAG_START_RE = /<(?=\/?hc(?:[\s>]|$))/giu;
 
-/**
- * Wraps product-authored text the way `hc send` marks relayed messages, so the owner-quote check never collects it.
- * Envelope tags inside the text get their `<` escaped; otherwise they would pair with, or swallow, the closing tag.
- */
 function wrapProductText(text: string): string {
   return `<hc from="orca-board">${text.replace(ENVELOPE_TAG_START_RE, "&lt;")}</hc>`;
 }

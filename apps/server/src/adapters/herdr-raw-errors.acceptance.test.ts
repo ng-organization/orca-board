@@ -1,5 +1,3 @@
-// 验收（#1521）：hc 连接这一层失败时，日志只写哪一步和原因码，不写原文。这份管不起子进程就造得出的失败。
-// 日志是真文件；另外记下交给日志的原始参数，免得「清洗洗掉了」被当成「没写」。邮箱、用户名、路径全是编的。
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +5,7 @@ import { inspect } from "node:util";
 import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { DescribedError, atStep, failureReason } from "./failure-code.ts";
 import { createHerdrClient } from "./herdr-client.ts";
 import { HerdrRpcError, type HerdrConnection, type HerdrConnectionOptions } from "./herdr-connection.ts";
 import { HerdrFramedClient } from "./herdr-framed-client.ts";
@@ -15,7 +14,6 @@ import { HerdrEventDispatcher, type HerdrEventDispatcherDeps } from "./herdr-not
 import type { HerdrClientPort } from "./herdr-types.ts";
 import { createFileLogger, type ServerLogger } from "./logger.ts";
 
-// JSON 解析报错只带开头十来个字，认得出的那段要放最前面。
 const RAW = "raw-text raw-owner@example.com /home/raw-owner/private/notes.toml 编译第 3 个模块";
 const TRACES = ["raw-text", "raw-owner", "private/", "编译第"];
 const LIMITS = { maxDiagnosticFileBytes: 1e6, maxDiagnosticFiles: 2, maxOperationFileBytes: 1e6, maxOperationFiles: 2, maxUsageFileBytes: 1e6, maxUsageFiles: 2, ringBufferSize: 50 };
@@ -29,9 +27,7 @@ afterEach(async () => {
 
 interface Log {
   readonly logger: ServerLogger;
-  /** 某个事件落进文件的每一条；先写一次告警，把攒在内存里的调试日志逼出来。 */
   readonly landed: (event: string) => readonly Readonly<Record<string, unknown>>[];
-  /** 文件里、交给日志的参数里，找得到的原文片段。 */
   readonly traces: () => readonly string[];
 }
 
@@ -131,12 +127,10 @@ const CASES: readonly Case[] = [
     fail: (logger) => { dispatcher(logger, { listMachines: () => Promise.reject(coded("machine_offline")) }).handleNotification({ method: "missed", params: { seq: 2, terminals: [] } }, 1); },
   },
   {
-    // 解析报错会带上出错的键名，原文放在标签名里。
     title: "补漏通知解析失败", event: "herdr_missed_invalid", reason: "call_failed",
     fail: (logger) => { dispatcher(logger).handleNotification({ method: "missed", params: { seq: 2, terminals: [{ address: "t1", cwd: "/", state: "live", labels: { [RAW]: 5 } }] } }, 1); },
   },
   {
-    // 这种通知的格式里没有能带出原文的键名，解析报错本身不含原文；这里盯的是照样写原因码、不写报错全文。
     title: "事件通知解析失败", event: "herdr_event_invalid", reason: "call_failed",
     fail: (logger) => { dispatcher(logger).handleNotification({ method: "event", params: { seq: RAW, type: 5 } }, 1); },
   },
@@ -184,7 +178,6 @@ it("标准 3、4、5：连不上时重连排期写我们自己的话，间隔翻
 it("标准 4、5：心跳超时照旧写明，到点才算断；连上过一次，再断就从起始间隔重连", async () => {
   vi.useFakeTimers();
   const log = openLog();
-  // 头一次连不上，间隔涨到 200；第二次连上，间隔该退回 100。
   const subscribe = vi.fn((): unknown => HEALTHY["events.subscribe"]).mockImplementationOnce(() => { throw plain(); });
   const run = startClient(log.logger, (method) => (method === "events.subscribe" ? subscribe() : HEALTHY[method]), { initial: 100, max: 250, heartbeat: 500 });
   await run.started;
@@ -230,4 +223,20 @@ it("标准 5：调用方收到的错误类型和错误码不变", async () => {
   const { client, started } = startClient(logger, failing("terminal.list", failure), CALM);
   await started;
   await expect(client.listTerminals()).rejects.toBe(failure);
+});
+
+it("failureReason 和 atStep 只放行 DescribedError 原文，其余只留步骤名与原因码", async () => {
+  expect(failureReason(new DescribedError("safe step detail"))).toBe("safe step detail");
+  expect(failureReason(plain())).toBe("call_failed");
+  expect(failureReason(Object.assign(plain(), { code: "ENOENT" }))).toBe("ENOENT");
+
+  await expect(
+    atStep("probe_step", () => Promise.reject(Object.assign(plain(), { code: "EPIPE" }))),
+  ).rejects.toMatchObject({ name: "Error", message: "probe_step failed: EPIPE" });
+  await expect(
+    atStep("probe_step", () => Promise.reject(new DescribedError("safe inner"))),
+  ).rejects.toMatchObject({ message: "safe inner" });
+  const caught = await atStep("probe_step", () => Promise.reject(plain())).catch((err: unknown) => err);
+  expect(caught).toBeInstanceOf(DescribedError);
+  expect(String(caught)).not.toContain("raw-text");
 });
