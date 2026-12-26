@@ -176,6 +176,34 @@ describe("#1664 打回：替身里哪个值被改了都要列", () => {
   });
 });
 
+// 登记的路径走不通时，只该影响对应的替身：整次盘点出错退出，别的脚本就一条都看不到了。
+describe("#1664 第二轮打回：安装记录里登记的路径走不通，照列，不能让整次盘点出错", () => {
+  it.each([
+    ["上级是个普通文件", (dir: string) => writeFile(dir, "x", "utf8")],
+    ["上级是绕圈的软链接", (dir: string) => symlink(dir, dir)],
+  ] as const)("登记的 git 路径%s", async (...[, breakParent]) => {
+    const recordFile = join(account.xdgData, "orca-board-shims", "install-record.json");
+    const original = await readFile(recordFile, "utf8");
+    const brokenParent = join(account.root, "broken-parent");
+    const own = join(binDir, "own-tool.sh");
+    await breakParent(brokenParent);
+    await writeFile(own, "#!/bin/bash\necho own\n", { encoding: "utf8", mode: 0o755 });
+    const changed = original.replace(`"${join(binDir, "git")}"`, `"${join(brokenParent, "git")}"`);
+    expect(changed).not.toBe(original);
+    await writeFile(recordFile, changed, "utf8");
+    try {
+      const output = await audit();
+      expect(linesAbout(output, ".local/bin/git：")).toEqual([expect.stringContaining("替身被改过")]);
+      expect(linesAbout(output, ".local/bin/gh：")).toEqual([]);
+      expect(linesAbout(output, "own-tool.sh")).toEqual([expect.stringContaining("没有记号")]);
+    } finally {
+      await writeFile(recordFile, original, "utf8");
+      await rm(own, { force: true });
+      await rm(brokenParent, { force: true });
+    }
+  });
+});
+
 describe("#1664 打回：没改过的替身和别人的脚本不能判成「替身被改过」", () => {
   it("要查的目录是指向 ~/.local/bin 的软链接，装好的替身照样不列", async () => {
     const link = join(account.home, "bin-link");
