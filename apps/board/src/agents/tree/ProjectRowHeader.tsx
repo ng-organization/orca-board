@@ -78,15 +78,17 @@ export function ProjectCardHeader(props: {
       className="relative flex min-h-(--size-sidebar-row-height) min-w-0 items-center gap-1.5 rounded-xl px-3 py-2 transition-colors hover:bg-bg-hover has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-accent"
       data-testid={`project-row-${section.project.id}`}
     >
-      <ShellCollapsibleTrigger
-        ariaLabel={t(locale, "board.project_toggle_aria", { name: displayName })}
-        className="-m-3.5 inline-flex size-11 shrink-0 cursor-pointer items-center justify-center p-0 text-text-muted after:absolute after:inset-0 focus-visible:outline-none lg:m-0 lg:size-4"
-      >
-        <span
-          className={mergeClassNames("disclosure-chevron", isExpanded && "disclosure-chevron--open")}
-          aria-hidden="true"
-        />
-      </ShellCollapsibleTrigger>
+      <span className="inline-flex size-4 shrink-0 items-center justify-center">
+        <ShellCollapsibleTrigger
+          ariaLabel={t(locale, "board.project_toggle_aria", { name: displayName })}
+          className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center p-0 text-text-muted after:absolute after:inset-0 focus-visible:outline-none lg:size-4"
+        >
+          <span
+            className={mergeClassNames("disclosure-chevron", isExpanded && "disclosure-chevron--open")}
+            aria-hidden="true"
+          />
+        </ShellCollapsibleTrigger>
+      </span>
       <h2 className="m-0 min-w-0 truncate text-project leading-tight font-semibold text-text-primary">
         {t(locale, "board.project_title", { name: displayName })}
       </h2>
