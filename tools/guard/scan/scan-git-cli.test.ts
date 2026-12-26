@@ -5,8 +5,8 @@ import {
   DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
 } from "./types.ts";
 
-it("全历史扫描时限独立为 15 分钟，默认推送/提交时限保持 60 秒", () => {
-  expect(DEFAULT_FULL_HISTORY_GITLEAKS_TIMEOUT_MS).toBe(15 * 60_000);
+it("全历史扫描时限独立为 4 分钟，默认推送/提交时限保持 60 秒", () => {
+  expect(DEFAULT_FULL_HISTORY_GITLEAKS_TIMEOUT_MS).toBe(4 * 60_000);
   expect(DEFAULT_GIT_GITLEAKS_TIMEOUT_MS).toBe(60_000);
 });
 

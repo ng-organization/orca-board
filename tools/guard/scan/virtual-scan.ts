@@ -128,7 +128,6 @@ export async function scanLinesWithGitleaks(params: {
   readonly defaultConfigPath?: string;
   readonly privateConfigPath?: string;
   readonly timeoutMs?: number;
-  readonly onRuleTiming?: (timing: GitleaksRuleTiming) => void;
 }): Promise<LinesScanResult> {
   return toLinesScanResult(await scanLines(params));
 }

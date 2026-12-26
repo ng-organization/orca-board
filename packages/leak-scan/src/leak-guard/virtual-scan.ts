@@ -226,7 +226,6 @@ export function scanContentItems(params: {
   readonly defaultConfigPath?: string;
   readonly privateConfigPath?: string;
   readonly timeoutMs?: number;
-  readonly onRuleTiming?: (timing: GitleaksRuleTiming) => void;
 }): Promise<LeakScanResult> {
   return scanVirtualFiles({
     files: params.items.map(contentItemToVirtualFile),
@@ -235,7 +234,6 @@ export function scanContentItems(params: {
     ...(params.defaultConfigPath !== undefined ? { defaultConfigPath: params.defaultConfigPath } : {}),
     ...(params.privateConfigPath !== undefined ? { privateConfigPath: params.privateConfigPath } : {}),
     ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
-    ...(params.onRuleTiming !== undefined ? { onRuleTiming: params.onRuleTiming } : {}),
   });
 }
 
@@ -246,7 +244,6 @@ export function scanLines(params: {
   readonly defaultConfigPath?: string;
   readonly privateConfigPath?: string;
   readonly timeoutMs?: number;
-  readonly onRuleTiming?: (timing: GitleaksRuleTiming) => void;
 }): Promise<LeakScanResult> {
   return scanVirtualFiles({
     files: params.lines.length > 0 ? [{ locationPrefix: "text", lines: params.lines }] : [],
@@ -255,6 +252,5 @@ export function scanLines(params: {
     ...(params.defaultConfigPath !== undefined ? { defaultConfigPath: params.defaultConfigPath } : {}),
     ...(params.privateConfigPath !== undefined ? { privateConfigPath: params.privateConfigPath } : {}),
     ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
-    ...(params.onRuleTiming !== undefined ? { onRuleTiming: params.onRuleTiming } : {}),
   });
 }
