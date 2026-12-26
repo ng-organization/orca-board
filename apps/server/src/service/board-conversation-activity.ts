@@ -9,8 +9,9 @@ import {
 import type { ServerLogger } from "../adapters/logger.ts";
 import { PerMachineSerialQueue } from "../adapters/remote-file-slice-reader.ts";
 import {
-  readRemoteFileTails, type TailBatchAnswer, type TailBatchRequest,
+  readRemoteFileTails, type FileFingerprint, type TailBatchAnswer, type TailBatchRequest,
 } from "../adapters/remote-file-tail-batch.ts";
+import { readRemoteTurnStarters, type RemoteTurnStarterAnswer } from "../adapters/remote-turn-starter-batch.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import { maxIso, type ConversationTimes } from "./board-activity-tracker.ts";
 import { ConversationFileCache, type CachedFileActivity, type FileToAsk } from "./conversation-file-cache.ts";
@@ -54,6 +55,10 @@ export interface RemoteActivityItem {
 interface CachedLocalTurnStarter {
   readonly sizeBytes: number;
   readonly mtimeMs: number;
+  readonly starter: TurnStarter;
+}
+
+interface CachedRemoteTurnStarter extends FileFingerprint {
   readonly starter: TurnStarter;
 }
 
@@ -136,6 +141,8 @@ export class BoardConversationActivityProbe {
   private readonly fileCache = new ConversationFileCache();
   private readonly localTurnStarters = new Map<string, CachedLocalTurnStarter>();
   private readonly localKeysByAgent = new Map<AgentId, Set<string>>();
+  private readonly remoteTurnStarters = new Map<string, CachedRemoteTurnStarter>();
+  private readonly remoteStarterKeysByAgent = new Map<AgentId, Set<string>>();
   private readonly recordSessions = new Map<AgentId, LocatedSession["sessionId"]>();
 
   constructor(options: BoardConversationActivityProbeOptions) {
@@ -155,6 +162,11 @@ export class BoardConversationActivityProbe {
       for (const key of localKeys) this.localTurnStarters.delete(key);
       this.localKeysByAgent.delete(agentId);
     }
+    const remoteKeys = this.remoteStarterKeysByAgent.get(agentId);
+    if (remoteKeys !== undefined) {
+      for (const key of remoteKeys) this.remoteTurnStarters.delete(key);
+      this.remoteStarterKeysByAgent.delete(agentId);
+    }
     this.recordSessions.delete(agentId);
   }
 
@@ -163,6 +175,8 @@ export class BoardConversationActivityProbe {
     this.fileCache.clear();
     this.localTurnStarters.clear();
     this.localKeysByAgent.clear();
+    this.remoteTurnStarters.clear();
+    this.remoteStarterKeysByAgent.clear();
     this.recordSessions.clear();
   }
 
@@ -324,6 +338,57 @@ export class BoardConversationActivityProbe {
       logFailure(err);
       return { kind: "failed", lastActivityAt: null };
     }
+  }
+
+  remoteFileFingerprint(machineCode: MachineCode, session: LocatedSession): FileFingerprint | null {
+    const cached = this.fileCache.get(fileKeyOf(machineCode, session.filePath));
+    if (cached === undefined) return null;
+    return { inode: cached.inode, sizeBytes: cached.sizeBytes, mtimeMs: cached.mtimeMs };
+  }
+
+  cachedRemoteTurnStarter(
+    machineCode: MachineCode,
+    session: LocatedSession,
+    fingerprint: FileFingerprint,
+  ): TurnStarter | null {
+    const cached = this.remoteTurnStarters.get(fileKeyOf(machineCode, session.filePath));
+    if (
+      cached?.inode !== fingerprint.inode ||
+      cached.sizeBytes !== fingerprint.sizeBytes ||
+      cached.mtimeMs !== fingerprint.mtimeMs
+    ) {
+      return null;
+    }
+    return cached.starter;
+  }
+
+  setRemoteTurnStarter(
+    agentId: AgentId,
+    machineCode: MachineCode,
+    session: LocatedSession,
+    entry: CachedRemoteTurnStarter,
+  ): void {
+    const key = fileKeyOf(machineCode, session.filePath);
+    this.remoteTurnStarters.set(key, entry);
+    let keys = this.remoteStarterKeysByAgent.get(agentId);
+    if (keys === undefined) {
+      keys = new Set();
+      this.remoteStarterKeysByAgent.set(agentId, keys);
+    }
+    keys.add(key);
+  }
+
+  readRemoteTurnStarters(
+    machine: { readonly machineCode: MachineCode; readonly machineName: string },
+    items: readonly RemoteActivityItem[],
+  ): Promise<readonly RemoteTurnStarterAnswer[]> {
+    return readRemoteTurnStarters({
+      ...machine,
+      herdrClient: this.herdrClient,
+      queue: this.remoteQueue,
+      timeoutSeconds: this.remoteExecTimeoutSeconds,
+      requests: items.map(({ session }) => ({ filePath: session.filePath })),
+    });
   }
 
   /** Reads every given agent of one remote machine with a single remote command. */

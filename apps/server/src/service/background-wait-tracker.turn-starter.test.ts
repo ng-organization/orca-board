@@ -147,18 +147,6 @@ describe("没有人问过：保持处理中", () => {
     await board.pollMachinesOnce();
     expect(currentAgent().status).toBe("working");
   });
-
-  it("远端 AI 维持主干现状：人发话答完挂后台等候仍写处理中", async () => {
-    const ai = await startLiaison(() => "located", { remote: true });
-    ai.user("远程进度怎么样？");
-    await ai.report("working", {});
-    ai.reply("进展顺利。");
-    await ai.report("done", { wait1: WAIT_REC });
-    await ai.readTranscript();
-    await ai.readTranscript();
-    expect(ai.reads.tailReads).toBeGreaterThan(0);
-    expect(ai.status()).toBe("working");
-  });
 });
 
 describe("有人问过：标新回复", () => {
