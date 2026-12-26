@@ -730,3 +730,30 @@ it("换人后已经标了未送出、又整页重开，交回旧话比名单先�
   expect(server.deliveredTexts()).toEqual([]);
   expect(lastUnsentFlag(scene.pageToSwMessages), "看过离开以后没有东西挡着换新版").toBe(false);
 });
+
+it("后台说找不到、名单里还是原来那个 AI：看过离开也不删，一直挡着换新版；名单说换了人，再看过离开才删", async () => {
+  const user = setupTouchUser();
+  const server = createRosterServer();
+  const scene = await mountDutyScene(server);
+  const msg = "还说不准换没换人的话";
+  server.sendMode = "retryable_error";
+  await queueMessageInDuty(user, msg);
+  server.seatKey = INSTANCE_NEW;
+  server.sendMode = "ok";
+  await settleSwAndTimers(10_000);
+  expect(findMessageArticles(msg)[0]?.textContent).toMatch(UNSENT_OR_MISSING_RE);
+
+  await tapSwitchAgent(OTHER_AGENT);
+  await settleSwAndTimers();
+  expect(lastUnsentFlag(scene.pageToSwMessages), "名单还没说换人，不许放行换新版").toBe(true);
+  await tapSwitchAgent(DUTY_AGENT);
+  await settleSwAndTimers();
+  expect(findMessageArticles(msg), "名单还没说换人，原文不许删").toHaveLength(1);
+
+  act(() => { scene.feed().push(dutyUpsert(INSTANCE_NEW)); });
+  await settleSwAndTimers(1_000);
+  await tapSwitchAgent(OTHER_AGENT);
+  await settleSwAndTimers();
+  expect(server.deliveredTexts()).toEqual([]);
+  expect(lastUnsentFlag(scene.pageToSwMessages), "确认换了人、又看过离开，就不挡了").toBe(false);
+});
