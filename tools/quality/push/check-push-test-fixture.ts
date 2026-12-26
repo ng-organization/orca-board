@@ -130,11 +130,17 @@ async function setupExtraBins(binDir: string): Promise<void> {
 }
 
 async function seedTemplateGitHistory(gitBin: string, root: string, href: string, env: Readonly<Record<string, string>>): Promise<void> {
+  const remoteDir = join(root, "origin.git");
   const repoDir = join(root, "repo");
   const commit = (msg: string): Promise<string> =>
     runRealGit(gitBin, repoDir, ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", msg], env);
-  await runRealGit(gitBin, root, ["init", "-q", "--bare", "-b", "main", join(root, "origin.git")], env);
+  await runRealGit(gitBin, root, ["init", "-q", "--bare", "-b", "main", remoteDir], env);
   await runRealGit(gitBin, root, ["init", "-q", "-b", "main", repoDir], env);
+  await runRealGit(gitBin, remoteDir, ["config", "maintenance.auto", "false"], env);
+  await runRealGit(gitBin, remoteDir, ["config", "gc.auto", "0"], env);
+  await runRealGit(gitBin, remoteDir, ["config", "receive.autogc", "false"], env);
+  await runRealGit(gitBin, repoDir, ["config", "maintenance.auto", "false"], env);
+  await runRealGit(gitBin, repoDir, ["config", "gc.auto", "0"], env);
   await runRealGit(gitBin, repoDir, ["remote", "add", "origin", "../origin.git"], env);
   await writeFilesMap(repoDir, {
     ".git/info/exclude": "/tools/quality/push/check-push*.ts\n!/tools/quality/push/*.test.ts\n!/tools/quality/push/*-test-fixture.ts\n",
