@@ -1,7 +1,7 @@
 import { ALLOWED_LOCAL_BIN_NAMES, findExternalScriptPaths } from "./external-script-paths.ts";
 
 /** 各平台与包管理器的默认目录，只允许写在 packages/host-runtime/src/paths/ 里。 */
-export const DEFAULT_PLATFORM_DIR_PREFIXES = [
+const DEFAULT_PLATFORM_DIR_PREFIXES = [
   "/opt/homebrew",
   "/usr/local/Cellar",
   "/usr/local/bin",
@@ -18,13 +18,12 @@ const TEST_FILE_EXT_RE = /\.test\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/u;
 const TEST_FIXTURE_OR_HELPER_RE = /(?:^|\/)[^/]+(?:-fixture|-helper)\.ts$/u;
 const SHELL_OR_HOOK_RE = /(?:^|\/)(?:[^/]+\.sh)$|^\.githooks\//u;
 const TOML_FILE_RE = /\.toml$/u;
-const MD_FILE_RE = /\.md$/u;
 
 export const RULES_DEFINITION_FILE = "tools/quality/external-scripts/hardcoded-location-rules.ts";
 
 const MARKER_PLACEHOLDER = `\`${["STOP", "GAP"].join("")}(#工单号)\``;
 
-export const EXTERNAL_SCRIPT_HOW_TO_FIX =
+const EXTERNAL_SCRIPT_HOW_TO_FIX =
   `别人的机器上没有它。请改用仓库里的命令或 \`orca\` 命令；真要过渡，在同一行写 ${MARKER_PLACEHOLDER}，指向没关的单（见 docs/external-scripts.md）`;
 
 const LOCAL_BIN_HOW_TO_FIX =
@@ -36,7 +35,7 @@ const DEFAULT_DIR_HOW_TO_FIX =
 const BARE_PYTHON3_HOW_TO_FIX =
   `请不要直接裸调 python3，改用 node、配置项或显式探测并给出提示；真要过渡，在同一行写 ${MARKER_PLACEHOLDER}（见 docs/external-scripts.md）`;
 
-export type HardcodedLocationKind =
+type HardcodedLocationKind =
   | "external-script"
   | "local-bin"
   | "default-dir"
@@ -129,10 +128,6 @@ export function isTomlFile(file: string): boolean {
   return TOML_FILE_RE.test(file);
 }
 
-export function isMarkdownFile(file: string): boolean {
-  return MD_FILE_RE.test(file);
-}
-
 function isCommentBoundary(line: string, index: number): boolean {
   if (index === 0) return true;
   const prev = line[index - 1];
@@ -195,6 +190,23 @@ function findLocalBinHits(line: string, lineNumber: number, colOffset: number): 
   return hits;
 }
 
+function findBarePython3Matches(
+  text: string,
+  pattern: RegExp,
+  lineNumber: number,
+  colOffset: number,
+): readonly HardcodedLocationHit[] {
+  const hits: HardcodedLocationHit[] = [];
+  for (const match of text.matchAll(pattern)) {
+    const cmd = match.groups?.["cmd"];
+    if (cmd === undefined) continue;
+    const offsetInMatch = match[0].lastIndexOf(cmd);
+    if (offsetInMatch < 0) continue;
+    hits.push(createBarePython3Hit(lineNumber, colOffset + match.index + offsetInMatch + 1));
+  }
+  return hits;
+}
+
 export function findBarePython3InShellLine(
   line: string,
   lineNumber: number,
@@ -202,43 +214,15 @@ export function findBarePython3InShellLine(
 ): readonly HardcodedLocationHit[] {
   const codePart = stripTrailingHashComment(line);
   if (codePart.trim().length === 0) return [];
-  const hits: HardcodedLocationHit[] = [];
-  for (const match of codePart.matchAll(SHELL_PYTHON3_RE)) {
-    const cmd = match.groups?.["cmd"];
-    if (cmd === undefined) continue;
-    const offsetInMatch = match[0].lastIndexOf(cmd);
-    if (offsetInMatch < 0) continue;
-    hits.push({
-      line: lineNumber,
-      column: colOffset + match.index + offsetInMatch + 1,
-      raw: cmd,
-      kind: "bare-python3",
-      message: `裸调外部程序 "${cmd}"：${BARE_PYTHON3_HOW_TO_FIX}`,
-    });
-  }
-  return hits;
+  return findBarePython3Matches(codePart, SHELL_PYTHON3_RE, lineNumber, colOffset);
 }
 
-export function findBarePython3InEmbeddedJsLine(
+function findBarePython3InEmbeddedJsLine(
   line: string,
   lineNumber: number,
   colOffset: number,
 ): readonly HardcodedLocationHit[] {
-  const hits: HardcodedLocationHit[] = [];
-  for (const match of line.matchAll(EMBEDDED_JS_PYTHON3_RE)) {
-    const cmd = match.groups?.["cmd"];
-    if (cmd === undefined) continue;
-    const offsetInMatch = match[0].lastIndexOf(cmd);
-    if (offsetInMatch < 0) continue;
-    hits.push({
-      line: lineNumber,
-      column: colOffset + match.index + offsetInMatch + 1,
-      raw: cmd,
-      kind: "bare-python3",
-      message: `裸调外部程序 "${cmd}"：${BARE_PYTHON3_HOW_TO_FIX}`,
-    });
-  }
-  return hits;
+  return findBarePython3Matches(line, EMBEDDED_JS_PYTHON3_RE, lineNumber, colOffset);
 }
 
 export function createBarePython3Hit(line: number, column: number): HardcodedLocationHit {
