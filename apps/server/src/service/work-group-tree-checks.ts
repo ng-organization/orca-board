@@ -91,20 +91,24 @@ async function resolveMergedHeads(deps: GcRulesDeps, input: TreeCheckInput): Pro
     : fetchMergedPrHeads(deps, input.machine, input.repoPath, input.branch);
 }
 
-async function checkCherryMerged(deps: GcRulesDeps, input: TreeCheckInput, localHead: string): Promise<MergeEvidenceResult> {
+async function checkCherryMerged(deps: GcRulesDeps, input: TreeCheckInput, localHead: string, checkAllCommits: boolean): Promise<MergeEvidenceResult> {
   const baseRef = input.baseRef ?? DEFAULT_REAP_BASE_REF;
   const branchRef = `refs/heads/${input.branch}`;
-  const listed = await readStdout(deps, input.machine, "git rev-list", ["git", "-C", input.repoPath, "rev-list", `${baseRef}..${branchRef}`]);
-  if (!listed.ok) return { ok: false, reason: "cherry_check_failed", detail: listed.detail };
-  const commits = listed.stdout.split(/\r?\n/u).map((l) => l.trim()).filter((l) => l.length > 0);
+  let commits: readonly string[] | null = null;
+  if (checkAllCommits) {
+    const listed = await readStdout(deps, input.machine, "git rev-list", ["git", "-C", input.repoPath, "rev-list", `${baseRef}..${branchRef}`]);
+    if (!listed.ok) return { ok: false, reason: "cherry_check_failed", detail: listed.detail };
+    commits = listed.stdout.split(/\r?\n/u).map((l) => l.trim()).filter((l) => l.length > 0);
+  }
   const cherry = await readStdout(deps, input.machine, "git cherry", ["git", "-C", input.repoPath, "cherry", baseRef, branchRef]);
   if (!cherry.ok) return { ok: false, reason: "cherry_check_failed", detail: cherry.detail };
   const lines = cherry.stdout.split(/\r?\n/u).map((l) => l.trim()).filter((l) => l.length > 0);
   if (lines.length === 0 || !lines.every((line) => line.startsWith("- "))) return { ok: false, reason: "unmerged_commits" };
-  const landed = new Set(lines.map((line) => line.slice(2).trim()));
-  return commits.every((sha) => landed.has(sha))
-    ? { ok: true, evidence: "git_cherry", localHead }
-    : { ok: false, reason: "unmerged_commits" };
+  if (commits !== null) {
+    const landed = new Set(lines.map((line) => line.slice(2).trim()));
+    if (!commits.every((sha) => landed.has(sha))) return { ok: false, reason: "unmerged_commits" };
+  }
+  return { ok: true, evidence: "git_cherry", localHead };
 }
 
 async function verifyMergePositiveEvidence(deps: GcRulesDeps, input: TreeCheckInput): Promise<MergeEvidenceResult> {
@@ -113,8 +117,9 @@ async function verifyMergePositiveEvidence(deps: GcRulesDeps, input: TreeCheckIn
   const merged = await resolveMergedHeads(deps, input);
   if (!merged.ok) return { ok: false, reason: "merge_check_failed", detail: merged.detail };
   if (merged.heads.includes(head.sha)) return { ok: true, evidence: "pr_head", localHead: head.sha };
-  const cherry = await checkCherryMerged(deps, input, head.sha);
-  if (cherry.ok && merged.heads.length === 0 && input.allowCherryWithoutPr !== true) {
+  const noMergedPr = merged.heads.length === 0;
+  const cherry = await checkCherryMerged(deps, input, head.sha, noMergedPr);
+  if (cherry.ok && noMergedPr && input.allowCherryWithoutPr !== true) {
     return { ok: false, reason: "no_merged_pr" };
   }
   return cherry;
