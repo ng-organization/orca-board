@@ -5,13 +5,13 @@ import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts"
 import { extractCompletedGroupIds } from "../service/board-activity-tracker.ts";
 import { REMOTE, REMOTE_ID } from "./work-group-core-test-fixture.ts";
 import { PROJECT_ID, SETTLE, call, okJson, donePayload, report, runCleanups, startGroup } from "./work-groups-805-test-fixture.ts";
-import { expectRefused, spawn, spawnOk, tokenStatus, workerBody } from "./work-groups-855-test-fixture.ts";
-import { bootRelaunch, type RelaunchRig } from "./work-groups-lead-relaunch-test-fixture.ts";
+import { expectRefused, roleToken, spawn, spawnOk, tokenStatus, workerBody } from "./work-groups-855-test-fixture.ts";
+import { bootRelaunch, failToRelaunch, relaunchLead, type RelaunchRig } from "./work-groups-lead-relaunch-test-fixture.ts";
 import { runMergeCleanups } from "./work-group-merge-fake-github-test-fixture.ts";
 import { AGY_MODELS, bootWiring, createWiringHarness, runWiringCleanups } from "./work-groups-910-test-fixture.ts";
 import { baseRuns, bootLaunch, createLaunchHarness, directOk, launchedNamed, runLaunchCleanups, startDirect } from "./work-groups-start-dispatch-1127-test-fixture.ts";
 import { createFakeClock } from "./work-groups-supervisor-core-test-fixture.ts";
-import { LEAD_ACCOUNT, STALL_MINUTES, waitAll } from "./work-groups-supervisor-test-fixture.ts";
+import { ALTERNATE_ACCOUNTS, LEAD_ACCOUNT, STALL_MINUTES, waitAll } from "./work-groups-supervisor-test-fixture.ts";
 
 afterEach(async () => {
   await runMergeCleanups();
@@ -22,7 +22,9 @@ afterEach(async () => {
 
 const remoteToml = (base: string): string => [
   base.replace("[roles.lead]", `[roles.lead]\nmachine = "${REMOTE}"`),
-  "[[account_bindings]]", `machine_id = "${REMOTE_ID}"`, `account_alias = "${LEAD_ACCOUNT}"`, 'adapter = "agy_swap"', 'account_ref = "1"',
+  ...[LEAD_ACCOUNT, ...ALTERNATE_ACCOUNTS].flatMap((alias, index) => [
+    "[[account_bindings]]", `machine_id = "${REMOTE_ID}"`, `account_alias = "${alias}"`, 'adapter = "agy_swap"', `account_ref = "${String(index + 1)}"`,
+  ]),
   "[roles.worker]", `machine = "${REMOTE}"`, `account_alias = "${LEAD_ACCOUNT}"`, "",
 ].join("\n");
 
@@ -166,4 +168,65 @@ it("解散时开发设备连不上：重连以后那台上不留负责人（当�
   await waitAll(rig.server);
   const live = (await rig.h.core.client.listTerminals(true)).terminals.filter((t) => t.state === "live" && t.labels["group"] === groupId);
   expect(live.map((t) => t.address)).toEqual([]);
+});
+
+const leadAddressIn = (rig: RelaunchRig, name: string): string => {
+  const run = rig.h.spawn.started().find((item) => item.params.labels?.["orca.name"] === name);
+  if (run === undefined) throw new Error(`${name} was never launched`);
+  return run.address;
+};
+
+it("开发设备断开：不说负责人不见了；重连以后他真没了，照样提醒", async () => {
+  const clock = createFakeClock();
+  const rig = await bootRelaunch({ toml: remoteToml, now: clock.now });
+  directOk(await startDirect(rig.server, { name: "lead-offline" }), "start on box2");
+  const kindsNow = async (): Promise<readonly string[]> => (await waitAll(rig.server)).notices.map((n) => n.kind);
+
+  await rig.h.core.setRemoteState("unreachable");
+  clock.advanceMinutes(STALL_MINUTES + 1);
+  expect.soft(await kindsNow(), "连不上不等于人没了").not.toContain("lead_missing");
+
+  await rig.h.core.setRemoteState("connected");
+  await rig.h.core.remove(leadAddressIn(rig, "lead-offline"));
+  clock.advanceMinutes(1);
+  expect(await kindsNow(), "重连以后真没了，要提醒").toContain("lead_missing");
+});
+
+it("换号重起也先过那台设备的安全预检：没过就不往那台放东西，原来的负责人照旧在岗", async () => {
+  const rig = await bootRelaunch({ toml: remoteToml });
+  const { groupId } = directOk(await startDirect(rig.server, { name: "lead-unsafe" }), "start on box2");
+  const lead = leadAddressIn(rig, "lead-unsafe");
+  const rosterOf = () => WorkGroupRosterDocSchema.parse(rig.h.core.readDoc(`owg-${groupId}`).value).leadTerminalId;
+  const before = { runs: rig.h.spawn.started().length, writes: rig.h.spawn.writes.length, roster: rosterOf() };
+  rig.h.spawn.devices.profile(REMOTE).ghAuthed = false;
+
+  await failToRelaunch(rig, lead);
+  expect({ runs: rig.h.spawn.started().length, writes: rig.h.spawn.writes.length, roster: rosterOf() }).toEqual(before);
+});
+
+it("换号重起以后，花名册里新负责人写的是设备代号，不是真设备名", async () => {
+  const rig = await bootRelaunch({ toml: remoteToml });
+  const { groupId } = directOk(await startDirect(rig.server, { name: "lead-swapped" }), "start on box2");
+  const next = await relaunchLead(rig, leadAddressIn(rig, "lead-swapped"));
+  const roster = WorkGroupRosterDocSchema.parse(rig.h.core.readDoc(`owg-${groupId}`).value);
+  expect(roster.leadTerminalId).toBe(next.address.replace(`${REMOTE}/`, "m2:"));
+});
+
+it.each(["m2:t9", "m2/t9", `${REMOTE}/t9`])("登记开发设备上已有的终端当负责人，写成 %s：他报整组做完，看板都认得出", async (ref) => {
+  const h = await createLaunchHarness();
+  const { server } = await bootLaunch(h);
+  await h.core.addTerminal("m2:t9");
+  const { groupId } = await startGroup(server, ref);
+  okJson(await report(server, groupId, "m2/t9", 1, donePayload("1854")), "lead reports the group done");
+  const roster = WorkGroupRosterDocSchema.parse(h.core.readDoc(`owg-${groupId}`).value);
+  const inbox = WorkGroupInboxDocSchema.parse(h.core.readDoc(`oin-${groupId}`).value);
+  expect([...extractCompletedGroupIds([roster], new Map([[groupId, inbox]]))]).toEqual([groupId]);
+});
+
+it("没写设备、角色表把负责人放在开发设备上：~ 开头的目录不拿主控机的家目录去展开", async () => {
+  const rig = await bootRelaunch({ toml: remoteToml });
+  const { groupId } = directOk(await startDirect(rig.server, { name: "lead-first" }), "start on box2");
+  await startDirect(rig.server, { name: "lead-home", cwd: "~/repo" }, roleToken(rig.server, "dispatcher", groupId));
+  const cwds = rig.h.spawn.started().filter((run) => run.params.labels?.["orca.name"] === "lead-home").map((run) => run.params.cwd ?? "");
+  expect(cwds.filter((cwd) => cwd.startsWith("~") || cwd.includes(rig.h.root)), "拒掉，或者按那台自己的家目录展开").toEqual([]);
 });
