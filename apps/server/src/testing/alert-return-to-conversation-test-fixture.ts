@@ -260,11 +260,14 @@ async function updateAiStatus(
   server: RunningServer,
   fakeHerdr: FakeHerdrServerHandle,
   clock: TestClock,
+  lastStatusMsByTerminal: Map<string, number>,
   ai: ReturnAi,
   status: HerdrStatus,
   expectedBoardStatus: "waiting" | "working",
 ): Promise<void> {
-  const statusMs = clock.now().getTime();
+  const prevMs = lastStatusMsByTerminal.get(ai.address);
+  const statusMs = prevMs === undefined ? clock.now().getTime() : Math.max(clock.now().getTime(), prevMs + 1);
+  lastStatusMsByTerminal.set(ai.address, statusMs);
   const sinceIso = new Date(statusMs).toISOString();
   fakeHerdr.patchTerminal(ai.address, { status, statusMs });
   fakeHerdr.emitEvent({
@@ -303,6 +306,7 @@ function createReturnBackendHandle(params: {
   readonly rpcTimestamps: readonly number[];
 }): ReturnAlertBackend {
   const { root, server, clock, fakeHerdr, inbox, sub, phoneToken, attachChunks, postRequests, rpcTimestamps } = params;
+  const lastStatusMsByTerminal = new Map<string, number>();
   const attachChunksOf = (address: string): readonly TimestampedAttachChunk[] => attachChunks.get(address) ?? [];
   const attachBufferOf = (address: string): Buffer =>
     Buffer.concat(attachChunksOf(address).map((chunk) => chunk.bytes));
@@ -325,11 +329,12 @@ function createReturnBackendHandle(params: {
         server,
         fakeHerdr,
         clock,
+        lastStatusMsByTerminal,
         ai,
         { state: "blocked", app: "claude-code", kind, msg: "Waiting for owner" },
         "waiting",
       ),
-    resume: (ai) => updateAiStatus(server, fakeHerdr, clock, ai, WORKING_STATUS, "working"),
+    resume: (ai) => updateAiStatus(server, fakeHerdr, clock, lastStatusMsByTerminal, ai, WORKING_STATUS, "working"),
     listQuestions: () => queryPendingQuestions(server, phoneToken),
     answer: (questionId, answer) => postQuestionAnswer(server, phoneToken, questionId, answer),
     attachTextOf: (ai) => attachBufferOf(ai.address).toString("utf8"),
