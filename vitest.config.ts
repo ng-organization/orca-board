@@ -1,4 +1,5 @@
 import { configDefaults, defineConfig } from "vitest/config";
+import E2eDurationSequencer from "./tools/testing/test-concurrency/e2e-duration-sequencer.ts";
 import { resolveVitestConcurrencyTestConfig } from "./tools/testing/test-concurrency/test-concurrency-config.ts";
 
 const concurrencyTestConfig = resolveVitestConcurrencyTestConfig();
@@ -6,6 +7,9 @@ const concurrencyTestConfig = resolveVitestConcurrencyTestConfig();
 export default defineConfig({
   test: {
     ...concurrencyTestConfig,
+    sequence: {
+      sequencer: E2eDurationSequencer,
+    },
     globalSetup: [
       "tools/testing/test-concurrency/test-concurrency-global-setup.ts",
       "tools/testing/runner-isolation/test-runner-isolation-global-setup.ts",
