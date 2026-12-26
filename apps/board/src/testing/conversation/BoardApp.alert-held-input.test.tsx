@@ -21,15 +21,36 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** 终端画面是怎么来的：从菜单打开、对话读不出来整页退成、退成以后又从菜单打开、看着一段读不出来的旧会话。 */
-type TerminalView = "menu" | "unreadable" | "unreadable_then_menu" | "unreadable_old_session";
+/**
+ * 终端画面是怎么来的：从菜单打开、对话读不出来整页退成、退成以后又从菜单打开、看着一段读不出来的旧会话、
+ * 当前对话也读不出来时看旧会话、对话还是空的时从菜单打开、对话还没读回来时从菜单打开。
+ */
+type TerminalView =
+  | "menu"
+  | "unreadable"
+  | "unreadable_then_menu"
+  | "unreadable_old_session"
+  | "all_unreadable_old_session"
+  | "empty_then_menu"
+  | "loading_then_menu";
 
 const UNREADABLE_BY_VIEW: Record<TerminalView, UnreadableConversations> = {
   menu: "none",
   unreadable: "all",
   unreadable_then_menu: "all",
   unreadable_old_session: "old_session",
+  all_unreadable_old_session: "all",
+  empty_then_menu: "current_empty",
+  loading_then_menu: "current_loading",
 };
+
+const OPENED_FROM_MENU: ReadonlySet<TerminalView> = new Set([
+  "menu",
+  "unreadable_then_menu",
+  "empty_then_menu",
+  "loading_then_menu",
+]);
+const VIEWING_OLD_SESSION: ReadonlySet<TerminalView> = new Set(["unreadable_old_session", "all_unreadable_old_session"]);
 
 interface HalfTypedScene {
   readonly proxy: HTMLTextAreaElement;
@@ -43,8 +64,8 @@ async function typeHalfInTerminal(
 ): Promise<HalfTypedScene> {
   const scene = await mountAlertReturnScene({ device, questions: [], unreadable: UNREADABLE_BY_VIEW[view] });
   await scene.openAgent(agent);
-  if (view === "menu" || view === "unreadable_then_menu") await scene.openSurface("terminal");
-  if (view === "unreadable_old_session") {
+  if (OPENED_FROM_MENU.has(view)) await scene.openSurface("terminal");
+  if (VIEWING_OLD_SESSION.has(view)) {
     await scene.press(await screen.findByTestId("conversation-menu-trigger"));
     await scene.press(await screen.findByTestId("conversation-menu-sessions"));
     await scene.press(await screen.findByTestId(`session-item-${OLD_SESSION_ID}`));
@@ -102,6 +123,7 @@ it.each([
   { label: "出错", focus: "error", view: "menu" },
   { label: "等你，但对话读不出来、整页就是终端画面", focus: "waiting", view: "unreadable" },
   { label: "等你，对话读不出来、又从菜单打开过终端画面", focus: "waiting", view: "unreadable_then_menu" },
+  { label: "等你，当前对话和正看着的旧会话都读不出来", focus: "waiting", view: "all_unreadable_old_session" },
 ] as const)(
   "正开着这个 AI 的终端，点它自己的提醒（$label）：画面不离开，扣住的字照旧送到、只送一次",
   async ({ focus, view }) => {
@@ -119,11 +141,14 @@ it.each([
   },
 );
 
-it("正开着这个 AI 的终端，还没拼完就点它自己的「有新回复」提醒：拼到一半的字还在，拼完照旧送到", async () => {
-  const { proxy, received } = await typeHalfInTerminal("iphone_standalone", PUBLISHER_AGENT);
+it.each([
+  { label: "有新回复", focus: "new_reply", view: "menu" },
+  { label: "等你，当前对话和正看着的旧会话都读不出来", focus: "waiting", view: "all_unreadable_old_session" },
+] as const)("正开着这个 AI 的终端，还没拼完就点它自己的提醒（$label）：拼到一半的字还在，拼完照旧送到", async ({ focus, view }) => {
+  const { proxy, received } = await typeHalfInTerminal("iphone_standalone", PUBLISHER_AGENT, view);
 
   act(() => {
-    tapSystemAlert(PUBLISHER_AGENT.id, "new_reply");
+    tapSystemAlert(PUBLISHER_AGENT.id, focus);
   });
   expect(proxy.value).toBe(DRAFT);
   finishComposition(proxy);
@@ -135,6 +160,8 @@ it("正开着这个 AI 的终端，还没拼完就点它自己的「有新回复
 it.each([
   { label: "它自己在等你", agent: PUBLISHER_AGENT, focus: "waiting", view: "menu" },
   { label: "它自己在等你，正看着读不出来的旧会话", agent: PUBLISHER_AGENT, focus: "waiting", view: "unreadable_old_session" },
+  { label: "它自己在等你，对话还是空的", agent: PUBLISHER_AGENT, focus: "waiting", view: "empty_then_menu" },
+  { label: "它自己在等你，对话还没读回来", agent: PUBLISHER_AGENT, focus: "waiting", view: "loading_then_menu" },
   { label: "别的 AI 有新回复", agent: COPYWRITER_AGENT, focus: "new_reply", view: "menu" },
 ] as const)("点系统提醒离开终端（$label），切走拖过时限也不送半截字", async ({ agent, focus, view }) => {
   const { proxy, received } = await typeHalfInTerminal("iphone_standalone", PUBLISHER_AGENT, view);
