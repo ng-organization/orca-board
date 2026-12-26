@@ -294,7 +294,11 @@ async function deliverDuePendingEntry(
   }
   const target = resolveAnswerTarget(now, ask, pending.toLiaison);
   if (target.status !== "found") {
-    const reason = target.status === "machine_offline" ? "send_failed" : "nobody_left";
+    const reason = target.status === "machine_offline"
+      ? "send_failed"
+      : pending.toLiaison
+        ? "no_liaison"
+        : "nobody_left";
     await writeAndNotify("unsent", () =>
       replacePendingWithUnsent(deps, groupId, entry.id, { text: pending.text, acceptedAt: pending.acceptedAt, reason }),
     );

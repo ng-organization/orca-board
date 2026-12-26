@@ -252,10 +252,6 @@ function buildAgentNamesMap(projects: readonly ProjectGroup[]): Readonly<Record<
       const displayName = agent.customName ?? agent.name;
       names[agent.id] = displayName;
       names[agent.terminalId] = displayName;
-      const colonIdx = agent.terminalId.indexOf(":");
-      if (colonIdx >= 0) {
-        names[agent.terminalId.slice(colonIdx + 1)] = displayName;
-      }
     }
   }
   return names;

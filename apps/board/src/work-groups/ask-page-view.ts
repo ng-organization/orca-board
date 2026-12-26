@@ -11,6 +11,7 @@ export interface OptionEffect {
 export type AskUnsentReason =
   | "question_changed"
   | "nobody_left"
+  | "no_liaison"
   | "send_failed"
   | "machine_offline"
   | "read_failed";
@@ -86,11 +87,9 @@ export function resolveAskSenderLabel(
   if (agentNames === undefined) return from;
   const direct = agentNames[from];
   if (direct !== undefined && direct.length > 0) return direct;
-  const colonIdx = from.indexOf(":");
-  if (colonIdx >= 0) {
-    const suffix = from.slice(colonIdx + 1);
-    const bySuffix = agentNames[suffix];
-    if (bySuffix !== undefined && bySuffix.length > 0) return bySuffix;
+  if (!from.includes(":")) {
+    const local = agentNames[`m1:${from}`];
+    if (local !== undefined && local.length > 0) return local;
   }
   return from;
 }
@@ -159,6 +158,11 @@ export function formatUnsentReason(
       return {
         title: t(locale, "conversation.delivery_failed"),
         body: t(locale, "ask_page.failed_body", { v: unsent.text }),
+      };
+    case "no_liaison":
+      return {
+        title: t(locale, "conversation.delivery_failed"),
+        body: t(locale, "ask_page.no_liaison_body", { v: unsent.text }),
       };
     case "machine_offline":
       return {

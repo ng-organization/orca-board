@@ -19,6 +19,7 @@ export const part = defineTranslation<typeof zhCnPart>()({
   "ask_page.question_updated": "Question updated",
   "ask_page.question_updated_body": "Your {time} answer “{v}” was not sent. Read the new question and answer again.",
   "ask_page.failed_body": "Your answer: “{v}”. This AI is closed; this question still needs an answer.",
+  "ask_page.no_liaison_body": "Your answer: “{v}”. No liaison is available right now; this question still needs an answer.",
   "ask_page.send_failed_body": "Your answer “{v}” was not sent; this question still needs an answer.",
   "ask_page.machine_offline_body": "Your answer: “{v}”. The target machine is unreachable; this question still needs an answer.",
   "ask_page.unavailable_body": "Your answer: “{v}”. Could not read the backend or terminal right now; please try again.",

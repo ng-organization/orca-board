@@ -119,6 +119,13 @@ function checkAnswerFlags(identity: Identity, input: AnswerInput): WorkGroupServ
 
 type Judged = { readonly status: "open"; readonly ask: OpenAsk } | { readonly status: "settled"; readonly output: AnswerOutput };
 
+function targetUnavailableError(status: "machine_offline" | "nobody", toLiaison: boolean): WorkGroupServiceError {
+  if (status === "machine_offline") return unavailableError("The machine of the AI that asked cannot be reached. The entry still counts as unanswered.", "machine_offline");
+  return toLiaison
+    ? unavailableError("No live liaison is available for this project.", "no_liaison")
+    : unavailableError("The AI that asked has closed and no lead or liaison is left to pass the answer on. The entry still counts as unanswered.", "nobody_left");
+}
+
 async function judge(deps: AnswerServiceDeps, caller: AnswerCaller, input: AnswerInput): Promise<WorkGroupResult<Judged & { readonly groupId: InboxGroupId }>> {
   const flagError = checkAnswerFlags(caller.identity, input);
   if (flagError !== null) return flagError;
@@ -140,8 +147,7 @@ async function judge(deps: AnswerServiceDeps, caller: AnswerCaller, input: Answe
   }
   if (received || notFound) return { ok: true, output: { status: "open", ask: { ...ask, now, by, recipient: null }, groupId: ask.inbox.groupId } };
   const target = resolveAnswerTarget(now, ask, toLiaison);
-  if (target.status === "machine_offline") return unavailableError("The machine of the AI that asked cannot be reached. The entry still counts as unanswered.", "machine_offline");
-  if (target.status === "nobody") return unavailableError(toLiaison ? "No live liaison is available for this project." : "The AI that asked has closed and no lead or liaison is left to pass the answer on. The entry still counts as unanswered.", "nobody_left");
+  if (target.status !== "found") return targetUnavailableError(target.status, toLiaison);
   return { ok: true, output: { status: "open", ask: { ...ask, now, by, recipient: target.recipient }, groupId: ask.inbox.groupId } };
 }
 

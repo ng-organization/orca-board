@@ -39,7 +39,7 @@ export function AskPageOther(props: AskPageOtherProps): ReactElement {
   };
 
   return (
-    <form onSubmit={handleSubmit} className="flex min-w-0 items-center gap-2">
+    <form onSubmit={handleSubmit} className="flex min-w-0 flex-wrap items-center gap-2">
       <input
         type="text"
         value={draft}
@@ -47,13 +47,13 @@ export function AskPageOther(props: AskPageOtherProps): ReactElement {
         placeholder={placeholder}
         aria-label={ariaLabel}
         onChange={(event) => { setDraft(event.target.value); }}
-        className="min-h-11 min-w-0 flex-1 rounded-lg border border-border-subtle bg-bg-subtle px-3 py-2 text-body leading-compact text-text-primary placeholder:text-text-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:opacity-60"
+        className="min-h-11 min-w-0 flex-1 basis-52 rounded-lg border border-border-subtle bg-bg-subtle px-3 py-2 text-body leading-compact text-text-primary placeholder:text-text-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:opacity-60"
       />
       <button
         type="submit"
         disabled={!canSubmit}
         className={mergeClassNames(
-          "min-h-11 shrink-0 cursor-pointer rounded-lg border border-accent-border bg-accent-bg px-4 text-agent font-medium text-text-primary transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
+          "ml-auto min-h-11 shrink-0 cursor-pointer rounded-lg border border-accent-border bg-accent-bg px-4 text-agent font-medium text-text-primary transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
           canSubmit ? "hover:bg-accent-bg-hover" : "cursor-not-allowed opacity-50",
         )}
       >
