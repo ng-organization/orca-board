@@ -18,8 +18,6 @@ import type {
 } from "@orca-board/contract";
 import { assertNotOwnerCopyInIsolatedRun } from "../paths/owner-copy.ts";
 
-// Keep @orca-board/contract dynamically imported so host-runtime stays free of
-// eager contract/zod loads during test-runner isolation setup (#257).
 const RECEIPT_FILE_NAME = "install-receipt.json";
 
 export type ReadInstallReceiptResult =
