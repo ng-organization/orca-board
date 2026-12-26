@@ -93,6 +93,18 @@ afterAll(async () => {
   await boardDist?.cleanup();
 });
 
+function retryWithSwapDeadline(
+  label: string,
+  runAttempt: Parameters<typeof runWithSwapPressDeadlineRetry>[1],
+): Promise<void> {
+  return runWithSwapPressDeadlineRetry(
+    label,
+    runAttempt,
+    (name, maxAttempts, deadlineMs) =>
+      new Error(`机器太慢，没测成：${name} 连续 ${String(maxAttempts)} 回 delta >= ${String(deadlineMs)}ms`),
+  );
+}
+
 function newReleaseClaude(first: ClaudeCall): HandStartedClaude {
   return new HandStartedClaude({ address: "t2", name: "claude-release", pid: 159_201 }, first);
 }
@@ -234,7 +246,7 @@ describe("批准卡换卡瞬间连点两次或双击，第二下绝不批到新�
   });
 
   it("第 3 条·终端连出下一题（390×844 手机触屏）：第一下真批完上一题，下一题紧接着顶上同一位置，连点的第二下不算；隔 1.5 秒再点才批下一题", async () => {
-    await runWithSwapPressDeadlineRetry("第 3 条·终端连出下一题", async (onMeasured) => {
+    await retryWithSwapDeadline("第 3 条·终端连出下一题", async (onMeasured) => {
       const ai = newReleaseClaude(STAGE_PACK.call);
       await withSwapTestBoard([ai.spec], boardDist?.distDir ?? "", (board) =>
         withSwapBoardPage(board.server, "phone", async (page) => {
@@ -539,7 +551,7 @@ describe("第 7 条（受控时序，永远成立的话）：底部问题卡无�
   it.each(CONTROLLED_TIMING_CASES)(
     "场景①（$cardKind / $device）：换卡后主线程卡 650ms 才画出新卡，画出来马上点第二下不许发出作答请求",
     async ({ cardKind, device }) => {
-      await runWithSwapPressDeadlineRetry(`场景①（${cardKind} / ${device}）`, async (onMeasured) => {
+      await retryWithSwapDeadline(`场景①（${cardKind} / ${device}）`, async (onMeasured) => {
         await withQueuedCardPair(device, cardKind, async (ctx) => {
           await armPrePaintStallOnMarker(ctx.page, ctx.dockTestId, ctx.freshMark, 650);
           const swap = await doublePressAcrossCardSwap({
@@ -564,7 +576,7 @@ describe("第 7 条（受控时序，永远成立的话）：底部问题卡无�
   it.each(["phone", "desktop"] as const)(
     "场景②（approval / %s）：无观察卡干扰下答完第一张进入无卡态满 1200ms 再取回第二张，新卡一画出来马上点第二下不许发出作答请求",
     async (device) => {
-      await runWithSwapPressDeadlineRetry(`场景②（approval / ${device}）`, async (onMeasured) => {
+      await retryWithSwapDeadline(`场景②（approval / ${device}）`, async (onMeasured) => {
         const aiSpec = makeWorkingSpec("t2", "claude-release", 159_201);
         const agentId = "m1:t2";
         await withSwapTestBoard([aiSpec], boardDist?.distDir ?? "", async (board) => {
@@ -614,7 +626,7 @@ describe("第 7 条（受控时序，永远成立的话）：底部问题卡无�
   it.each(["phone", "desktop"] as const)(
     "场景②（ask_user / %s）：无观察卡干扰下答完第一张进入无卡态满 1200ms 再取回第二张，新卡一画出来立刻点选项不许被选中",
     async (device) => {
-      await runWithSwapPressDeadlineRetry(`场景②（ask_user / ${device}）`, async (onMeasured) => {
+      await retryWithSwapDeadline(`场景②（ask_user / ${device}）`, async (onMeasured) => {
         const aiSpec = makeWorkingSpec("t2", "claude-release", 159_201);
         const agentId = "m1:t2";
         await withSwapTestBoard([aiSpec], boardDist?.distDir ?? "", async (board) => {

@@ -221,8 +221,8 @@ export async function waitForFreshCardPainted(
   return z.number().parse(raw);
 }
 
-export const MAX_SWAP_TIMING_ATTEMPTS = 3;
-export const SWAP_PRESS_DEADLINE_MS = 450;
+const MAX_SWAP_TIMING_ATTEMPTS = 3;
+const SWAP_PRESS_DEADLINE_MS = 450;
 
 export function formatSwapTiming(outcome: Pick<DoublePressAcrossSwapOutcome, "freshCardPaintedAtMs" | "secondPressedAtMs">): string {
   const deltaMs = outcome.secondPressedAtMs - outcome.freshCardPaintedAtMs;
@@ -236,29 +236,29 @@ export async function runWithSwapPressDeadlineRetry(
       outcome: Pick<DoublePressAcrossSwapOutcome, "freshCardPaintedAtMs" | "secondPressedAtMs">,
     ) => boolean,
   ) => Promise<void>,
+  onExhausted: (label: string, maxAttempts: number, deadlineMs: number) => Error,
 ): Promise<void> {
   for (let round = 1; round <= MAX_SWAP_TIMING_ATTEMPTS; round += 1) {
-    let measured = false;
-    let withinDeadline = false;
+    const state = { measured: false, withinDeadline: false };
     const onMeasured = (
       outcome: Pick<DoublePressAcrossSwapOutcome, "freshCardPaintedAtMs" | "secondPressedAtMs">,
     ): boolean => {
-      measured = true;
+      state.measured = true;
       const deltaMs = outcome.secondPressedAtMs - outcome.freshCardPaintedAtMs;
       const timing = formatSwapTiming(outcome);
       process.stdout.write(`[swap-timing] ${label} (${String(round)}/${String(MAX_SWAP_TIMING_ATTEMPTS)}): ${timing}\n`);
-      withinDeadline = deltaMs < SWAP_PRESS_DEADLINE_MS;
-      return withinDeadline;
+      state.withinDeadline = deltaMs < SWAP_PRESS_DEADLINE_MS;
+      return state.withinDeadline;
     };
     await runAttempt(onMeasured);
-    if (!measured) {
-      throw new Error(`${label} 未记录 freshCardPaintedAtMs / secondPressedAtMs`);
+    if (!state.measured) {
+      throw new Error(`${label} missing freshCardPaintedAtMs / secondPressedAtMs`);
     }
-    if (withinDeadline) {
+    if (state.withinDeadline) {
       return;
     }
   }
-  throw new Error(`机器太慢，没测成：${label} 连续 ${String(MAX_SWAP_TIMING_ATTEMPTS)} 回 delta >= ${String(SWAP_PRESS_DEADLINE_MS)}ms`);
+  throw onExhausted(label, MAX_SWAP_TIMING_ATTEMPTS, SWAP_PRESS_DEADLINE_MS);
 }
 
 export async function armPrePaintStallOnMarker(

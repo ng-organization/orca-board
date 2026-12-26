@@ -293,10 +293,6 @@ async function flushTwoAnimationFrames(): Promise<void> {
   });
 }
 
-/**
- * Waits for two animation frames so the swapped-in dock card has painted, then advances
- * `performance.now()` and `Event.prototype.timeStamp` together past the 500ms guard window.
- */
 export async function advancePastDockCardSwapGuard(): Promise<void> {
   await flushTwoAnimationFrames();
   if (performanceNowSpy === null || !vi.isMockFunction(Reflect.get(performance, "now"))) {
