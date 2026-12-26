@@ -6,6 +6,11 @@ import {
   createDefaultSource,
   type DocsCheckSource,
 } from "./check-docs.ts";
+import {
+  maskInlineCodeSpans,
+  splitMarkdownLines,
+  stripAtxClosingHashes,
+} from "./markdown-lines.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -207,4 +212,29 @@ it("拦下 install.sh/install.sh.sig 非白名单地址及 URL 中的尖括号�
   );
   expect(allowed.ok).toBe(true);
   expect(allowed.violations).toEqual([]);
+});
+
+it("markdown-lines：stripAtxClosingHashes 剥离尾随关闭井号，splitMarkdownLines 剥离 BOM 且忽略末尾单个换行", () => {
+  expect(stripAtxClosingHashes("  Title ###  ")).toBe("Title");
+  expect(stripAtxClosingHashes("###")).toBe("");
+  expect(stripAtxClosingHashes("Title#")).toBe("Title#");
+  expect(splitMarkdownLines("\uFEFF# Title\r\nBody\n")).toEqual(["# Title", "Body"]);
+  expect(splitMarkdownLines("\uFEFF# Title\nBody\n\n")).toEqual(["# Title", "Body", ""]);
+});
+
+it("markdown-lines：maskInlineCodeSpans 用等长空格替换行内代码，checkDocs 放行英文文档行内代码中的中文", async () => {
+  const line = "Run `中文示例` now";
+  const masked = maskInlineCodeSpans(line);
+  expect(masked).toBe("Run        now");
+  expect(masked.length).toBe(line.length);
+
+  const result = await checkDocs(
+    createMemoryDocsSource({
+      ...VALID_DOCS_FIXTURE,
+      "docs/guide/en/index.md": "# Guide\n\nUse `中文示例` as sample text.\n",
+      "docs/guide/zh-CN/index.md": "# 指南\n\n使用示例文本。\n",
+    }),
+  );
+  expect(result.ok).toBe(true);
+  expect(result.violations).toEqual([]);
 });
