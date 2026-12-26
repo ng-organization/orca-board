@@ -1,6 +1,16 @@
 import { expect, it } from "vitest";
 import type { I18nViolation, ParsedMessageEntry } from "./ast-inspect.ts";
+import {
+  PROGRAM_NAME_EXCEPTIONS,
+  checkForbiddenProgramNames,
+} from "./ui-copy-program-names.ts";
 import { checkPairedUiCopyEntries } from "./ui-copy-rules.ts";
+import {
+  SLOT_LENGTH_EXCEPTIONS,
+  checkSlotLengthLimits,
+  type SlotCategory,
+  type SlotLengthException,
+} from "./ui-copy-slot-limits.ts";
 
 function makeSingleEntry(file: string, line: number, key: string, text: string): ParsedMessageEntry {
   return {
@@ -115,4 +125,161 @@ it("英文 Mark ... as seen 跨句边界：分号隔开的跨句长提示不误�
     },
   ]);
   expect(clean).toEqual([]);
+});
+
+it("小位置字数检查：超长 button、header、locked_readonly 均报红", () => {
+  const registeredSlots: Readonly<Record<string, SlotCategory>> = {
+    "demo.button": "button",
+    "demo.header": "header",
+    "demo.locked": "locked_readonly",
+  };
+  const zhMap = new Map([
+    ["demo.button", makeSingleEntry("zh.ts", 1, "demo.button", "正在生成新的配对码请稍等")],
+    ["demo.header", makeSingleEntry("zh.ts", 2, "demo.header", "请输入密码以批准这条命令执行")],
+    [
+      "demo.locked",
+      makeSingleEntry(
+        "zh.ts",
+        3,
+        "demo.locked",
+        "审批框里包含了主目录路径，看板无法完整显示，请回到终端里亲自批准这条命令",
+      ),
+    ],
+  ]);
+  const enMap = new Map([
+    ["demo.button", makeSingleEntry("en.ts", 1, "demo.button", "Generating a brand new pairing code now")],
+    ["demo.header", makeSingleEntry("en.ts", 2, "demo.header", "Enter your password to approve this command execution")],
+    [
+      "demo.locked",
+      makeSingleEntry(
+        "en.ts",
+        3,
+        "demo.locked",
+        "The approval box contains a home directory path so the board cannot approve it here; approve in its terminal.",
+      ),
+    ],
+  ]);
+  const violations: I18nViolation[] = [];
+  checkSlotLengthLimits(zhMap, enMap, violations, { registeredSlots, exceptions: {} });
+  const msg = violations.map((v) => v.message).join("\n");
+  expect(msg).toContain("demo.button");
+  expect(msg).toContain("demo.header");
+  expect(msg).toContain("demo.locked");
+});
+
+it("字数例外单向棘轮：再长就红、低于登记值就红、改短进上限没删例外也红", () => {
+  const registeredSlots: Readonly<Record<string, SlotCategory>> = {
+    "demo.button": "button",
+  };
+  const exceptions: Readonly<Record<string, SlotLengthException>> = {
+    "demo.button": {
+      category: "button",
+      reasonKind: "pending_fix",
+      reason: "测试待修例外",
+      issue: "#1622",
+      currentZhLen: 9,
+      currentEnLen: 24,
+    },
+  };
+  const runDemo = (zh: string, en: string): readonly I18nViolation[] => {
+    const zhMap = new Map([["demo.button", makeSingleEntry("zh.ts", 1, "demo.button", zh)]]);
+    const enMap = new Map([["demo.button", makeSingleEntry("en.ts", 1, "demo.button", en)]]);
+    const list: I18nViolation[] = [];
+    checkSlotLengthLimits(zhMap, enMap, list, { registeredSlots, exceptions });
+    return list;
+  };
+
+  expect(runDemo("一二三四五六七八九十", "123456789012345678901234").map((v) => v.message).join("\n")).toContain("只许变短");
+  expect(runDemo("一二三四五六七八九", "12345678901234567890123").map((v) => v.message).join("\n")).toContain("已缩短");
+  expect(runDemo("确定", "OK").map((v) => v.message).join("\n")).toContain("请删除多余例外");
+  expect(runDemo("一二三四五六七八九", "123456789012345678901234")).toEqual([]);
+});
+
+it("字数例外理由类型：pending_fix 缺单号报红，intentional 允许无单号", () => {
+  const registeredSlots: Readonly<Record<string, SlotCategory>> = {
+    "demo.pending": "button",
+    "demo.intentional": "button",
+  };
+  const missingIssueEntry: SlotLengthException = {
+    category: "button",
+    reasonKind: "pending_fix",
+    reason: "漏填单号",
+    issue: "#1622",
+    currentZhLen: 9,
+    currentEnLen: 22,
+  };
+  Object.defineProperty(missingIssueEntry, "issue", { value: "", enumerable: true });
+  const exceptions: Readonly<Record<string, SlotLengthException>> = {
+    "demo.pending": missingIssueEntry,
+    "demo.intentional": {
+      category: "button",
+      reasonKind: "intentional",
+      reason: "故意保留",
+    },
+  };
+  const zhMap = new Map([
+    ["demo.pending", makeSingleEntry("zh.ts", 1, "demo.pending", "一二三四五六七八九")],
+    ["demo.intentional", makeSingleEntry("zh.ts", 2, "demo.intentional", "一二三四五六七八九")],
+  ]);
+  const enMap = new Map([
+    ["demo.pending", makeSingleEntry("en.ts", 1, "demo.pending", "1234567890123456789012")],
+    ["demo.intentional", makeSingleEntry("en.ts", 2, "demo.intentional", "1234567890123456789012")],
+  ]);
+  const violations: I18nViolation[] = [];
+  checkSlotLengthLimits(zhMap, enMap, violations, { registeredSlots, exceptions });
+  expect(violations).toHaveLength(1);
+  expect(violations[0]?.message).toContain("demo.pending");
+  expect(violations[0]?.message).toContain("pending_fix");
+});
+
+it("程序名禁入界面：orca run / herdr-core / mcp__ 报红，cli.* 与 errors.askpass.* 放行，混入未登记程序名仍报红", () => {
+  const violations = runPairCheck([
+    { key: "board.leak_run", zh: "请运行 orca run 启动", en: "Run orca run" },
+    { key: "board.leak_hc", zh: "连接 herdr-core 失败", en: "Failed to reach herdr-core" },
+    { key: "board.leak_mcp", zh: "调用 mcp__tool 出错", en: "Error calling mcp__tool" },
+    { key: "cli.help_run", zh: "用法：orca run", en: "Usage: orca run" },
+    { key: "errors.askpass.demo", zh: "请启动 orca serve", en: "Start orca serve" },
+    {
+      key: "board.pairing_tips_body",
+      zh: "运行 orca pair，或检查 herdr-core 状态",
+      en: "Run orca pair or check herdr-core",
+    },
+  ]);
+  const msg = violations.map((v) => v.message).join("\n");
+  expect(msg).toContain("board.leak_run");
+  expect(msg).toContain("board.leak_hc");
+  expect(msg).toContain("board.leak_mcp");
+  expect(msg).not.toContain("cli.help_run");
+  expect(msg).not.toContain("errors.askpass.demo");
+  expect(msg).toContain("board.pairing_tips_body");
+  expect(msg).toContain("herdr-core");
+  expect(msg).not.toContain('"orca pair"');
+});
+
+it("删掉现有例外表条目会让真实词条变红（锁定关键例外存在）", () => {
+  const slotWithoutAskpass = Object.fromEntries(
+    Object.entries(SLOT_LENGTH_EXCEPTIONS).filter(([key]) => key !== "questions.askpass_title"),
+  );
+  const zhSlot = new Map([
+    ["questions.askpass_title", makeSingleEntry("zh.ts", 1, "questions.askpass_title", "输入密码批准命令")],
+  ]);
+  const enSlot = new Map([
+    ["questions.askpass_title", makeSingleEntry("en.ts", 1, "questions.askpass_title", "Enter password to approve command")],
+  ]);
+  const slotViolations: I18nViolation[] = [];
+  checkSlotLengthLimits(zhSlot, enSlot, slotViolations, { exceptions: slotWithoutAskpass });
+  expect(slotViolations.map((v) => v.message).join("\n")).toContain("questions.askpass_title");
+
+  const progWithoutEmptyBody = Object.fromEntries(
+    Object.entries(PROGRAM_NAME_EXCEPTIONS).filter(([key]) => key !== "board.empty_body"),
+  );
+  const zhProg = new Map([
+    ["board.empty_body", makeSingleEntry("zh.ts", 1, "board.empty_body", "在 herdr-core 里启动")],
+  ]);
+  const enProg = new Map([
+    ["board.empty_body", makeSingleEntry("en.ts", 1, "board.empty_body", "Start in herdr-core")],
+  ]);
+  const progViolations: I18nViolation[] = [];
+  checkForbiddenProgramNames(zhProg, enProg, progViolations, { exceptions: progWithoutEmptyBody });
+  expect(progViolations.map((v) => v.message).join("\n")).toContain("board.empty_body");
 });
