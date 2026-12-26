@@ -490,3 +490,23 @@ export function createQueueFakeGithub(script: QueueScript): QueueFakeGithub {
     },
   };
 }
+
+/**
+ * 假 gh 外面再套一层，由 `body` 决定回什么。`body` 里拿得到：fs、args、run()（照原样跑里面那个假 gh）、answer(结果)、
+ * seen(名字)（这是第几次，从 0 数）。记号只追加、只看大小，不会读到写了一半的。
+ */
+export function wrapGh(github: FakeGithub, body: readonly string[]): string {
+  const wrapped = `${github.command}-wrapped`;
+  writeFileSync(wrapped, [
+    `#!${process.execPath}`,
+    `const { spawnSync } = require("node:child_process");`,
+    `const fs = require("node:fs");`,
+    `const args = process.argv.slice(2);`,
+    `const run = () => spawnSync(${JSON.stringify(github.command)}, args, { encoding: "utf8" });`,
+    `const answer = (res) => { process.stdout.write(res.stdout); process.stderr.write(res.stderr); process.exitCode = res.status; };`,
+    `const seen = (name) => { const mark = __filename + "." + name; const n = fs.existsSync(mark) ? fs.statSync(mark).size : 0; fs.appendFileSync(mark, "x"); return n; };`,
+    `const reply = () => { ${body.join("\n")} };`,
+    `reply();`,
+  ].join("\n"), { encoding: "utf8", mode: 0o755 });
+  return wrapped;
+}
