@@ -10,7 +10,7 @@ import { createOrcaRule } from "../core/rule-creator.ts";
 type MessageId = "noUnjustifiedTestModifier";
 
 const GUARDED_MODIFIERS = new Set(["skipIf", "runIf", "todo", "fails"]);
-const GUARDED_OPTION_MODIFIERS = new Set(["todo", "fails"]);
+const GUARDED_OPTION_MODIFIERS = new Set(["skip", "todo", "fails"]);
 
 function checkModifierOptionObject(
   obj: TSESTree.ObjectExpression,
@@ -29,7 +29,7 @@ function checkModifierOptionObject(
     if (modifier === null || !GUARDED_OPTION_MODIFIERS.has(modifier)) {
       continue;
     }
-    if (prop.value.type !== AST_NODE_TYPES.Literal || prop.value.value !== true) {
+    if (prop.value.type === AST_NODE_TYPES.Literal && prop.value.value === false) {
       continue;
     }
     const hasReason =

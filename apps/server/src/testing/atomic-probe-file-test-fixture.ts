@@ -149,19 +149,43 @@ interface ExecScopeState {
   hasExec: boolean;
 }
 
-function collectIdentifiers(node: AstNode | null | undefined, out: Set<string>): void {
-  if (node === null || node === undefined || node.type === "TemplateLiteral") return;
-  if (node.type === "Identifier") {
-    const name = strProp(node, "name");
-    if (name !== "") out.add(name);
+function collectPathExprs(
+  node: AstNode | null | undefined,
+  textOf: (n: AstNode | null | undefined) => string,
+  out: Set<string>,
+  allowTemplate: boolean,
+): void {
+  if (node === null || node === undefined) return;
+  if (node.type === "TemplateLiteral") {
+    if (!allowTemplate) return;
+    for (const expr of asList(node["expressions"])) {
+      collectPathExprs(expr, textOf, out, true);
+    }
+    return;
+  }
+  if (node.type === "Identifier" || node.type === "MemberExpression") {
+    const expr = textOf(node);
+    if (expr !== "") out.add(expr);
+    return;
+  }
+  if (node.type === "CallExpression") {
+    const expr = textOf(node);
+    if (expr !== "") out.add(expr);
+    for (const arg of asList(node["arguments"])) {
+      collectPathExprs(arg, textOf, out, false);
+    }
     return;
   }
   for (const child of childrenOf(node)) {
-    collectIdentifiers(child, out);
+    collectPathExprs(child, textOf, out, allowTemplate);
   }
 }
 
-function recordAlias(node: AstNode, aliases: Map<string, Set<string>>): void {
+function recordAlias(
+  node: AstNode,
+  textOf: (n: AstNode | null | undefined) => string,
+  aliases: Map<string, Set<string>>,
+): void {
   if (node.type !== "VariableDeclarator") return;
   const id = nodeProp(node, "id");
   const init = nodeProp(node, "init");
@@ -169,11 +193,11 @@ function recordAlias(node: AstNode, aliases: Map<string, Set<string>>): void {
   const name = strProp(id, "name");
   if (name === "") return;
   const refs = aliases.get(name) ?? new Set<string>();
-  collectIdentifiers(init, refs);
+  collectPathExprs(init, textOf, refs, false);
   aliases.set(name, refs);
 }
 
-function expandExecArgIds(initial: ReadonlySet<string>, aliases: ReadonlyMap<string, ReadonlySet<string>>): Set<string> {
+function expandExecArgExprs(initial: ReadonlySet<string>, aliases: ReadonlyMap<string, ReadonlySet<string>>): Set<string> {
   const expanded = new Set<string>(initial);
   const queue = [...initial];
   while (queue.length > 0) {
@@ -205,8 +229,8 @@ function directExecFileWrites({ file, src }: SourceFile, body: readonly AstNode[
     const { name } = calleeOf(n);
     if (EXEC_CALLEE_RE.test(name)) {
       state.hasExec = true;
-      collectIdentifiers(args[0], state.execArgIds);
-      collectIdentifiers(args[1], state.execArgIds);
+      collectPathExprs(args[0], textOf, state.execArgIds, true);
+      collectPathExprs(args[1], textOf, state.execArgIds, false);
     }
     if (/^rename(?:Sync)?$/u.test(name)) {
       const source = textOf(args[0]);
@@ -231,11 +255,11 @@ function directExecFileWrites({ file, src }: SourceFile, body: readonly AstNode[
       const inner = checkScope(childrenOf(n));
       if (inner.hasExec) {
         state.hasExec = true;
-        for (const id of inner.execArgIds) state.execArgIds.add(id);
+        for (const expr of inner.execArgIds) state.execArgIds.add(expr);
       }
       return;
     }
-    if (n.type === "VariableDeclarator") recordAlias(n, state.aliases);
+    if (n.type === "VariableDeclarator") recordAlias(n, textOf, state.aliases);
     if (n.type === "CallExpression") collectCall(n, state);
     for (const c of childrenOf(n)) checkNode(c, state);
   };
@@ -251,10 +275,10 @@ function directExecFileWrites({ file, src }: SourceFile, body: readonly AstNode[
     };
     for (const n of nodes) checkNode(n, state);
     if (!state.hasExec) return { hasExec: false, execArgIds: state.execArgIds };
-    const reachedExecIds = expandExecArgIds(state.execArgIds, state.aliases);
+    const reachedExecExprs = expandExecArgExprs(state.execArgIds, state.aliases);
     for (const write of state.writes) {
       if (isRenamedAfter(state.renames, write.target, write.node.start)) continue;
-      if (!write.executable && !state.chmods.has(write.target) && !reachedExecIds.has(write.target)) continue;
+      if (!write.executable && !state.chmods.has(write.target) && !reachedExecExprs.has(write.target)) continue;
       problems.push({
         file,
         line: lineOf(src, write.node.start),
@@ -263,7 +287,7 @@ function directExecFileWrites({ file, src }: SourceFile, body: readonly AstNode[
         message: `this writes executable file ${write.target} in place before executing it: ${FIX}`,
       });
     }
-    return { hasExec: true, execArgIds: state.execArgIds };
+    return { hasExec: true, execArgIds: reachedExecExprs };
   };
 
   checkScope(body);
