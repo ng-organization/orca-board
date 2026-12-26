@@ -1,4 +1,5 @@
 import {
+  AgentIdSchema,
   LIAISON_ROLE_ID,
   ORCA_SLOTS_DOC_NAME,
   OrcaSlotsDocSchema,
@@ -17,6 +18,7 @@ import type { ServerLogger } from "../adapters/logger.ts";
 import type { GitRunner } from "../adapters/project-resolver-git.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
+import type { BackgroundWaitTracker } from "./background-wait-tracker.ts";
 import type { BoardService } from "./board-service.ts";
 import { isAwaitingAnswer, tagEntryToAnswer } from "./work-group-asks.ts";
 import type { DesktopRegistryPath } from "./work-group-desktop-registry.ts";
@@ -33,6 +35,7 @@ import {
   detectDeadOrErroredLeads,
   detectStalledLeads,
 } from "./work-group-supervisor-detectors.ts";
+import { findLeadTerminal, isLeadWaitingOnBackground } from "./work-group-supervisor-quota.ts";
 import {
   checkAndRelaunchQuotaLead,
   readQuotaOutputOutcome,
@@ -55,6 +58,7 @@ export interface SupervisorScanDeps extends QuotaScanDeps {
   readonly limits: OrchestrationLimits;
   readonly mainAheadWatches: readonly MainAheadWatchEntry[];
   readonly seenHeadByWatchId: Map<string, string>;
+  readonly backgroundWaitTracker: BackgroundWaitTracker;
   readonly runGit?: GitRunner;
   readonly now: () => Date;
 }
@@ -117,12 +121,53 @@ function collectReportNotices(
   return { notices, heldKeys };
 }
 
+function collectWaitingBackgroundGroupIds(params: {
+  readonly deps: SupervisorScanDeps;
+  readonly rosters: readonly WorkGroupRosterDoc[];
+  readonly terminals: readonly HerdrTerminal[];
+  readonly machineCtx: MachineLookupContext;
+  readonly nowMs: number;
+}): ReadonlySet<string> {
+  const waiting = new Set<string>();
+  const matchesRef = (address: string, leadTerminalId: string): boolean =>
+    sameTerminalRef(address, leadTerminalId, params.machineCtx);
+  for (const roster of params.rosters) {
+    const lead = findLeadTerminal(params.terminals, roster.leadTerminalId, matchesRef);
+    if (lead === undefined || lead.state !== "live") continue;
+    const resolved = resolveTerminalRef(roster.leadTerminalId, params.machineCtx);
+    const parsedAgentId = AgentIdSchema.safeParse(resolved.terminalId);
+    if (!parsedAgentId.success) continue;
+    if (lead.records === undefined) {
+      const state = lead.status?.state;
+      if (state === "done" || state === "error" || state === "blocked") {
+        params.deps.logger.warn("supervisor_lead_background_records_unavailable", {
+          groupId: roster.groupId,
+          leadTerminalId: roster.leadTerminalId,
+          leadAddress: lead.address,
+        });
+      }
+      continue;
+    }
+    const waitingByTracker = params.deps.backgroundWaitTracker.evaluate(parsedAgentId.data, lead);
+    if (isLeadWaitingOnBackground({
+      lead,
+      waitingByTracker,
+      backgroundWaitMinutes: params.deps.limits.backgroundWaitMinutes,
+      nowMs: params.nowMs,
+    })) {
+      waiting.add(roster.groupId);
+    }
+  }
+  return waiting;
+}
+
 async function scanQuotaNotices(params: {
   readonly deps: SupervisorScanDeps;
   readonly rosters: readonly WorkGroupRosterDoc[];
   readonly inboxes: ReadonlyMap<WorkGroupRosterDoc["groupId"], readonly WorkGroupInboxEntry[]>;
   readonly terminals: readonly HerdrTerminal[];
   readonly machineCtx: MachineLookupContext;
+  readonly waitingBackgroundGroupIds: ReadonlySet<string>;
   readonly nowMs: number;
   readonly nowIso: string;
 }): Promise<{
@@ -146,6 +191,7 @@ async function scanQuotaNotices(params: {
       terminals: params.terminals,
       machineCtx: params.machineCtx,
       getQuotaOutcome,
+      waitingForBackground: params.waitingBackgroundGroupIds.has(roster.groupId),
       nowMs: params.nowMs,
       nowIso: params.nowIso,
     });
@@ -164,6 +210,7 @@ function collectHealthAndStallNotices(params: {
   readonly slots: readonly { readonly scope: string; readonly holders: readonly { readonly holder: string }[] }[];
   readonly handledQuotaGroupIds: ReadonlySet<string>;
   readonly relaunchedGroupIds: ReadonlySet<string>;
+  readonly waitingBackgroundGroupIds: ReadonlySet<string>;
   readonly nowMs: number;
   readonly nowIso: string;
 }): SupervisorNotice[] {
@@ -183,6 +230,7 @@ function collectHealthAndStallNotices(params: {
   const stallRosters = activeRosters.filter((r) => !params.handledQuotaGroupIds.has(r.groupId));
   for (const stall of detectStalledLeads({
     rosters: stallRosters, terminals: params.terminals, slots: params.slots,
+    waitingBackgroundGroupIds: params.waitingBackgroundGroupIds,
     limits: { stallMinutes: params.deps.limits.stallMinutes }, nowMs: params.nowMs, matchesRef,
   })) {
     notices.push({
@@ -226,13 +274,15 @@ async function collectScanNotices(
   const inboxes = await readGroupInboxes(deps.herdrClient, rosters);
   // 趁收件箱刚读出来就算：查额度、重起负责人可能很久，等做完再问占位还等不等，正式那句可能已经到了，手里这份旧占位会被错报出去。
   const reports = collectReportNotices(deps.herdrClient, rosters, inboxes);
-  const quotaScan = await scanQuotaNotices({ deps, rosters, inboxes, terminals: listed.terminals, machineCtx, nowMs, nowIso });
+  const waitingBackgroundGroupIds = collectWaitingBackgroundGroupIds({ deps, rosters, terminals: listed.terminals, machineCtx, nowMs });
+  const quotaScan = await scanQuotaNotices({ deps, rosters, inboxes, terminals: listed.terminals, machineCtx, waitingBackgroundGroupIds, nowMs, nowIso });
   const notices: SupervisorNotice[] = [
     ...reports.notices,
     ...quotaScan.notices,
     ...collectHealthAndStallNotices({
       deps, rosters, terminals: listed.terminals, machineCtx, slots: slotsDoc.value?.scopes ?? [],
-      handledQuotaGroupIds: quotaScan.handledQuotaGroupIds, relaunchedGroupIds: quotaScan.relaunchedGroupIds, nowMs, nowIso,
+      handledQuotaGroupIds: quotaScan.handledQuotaGroupIds, relaunchedGroupIds: quotaScan.relaunchedGroupIds,
+      waitingBackgroundGroupIds, nowMs, nowIso,
     }),
     ...(options.includeMainAhead ? await scanMainAheadNotices(deps, nowIso) : []),
   ];

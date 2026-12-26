@@ -24,6 +24,7 @@ import type { QuotaService } from "./quota-service.ts";
 import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
 import type { AccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
+import { BackgroundWaitTracker } from "./background-wait-tracker.ts";
 import { DeliveredReportMarks } from "./work-group-inbox-read.ts";
 import { LiaisonBacklog } from "./work-group-liaison-backlog.ts";
 import { findLeadTerminal } from "./work-group-supervisor-quota.ts";
@@ -156,6 +157,7 @@ export class WorkGroupSupervisor {
         nowMs: () => now().getTime(),
       }),
       seenHeadByWatchId: new Map<string, string>(),
+      backgroundWaitTracker: new BackgroundWaitTracker(),
       ...(options.runGit !== undefined ? { runGit: options.runGit } : {}),
       logger: options.logger,
       now,

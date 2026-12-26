@@ -221,6 +221,7 @@ export async function checkAndRelaunchQuotaLead(params: {
   readonly terminals: readonly HerdrTerminal[];
   readonly machineCtx: MachineLookupContext;
   readonly getQuotaOutcome: () => Promise<QuotaReadOutcome>;
+  readonly waitingForBackground?: boolean;
   readonly nowMs: number;
   readonly nowIso: string;
 }): Promise<LeadQuotaCheckOutcome> {
@@ -243,6 +244,7 @@ export async function checkAndRelaunchQuotaLead(params: {
       ? { readScreen: (readParams) => readTerminalScreenSafely(deps.herdrClient, readParams) }
       : {}),
     ...(quotaOutput !== undefined ? { quotaOutput } : {}),
+    ...(params.waitingForBackground !== undefined ? { waitingForBackground: params.waitingForBackground } : {}),
   });
   if (!verdict.exhausted) return NO_QUOTA_ACTION;
   const resolved = resolveLeadRoleAndProgram(roster, lead, deps);
