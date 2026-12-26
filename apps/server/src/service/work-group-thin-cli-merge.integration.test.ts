@@ -243,3 +243,16 @@ it("验收：thin-cli 设了 NODE_USE_ENV_PROXY 时，等合并的请求跟原�
   expect.soft(proxied).toEqual([`${direct.apiUrl}/work-groups/${GROUP}/merge`]);
   expect.soft(merged.code, merged.stderr).toBe(0);
 });
+
+it("验收：thin-cli 连接还没建起来就超时，请求没发出去，不说中途断开", async () => {
+  const preload = [
+    'const net = require("node:net");',
+    "net.Socket.prototype.connect = function () {",
+    '  process.nextTick(() => { this.destroy(Object.assign(new Error("connect ETIMEDOUT"), { code: "ETIMEDOUT", syscall: "connect" })); });',
+    "  return this;",
+    "};",
+  ].join("\n");
+  const down = await runThinWithPreload("http://127.0.0.1:9/api", ["work-group", "merge", "--group-id", GROUP, "--pr", "42"], preload);
+  expect.soft(down.code).not.toBe(0);
+  expect.soft(down.stderr).not.toMatch(/mid-flight|already accepted/iu);
+});

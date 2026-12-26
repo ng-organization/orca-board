@@ -1,5 +1,6 @@
 // 验收打回的测试（#1958）。后台什么时候回话由后台说了算，命令端不能抢在前面掐断。
 import { createServer, type Server, type ServerResponse } from "node:http";
+import { Socket } from "node:net";
 import { BearerTokenSchema, contract } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
 import { callContractProcedure } from "./client.ts";
@@ -16,6 +17,7 @@ const cleanups: (() => Promise<void>)[] = [];
 
 afterEach(async () => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   while (cleanups.length > 0) await cleanups.pop()?.();
 });
 
@@ -83,4 +85,19 @@ it("中途断线：不叫人退避重试，说清不知道后台收没收下，�
   expect.soft(error.detail).toMatch(/不知道|无法确认|不确定|未知/u);
   // 上一次送被移出队列也会在收件箱留一条 orca:merge，只有这次送之后的记录才算数。
   expect.soft(error.detail).toMatch(/之后|以后/u);
+});
+
+it("连接还没建起来就失败（系统的连接超时、握手时被重置）：请求一个字节没发出去，报连不上，不说中途断开", async () => {
+  for (const code of ["ETIMEDOUT", "ECONNRESET"]) {
+    vi.spyOn(Socket.prototype, "connect").mockImplementation(function (this: Socket): Socket {
+      process.nextTick(() => { this.destroy(Object.assign(new Error(`connect ${code}`), { code, syscall: "connect" })); });
+      return this;
+    });
+    const result = await callContractProcedure(
+      { router: contract, apiBaseUrl: "http://127.0.0.1:9/api", token: TOKEN },
+      ["workGroups", "merge"], { groupId: GROUP, pr: 42, wait: true },
+    );
+    expect.soft(result, code).toMatchObject({ ok: false, failure: { envelope: { error: { detailKey: "cli.error.backend_not_running" } } } });
+    vi.restoreAllMocks();
+  }
 });
