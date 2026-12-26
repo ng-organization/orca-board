@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
 import { parseJson } from "@orca-board/contract";
@@ -59,7 +59,10 @@ function installDelayedGit(root: string, targetFolder: string, { holdMs = 1_500,
     .replaceAll("__ARM__", () => JSON.stringify(armFile))
     .replaceAll("__LOG__", () => JSON.stringify(callLog))
     .replaceAll("__REAL_GIT__", () => JSON.stringify(realGit));
-  writeFileSync(join(binDir, "git"), source, { encoding: "utf8", mode: 0o755 });
+  const target = join(binDir, "git");
+  const tmp = `${target}.${String(process.pid)}.tmp`;
+  writeFileSync(tmp, source, { encoding: "utf8", mode: 0o755 });
+  renameSync(tmp, target);
   vi.stubEnv("PATH", [binDir, process.env["PATH"] ?? ""].join(delimiter));
   return {
     arm(): void {
