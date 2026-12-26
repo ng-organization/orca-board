@@ -7,6 +7,7 @@ import { expect, vi } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort, HerdrExecResult, HerdrStatus, HerdrTerminal, RemoteExecParams } from "../adapters/herdr-types.ts";
 import { createLocalFileSliceReader, type FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
+export type { FileSliceReaderPort };
 import { createNoopLogger } from "../adapters/logger.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import { FakeHerdrClient, boxMachine, createClock } from "./board-service-agent-writes-test-fixture.ts";
@@ -51,6 +52,7 @@ function buildClaudeTerminal(address: string, cwd: string, nowMs: number): Herdr
 interface TranscriptReads {
   started: number;
   tailReads: number;
+  rangeReads: number;
   inFlight: number;
 }
 
@@ -63,11 +65,16 @@ export interface TranscriptBoard {
   readonly currentAgent: () => AgentSummary;
 }
 
-function countReads(reads: TranscriptReads): FileSliceReaderPort {
-  const reader = createLocalFileSliceReader();
-  const counted = async <T>(work: Promise<T>, isTail = false): Promise<T> => {
+function countReads(
+  reads: TranscriptReads,
+  wrapReader?: (reader: FileSliceReaderPort) => FileSliceReaderPort,
+): FileSliceReaderPort {
+  const baseReader = createLocalFileSliceReader();
+  const reader = wrapReader !== undefined ? wrapReader(baseReader) : baseReader;
+  const counted = async <T>(work: Promise<T>, kind: "other" | "tail" | "range" = "other"): Promise<T> => {
     reads.started += 1;
-    if (isTail) reads.tailReads += 1;
+    if (kind === "tail") reads.tailReads += 1;
+    if (kind === "range") reads.rangeReads += 1;
     reads.inFlight += 1;
     try {
       return await work;
@@ -77,20 +84,26 @@ function countReads(reads: TranscriptReads): FileSliceReaderPort {
   };
   return {
     statFile: (filePath) => counted(reader.statFile(filePath)),
-    readRange: (filePath, offsetBytes, maxBytes) => counted(reader.readRange(filePath, offsetBytes, maxBytes)),
-    readTail: (filePath, maxBytes) => counted(reader.readTail(filePath, maxBytes), true),
+    readRange: (filePath, offsetBytes, maxBytes) => counted(reader.readRange(filePath, offsetBytes, maxBytes), "range"),
+    readTail: (filePath, maxBytes) => counted(reader.readTail(filePath, maxBytes), "tail"),
   };
+}
+
+export interface TranscriptBoardOptions {
+  readonly remote?: boolean;
+  readonly initialRecords?: readonly Readonly<Record<string, unknown>>[];
+  readonly wrapReader?: (reader: FileSliceReaderPort) => FileSliceReaderPort;
 }
 
 export async function startBoardWithTranscript(
   locate: (filePath: string) => LocateMode,
-  options?: { readonly remote?: boolean; readonly initialRecords?: readonly Readonly<Record<string, unknown>>[] },
+  options?: TranscriptBoardOptions,
 ): Promise<TranscriptBoard> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-turn-starter-unit-")));
   cleanups.push(() => { rmSync(root, { recursive: true, force: true }); });
   const filePath = join(root, "session.jsonl");
   const clock = createClock();
-  const reads: TranscriptReads = { started: 0, tailReads: 0, inFlight: 0 };
+  const reads: TranscriptReads = { started: 0, tailReads: 0, rangeReads: 0, inFlight: 0 };
   const seed = options?.initialRecords ?? [
     { type: "user", timestamp: new Date(clock.ms - 30_000).toISOString(), message: { role: "user", content: "Start waiting" } },
     { type: "assistant", timestamp: new Date(clock.ms - 25_000).toISOString(), message: { role: "assistant", content: "Ready" } },
@@ -146,7 +159,7 @@ export async function startBoardWithTranscript(
         });
       },
     },
-    localFileReader: countReads(reads),
+    localFileReader: countReads(reads, options?.wrapReader),
     activityThrottleMs: 0,
     crashedAgentRetentionHours: 24,
     machinePollIntervalMs: 60_000,
@@ -166,6 +179,7 @@ type Records = Readonly<Record<string, HerdrStatus>>;
 
 export interface Liaison {
   readonly report: (state: "working" | "done", records: Records) => Promise<void>;
+  readonly pollOnce: () => Promise<void>;
   readonly readTranscript: () => Promise<void>;
   readonly status: () => AgentSummary["status"];
   readonly write: (record: Readonly<Record<string, unknown>>) => void;
@@ -182,7 +196,7 @@ export interface Liaison {
 
 export async function startLiaison(
   locate: () => LocateMode = () => "located",
-  options?: { readonly remote?: boolean; readonly initialRecords?: readonly Readonly<Record<string, unknown>>[] },
+  options?: TranscriptBoardOptions,
 ): Promise<Liaison> {
   const env = await startBoardWithTranscript(locate, options);
   const { board, herdr, clock, filePath, reads, currentAgent } = env;
@@ -211,6 +225,7 @@ export async function startLiaison(
   await readTranscript();
   return {
     report,
+    pollOnce: () => board.pollMachinesOnce(),
     readTranscript,
     status: () => currentAgent().status,
     write,
