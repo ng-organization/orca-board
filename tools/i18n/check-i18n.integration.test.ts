@@ -34,7 +34,7 @@ function typecheckVirtualSnippet(snippet: string): readonly string[] {
 }
 
 it("真实仓库当前词典通过 checkI18n", async () => {
-  const result = await checkI18n(createDefaultSource(REPO_ROOT));
+  const result = await checkI18n(createDefaultSource(REPO_ROOT), { checkDeadKeys: true });
   expect(result.ok).toBe(true);
   expect(result.featureFileCount).toBeGreaterThanOrEqual(2);
   expect(result.violations).toEqual([]);
