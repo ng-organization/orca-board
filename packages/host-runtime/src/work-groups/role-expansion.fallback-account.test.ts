@@ -40,6 +40,36 @@ it.each([
   expect(await accountsOf(lines)).toEqual({ parent: PARENT_ACCOUNTS, child });
 });
 
+it("父备选未写 ai_program 时按主配置程序判断：子角色同名备选换程序丢弃账号，写回同程序保留账号", () => {
+  const rows = {
+    parent_role: {
+      ai_program: "agy",
+      fallbacks: {
+        inherited_prog: { order: 1, account_alias: ["acct-a", "acct-b"] },
+        kept_same_prog: { order: 2, account_alias: ["acct-a", "acct-b"] },
+      },
+    },
+    child_role: {
+      extends: "parent_role",
+      fallbacks: {
+        inherited_prog: { order: 1, ai_program: "claude_code" },
+        kept_same_prog: { order: 2, ai_program: "agy" },
+      },
+    },
+  };
+  const expanded = expandRoleInheritance({ rows, fieldOrigins: new Map(), rowOrigins: new Map() });
+  expect(expanded.rows["parent_role"]?.["fallbacks"]).toMatchObject({
+    inherited_prog: { account_alias: ["acct-a", "acct-b"] },
+    kept_same_prog: { account_alias: ["acct-a", "acct-b"] },
+  });
+  expect(expanded.rows["child_role"]?.["fallbacks"]).toMatchObject({
+    kept_same_prog: { account_alias: ["acct-a", "acct-b"] },
+  });
+  const childFallbacks: unknown = expanded.rows["child_role"]?.["fallbacks"];
+  const changed: unknown = typeof childFallbacks === "object" && childFallbacks !== null ? Reflect.get(childFallbacks, "inherited_prog") : undefined;
+  expect(typeof changed === "object" && changed !== null ? Reflect.get(changed, "account_alias") : undefined).toBeUndefined();
+});
+
 // 验收测试：`command_sandbox` 开关能开在谁身上（标准 2，和标准 9 里「给 read_only 一起开、别的角色也能开、旁审跟着开」）。
 
 const LOCAL = "/virtual/command-sandbox/orchestration.toml";

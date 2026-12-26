@@ -48,7 +48,7 @@ describe("看到的角色设置", () => {
   });
 
   it.each([
-    "Use /review first.", "tool@1.2.3", "先跑 /review，再合", "docs/adr/0033 和 ./tools/x/y", "read / write / run", "https://example.com/a/b", "审查/验收",
+    "Use /review first.", "tool@1.2.3", "tool@1.2.34", "先跑 /review，再合", "docs/adr/0033 和 ./tools/x/y", "read / write / run", "https://example.com/a/b", "审查/验收",
   ])("%s：不算私密，照常显示", async (text) => {
     const view = await readOk(makeSettingsDirs(`[roles.lead]\nsummary = ${JSON.stringify(text)}\n`));
     expect(markedPaths(view)).toEqual([]);

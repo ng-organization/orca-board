@@ -4,6 +4,7 @@ import {
   extractClaudeConversationOwnerFromContent,
   extractClaudeOwnerMessageFromRecord,
   extractClaudeOwnerTextFromContent,
+  extractClaudeQueuedHumanText,
   extractClaudeSkillLoadNameFromContent,
   getClaudeRecordContent,
   isAgyOwnerStep,
@@ -125,6 +126,18 @@ describe("Claude Code queued owner-message rules", () => {
     expect(
       extractClaudeOwnerMessageFromRecord({ ...queuedEnqueue, isSidechain: true }),
     ).toBeNull();
+  });
+
+  it("extractClaudeQueuedHumanText filters task-notification and local-command wrappers while unwrapping slash commands", () => {
+    expect(
+      extractClaudeQueuedHumanText("<task-notification><status>done</status></task-notification>"),
+    ).toBeNull();
+    expect(
+      extractClaudeQueuedHumanText("<local-command-stdout>ok</local-command-stdout>"),
+    ).toBeNull();
+    expect(
+      extractClaudeQueuedHumanText("<command-name>/review</command-name><command-args>now</command-args>"),
+    ).toBe("/review now");
   });
 });
 
