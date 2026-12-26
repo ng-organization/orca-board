@@ -313,7 +313,12 @@ export function parsePrePushUpdates(stdinText: string): readonly PrePushUpdate[]
 
 export type KillChildGroupOutcome =
   | { readonly ok: true }
-  | { readonly ok: false; readonly reason: string; readonly error: unknown };
+  | {
+      readonly ok: false;
+      readonly scope: "child" | "group";
+      readonly reason: string;
+      readonly error: unknown;
+    };
 
 export interface KillChildGroupDeps {
   readonly signal?: (target: number, sig: NodeJS.Signals) => void;
@@ -326,12 +331,42 @@ function formatKillError(err: unknown): string {
   return code !== undefined && !message.includes(code) ? `${code}: ${message}` : message;
 }
 
+function trySignalProcessGroup(
+  pid: number | undefined,
+  platform: NodeJS.Platform,
+  signal: (target: number, sig: NodeJS.Signals) => void,
+): { readonly done: true } | { readonly done: false; readonly groupError: unknown } {
+  if (pid === undefined || platform === "win32") return { done: false, groupError: null };
+  try {
+    signal(-pid, "SIGKILL");
+    return { done: true };
+  } catch (err: unknown) {
+    if (getErrorCode(err) === "ESRCH") return { done: true };
+    return { done: false, groupError: err };
+  }
+}
+
+function buildChildKillFailure(groupError: unknown, childError: unknown): KillChildGroupOutcome {
+  const groupCode = groupError === null ? undefined : getErrorCode(groupError);
+  const childCode = getErrorCode(childError);
+  const detail =
+    groupError !== null && groupCode !== childCode
+      ? `group: ${formatKillError(groupError)}; child: ${formatKillError(childError)}`
+      : formatKillError(childError);
+  return {
+    ok: false,
+    scope: "child",
+    reason: `failed to kill child process (${detail})`,
+    error: childError,
+  };
+}
+
 /**
- * 收掉独立成组的子进程（及其后代）。
- * - `ESRCH` 表示整组已退完。
- * - `EPERM` 在 macOS 上既可能是子进程刚退掉还没被回收，也可能是真没权限收；
- *   先退回去单收子进程，单收仍失败（非 `ESRCH`）时返回原因，不悄悄当成收好了。
- * - 其他错误同样先退回单收，无论单收是否成功都返回原因，不吞掉错误。
+ * Kills a detached child process group (and its descendants).
+ * - `ESRCH` means the group has already exited.
+ * - `EPERM` on macOS can mean either a recently exited zombie group or a real permission error;
+ *   fall back to killing the child directly, and report failure if that also fails.
+ * - Other errors also fall back to killing the child directly, and are still reported as failures.
  */
 export function killChildProcessGroup(
   pid: number | undefined,
@@ -340,33 +375,21 @@ export function killChildProcessGroup(
 ): KillChildGroupOutcome {
   const signal = deps.signal ?? process.kill.bind(process);
   const platform = deps.platform ?? process.platform;
-  let groupError: unknown = null;
-  if (pid !== undefined && platform !== "win32") {
-    try {
-      signal(-pid, "SIGKILL");
-      return { ok: true };
-    } catch (err: unknown) {
-      if (getErrorCode(err) === "ESRCH") return { ok: true };
-      groupError = err;
-    }
-  }
+  const groupResult = trySignalProcessGroup(pid, platform, signal);
+  if (groupResult.done) return { ok: true };
+  const { groupError } = groupResult;
   try {
     fallbackKill();
   } catch (err: unknown) {
     if (getErrorCode(err) !== "ESRCH") {
-      const groupCode = groupError === null ? undefined : getErrorCode(groupError);
-      const childCode = getErrorCode(err);
-      const detail =
-        groupError !== null && groupCode !== childCode
-          ? `进程组：${formatKillError(groupError)}；子进程：${formatKillError(err)}`
-          : formatKillError(err);
-      return { ok: false, reason: `无法收掉子进程（${detail}）`, error: err };
+      return buildChildKillFailure(groupError, err);
     }
   }
   if (groupError !== null && getErrorCode(groupError) !== "EPERM") {
     return {
       ok: false,
-      reason: `无法收掉进程组（${formatKillError(groupError)}）；已退回单收子进程`,
+      scope: "group",
+      reason: `failed to kill process group (${formatKillError(groupError)}); fell back to child kill`,
       error: groupError,
     };
   }

@@ -115,10 +115,14 @@ export function runGhVisibilityCommand(params: {
       clearTimeout(timer);
       resolvePromise(outcome);
     };
+    const formatKillFailure = (killRes: { readonly scope: "child" | "group"; readonly reason: string }): string =>
+      killRes.scope === "child"
+        ? `无法收掉子进程（${killRes.reason}）`
+        : `无法收掉进程组（${killRes.reason}）`;
     const timer = setTimeout(() => {
       const killRes = killChildProcessGroup(child.pid, () => { child.kill("SIGKILL"); });
       const baseReason = `查询仓库可见性超时（${String(params.timeoutMs)}ms）`;
-      finish({ ok: false, reason: killRes.ok ? baseReason : `${baseReason}；${killRes.reason}` });
+      finish({ ok: false, reason: killRes.ok ? baseReason : `${baseReason}；${formatKillFailure(killRes)}` });
     }, params.timeoutMs);
 
     child.stdout.on("data", (chunk: Buffer) => {
@@ -127,7 +131,7 @@ export function runGhVisibilityCommand(params: {
       if (totalBytes > MAX_VISIBILITY_STDOUT_BYTES) {
         const killRes = killChildProcessGroup(child.pid, () => { child.kill("SIGKILL"); });
         const baseReason = "gh 输出超过大小上限";
-        finish({ ok: false, reason: killRes.ok ? baseReason : `${baseReason}；${killRes.reason}` });
+        finish({ ok: false, reason: killRes.ok ? baseReason : `${baseReason}；${formatKillFailure(killRes)}` });
         return;
       }
       chunks.push(chunk);

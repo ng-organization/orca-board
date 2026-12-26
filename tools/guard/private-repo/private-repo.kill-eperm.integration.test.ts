@@ -22,32 +22,20 @@ import { checkPrivateGitHubPushTarget, runGhVisibilityCommand } from "./private-
 const FAKE_PID = 42_001;
 
 function errno(code: string, message: string): NodeJS.ErrnoException {
-  const err = new Error(message) as NodeJS.ErrnoException;
-  err.code = code;
-  return err;
+  return Object.assign(new Error(message), { code });
 }
 
-function createFakeChild(killImpl: (signal?: NodeJS.Signals) => boolean): {
-  readonly child: EventEmitter & {
-    readonly pid: number;
-    readonly stdout: PassThrough;
-    readonly kill: ReturnType<typeof vi.fn>;
-  };
-  readonly killSpy: ReturnType<typeof vi.fn>;
-} {
-  const child = new EventEmitter() as EventEmitter & {
-    pid: number;
-    stdout: PassThrough;
-    kill: ReturnType<typeof vi.fn>;
-  };
+function createFakeChild(killImpl: (signal?: NodeJS.Signals) => boolean) {
   const killSpy = vi.fn(killImpl);
-  child.pid = FAKE_PID;
-  child.stdout = new PassThrough();
-  child.kill = killSpy;
+  const child = Object.assign(new EventEmitter(), {
+    pid: FAKE_PID,
+    stdout: new PassThrough(),
+    kill: killSpy,
+  });
   return { child, killSpy };
 }
 
-function spyProcessGroupKill(errorToThrow: NodeJS.ErrnoException): ReturnType<typeof vi.spyOn> {
+function spyProcessGroupKill(errorToThrow: NodeJS.ErrnoException) {
   const realKill = process.kill.bind(process);
   return vi.spyOn(process, "kill").mockImplementation((pid: number, signal?: string | number) => {
     if (pid === -FAKE_PID) {
@@ -126,11 +114,7 @@ it("收进程组报 EPERM 且单收子进程也报 EPERM：不放行，且把无
 
   expect(killSpy).toHaveBeenCalledWith("SIGKILL");
   expect(outcome.ok).toBe(false);
-  if (!outcome.ok) {
-    expect(outcome.reason).toContain("查询仓库可见性超时（25ms）");
-    expect(outcome.reason).toContain("EPERM");
-    expect(outcome.reason).toContain("无法收掉");
-  }
+  expect(outcome).toHaveProperty("reason", expect.stringMatching(/查询仓库可见性超时（25ms）.*无法收掉.*EPERM/u));
 });
 
 it("收进程组报 EACCES：不吞掉，退回单收并把原因写明", async () => {
@@ -148,10 +132,7 @@ it("收进程组报 EACCES：不吞掉，退回单收并把原因写明", async 
 
   expect(killSpy).toHaveBeenCalledWith("SIGKILL");
   expect(outcome.ok).toBe(false);
-  if (!outcome.ok) {
-    expect(outcome.reason).toContain("查询仓库可见性超时（25ms）");
-    expect(outcome.reason).toContain("EACCES");
-  }
+  expect(outcome).toHaveProperty("reason", expect.stringMatching(/查询仓库可见性超时（25ms）.*EACCES/u));
 });
 
 it("checkPrivateGitHubPushTarget 遇到收进程组报 EPERM：仍判定为不可确认私有（不放行）", async () => {
@@ -171,8 +152,5 @@ it("checkPrivateGitHubPushTarget 遇到收进程组报 EPERM：仍判定为不�
   });
 
   expect(outcome.isPrivate).toBe(false);
-  if (!outcome.isPrivate) {
-    expect(outcome.reason).toContain("查询仓库可见性超时（25ms）");
-    expect(outcome.reason).toContain("EPERM");
-  }
+  expect(outcome).toHaveProperty("reason", expect.stringMatching(/查询仓库可见性超时（25ms）.*EPERM/u));
 });

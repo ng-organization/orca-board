@@ -22,35 +22,21 @@ import { runRemoteQuery } from "./git-remote-query.ts";
 const FAKE_PID = 42_002;
 
 function errno(code: string, message: string): NodeJS.ErrnoException {
-  const err = new Error(message) as NodeJS.ErrnoException;
-  err.code = code;
-  return err;
+  return Object.assign(new Error(message), { code });
 }
 
-function createFakeChild(killImpl: (signal?: NodeJS.Signals) => boolean): {
-  readonly child: EventEmitter & {
-    readonly pid: number;
-    readonly stdout: PassThrough;
-    readonly stderr: PassThrough;
-    readonly kill: ReturnType<typeof vi.fn>;
-  };
-  readonly killSpy: ReturnType<typeof vi.fn>;
-} {
-  const child = new EventEmitter() as EventEmitter & {
-    pid: number;
-    stdout: PassThrough;
-    stderr: PassThrough;
-    kill: ReturnType<typeof vi.fn>;
-  };
+function createFakeChild(killImpl: (signal?: NodeJS.Signals) => boolean) {
   const killSpy = vi.fn(killImpl);
-  child.pid = FAKE_PID;
-  child.stdout = new PassThrough();
-  child.stderr = new PassThrough();
-  child.kill = killSpy;
+  const child = Object.assign(new EventEmitter(), {
+    pid: FAKE_PID,
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    kill: killSpy,
+  });
   return { child, killSpy };
 }
 
-function spyProcessGroupKill(errorToThrow: NodeJS.ErrnoException): ReturnType<typeof vi.spyOn> {
+function spyProcessGroupKill(errorToThrow: NodeJS.ErrnoException) {
   const realKill = process.kill.bind(process);
   return vi.spyOn(process, "kill").mockImplementation((pid: number, signal?: string | number) => {
     if (pid === -FAKE_PID) {
@@ -112,7 +98,7 @@ it("超时收进程组报 EPERM 且单收子进程也报 EPERM：写明 EPERM，
   expect(res.exitCode).toBeNull();
   expect(res.timedOut).toBe(true);
   expect(res.stderr).toContain("EPERM");
-  expect(res.stderr).toContain("无法收掉");
+  expect(res.stderr).toContain("failed to kill child process");
 });
 
 it("超时收进程组报 EACCES：退回单收且写明 EACCES，不悄悄吞掉", async () => {

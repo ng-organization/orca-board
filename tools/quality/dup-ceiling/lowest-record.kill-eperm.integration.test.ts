@@ -22,38 +22,22 @@ import { readLowestRecord } from "./lowest-record.ts";
 const FAKE_PID = 42_003;
 
 function errno(code: string, message: string): NodeJS.ErrnoException {
-  const err = new Error(message) as NodeJS.ErrnoException;
-  err.code = code;
-  return err;
+  return Object.assign(new Error(message), { code });
 }
 
-function createFakeChild(killImpl: (signal?: NodeJS.Signals) => boolean): {
-  readonly child: EventEmitter & {
-    readonly pid: number;
-    readonly stdin: PassThrough;
-    readonly stdout: PassThrough;
-    readonly stderr: PassThrough;
-    readonly kill: ReturnType<typeof vi.fn>;
-  };
-  readonly killSpy: ReturnType<typeof vi.fn>;
-} {
-  const child = new EventEmitter() as EventEmitter & {
-    pid: number;
-    stdin: PassThrough;
-    stdout: PassThrough;
-    stderr: PassThrough;
-    kill: ReturnType<typeof vi.fn>;
-  };
+function createFakeChild(killImpl: (signal?: NodeJS.Signals) => boolean) {
   const killSpy = vi.fn(killImpl);
-  child.pid = FAKE_PID;
-  child.stdin = new PassThrough();
-  child.stdout = new PassThrough();
-  child.stderr = new PassThrough();
-  child.kill = killSpy;
+  const child = Object.assign(new EventEmitter(), {
+    pid: FAKE_PID,
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    kill: killSpy,
+  });
   return { child, killSpy };
 }
 
-function spyProcessGroupKill(errorToThrow: NodeJS.ErrnoException): ReturnType<typeof vi.spyOn> {
+function spyProcessGroupKill(errorToThrow: NodeJS.ErrnoException) {
   const realKill = process.kill.bind(process);
   return vi.spyOn(process, "kill").mockImplementation((pid: number, signal?: string | number) => {
     if (pid === -FAKE_PID) {
@@ -80,10 +64,7 @@ it("超时收进程组报 EPERM、单收子进程成功：退回单收且照样�
 
   expect(killGroupSpy).toHaveBeenCalledWith(-FAKE_PID, "SIGKILL");
   expect(killSpy).toHaveBeenCalledWith("SIGKILL");
-  expect(reading.ok).toBe(false);
-  if (!reading.ok) {
-    expect(reading.kind).toBe("timeout");
-  }
+  expect(reading).toMatchObject({ ok: false, kind: "timeout" });
 });
 
 it("超时收进程组报 EPERM 且单收子进程也报 EPERM：写明 EPERM，不悄悄吞掉", async () => {
@@ -96,12 +77,8 @@ it("超时收进程组报 EPERM 且单收子进程也报 EPERM：写明 EPERM，
   const reading = await readLowestRecord({ cwd: ".", timeoutMs: 25 });
 
   expect(killSpy).toHaveBeenCalledWith("SIGKILL");
-  expect(reading.ok).toBe(false);
-  if (!reading.ok) {
-    expect(reading.kind).toBe("timeout");
-    expect(reading.reason).toContain("EPERM");
-    expect(reading.reason).toContain("无法收掉");
-  }
+  expect(reading).toMatchObject({ ok: false, kind: "timeout" });
+  expect(reading).toHaveProperty("reason", expect.stringMatching(/无法收掉.*EPERM/u));
 });
 
 it("超时收进程组报 EACCES：不崩溃，退回单收并写明 EACCES", async () => {
@@ -112,9 +89,6 @@ it("超时收进程组报 EACCES：不崩溃，退回单收并写明 EACCES", as
   const reading = await readLowestRecord({ cwd: ".", timeoutMs: 25 });
 
   expect(killSpy).toHaveBeenCalledWith("SIGKILL");
-  expect(reading.ok).toBe(false);
-  if (!reading.ok) {
-    expect(reading.kind).toBe("timeout");
-    expect(reading.reason).toContain("EACCES");
-  }
+  expect(reading).toMatchObject({ ok: false, kind: "timeout" });
+  expect(reading).toHaveProperty("reason", expect.stringContaining("EACCES"));
 });
