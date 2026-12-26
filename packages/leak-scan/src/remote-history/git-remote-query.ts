@@ -36,6 +36,7 @@ export interface RemoteQueryResult {
   readonly stdout: string;
   /** May quote the remote URL (and credentials in it): print only {@link washGitMessage} of it. */
   readonly stderr: string;
+  readonly cleanupError?: string;
 }
 
 function buildQueryArgs(query: RemoteQuery): readonly string[] {
@@ -109,6 +110,7 @@ export function runRemoteQuery(params: {
     const stopForwarding = killGroupOnSignal(child);
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
+    let cleanupError: string | undefined;
     const finish = (exitCode: number | null, timedOut = false): void => {
       params.deadline.removeEventListener("abort", onDeadline);
       stopForwarding();
@@ -117,11 +119,15 @@ export function runRemoteQuery(params: {
         timedOut,
         stdout: Buffer.concat(stdout).toString("utf8"),
         stderr: Buffer.concat(stderr).toString("utf8"),
+        ...(cleanupError !== undefined ? { cleanupError } : {}),
       });
     };
     const onDeadline = (): void => {
       const killRes = killProcessGroup(child);
-      if (!killRes.ok) stderr.push(Buffer.from(`\n${killRes.reason}\n`, "utf8"));
+      if (!killRes.ok) {
+        cleanupError = killRes.reason;
+        stderr.push(Buffer.from(`\n${killRes.reason}\n`, "utf8"));
+      }
       finish(null, true);
     };
     params.deadline.addEventListener("abort", onDeadline);

@@ -90,8 +90,6 @@ export function isVerifiedPrivateRepoResponse(
   return { isPrivate: true, repo: target.canonical };
 }
 
-
-
 export function runGhVisibilityCommand(params: {
   readonly ghBin: string;
   readonly args: readonly string[];
