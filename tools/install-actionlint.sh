@@ -22,11 +22,13 @@ fi
 
 # shellcheck source=ci-guards/checksum/verify-sha256.sh
 source "$repo_root/tools/ci-guards/checksum/verify-sha256.sh"
+# shellcheck source=ci-guards/checksum/download-with-retry.sh
+source "$repo_root/tools/ci-guards/checksum/download-with-retry.sh"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 file="actionlint_${VERSION}_${arch}.tar.gz"
-curl -fsSL -o "$tmp/$file" "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/${file}"
+download_with_retry "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/${file}" "$tmp/$file" "$file"
 verify_sha256 "$sum" "$tmp/$file"
 tar -xzf "$tmp/$file" -C "$tmp" actionlint
 mkdir -p "$dest"
