@@ -266,6 +266,7 @@ async function findClipViolations(scopeSelector: string, page: Page): Promise<re
       if (text.length === 0) continue;
       const style = getComputedStyle(el);
       if (style.visibility === "hidden" || style.display === "none") continue;
+      if (el.classList.contains("sr-only") && rect.width <= 1.5 && rect.height <= 1.5) continue;
       const clipsX = style.overflowX === "hidden" || style.overflowX === "clip";
       if (clipsX && el.scrollWidth > el.clientWidth + 1) {
         if (style.textOverflow !== "ellipsis") {
@@ -284,6 +285,42 @@ async function findClipViolations(scopeSelector: string, page: Page): Promise<re
   return z.array(ClipViolationSchema).parse(raw);
 }
 
+async function expectVisibleStaleHintStillChecked(page: Page, deviceId: string): Promise<void> {
+  const row = page.getByTestId(`device-row-${deviceId}`);
+  const hint = row.locator('p > span[aria-hidden="true"]').first();
+  const srOnly = row.locator("p > span.sr-only").first();
+  await hint.waitFor({ state: "visible", ...ACTION_TIMEOUT });
+  expect(await srOnly.count()).toBe(1);
+  const hintText = (await hint.innerText()).replace(/\s+/gu, " ").trim();
+  expect(hintText.length).toBeGreaterThan(0);
+
+  const hintSelector = `[data-testid="device-row-${deviceId}"] p > span[aria-hidden="true"]`;
+  const prevStyle = z.string().nullable().parse(
+    await page.evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(hintSelector)});
+      if (el === null) return null;
+      const prev = el.getAttribute("style");
+      el.style.display = "inline-block";
+      el.style.width = "16px";
+      el.style.overflowX = "hidden";
+      el.style.whiteSpace = "nowrap";
+      return prev;
+    })()`),
+  );
+  try {
+    const violations = await findClipViolations('[data-testid="devices-view"]', page);
+    expect(violations.some((v) => v.text === hintText && v.reason === "被切断且没有省略号")).toBe(true);
+  } finally {
+    await page.evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(hintSelector)});
+      if (el === null) return;
+      const prev = ${JSON.stringify(prevStyle)};
+      if (prev === null) el.removeAttribute("style");
+      else el.setAttribute("style", prev);
+    })()`);
+  }
+}
+
 describe.each(VIEWPORTS)("#2023 手机浏览器 $label 触屏测量", (viewport) => {
   describe.each(LOCALES)("语言 %s", (locale) => {
     it("设备页：按钮与状态同行、不重叠、撤掉弹窗与页内按钮热区到 44×44、字不被切断且页面不横滚", LONG_TIMEOUT, async () => {
@@ -293,6 +330,7 @@ describe.each(VIEWPORTS)("#2023 手机浏览器 $label 触屏测量", (viewport)
 
         await expectNoHorizontalScroll(page, `设备页 ${viewport.label} ${locale}`);
         expect(await findClipViolations('[data-testid="devices-view"]', page)).toEqual([]);
+        await expectVisibleStaleHintStillChecked(page, DEVICES.stalePushId);
 
         const currentRow = page.getByTestId(`device-row-${DEVICES.currentId}`);
         const stalePushRow = page.getByTestId(`device-row-${DEVICES.stalePushId}`);
