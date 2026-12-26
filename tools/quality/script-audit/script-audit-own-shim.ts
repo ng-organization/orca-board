@@ -89,16 +89,18 @@ function unquoteShellSingle(literal: string): string {
   return literal.slice(1, -1).replaceAll("'\\''", "'");
 }
 
-function parseBashBin(content: string): string | null {
+function parseBashBin(
+  content: string,
+): { readonly ok: true; readonly bashBin: string } | { readonly ok: false; readonly reason: string } {
   const firstNewline = content.indexOf("\n");
   const firstLine = firstNewline === -1 ? content : content.slice(0, firstNewline);
-  if (!firstLine.startsWith("#!")) return null;
+  if (!firstLine.startsWith("#!")) return { ok: false, reason: "missing_shebang" };
   const bashBin = firstLine.slice(2);
   try {
     assertValidShebangBinary(bashBin);
-    return bashBin;
+    return { ok: true, bashBin };
   } catch {
-    return null;
+    return { ok: false, reason: "invalid_bash_bin" };
   }
 }
 
@@ -107,8 +109,9 @@ function extractRenderParams(
   filePath: string,
   content: string,
 ): { readonly ok: true; readonly params: LauncherRenderParams } | { readonly ok: false; readonly detail: string } {
-  const bashBin = parseBashBin(content);
-  if (bashBin === null) return { ok: false, detail: "文件头的 bash 路径不对" };
+  const parsedBash = parseBashBin(content);
+  if (!parsedBash.ok) return { ok: false, detail: "文件头的 bash 路径不对" };
+  const { bashBin } = parsedBash;
 
   const match = ENV_BLOCK_REGEXES[kind].exec(content);
   if (match === null) return { ok: false, detail: "内容与安装脚本生成的不同" };
@@ -158,14 +161,18 @@ function renderExpectedLauncher(kind: ShimKind, params: LauncherRenderParams): s
   return kind === "git" ? renderGitLauncherScript(params) : renderGhLauncherScript(params);
 }
 
-async function readCandidateContent(filePath: string): Promise<string | "too_large"> {
+type CandidateContent =
+  | { readonly kind: "ok"; readonly content: string }
+  | { readonly kind: "too_large" };
+
+async function readCandidateContent(filePath: string): Promise<CandidateContent> {
   const handle = await open(filePath, "r");
   try {
     const info = await handle.stat();
-    if (!info.isFile() || info.size > MAX_SHIM_FILE_BYTES) return "too_large";
+    if (!info.isFile() || info.size > MAX_SHIM_FILE_BYTES) return { kind: "too_large" };
     const buffer = Buffer.alloc(info.size);
     const { bytesRead } = await handle.read(buffer, 0, info.size, 0);
-    return buffer.subarray(0, bytesRead).toString("utf8");
+    return { kind: "ok", content: buffer.subarray(0, bytesRead).toString("utf8") };
   } finally {
     await handle.close();
   }
@@ -205,15 +212,16 @@ export function createOwnShimVerifier(): (
     if (kind === null) return { kind: "not_shim" };
     signal?.throwIfAborted();
 
-    let content: string | "too_large";
+    let loaded: CandidateContent;
     try {
-      content = await readCandidateContent(script.path);
+      loaded = await readCandidateContent(script.path);
     } catch (err: unknown) {
       return tampered(`读取替身失败（${formatUnknownError(err)}）`);
     }
-    if (content === "too_large") {
+    if (loaded.kind === "too_large") {
       return SHIM_ENV_MARKER_RE.test(script.headLines.join("\n")) ? tampered("文件过大") : { kind: "not_shim" };
     }
+    const { content } = loaded;
     if (!SHIM_ENV_MARKER_RE.test(content)) return { kind: "not_shim" };
 
     const extracted = extractRenderParams(kind, script.path, content);
