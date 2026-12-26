@@ -47,6 +47,7 @@ interface ProxyActionOptions {
 interface CompositionState {
   isComposing: boolean;
   blurredWhileComposing: boolean;
+  discardingComposition: boolean;
   justCommitted: string | null;
   // Already encoded with sticky Ctrl state at compositionend time; only sent verbatim or discarded.
   queuedEncoded: string | null;
@@ -60,6 +61,7 @@ function createInitialCompositionState(): CompositionState {
   return {
     isComposing: false,
     blurredWhileComposing: false,
+    discardingComposition: false,
     justCommitted: null,
     queuedEncoded: null,
     queuedDelayMs: 0,
@@ -264,7 +266,9 @@ function useTerminalProxyEvents(
       armQueuedTimer(state, optsRef, localElRef);
     };
     const onDiscard = (): void => {
+      const dropPendingEnd = state.isComposing || state.discardingComposition;
       discardCompositionState(state, localElRef.current);
+      state.discardingComposition = dropPendingEnd;
     };
     discardListeners.add(onDiscard);
     doc.addEventListener("pointerdown", onPointerDown, true);
@@ -324,6 +328,7 @@ function useTerminalProxyEvents(
     const state = stateRef.current;
     state.isComposing = true;
     state.blurredWhileComposing = false;
+    state.discardingComposition = false;
     state.justCommitted = null;
   };
 
@@ -334,8 +339,10 @@ function useTerminalProxyEvents(
     const committed = el.value.length > 0 ? el.value : typeof rawData === "string" ? rawData : "";
     el.value = "";
     const blurredBeforeEnd = state.blurredWhileComposing || el.ownerDocument.activeElement !== el;
+    const wasDiscarded = state.discardingComposition;
     state.isComposing = false;
     state.blurredWhileComposing = false;
+    state.discardingComposition = false;
     if (opts.disabled || committed.length === 0) return;
 
     // Duplicate input events only fire in the same turn; clear justCommitted on a microtask.
@@ -343,6 +350,7 @@ function useTerminalProxyEvents(
     queueMicrotask(() => {
       if (state.justCommitted === committed) state.justCommitted = null;
     });
+    if (wasDiscarded) return;
 
     if (!canSendToElement(state, optsRef.current, localElRef.current)) {
       clearElementValue(localElRef.current);

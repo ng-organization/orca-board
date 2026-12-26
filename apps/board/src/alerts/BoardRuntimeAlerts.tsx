@@ -54,6 +54,13 @@ export interface BoardRuntimeAlertsResult {
   readonly pageAlertStackNode: ReactElement | null;
 }
 
+function isManualTerminalOpen(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.querySelector('[data-testid="conversation-view"] [data-testid="conversation-subpage-back"]') !== null
+  );
+}
+
 function findAgentById(
   projects: readonly ProjectGroup[],
   agentId: AgentId,
@@ -167,13 +174,13 @@ export function useBoardRuntimeAlerts(
 
   const openAgentById = useCallback(
     (agentId: AgentId): void => {
-      discardHeldTerminalComposition();
+      if (agentId !== currentVisibleAgentId) discardHeldTerminalComposition();
       onClearMainPage();
       const matched = findAgentById(boardStore.getSnapshot().projects, agentId);
       if (matched !== null) onSelectAgent(matched);
       else onSelectAgentById(agentId);
     },
-    [boardStore, onClearMainPage, onSelectAgent, onSelectAgentById],
+    [boardStore, currentVisibleAgentId, onClearMainPage, onSelectAgent, onSelectAgentById],
   );
 
   useQuestionFocusEndsOnLeave(currentVisibleAgentId);
@@ -187,6 +194,10 @@ export function useBoardRuntimeAlerts(
     onOverviewAlertLanding,
     onInitialPickupSettled: handleInitialPickupSettled,
     onNavigateTarget: (target, route) => {
+      // Discard before followAlert triggers showLatest and leaves manual terminal mode.
+      if (target.agentId !== currentVisibleAgentId || (target.focus === "waiting" && isManualTerminalOpen())) {
+        discardHeldTerminalComposition();
+      }
       questionFocus.followAlert(target);
       openAgentById(target.agentId);
       dispatchAlertOpenedReport(apiBundle, target.agentId, route);
