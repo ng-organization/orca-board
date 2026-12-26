@@ -132,6 +132,7 @@ async function checkPairedFeatureModule(
   source: I18nCheckSource,
   allZhKeys: Map<string, ParsedMessageEntry>,
   allEnKeys: Map<string, ParsedMessageEntry>,
+  includeRepoRatchets: boolean,
   violations: I18nViolation[],
 ): Promise<void> {
   const [zhRaw, enRaw] = await Promise.all([
@@ -151,7 +152,7 @@ async function checkPairedFeatureModule(
   const enMod = parseDictionaryModule(enPath, FileTextSchema.parse(enRaw), keyPrefix);
   violations.push(...zhMod.violations, ...enMod.violations);
   compareFeatureEntries(zhMod.entries, enMod.entries, zhPath, enPath, violations);
-  checkPairedUiCopyEntries(zhMod.entries, enMod.entries, violations);
+  checkPairedUiCopyEntries(zhMod.entries, enMod.entries, violations, { includeRepoRatchets });
   for (const [key, entry] of zhMod.entries.entries()) {
     const prev = allZhKeys.get(key);
     if (prev !== undefined) {
@@ -236,6 +237,7 @@ export async function checkI18n(
   await checkIndexAggregation(`${ZH_DIR_PREFIX}index.ts`, zhFeatures, source, violations);
   await checkIndexAggregation(`${EN_DIR_PREFIX}index.ts`, enFeatures, source, violations);
 
+  const checkDeadKeys = options?.checkDeadKeys === true;
   const pairedFeatures = pairFeatureNames(zhFeatures, enFeatures, violations);
   const allZhKeys = new Map<string, ParsedMessageEntry>();
   const allEnKeys = new Map<string, ParsedMessageEntry>();
@@ -243,10 +245,19 @@ export async function checkI18n(
     const zhPath = zhFeatures.get(feature);
     const enPath = enFeatures.get(feature);
     if (zhPath !== undefined && enPath !== undefined) {
-      await checkPairedFeatureModule(feature, zhPath, enPath, source, allZhKeys, allEnKeys, violations);
+      await checkPairedFeatureModule(
+        feature,
+        zhPath,
+        enPath,
+        source,
+        allZhKeys,
+        allEnKeys,
+        checkDeadKeys,
+        violations,
+      );
     }
   }
-  if (options?.checkDeadKeys === true) {
+  if (checkDeadKeys) {
     checkSlotDeadKeys(allZhKeys, allEnKeys, violations);
     checkProgramNameDeadKeys(allZhKeys, allEnKeys, violations);
   }

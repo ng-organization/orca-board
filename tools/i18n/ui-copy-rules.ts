@@ -159,6 +159,7 @@ export function checkPairedUiCopyEntries(
   zhEntries: ReadonlyMap<string, ParsedMessageEntry>,
   enEntries: ReadonlyMap<string, ParsedMessageEntry>,
   violations: I18nViolation[],
+  options?: { readonly includeRepoRatchets?: boolean },
 ): void {
   for (const zhEntry of zhEntries.values()) {
     checkZhEntry(zhEntry, violations);
@@ -166,6 +167,8 @@ export function checkPairedUiCopyEntries(
   for (const enEntry of enEntries.values()) {
     checkEnEntry(enEntry, violations);
   }
-  checkSlotLengthLimits(zhEntries, enEntries, violations);
-  checkForbiddenProgramNames(zhEntries, enEntries, violations);
+  if (options?.includeRepoRatchets !== false) {
+    checkSlotLengthLimits(zhEntries, enEntries, violations);
+    checkForbiddenProgramNames(zhEntries, enEntries, violations);
+  }
 }
