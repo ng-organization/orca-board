@@ -60,9 +60,7 @@ describe("#1854 负责人可配置到开发设备，对接和调度照旧锁在�
   it("对接写到别的设备时配置照旧报错，且默认机器解析仍回 m1", () => {
     const result = RoleTableSchema.safeParse(withRole("liaison", { machine: "build-box" }));
     expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.error.issues.map((i) => i.message).join(" ")).toMatch(/\bm1\b/u);
-    }
+    expect(result.error?.issues.map((i) => i.message).join(" ") ?? "").toMatch(/\bm1\b/u);
 
     const fallbackResult = RoleTableSchema.safeParse(
       withRole("liaison", { fallbacks: [{ id: "dev_alt", order: 1, machine: "build-box" }] }),
@@ -77,9 +75,7 @@ describe("#1854 负责人可配置到开发设备，对接和调度照旧锁在�
   it("调度写到别的设备时配置照旧报错，且默认机器解析仍回 m1", () => {
     const result = RoleTableSchema.safeParse(withRole("dispatcher", { machine: "build-box" }));
     expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.error.issues.map((i) => i.message).join(" ")).toMatch(/\bm1\b/u);
-    }
+    expect(result.error?.issues.map((i) => i.message).join(" ") ?? "").toMatch(/\bm1\b/u);
 
     const fallbackResult = RoleTableSchema.safeParse(
       withRole("dispatcher", { fallbacks: [{ id: "dev_alt", order: 1, machine: "build-box" }] }),

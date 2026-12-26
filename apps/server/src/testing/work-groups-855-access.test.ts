@@ -12,7 +12,7 @@ afterEach(runCleanups);
 /** 说明「须在主控机 m1」；\b 防组号随机后缀里碰巧出现的 m1 误中。 */
 const NAMES_MASTER = /\bm1\b/u;
 const CAPTAIN_ROLE = [
-  "[roles.captain]", "layer = 2", 'display_name = "Captain"', 'summary = "Custom role that may spawn children for #855."',
+  "[roles.captain]", "layer = 1", 'display_name = "Captain"', 'summary = "Custom role that may spawn children for #855."',
   'invocation = "cli"', 'ai_program = "agy"', 'model = "gemini-4-neon-high"', "can_spawn_children = true", 'tool_policy = "read_only"', "",
   "[roles.lead]", "can_spawn_children = false", "",
 ].join("\n");
