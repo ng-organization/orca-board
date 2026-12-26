@@ -185,7 +185,7 @@
 | 纯文档只跑读文档的那组测试（#1654） | **还在** | `.github/workflows/ci.yml` 中三类测试仍跑 `decide-test-scope.ts` / `doc-reading-tests.ts`，仅第 1 片运行；照决定第 157 条不变 |
 | `pull_request` 并发去重（#1107）与僵尸 `merge_group` 清理（#1104） | **还在** | `ci.yml` 顶层 `concurrency` 仍取消同 PR 旧运行，`merge-queue-cancel-stale.yml` 仍取消失效队列运行；这两样本来就是去掉浪费，不是临时凑合 |
 | `merge_group` / `push` 跳过 `pr-guard` 和 `bug-regression`（#1107） | **还在** | `ci.yml` 中两处仍带 job 级 `if`；这两项在非 PR 事件下本来就是空转 |
-| `test-unit` / `test-integration` 各拆 2 片、`test-e2e` 6 片（#1770） | **还在** | 单机跑快顶到 10 分钟时限才拆的，跟并发上限无关；每组 14 个任务（`ci.yml` 12 + `gitleaks` + `guard`），5 组全开约 70 个任务，超出 60 台的部分短暂排队 |
+| `test-unit` / `test-integration` 各拆 2 片（#1770）、`test-e2e` 6 片（#617） | **还在** | 单元、集成是单机快顶到 10 分钟时限才拆的，`e2e` 分片是为提速，都跟并发上限无关；每组 14 个任务（`ci.yml` 12 + `gitleaks` + `guard`），5 组全开约 70 个任务，超出 60 台的部分短暂排队 |
 
 ## 考虑过的做法
 
