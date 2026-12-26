@@ -10,7 +10,6 @@ async function runCli(): Promise<void> {
   const refusedRun = refuseToRecord({ eventName: process.env["GITHUB_EVENT_NAME"], ref: process.env["GITHUB_REF"] });
   if (refusedRun !== null) throw new Error(refusedRun);
 
-  // 不看退出码：实测超过文件里的数也只是「不更低」，不许因此失败。
   const { measurement, status, error } = measureTestDup(REPO_ROOT);
   if (error !== undefined) throw error;
   if (measurement === undefined) throw new Error(`jscpd 没给出重复率（退出码 ${String(status)}）`);
