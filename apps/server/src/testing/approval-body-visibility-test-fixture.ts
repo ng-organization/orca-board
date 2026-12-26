@@ -645,23 +645,48 @@ const INSPECT_APPROVAL_DOCK_JS = String.raw`(({ questionId, noticeTestId }) => {
       let bodyTop = clip.boxContentTop;
       let bodyBottom = bodyTop + Math.max(0, pre.scrollHeight - clip.padTop - clip.padBottom);
       if (pre.getAttribute("data-fields-box") === "true") {
-        const valueNodes = [...pre.querySelectorAll(":scope > [data-field-key]")]
-          .filter((el) => el.getAttribute("data-field-key") !== "file_path")
-          .map((el) => el.querySelector("[data-field-value='true']"))
-          .filter((el) => el !== null);
-        if (valueNodes.length > 0) {
+        const fieldNodes = [...pre.querySelectorAll(":scope > [data-field-key]")].filter(
+          (el) => el.getAttribute("data-field-key") !== "file_path",
+        );
+        if (fieldNodes.length > 0) {
           let totalH = 0;
           let visH = 0;
           let unclipped = 0;
-          const lhVal = Number.parseFloat(getComputedStyle(valueNodes[0]).lineHeight) || 20.8;
-          for (const node of valueNodes) {
-            const rect = node.getBoundingClientRect();
+          let lhVal = 20.8;
+          let sawValue = false;
+          let linesLeft = 4;
+          let targetBottom = null;
+          for (const fieldNode of fieldNodes) {
+            const valNode = fieldNode.querySelector("[data-field-value='true']");
+            if (!valNode) continue;
+            const rect = valNode.getBoundingClientRect();
             const top = rect.top + pre.scrollTop + clip.ancScrollSum;
             const bottom = rect.bottom + pre.scrollTop + clip.ancScrollSum;
-            totalH += Math.max(0, bottom - top);
+            const nodeLh = Number.parseFloat(getComputedStyle(valNode).lineHeight) || 20.8;
+            if (!sawValue) {
+              lhVal = nodeLh;
+              sawValue = true;
+            }
+            const spanH = Math.max(0, bottom - top);
+            totalH += spanH;
             visH += Math.max(0, Math.min(bottom, clip.clipBottom) - Math.max(top, clip.clipTop));
             unclipped += Math.max(0, Math.min(bottom, clip.clipBottom) - top);
+            if (targetBottom === null) {
+              const spanLines = spanH / nodeLh;
+              if (spanLines >= linesLeft) {
+                targetBottom = top + linesLeft * nodeLh;
+              } else {
+                linesLeft -= spanLines;
+              }
+            }
           }
+          if (targetBottom === null) {
+            const lastRect = fieldNodes[fieldNodes.length - 1].getBoundingClientRect();
+            targetBottom = lastRect.bottom + pre.scrollTop + clip.ancScrollSum;
+          }
+          const meetsFieldsThreshold =
+            clip.clipTop <= clip.boxContentTop + 0.75 &&
+            clip.clipBottom >= Math.max(clip.boxContentTop, targetBottom) - 0.75;
           blocks.push({
             testId: pre.getAttribute("data-testid") || "question-command-text",
             lineHeight: lhVal,
@@ -672,7 +697,7 @@ const INSPECT_APPROVAL_DOCK_JS = String.raw`(({ questionId, noticeTestId }) => {
             unclippedContentSpace: unclipped,
             scrollWidth: pre.scrollWidth,
             clientWidth: pre.clientWidth,
-            meetsThreshold: evaluateThreshold(totalH, visH, lhVal),
+            meetsThreshold: meetsFieldsThreshold,
           });
           continue;
         }
