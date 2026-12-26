@@ -106,20 +106,29 @@ export class MergeMoveBook {
   /** Sends back what a move of an earlier run of the server took out. It does not go on moving. */
   async resume(): Promise<void> {
     if (this.closed) return;
-    for (const { id, repoSlug, targetPr } of (await readMergesDoc(this.deps.herdrClient)).moves ?? []) {
-      const repo = repoSlug.toLowerCase();
-      if (this.busy.has(repo)) continue;
-      this.busy.set(repo, targetPr);
-      try {
-        // Read again under the claim: the move may have ended in the meantime.
-        const move = (await readMergesDoc(this.deps.herdrClient)).moves?.find((item) => item.id === id);
-        if (move !== undefined) await this.resumeMove(move);
-      } catch (err: unknown) {
-        this.warn("work_group_merge_move_resume_failed", id, err);
-        this.scheduleResume();
-      } finally {
-        this.busy.delete(repo);
+    try {
+      for (const entry of (await readMergesDoc(this.deps.herdrClient)).moves ?? []) {
+        await this.resumeEntry(entry);
       }
+    } catch (err: unknown) {
+      this.warn("work_group_merge_move_resume_failed", "", err);
+      this.scheduleResume();
+    }
+  }
+
+  private async resumeEntry({ id, repoSlug, targetPr }: Pick<MergeMove, "id" | "repoSlug" | "targetPr">): Promise<void> {
+    const repo = repoSlug.toLowerCase();
+    if (this.busy.has(repo)) return;
+    this.busy.set(repo, targetPr);
+    try {
+      // Read again under the claim: the move may have ended in the meantime.
+      const move = (await readMergesDoc(this.deps.herdrClient)).moves?.find((item) => item.id === id);
+      if (move !== undefined) await this.resumeMove(move);
+    } catch (err: unknown) {
+      this.warn("work_group_merge_move_resume_failed", id, err);
+      this.scheduleResume();
+    } finally {
+      this.busy.delete(repo);
     }
   }
 

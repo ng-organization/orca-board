@@ -65,6 +65,18 @@ async function stillThere(ops: MergeQueueOps, prNumber: number): Promise<"queued
   return seen === "queued" || seen === "gone" ? seen : null;
 }
 
+function queuedCandidateAhead(
+  entries: readonly MergeQueueMember[],
+  targetPr: number,
+  prNumber: number,
+): MergeQueueMember | undefined {
+  const targetIdx = entries.findIndex((item) => item.prNumber === targetPr);
+  const currentIdx = entries.findIndex((item) => item.prNumber === prNumber);
+  if (currentIdx < 0 || (targetIdx >= 0 && currentIdx >= targetIdx)) return undefined;
+  const current = entries[currentIdx];
+  return current?.state === "QUEUED" ? current : undefined;
+}
+
 /** `true` when the loop may go on to the next one. */
 async function moveOne(
   ops: MergeQueueOps,
@@ -78,8 +90,8 @@ async function moveOne(
   else if (!latest.isInMergeQueue) moves.stopped = "left_queue";
   else if (latest.headRefOid.trim().toLowerCase() !== target.headRefOid.trim().toLowerCase()) moves.stopped = "head_changed";
   if (!latest.ok || moves.stopped !== null) return false;
-  const current = (latest.mergeQueueEntries ?? []).find((item) => item.prNumber === prNumber);
-  if (current?.state !== "QUEUED") return true;
+  const current = queuedCandidateAhead(latest.mergeQueueEntries ?? [], target.prNumber, prNumber);
+  if (current === undefined) return true;
   if (log !== undefined && (await log.removing(current)).kind === "not_recorded") {
     moves.stopped = "not_recorded";
     return false;
