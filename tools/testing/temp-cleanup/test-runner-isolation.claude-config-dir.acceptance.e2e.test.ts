@@ -1,15 +1,3 @@
-// #1363 验收预写：外面设的 CLAUDE_CONFIG_DIR 不许漏进测试进程，免得没写明对话目录的测试读到真对话。
-// 做法：起一次子 vitest（直接 node vitest.mjs run，用仓库自己的 vitest.config.ts，只把根目录换到沙盒），unit、integration、e2e
-//   三个 project 各跑一个同样的小测试。外面的 CLAUDE_CONFIG_DIR、XDG_DATA_HOME、XDG_CACHE_HOME、XDG_STATE_HOME 都指到沙盒里的
-//   哨兵目录（只有假内容）；小测试只把看到的值写进沙盒里的报告、自己不判，由本文件在外面核。
-// 写的时候（功能还没做）各条的红绿：
-//   标准 1 的 CLAUDE_CONFIG_DIR、标准 2、标准 3：红，都因为 CLAUDE_CONFIG_DIR 的哨兵值露了出来。
-//   标准 1 的 XDG_DATA_HOME 和 XDG_CACHE_HOME、标准 4、标准 5：绿，是护栏，防止改的时候弄坏。
-//   标准 6（埋错）判单时手工做：把 CLAUDE_CONFIG_DIR 从清除名单里去掉，标准 1、2、3 必红。
-// 防「什么都没跑到也算过」：判之前先核子 vitest 退出码 0、三个小测试都写出了完整报告，并且子 vitest 在隔离接管之前
-//   （加载配置时）确实看得到哨兵值；有一样不对，全部测试都红。
-// 安全：子 vitest 的环境从零拼，不继承本进程的 CLAUDE_CONFIG_DIR 和 HOME；单独成进程组，超时或收尾时整组杀掉；
-//   失败输出里的沙盒、仓库、家目录都换成占位符。
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -25,12 +13,10 @@ import {
 
 const PROJECTS = ["unit", "integration", "e2e"] as const;
 type Project = (typeof PROJECTS)[number];
-/** 小测试的文件名后缀，决定它归哪个 project。 */
 const PROBE_FILES: Readonly<Record<Project, string>> = { unit: "claude-dir", integration: "claude-dir.integration", e2e: "claude-dir.e2e" };
 const PROBE_FILTER = "claude-dir";
 const CHILD_TIMEOUT_MS = 18_000;
 
-// ---- 哨兵目录 ----
 
 type SentinelKey =
   | "CLAUDE_CONFIG_DIR"
@@ -41,13 +27,11 @@ type SentinelKey =
 
 interface Outside {
   readonly root: string;
-  /** 外面设的各变量和各自的哨兵值。 */
   readonly sentinels: Readonly<Record<SentinelKey, string>>;
   readonly stateHome: string;
   readonly env: Readonly<Record<string, string>>;
 }
 
-/** 外面的目录全在沙盒的 outside/ 下。各哨兵目录下放好假的对话子目录，漏进去时产品的找目录函数会把它算出来。 */
 async function createOutside(sb: Sandbox): Promise<Outside> {
   const root = join(sb.work, "outside");
   const at = (name: string): string => join(root, name);
@@ -60,7 +44,6 @@ async function createOutside(sb: Sandbox): Promise<Outside> {
     join(at("agy-swap-gemini"), "antigravity-cli"),
   ]) await mkdir(dir, { recursive: true, mode: 0o700 });
   await writeFile(join(at("claude"), "projects", "fake", "sentinel.jsonl"), '{"fake":"sentinel"}\n', "utf8");
-  // 小测试不碰看板界面：给 e2e 的预打包步骤一个占位目录，免得重打整套前端包。
   await writeFile(join(prebuiltBoard, "index.html"), "<!doctype html><title>probe</title>\n", "utf8");
   const sentinels: Readonly<Record<SentinelKey, string>> = {
     CLAUDE_CONFIG_DIR: at("claude"),
@@ -79,9 +62,7 @@ async function createOutside(sb: Sandbox): Promise<Outside> {
   return { root, sentinels, stateHome: at("state"), env };
 }
 
-// ---- 子 vitest 里的小测试（源码字符串，写进沙盒） ----
 
-/** 看一份环境：哪些变量的值正好是哨兵值，CLAUDE_CONFIG_DIR 现在是什么。测试进程和它起的子进程用同一段。 */
 function lookSource(outside: Outside): string {
   return [
     `const sentinels = ${lit(Object.values(outside.sentinels))};`,
@@ -119,7 +100,6 @@ function probeSource(outside: Outside, report: string): string {
   );
 }
 
-/** 接在子 vitest 的配置后面：加载配置时（隔离接管之前）记下外面真的传进来的值。 */
 function recordOutsideSource(outside: Outside, report: string): string {
   return [
     'import { writeFileSync as recordOutside } from "node:fs";',
@@ -128,7 +108,6 @@ function recordOutsideSource(outside: Outside, report: string): string {
   ].join("\n");
 }
 
-// ---- 报告 ----
 
 const LookSchema = z.object({ claude: z.string().nullable(), leaks: z.array(z.string()) });
 const EverywhereSchema = z.object({ self: LookSchema, childWithoutEnv: LookSchema, childWithCopiedEnv: LookSchema, roots: z.array(z.string()) });
@@ -141,17 +120,14 @@ const OutsideSeenSchema = z.record(z.string(), z.string().nullable());
 interface Scene {
   readonly sb: Sandbox;
   readonly outside: Outside;
-  /** 子 vitest 主进程的进程号。 */
   readonly pid: number;
   readonly reports: Readonly<Record<Project, Report>>;
 }
 
-/** 失败输出里不留本机路径。 */
 function scrub(sb: Sandbox, text: string): string {
   return text.replaceAll(sb.work, "<沙盒>").replaceAll(sb.shortBase, "<短目录>").replaceAll(REPO, "<仓库>").replaceAll(userInfo().homedir, "~");
 }
 
-/** 三个 project 一起跑，只认沙盒里的小测试；超时整组杀掉。 */
 function startChildVitest(scope: Scope, root: string, env: Readonly<Record<string, string>>): RunningChild {
   const args = [join(REPO, "node_modules", "vitest", "vitest.mjs"), "run", "--config", join(root, "vitest.config.mjs"), "--root", root, PROBE_FILTER];
   const child = spawn(process.execPath, args, {
@@ -166,7 +142,6 @@ function startChildVitest(scope: Scope, root: string, env: Readonly<Record<strin
     child.once("close", (code, signal) => { done({ code, signal, output }); });
   });
   const run = scope.track({ child, closed, line: () => Promise.reject(new Error("这里的小测试不往输出里报标记")) });
-  // 超时只杀得到主进程，它起的测试进程跟着整组收掉。
   child.once("exit", () => { if (child.signalCode !== null) killGroup(run); });
   return run;
 }
@@ -193,16 +168,13 @@ async function playScene(scope: Scope): Promise<Scene> {
   return { sb, outside, pid: run.child.pid, reports: { unit: await read("unit"), integration: await read("integration"), e2e: await read("e2e") } };
 }
 
-// ---- 判 ----
 
 describe("#1363 外面设的 CLAUDE_CONFIG_DIR 不漏进 unit、integration、e2e 测试", () => {
   const scope = new Scope();
-  /** 子 vitest 只起一次，六条测试共用。 */
   let played: Promise<Scene> | null = null;
   const sceneOnce = (): Promise<Scene> => (played ??= playScene(scope));
   afterAll(() => scope.dispose());
 
-  /** 每个 project 判一遍，失败时一眼看得出是哪一类测试。 */
   const inEach = <T>(scene: Scene, judge: (report: Report) => T): Record<Project, T> => ({
     unit: judge(scene.reports.unit), integration: judge(scene.reports.integration), e2e: judge(scene.reports.e2e),
   });
@@ -256,7 +228,6 @@ describe("#1363 外面设的 CLAUDE_CONFIG_DIR 不漏进 unit、integration、e2
   });
 });
 
-// ---- #1894 回归：主进程退出后，同组不占管道的子进程还在往沙盒编译缓存目录写，Scope.dispose 必须先收净进程组再删目录 ----
 
 describe("#1894 Scope.dispose 删沙盒前先停净同组晚退进程", () => {
   const strayRuns: RunningChild[] = [];
@@ -289,14 +260,12 @@ describe("#1894 Scope.dispose 删沙盒前先停净同组晚退进程", () => {
     const pidFile = join(sb.signals, "grandchild.pid");
     const readyFile = join(sb.signals, "grandchild.ready");
 
-    // 模拟 vitest-watchdog：同一进程组、stdio 全 ignore、不随主进程退出而终止，持续往 ccache 子目录建临时文件并改名。
     const grandchildCode = [
       'const fs = require("node:fs");',
       'const path = require("node:path");',
       `const dir = ${lit(cacheBucket)};`,
       `fs.mkdirSync(dir, { recursive: true });`,
       `fs.writeFileSync(${lit(pidFile)}, String(process.pid));`,
-      // 兜底自退：即使测试进程被强杀没来得及跑 afterEach，孙进程也会自己退出。
       "setTimeout(() => { process.exit(0); }, 15_000);",
       "let seq = 0;",
       "const tick = () => {",

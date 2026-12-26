@@ -1,4 +1,3 @@
-// #889 AC1 probe in the e2e project (second of two files); see board-prebuilt-probe-test-fixture.ts.
 import { expect, it } from "vitest";
 import { expectedProbeReportPath, recordPrebuiltBoardProbe } from "./board-prebuilt-probe-test-fixture.ts";
 

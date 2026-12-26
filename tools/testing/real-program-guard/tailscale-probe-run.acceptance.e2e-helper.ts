@@ -1,11 +1,3 @@
-// 验收辅助：用仓库自己的 vitest.config.ts 起一个子 vitest，跑临时写的探针测试，再把「真的」留下的记录、退出码、输出交给用例判。
-//
-// 「真的」在这里永远是本文件写的假程序，共两份：一份排在子 vitest 的 PATH 最前，一份由 ORCA_TAILSCALE_APP_BIN 指着。
-// 它们只往同一个文件记一行（自己的路径、调用方的 ORCA_HOME、参数）再失败退出。
-// 子 vitest 的环境从零拼。PATH 里除了那份假程序，只有本文件建的工具目录（node、git 这类命令的符号链接），
-// 不带 /usr/bin：就算被测的挡法漏了一层，顺着 PATH 往后找也找不到这台电脑上真装着的 tailscale。
-// 后台一律连共用的假 herdr-core（startFakeHerdrServer）；ORCA_HOME、HOME、XDG 全在 mkdtemp 建的目录里，端口用 0。
-// 子 vitest 单独成进程组，结束时整组收掉，探针起的后台不会留下来。
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
@@ -26,7 +18,6 @@ const ISOLATED_DIRS = {
   XDG_CACHE_HOME: "cache", XDG_RUNTIME_DIR: "runtime", TMPDIR: "tmp",
 } as const;
 
-/** 探针文件：文件名（放在子 vitest 根目录的 tools/ 下，后缀决定归哪个 project）→ 源码。 */
 export type ProbeFiles = Readonly<Record<string, string>>;
 
 interface ProbeTestResult {
@@ -35,14 +26,10 @@ interface ProbeTestResult {
 }
 
 export interface ProbeRunResult {
-  /** null 表示被信号杀掉；超时的不会走到这里，result 直接报错。 */
   readonly code: number | null;
   readonly output: string;
-  /** 「真的」每被执行一次一行。 */
   readonly realCalls: readonly string[];
-  /** 排在 PATH 最前的那份「真的」。 */
   readonly realPathBin: string;
-  /** ORCA_TAILSCALE_APP_BIN 指着的那份「真的」。 */
   readonly realAppBin: string;
   readonly testOf: (title: string) => ProbeTestResult;
 }
@@ -60,7 +47,6 @@ const JsonReportSchema = z.object({
   })),
 });
 
-/** 子 vitest 的配置：仓库的 vitest.config.ts 原样拿来，只换根目录，相对路径按仓库根解开。 */
 function childConfigSource(root: string): string {
   return `import { isAbsolute, resolve } from "node:path";
 import repoConfig from ${JSON.stringify(join(REPO_ROOT, "vitest.config.ts"))};
@@ -81,7 +67,6 @@ export default {
 `;
 }
 
-/** 探针共用的起停和取状态。每个用例用自己名字的 ORCA_HOME，记录里靠它认出是谁叫的。 */
 const PROBE_KIT_BODY = `import { spawn } from "node:child_process";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -200,7 +185,6 @@ function probeKitSource(kit: Readonly<Record<string, string>>): string {
   return `export const kit = ${JSON.stringify(kit)};\n${PROBE_KIT_BODY}`;
 }
 
-/** 探针源码的统一开头加上 body。 */
 export function probe(...body: readonly string[]): string {
   return [
     'import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";',
@@ -216,7 +200,6 @@ function findOnPath(name: string): string | undefined {
   return (process.env["PATH"] ?? "").split(delimiter).filter((dir) => dir !== "").map((dir) => join(dir, name)).find((file) => existsSync(file));
 }
 
-/** 工具目录：只放列出来的几样命令，外加一律答「连不上」的假服务管理命令。 */
 async function writeToolDir(dir: string): Promise<void> {
   await mkdir(dir);
   await symlink(process.execPath, join(dir, "node"));
@@ -297,7 +280,6 @@ async function execute(root: string, shortBase: string, files: ProbeFiles): Prom
     ...Object.fromEntries(Object.entries(ISOLATED_DIRS).map(([key, dir]) => [key, at(dir)])),
     PATH: [at("real-path"), at("bin")].join(delimiter),
     ORCA_TAILSCALE_APP_BIN: realAppBin,
-    // e2e 探针不看界面：给一份占位的预打包目录，免得每次重打整套前端。
     ORCA_TEST_PREBUILT_BOARD_DIST: at("board-dist"),
     ORCA_SHORT_SOCKET_BASE_DIR: shortBase,
     DBUS_SESSION_BUS_ADDRESS: `unix:path=${at("runtime", "no-such-bus")}`,
@@ -307,7 +289,6 @@ async function execute(root: string, shortBase: string, files: ProbeFiles): Prom
   return { code, output, realCalls, realPathBin, realAppBin, testOf: readReport(root, output) };
 }
 
-/** 起一次子 vitest。立刻返回，结果由各用例等，用完调 dispose。 */
 export function startProbeRun(files: ProbeFiles): ProbeRun {
   const dirs: Array<readonly [dir: string, prefix: string]> = [];
   const makeDir = async (base: string, prefix: string): Promise<string> => {

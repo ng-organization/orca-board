@@ -19,7 +19,6 @@ export interface DiscoveredHerdrSocket {
 export interface StopHerdrSessionsOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly stopSession?: (target: DiscoveredHerdrSocket) => void;
-  /** Injectable scanner (tests); defaults to {@link discoverHerdrCoreSockets}. */
   readonly discoverSockets?: (rootDir: string) => readonly DiscoveredHerdrSocket[];
 }
 
@@ -101,10 +100,6 @@ function scanForHerdrDirs(
   }
 }
 
-/**
- * Scans `rootDir` (without following symlinks) for isolated `herdr-core/<session>.sock`
- * files created during a test run, skipping `"default"` and unsafe session names.
- */
 export function discoverHerdrCoreSockets(rootDir: string): readonly DiscoveredHerdrSocket[] {
   if (rootDir.length === 0 || !existsSync(rootDir)) return [];
   const seen = new Set<string>();
@@ -122,7 +117,6 @@ export function buildIsolatedStopEnv(
   Reflect.deleteProperty(next, "HC_TERMINAL_SOCKET");
   next["HC_SESSION"] = target.session;
   next["XDG_RUNTIME_DIR"] = target.xdgRuntimeDir;
-  // Never leave XDG_STATE_HOME/HOME pointing at (or falling back to) the host's real ~/.local/state.
   next["XDG_STATE_HOME"] = target.xdgStateHome ?? join(target.xdgRuntimeDir, "state");
   next["HOME"] = target.xdgRuntimeDir;
   return next;
@@ -154,13 +148,6 @@ function scanForStop(rootDir: string, options: StopHerdrSessionsOptions | undefi
   }
 }
 
-/**
- * Stops every isolated herdr-core session whose socket lives under `rootDir`.
- * Must be called *before* deleting `rootDir`, otherwise `hc server stop` can no
- * longer locate `<XDG_RUNTIME_DIR>/herdr-core/<session>.sock`.
- * Never throws (scan and per-session failures are reported on stderr), so it is
- * safe to invoke synchronously inside a `process.on("exit")` handler.
- */
 export function stopHerdrCoreSessionsInRootSync(
   rootDir: string | null | undefined,
   options?: StopHerdrSessionsOptions,

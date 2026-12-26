@@ -1,4 +1,3 @@
-// #1699 审查补的测试：文件块中间混进别的输出不许静默丢测试；同一遍运行不许算两次。
 import { parseJson } from "@orca-board/contract";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";

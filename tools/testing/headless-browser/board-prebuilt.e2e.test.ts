@@ -1,12 +1,3 @@
-// #889 验收（e2e 项目）：E2E 全局只打包一次看板（只读产物），非 E2E 不打包。
-// AC1（本进程）：e2e 测试进程拿到 ORCA_TEST_PREBUILT_BOARD_DIST，它在系统 tmpdir() 里、不是仓库 apps/board/dist、有 index.html，
-//   目录和全部文件都没有写权限，往里写（追加 index.html、新建文件）被系统拒绝，原产物不变。
-// AC1（子 vitest）：只跑 e2e project、两个小探针测试文件，TMPDIR 换到本测试 mkdtemp 建的空目录：两个文件看到同一个产物目录、
-//   它在这个 TMPDIR 里，那时 TMPDIR 里只有这一份看板（只打包一次）；子 vitest 退出后产物目录已清理；仓库 apps/board/dist 没被动过。
-// AC2（子 vitest）：只跑 unit 或只跑 integration project 时，探针看到 ORCA_TEST_PREBUILT_BOARD_DIST 未设置、TMPDIR 里没有打出看板。
-// 探针文件见 board-prebuilt-probe-test-fixture.ts。子 vitest 的环境照搬本进程（测试运行器已隔离过的 HOME、XDG 目录），
-// 去掉 VITEST* 和本进程拿到的 ORCA_TEST_PREBUILT_BOARD_DIST（要看子 vitest 自己设没设），只换 TMPDIR、加探针报告目录；
-// 子进程超时直接杀掉；删目录只删 mkdtemp 返回、前缀核对过的路径（删前先把只读目录改回可写）。
 import { spawn } from "node:child_process";
 import {
   appendFileSync,
@@ -70,7 +61,6 @@ afterEach(async () => {
   }
 });
 
-/** 解开符号链接后的绝对路径；路径已不存在时解开最近的已存在上级。 */
 function realOf(path: string): string {
   let current = resolve(path);
   const tail: string[] = [];
@@ -90,7 +80,6 @@ function isStrictlyInside(candidate: string, ancestor: string): boolean {
   return candidate !== ancestor && isSameOrInside(candidate, ancestor);
 }
 
-/** 目录本身和下面所有文件、子目录里还带写权限位的（相对路径，目录本身记作 "."）。 */
 function writableEntries(root: string): string[] {
   const found: string[] = [];
   const visit = (path: string): void => {
@@ -120,7 +109,6 @@ function writeOutcome(action: () => void): string {
   }
 }
 
-/** 追加空内容（就算没拒绝也不改内容）、新建一个文件（没拒绝就立刻删掉），看系统拒不拒绝。 */
 function tryWritesInto(dist: string): { readonly appendToIndex: string; readonly createFile: string } {
   const probeFile = join(dist, `orca-889-write-probe-${String(process.pid)}.txt`);
   const createFile = writeOutcome(() => {

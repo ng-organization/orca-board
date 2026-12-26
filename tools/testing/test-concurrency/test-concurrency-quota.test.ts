@@ -115,7 +115,6 @@ it("acquireDeviceQuota：自动清理已死进程的孤儿名额并允许新运�
     isPidAlive,
   });
 
-  // 模拟 2001 被强杀未调用 release
   alivePids.delete(2001);
 
   const notices: string[] = [];

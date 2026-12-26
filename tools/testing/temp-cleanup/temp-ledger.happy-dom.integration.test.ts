@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-// 界面测试起的 Node 子进程、孙进程建的东西也要进账：预加载的路径在 happy-dom 里照样得算对。
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import * as fs from "node:fs";
@@ -8,7 +7,6 @@ import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { closeTempLedger, leaveTempLedger, openTempLedger } from "./temp-ledger.ts";
 
-/** 子进程只拿到基址和名字开头，完整路径不出现在命令里，免得被「参数里写着完整路径」那条代劳。 */
 const LEAVES = "require('node:fs').mkdtempSync(require('node:path').join(process.argv[1], process.argv[2]));";
 const LEAVES_AND_SPAWNS =
   `${LEAVES} require('node:child_process').execFileSync(process.execPath, ['-e', ${JSON.stringify(LEAVES)}, process.argv[1], process.argv[3]]);`;

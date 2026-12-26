@@ -179,19 +179,16 @@ describe("ios-sim-env 安全校验与单例锁", () => {
     if (!first.ok) return;
     expect(acquireSingletonLock({}, lockPath).ok).toBe(false);
 
-    // 另一进程刚写进去不同 PID 时，release 不应误删他人锁
     writeFileSync(lockPath, "99999999\n", "utf8");
     first.lock.release();
     expect(existsSync(lockPath)).toBe(true);
 
-    // 陈旧死 PID 可回收
     const reclaimed = acquireSingletonLock({}, lockPath);
     expect(reclaimed.ok).toBe(true);
     if (!reclaimed.ok) return;
     reclaimed.lock.release();
     expect(existsSync(lockPath)).toBe(false);
 
-    // 空锁文件视为正被创建，不误删
     writeFileSync(lockPath, "", "utf8");
     expect(acquireSingletonLock({}, lockPath).ok).toBe(false);
     expect(existsSync(lockPath)).toBe(true);

@@ -1,13 +1,10 @@
 import fs from "node:fs";
 import { beginCreate, recordCreated, voidFailed, type PendingEntry } from "./temp-ledger-recorder.ts";
 
-// 挂在 node:fs 上：同步、回调、promise 三种写法里，凡能冒出新条目的都先记账。
-// 跟共用目录无关的调用原样转给原函数，返回值和报错都不变。
 type Callable = (this: unknown, ...args: unknown[]) => unknown;
 type BeginArgs = (args: readonly unknown[]) => PendingEntry[];
 
 const { O_CREAT } = fs.constants;
-// 装挂钩之前先留一份原函数，不受别的预加载影响。
 const { rmdirSync } = fs;
 
 function opensForCreate(flags: unknown): boolean {
@@ -31,7 +28,6 @@ export function isCallable(value: unknown): value is Callable {
   return typeof value === "function";
 }
 
-/** 换掉 owner[name]，名字、参数个数、附带属性都照原函数。 */
 export function replaceMethod(owner: object, name: string, wrap: (original: Callable) => Callable): void {
   const original: unknown = Reflect.get(owner, name);
   const descriptor = Object.getOwnPropertyDescriptor(owner, name);
@@ -59,7 +55,6 @@ async function awaitRecorded(pending: readonly PendingEntry[], run: () => unknow
   }
 }
 
-/** 把最后那个回调换成先处理账、再照原样回调；账出错就当这次调用出错交给回调。 */
 function withCallback(args: readonly unknown[], settle: (err: unknown, result: unknown) => void): unknown[] {
   const index = args.findLastIndex((arg) => isCallable(arg));
   const callback = args[index];
@@ -105,10 +100,6 @@ function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/**
- * mkdtemp 返回路径，mkdtempDisposable 返回带 path 的对象。它只能先建后记；记不上就把刚建的收回再报错：
- * 调用方可能吞掉这个错，账之后又写得进，留着就成了收尾认不出的残留。只删空目录，绝不递归。
- */
 export function recordMade(result: unknown): void {
   const made: unknown = typeof result === "object" && result !== null && "path" in result ? result.path : result;
   try {

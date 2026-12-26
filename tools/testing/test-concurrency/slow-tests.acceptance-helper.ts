@@ -1,5 +1,3 @@
-// #1679 验收测试的假数据：假的检查日志、假的取数口子、假的两份配置。
-// 日志样子照 GitHub 真日志抄的（开头的 BOM、每行的时间戳、颜色码、vitest 5 默认打印器的行、收尾汇总）。
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,20 +8,17 @@ export interface FakeTest {
   readonly name: string;
   readonly ms: number;
   readonly failed?: boolean;
-  /** 所在的 describe，从外到里。 */
   readonly suite?: readonly string[];
 }
 
 export interface FakeFile {
   readonly file: string;
-  /** 倍数 1.0 的机器上整个文件的用时。 */
   readonly baseMs: number;
   readonly tests?: readonly FakeTest[];
 }
 
 interface FakeJobSpec {
   readonly project: Project;
-  /** 这台机器上每个文件的用时 = baseMs × speed。单条用时照 tests 里写的，不乘。 */
   readonly speed: number;
   readonly files?: readonly FakeFile[];
 }
@@ -32,7 +27,6 @@ const ESC = String.fromCharCode(27);
 const c = (code: number, text: string, off = 39): string => `${ESC}[${String(code)}m${text}${ESC}[${String(off)}m`;
 const dim = (text: string): string => c(2, text, 22);
 
-/** 三份够大的文件，用来认机器快慢。 */
 function calibrationFiles(project: Project): FakeFile[] {
   return [1000, 600, 400].map((baseMs, index) => ({
     file: `packages/sample/src/calibration-${String(index)}.${project}.test.ts`,
@@ -40,7 +34,6 @@ function calibrationFiles(project: Project): FakeFile[] {
   }));
 }
 
-/** 一堆几毫秒的小文件，快慢机器上一样长：分档时要是不把它们去掉，就分不出快慢。 */
 function tinyFiles(project: Project): FakeFile[] {
   return [0, 1, 2, 3, 4, 5, 6, 7, 8].map((index) => ({
     file: `packages/sample/src/tiny-${String(index)}.${project}.test.ts`,
@@ -84,7 +77,6 @@ function stamp(lines: readonly string[]): string {
   return `\uFEFF${lines.map((line, index) => `2026-01-01T00:00:00.${String(1000000 + index)}Z ${line}`).join("\n")}\n`;
 }
 
-/** 装依赖那步失败、vitest 根本没起来的任务日志。 */
 export function logWithoutVitest(): string {
   return stamp(["##[group]Run pnpm install --frozen-lockfile", "##[endgroup]", "##[error]Process completed with exit code 1."]);
 }
@@ -98,19 +90,16 @@ function fakeLog(spec: FakeJobSpec): string {
     "##[group]Runner Image Provisioner",
     "Region: centralus",
     "##[endgroup]",
-    // 装依赖那步也打 ✓ 开头的行。
     "✓ Lockfile passes supply-chain policies (verified 1s ago)",
     `##[group]Run pnpm run test --project ${spec.project}`,
     "##[endgroup]",
     "",
     `${ESC}[1m${c(30, c(46, " RUN ", 49))}${ESC}[22m ${c(36, "v5.1.1 ")}${c(90, "/home/runner/work/sample/sample")}`,
     "",
-    // 测试自己往控制台打的字：长得像结果行，但不挂在任何文件行下面。
     c(90, `stdout | packages/sample/src/noise.${spec.project}.test.ts > prints`),
     "   ✓ 控制台打出来的假结果 19999ms",
     "",
     ...files.flatMap((file) => [...moduleLines(spec.project, file, spec.speed)]),
-    // 结果行里混进来的子进程输出：缩进像测试行，但没有用时。
     `       ✓ import type { Sample } from "./sample.ts";`,
     "",
     "   ✓ 空行后面的假结果 19999ms",
@@ -163,7 +152,6 @@ export interface FakeSource {
   readonly fetchedLogs: number[];
 }
 
-/** runs 按从新到旧给；每页 pageSize 条，翻过头给空页。 */
 export function fakeSource(runs: readonly FakeRun[], pageSize = 100): FakeSource {
   const fetchedLogs: number[] = [];
   return {
@@ -212,7 +200,6 @@ export function fakeConfigs(): FakeConfigs {
   return {
     dir,
     write,
-    // null = 这一类有，但没写 testTimeout。
     vitestConfig: (limits = DEFAULT_LIMITS) => {
       const projects = Object.entries(limits).map(([name, testTimeout]) => ({
         test: { name, ...(testTimeout === null ? {} : { testTimeout }) },

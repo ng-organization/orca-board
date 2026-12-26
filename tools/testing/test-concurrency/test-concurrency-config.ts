@@ -120,10 +120,6 @@ function resolveAccountHome(): string {
   return homedir();
 }
 
-/**
- * 与 `@orca-board/host-runtime` 的 `resolveRuntimePaths({ env })` 等价的轻量目录解析，
- * 避免 `vitest.config.ts` 顶层引入桶包造成冷启动膨胀（一致性由单测直接对照守卫）。
- */
 export function resolveConcurrencyRuntimeDirs(
   env: Readonly<Record<string, string | undefined>>,
 ): { readonly configDir: string; readonly stateDir: string } {

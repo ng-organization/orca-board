@@ -1,4 +1,3 @@
-// #889 AC2 probe in the unit project; see board-prebuilt-probe-test-fixture.ts. Reads env and lists files only.
 import { expect, it } from "vitest";
 import { expectedProbeReportPath, recordPrebuiltBoardProbe } from "./board-prebuilt-probe-test-fixture.ts";
 

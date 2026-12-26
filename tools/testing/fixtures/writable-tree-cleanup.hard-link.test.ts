@@ -20,7 +20,6 @@ async function makeTempRoot(): Promise<string> {
   return root;
 }
 
-// 安装替身时会把本机的 node 硬链接进临时目录；硬链接共用权限，清理时改了它，本机的 node 就不能执行了。
 it("只读目录里有外部文件的硬链接时，删掉目录但不改外部文件的权限", async () => {
   const outside = join(await makeTempRoot(), "node");
   await writeFile(outside, "binary", "utf8");

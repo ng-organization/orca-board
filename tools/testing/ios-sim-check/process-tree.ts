@@ -92,10 +92,6 @@ function findReachablePids(
   return reachable;
 }
 
-/**
- * Returns `seedPids` and all of their non-zombie descendants in post-order
- * (leaves first, ancestors last) so child processes receive signals before parents.
- */
 export function collectDescendantPidsPostOrder(
   table: readonly ProcessEntry[],
   seedPids: readonly number[],
@@ -237,11 +233,6 @@ function dispatchSignals(params: {
   }
 }
 
-/**
- * Tracks a root child process and all of its descendants (including detached
- * grandchildren in their own process groups) by `(pid, lstart)` so PID reuse
- * cannot cause unrelated processes to be signaled.
- */
 export function createProcessTreeTracker(root: RootProcessRef, deps: ProcessTreeDeps = {}): ProcessTreeTracker {
   const readPs = deps.readPs ?? defaultReadPsTable;
   const signalPid = deps.signalPid ?? defaultSignalPid;

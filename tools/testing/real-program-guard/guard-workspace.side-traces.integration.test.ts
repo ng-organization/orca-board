@@ -35,7 +35,6 @@ beforeEach(async () => {
 
 afterEach(cleanupGuardTempDirs);
 
-// 新版 git 会在提交、推送之后留在后台做维护，它的锁文件可能被抄进模板，也可能抄到一半消失。
 it("建模板时提交方和接收方都不起自动维护，复制出来的仓库里也不留这个设置", async () => {
   const tracePath = join(dir, "git-trace.log");
   const repoDir = join(dir, "repos");

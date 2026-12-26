@@ -1,29 +1,3 @@
-// #1067 验收测试（e2e 项目）：本机测试并发要有上限，几组同时跑别叠成几十个进程。
-// 只测外部行为：每一套都经仓库真实入口 `pnpm test` 起（沙箱和小测试见同目录 test-concurrency.acceptance.e2e-helper.ts），
-// 只看文件、进程、输出和退出码，不导入实现模块。
-//
-// 本文件钉住的外部约定：
-// - 仓库默认配置：tools/testing/test-concurrency/test-concurrency.toml（tools/testing/ 根下不准放散文件，所以放进本功能目录）。
-//   顶层两个键：
-//     max_workers_per_run     本机单次 `pnpm test` 最多同时开几个测试工作进程（即 vitest 的 maxWorkers）；
-//     max_workers_per_device  同一台设备上所有本机测试运行合计最多同时占几个工作进程名额。
-//   合法值：正整数（≥ 1），或 "N%" 字符串（N 为 1–100 的整数，按本机逻辑核数 os.availableParallelism() 折算，
-//   取整方式不限、至少 1）。仓库默认的 max_workers_per_run 必须写成小于 100% 的百分比（取核数的一部分，不写死个数）。
-// - 本机覆盖：resolveRuntimePaths({ env }).configDir 下的 test-concurrency.toml（设了 ORCA_HOME 时即
-//   <ORCA_HOME>/config/test-concurrency.toml），键同上、每个都可省，省了用仓库默认。
-// - 读时检查：值不合法（0、负数、超出 1–100% 的百分比、既不是数也不是百分比的字符串等），`pnpm test` 一个测试都不跑、
-//   退出码非 0，输出写明出错的键名和配置文件名 test-concurrency.toml。
-// - 跨进程名额：状态放在 resolveRuntimePaths({ env }).stateDir 下（设了 ORCA_HOME 时即 <ORCA_HOME>/state/ 下，布局随实现）。
-//   本机每次运行开跑前按自己的单次上限占名额，剩下的不够就排队；排队期间在 stdout 或 stderr 打出写明「在等谁」的提示：
-//   当前占着名额的每一套运行的进程号（那套 `pnpm test` 进程或它的任一子孙进程都算）；占着的运行结束后自动拿到名额接着跑。
-// - CI：按真实 CI 运行变量认（GitHub Actions 看 GITHUB_RUN_ID；其他平台如 GITLAB_CI、BUILDKITE、CIRCLECI、TF_BUILD、
-//   JENKINS_URL）。`pnpm test` 在本机也会注入 CI=true、GITHUB_ACTIONS=true，光有这两个不算 CI。CI 里两个上限都不生效：
-//   不占名额、不排队，vitest 工作进程数照旧用满机器。
-// - 本文件起的子运行都带测试运行器给子进程自动加的隔离标记，上限和名额照样要生效。
-//
-// 对应关系：标准 1 → 三组「标准 1」用例（默认取核数比例、本机覆盖可调、写错就停）；标准 2 = 验收第 1 条，同时担验收第 3 条
-// （埋错：去掉名额检查，第三套不排队、不打出在等谁、同时跑的超过总名额，本条必红）；标准 3 = 验收第 2 条。
-// 子运行的上限都设得很小（单次 1–2、同设备 1–4），小测试只写标记文件，整份测试轻量。
 import { existsSync, readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { afterEach, expect, it } from "vitest";
@@ -46,9 +20,7 @@ import {
 } from "./test-concurrency.acceptance.e2e-helper.ts";
 
 const WAIT_MS = 15_000;
-/** 取核数一部分的百分比：1%–99%。 */
 const FRACTION_RE = /^(?:[1-9]|[1-9][0-9])%$/u;
-/** 任一合法值：正整数，或 1%–100%。 */
 const SETTING_RE = /^(?:[1-9][0-9]*|(?:[1-9]|[1-9][0-9]|100)%)$/u;
 
 let current: Workspace | undefined;
@@ -76,7 +48,6 @@ function outputs(...suites: readonly Suite[]): string {
   return suites.map((suite) => `--- 第 ${suite.name} 套 ---\n${suite.output()}`).join("\n");
 }
 
-/** 名额占满时这一套要排队：小测试不开跑、进程还在、输出点名每一个占着名额的运行（任一进程号）。 */
 async function expectQueued(work: Workspace, queued: Suite, holders: readonly ReadonlySet<number>[]): Promise<void> {
   const namesAllHolders = (): boolean => holders.every((pids) => namesAnyPid(queued.output(), pids));
   await waitFor(`第 ${queued.name} 套打出在等谁，或者它的小测试已经开跑`, () =>
@@ -86,7 +57,6 @@ async function expectQueued(work: Workspace, queued: Suite, holders: readonly Re
   expect(namesAllHolders(), `第 ${queued.name} 套要打出占着名额的每一套的进程号\n${outputs(queued)}`).toBe(true);
 }
 
-/** 仓库默认配置里某个顶层键的值（整数或字符串原样返回）；文件或键缺了返回「<缺失>」。 */
 function readDefaultSetting(key: string): string {
   if (!existsSync(DEFAULT_CONFIG_FILE)) return "<缺失>";
   const line = new RegExp(`^[ \\t]*${key}[ \\t]*=[ \\t]*(?:"([^"\\n]*)"|'([^'\\n]*)'|([0-9]+))[ \\t]*(?:#.*)?$`, "mu");
@@ -94,7 +64,6 @@ function readDefaultSetting(key: string): string {
   return match?.[1] ?? match?.[2] ?? match?.[3] ?? "<缺失>";
 }
 
-/** 一个合法值在本机折算出的工作进程数（百分比按向下、四舍五入、向上三种取整都算对，至少 1、至多核数）。 */
 function countsFor(value: string, cores: number): readonly number[] {
   const percent = /^([0-9]+)%$/u.exec(value)?.[1];
   if (percent === undefined) return [Number(value)];

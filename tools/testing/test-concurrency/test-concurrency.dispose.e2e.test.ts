@@ -1,5 +1,3 @@
-// 并发夹具收尾 disposeWorkspace（#1570）：先停掉自己起的进程、等它们都退了，再删工作目录。
-// 只看外部行为（进程号、进程组、目录是否存在），不看夹具内部怎么实现。
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -20,18 +18,15 @@ const WAIT_MS = 5_000;
 const CTRL_PREFIX = "orca-1570-ctrl-";
 
 let activeWork: Workspace | undefined;
-/** 嵌套用例里的里层工作区。 */
 let activeInner: Workspace | undefined;
 let activeCtrl: string | undefined;
 const ownedGroupPids = new Set<number>();
-/** 小测试里起的、不在本测试进程直接手里的进程：收尾时按进程号停。 */
 const ownedPids = new Set<number>();
 
 function errorCode(err: unknown): unknown {
   return err instanceof Error && "code" in err ? err.code : undefined;
 }
 
-// macOS 上，一组里只剩退了还没被收走的进程时，对这一组发信号报 EPERM：当它还在，收走以后才算没了。
 function isTargetAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -203,7 +198,6 @@ it("收尾时主进程已退出但子进程还在写工作区，返回时整组�
   expect(isTargetAlive(bystanderPid), "收尾返回时无关对照进程应仍存活").toBe(true);
 });
 
-/** 一直往 targetDir 里写、到点自己退的进程。 */
 function lingeringWriterSource(targetDir: string): string {
   return [
     'const fs = require("node:fs");',
@@ -213,7 +207,6 @@ function lingeringWriterSource(targetDir: string): string {
   ].join("\n");
 }
 
-/** 经 pnpm test 起的那条小测试：留下一个还在写的子进程就结束。 */
 function leavingProbeSource(writerSource: string, pidFile: string, tickFile: string): string {
   return `import { spawn } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
@@ -263,7 +256,6 @@ it("嵌套：里层那套起的子进程还在往外层工作区写，收外层�
   const work = await createWorkspace();
   activeWork = work;
   await addNestedProbe(work, "outer", inner, "inner");
-  // 里层继承外层的环境，它的临时目录和缓存目录都落在外层工作区里，所以晚退进程往外层写。
   const targetDir = join(work.root, "late-writer");
   const pidFile = join(work.signals, "late-writer.pid");
   await writeFile(
@@ -280,7 +272,6 @@ it("嵌套：里层那套起的子进程还在往外层工作区写，收外层�
   ownedPids.add(writerPid);
   expect(isTargetAlive(writerPid), "收尾前里层的晚退子进程应仍在运行").toBe(true);
 
-  // 跟现有嵌套用例同一个次序：先收外层，里层的账这时还没人收。
   const outcome = await disposeWorkspace(work).then(
     () => "收尾成功",
     (err: unknown) => String(err),
@@ -291,10 +282,6 @@ it("嵌套：里层那套起的子进程还在往外层工作区写，收外层�
   expect(existsSync(work.root), "收尾返回时外层工作区目录应已删干净").toBe(false);
 });
 
-/**
- * 起一个子进程（自成一组）以后先不收它：这期间那一组里只剩一个退了还没收走的进程。
- * 停够 holdMs 才放手；放手前记下那一刻工作区目录还在不在。
- */
 function zombieHolderSource(pidFile: string, releasedFile: string, workRoot: string, holdMs: number): string {
   return [
     'const { spawn } = require("node:child_process");',
@@ -361,7 +348,6 @@ it("组停不空、输出管道也一直没关时：到点报出是哪一组、�
     .toBe(true);
   const zombiePid = readPidFile(pidFile);
   if (zombiePid === undefined) throw new Error("没记下子进程号");
-  // exited 一直不落定：对应输出管道一直没关。
   const neverClosed = new Promise<number | null>(() => {});
   work.suites.push({ name: "stuck", pid: zombiePid, exited: neverClosed, exitCode: () => 0, output: () => "" });
 
@@ -375,7 +361,6 @@ it("组停不空、输出管道也一直没关时：到点报出是哪一组、�
     },
   );
 
-  // 要赶在默认 10 秒的收尾钩子时限之前报出来。
   await expect.poll(() => outcome, { timeout: 7_000, interval: 50 }).toContain(String(zombiePid));
   expect(existsSync(work.root), "停不空时工作区目录应留着").toBe(true);
 });

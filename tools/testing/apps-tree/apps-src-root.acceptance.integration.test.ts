@@ -1,12 +1,9 @@
-// #229 验收预写：第 5 条后半。扫 git ls-files：apps/board/src、apps/cli/src 根上的文件不超出单子「做什么」第 1、2 条列的清单
-// （只准比清单少、不准多；根上的测试文件也算，要挪进功能文件夹或 src/testing/）。
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 
-// 单子「做什么」第 1 条：看板 src/ 根上只留这 7 个。
 const BOARD_ROOT_FILES: readonly string[] = [
   "BoardApp.tsx",
   "BoardMainView.tsx",
@@ -17,7 +14,6 @@ const BOARD_ROOT_FILES: readonly string[] = [
   "use-board-session.ts",
 ];
 
-// 单子「做什么」第 2 条：命令工具 src/ 根上只留这 5 个。
 const CLI_ROOT_FILES: readonly string[] = [
   "bin.ts",
   "builtin-handlers.ts",

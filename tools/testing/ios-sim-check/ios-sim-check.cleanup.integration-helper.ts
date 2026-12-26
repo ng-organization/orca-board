@@ -1,7 +1,3 @@
-// #887 验收测试用的假环境：一个临时目录里放假 Appium、假 xcodebuild WDA（Appium 的孙进程）、假 xcrun。
-// 绝不起真实模拟器、不编 WebDriverAgent：PATH 最前面垫的 xcrun / xcodebuild / open 全是假的，
-// 假 xcrun 只记账（每次被调时顺手记下假 Appium、假 WDA 当时还活不活），假 xcodebuild 只回答 -version。
-// 假 Appium 在 POST /session 时拉起假 WDA，之后不管 DELETE /session 成不成都不替我们收它（模拟真机上 WDA 留下来的情形）。
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -16,10 +12,8 @@ export type SimState = "Shutdown" | "Booted";
 type Liveness = "alive" | "gone" | "never-started";
 
 export interface FakeAppiumBehavior {
-  /** ignore-term：假 WDA 忽略 SIGTERM，和假 Appium 同进程组；own-group：假 WDA 自立进程组（像 detached 起的 xcodebuild）。 */
   readonly grandchild: GrandchildMode;
   readonly post: "ok" | "fail";
-  /** ok：200；fail：500；reset：直接掐断连接；crash：假 Appium 收到 DELETE 就退出。 */
   readonly del: DeleteMode;
 }
 
@@ -55,7 +49,6 @@ function readPid(pidDir: string, name: string): number | null {
   return Number.isInteger(pid) && pid > 0 ? pid : null;
 }
 
-/** kill -0 还在、且不是僵尸，才算活着。 */
 function livenessOf(pid: number | null): Liveness {
   if (pid === null) return "never-started";
   try {
@@ -74,7 +67,6 @@ function writeExecutable(path: string, body: string): void {
   chmodSync(path, 0o755);
 }
 
-/** 假 xcrun：记下参数和当时假 Appium / 假 WDA 的死活；simctl list / boot / bootstatus / shutdown 按真机的样子回话。 */
 function fakeXcrunScript(configPath: string): string {
   return `#!${process.execPath}
 "use strict";
@@ -121,7 +113,6 @@ switch (args[1]) {
 `;
 }
 
-/** 假 xcodebuild WDA：按配置忽略 SIGTERM，记下自己的 PID 后一直挂着。 */
 function fakeWdaScript(configPath: string): string {
   return `"use strict";
 const fs = require("node:fs");
@@ -135,7 +126,6 @@ setInterval(() => {}, 60000);
 `;
 }
 
-/** 假 Appium：回环端口上回 WebDriver 接口，POST /session 时拉起假 WDA 孙进程，DELETE /session 按配置成功、失败、掐线或崩溃。 */
 function fakeAppiumScript(configPath: string): string {
   return `#!${process.execPath}
 "use strict";
@@ -203,7 +193,6 @@ function writeFakeBin(binDir: string, configPath: string): void {
   writeExecutable(join(binDir, "open"), '#!/bin/sh\necho "fake open #887: refused $*" >&2; exit 1\n');
 }
 
-/** 每个用例一个独立的假世界；PATH 用 env.PATH（最前面是假 xcrun / xcodebuild / open）。 */
 export function createFakeIosWorld(behavior: FakeAppiumBehavior, initialState: SimState): FakeIosWorld {
   const root = mkdtempSync(join(tmpdir(), "orca-ios-887-"));
   createdRoots.push(root);
@@ -234,7 +223,6 @@ export function createFakeIosWorld(behavior: FakeAppiumBehavior, initialState: S
   };
 }
 
-/** 先核对命令行里带着本用例的临时目录再 SIGKILL，防止 PID 被别的进程复用时误杀。 */
 function killIfOurs(pid: number | null, root: string): void {
   if (pid === null || !psField(pid, "command=").includes(root)) return;
   try {
@@ -244,7 +232,6 @@ function killIfOurs(pid: number | null, root: string): void {
   }
 }
 
-/** 兜底：本用例拉起的假 WDA、假 Appium 一律 SIGKILL，再删临时目录。 */
 export function disposeFakeIosWorlds(): void {
   for (const root of createdRoots.splice(0)) {
     for (const name of ["wda", "appium"]) killIfOurs(readPid(join(root, "pids"), name), root);

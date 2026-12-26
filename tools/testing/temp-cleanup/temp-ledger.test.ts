@@ -16,7 +16,6 @@ interface LedgerSandbox {
   readonly root: string;
   readonly runRoot: string;
   readonly shared: string;
-  /** 指向 shared 的符号链接，像 macOS 的 /tmp。 */
   readonly alias: string;
 }
 
@@ -42,7 +41,6 @@ const source = (): string => join(box.root, "source");
 const recorded = (): string[] => [...closeTempLedger(box.runRoot)].map((path) => basename(path)).sort();
 const present = (): string[] => fs.readdirSync(box.shared).filter((name) => name.startsWith("orca-")).sort();
 
-/** 模拟别人先建好的东西：不进账，之后换一本新账再开记。 */
 function madeByOthers(make: () => void): void {
   leaveTempLedger(box.runRoot);
   make();
@@ -200,7 +198,6 @@ describe("temp ledger leaves another run's directory alone when this run only wr
   });
 });
 
-/** 账本换成目录：之后每次记账都写不进。 */
 function breakWrites(): void {
   fs.rmSync(ledgerFileOf(box.runRoot));
   fs.mkdirSync(ledgerFileOf(box.runRoot));

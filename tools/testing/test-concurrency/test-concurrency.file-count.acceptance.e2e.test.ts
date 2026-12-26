@@ -1,16 +1,3 @@
-// #1341 验收测试（e2e 项目）：要几个测试名额，按这次真要跑几个文件算，不再一律按单次上限要。
-// 只测外部行为：每一套都经仓库真实入口 `pnpm test` 起（沙箱和小测试见同目录 test-concurrency.acceptance.e2e-helper.ts），
-// 只看名额账上占了几个、谁在同时跑、有没有排队提示、退出码和输出，不导入实现模块。
-//
-// 本文件钉住的外部约定（都是现有行为，本单不改）：
-// - 名额账：<stateDir>/test-concurrency/leases.toml，每个占着名额的运行一条 [[leases]]，slots 是占的个数。
-// - 排队时输出里有「等待本机测试名额」；写的并发数真被同设备上限压下来时，输出里有「超过同设备上限」。
-//
-// 写测试时（功能还没做）预期的红绿：
-// - 标准 1、2 红；标准 4「写得比文件数多」「压下来才提示」红。红在名额要多了，不是小测试没跑起来。
-// - 标准 3、4「写得比文件数少」、5、6 绿：是护栏，防改过头（把够多文件的那套也压小、把自己写的数当没写、
-//   没有文件也去排队、把压小的数漏给里层的子 vitest）。
-// 标准 7（监视模式、真实 CI）：CI 由 test-concurrency.acceptance.e2e.test.ts 的标准 3 管，监视模式由单测管。
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import {
@@ -34,13 +21,11 @@ const CLAMP_NOTICE = "超过同设备上限";
 const workspaces: Workspace[] = [];
 
 afterEach(async () => {
-  // 后建的先收：外层的进程组停了，里层工作区才没人用。
   for (const work of workspaces.splice(0).reverse()) await disposeWorkspace(work);
 });
 
 async function freshWorkspace(perRun: number, perDevice: number): Promise<Workspace> {
   const created = await createWorkspace();
-  // 子运行的短目录默认建在整台机器共用的 /tmp；测试失败时进程组被直接杀掉、来不及自己删，所以也放进工作区一起收。
   const work = { ...created, localEnv: { ...created.localEnv, ORCA_SHORT_SOCKET_BASE_DIR: join(created.root, "tmp") } };
   workspaces.push(work);
   await writeOverride(work, `max_workers_per_run = ${String(perRun)}\nmax_workers_per_device = ${String(perDevice)}`);
@@ -59,7 +44,6 @@ function startedCount(work: Workspace, suite: string): number {
   return readMarks(work, "started", suite).length;
 }
 
-/** 等到每一套都有指定个数的小测试停在放行口；有人排队或提前退出就不等了，直接报出来。 */
 async function expectAllHolding(work: Workspace, expected: ReadonlyMap<Suite, number>): Promise<void> {
   const suites = [...expected.keys()];
   const allHolding = (): boolean => [...expected].every(([suite, count]) => startedCount(work, suite.name) >= count);
@@ -150,7 +134,6 @@ it("标准 5：名额被别人占满时，筛完一个文件都不剩的命令�
   await addProbes(work, "queued", 1, { kind: "none" });
   const holder = startSuite(work, "holder", work.localEnv);
   await expectAllHolding(work, new Map([[holder, 2]]));
-  // 对照：有文件要跑的这时确实要排队，证明名额真的满了。
   const queued = startSuite(work, "queued", work.localEnv);
   await waitFor("有文件的那条在排队", () => queued.output().includes(QUEUE_NOTICE) || queued.exitCode() !== undefined);
   expect(queued.exitCode(), outputs(queued)).toBeUndefined();

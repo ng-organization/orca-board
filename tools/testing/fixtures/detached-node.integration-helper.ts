@@ -14,10 +14,6 @@ export interface DetachedNodeResult {
   readonly stderr: string;
 }
 
-/**
- * Spawns Node.js in a detached session without a controlling terminal (`setsid` on POSIX)
- * and collects its exit code, stdout, and stderr.
- */
 export async function runDetachedNode(
   options: DetachedNodeOptions,
 ): Promise<DetachedNodeResult> {

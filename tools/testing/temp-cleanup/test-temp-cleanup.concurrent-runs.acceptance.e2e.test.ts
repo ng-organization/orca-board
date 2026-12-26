@@ -1,22 +1,3 @@
-// #1234 验收预写：收尾查残留只对自己这次运行建的东西负责；证明不了是谁的只提示，自己漏的一个都不放过。
-// 做法：起真的子 vitest（沙盒、起停都用 test-temp-cleanup.acceptance.e2e-helper.ts 里 #1101 那一套），只看退出码和输出，
-// 不看账本放哪、什么格式、内部函数叫什么。
-//
-// 黑盒契约（实现照此做；S 指沙盒里的系统临时目录，短目录基址由 ORCA_SHORT_SOCKET_BASE_DIR 给）：
-// 甲 报错：退出码非 0，输出里有一行含 LEAK_ERROR（现有文字，不改），自己漏的条目名都写在这同一行里。
-// 乙 提示：证明不了是谁的条目，条目名（或完整路径）写在不含 LEAK_ERROR 的行里；LEAK_ERROR 那一行不许出现它。
-//    只有提示、没有报错时退出码 0。「为什么认不出」的措辞不在这里锁死，由审查看。
-// 丙 自己建的：测试进程直接建的、它起的 Node 子进程（含孙进程）建的、建完就被 SIGKILL 的子进程建的，不管名字里写着谁的进程号、
-//    那个进程死没死；非 Node 的命令，参数里写着完整路径、起之前没有、收尾时还在的，也算。
-// 丁 名字写明主人就是当前 vitest 主进程的，不在账上也照旧报错。
-//
-// 改之前的代码跑出来应该是：
-//   标准 1 两条收尾的、标准 3「别的运行被杀」、标准 3「在自己账上」（主人还活着的那个被放过）、标准 4、标准 6「只有模板」：红。
-//   标准 2 三条、标准 6「写着完整路径」、标准 3「当前进程」：绿。旧代码把没主人的全算漏，本来就红得对；留作护栏，防止改过头把自己漏的也放过。
-// 标准 5（账读不了、写不进）要碰账本本身，由实现方写单测；标准 7 是改写旧单测；都不在本文件。
-//
-// 每组先起现场、再收尾，拆成一步一条测试（后一步接着前一步的现场），免得顶到 e2e 每条 20 秒的上限；「现场」两条现在就绿。
-// 先后靠信号文件和「等进程真的退出」卡死，不靠睡固定时长。所有东西只建在沙盒里，子 vitest 各自成进程组，结束时整组收掉。
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, symlink } from "node:fs/promises";
@@ -31,7 +12,6 @@ const LEAK_ERROR = "Test temp directory leak check failed";
 
 type Said = "报错点名" | "只有提示" | "没提";
 
-/** 输出里怎么说某个条目：报错那一行点了名、只在别的行里提到、还是根本没提。 */
 function saidAbout(run: ChildResult, name: string): Said {
   const lines = run.output.split("\n").filter((line) => line.includes(name));
   if (lines.some((line) => line.includes(LEAK_ERROR))) return "报错点名";
@@ -41,7 +21,6 @@ function saidAbout(run: ChildResult, name: string): Said {
 const saidAll = (run: ChildResult, names: readonly string[]): Said[] => names.map((name) => saidAbout(run, name));
 const failed = (run: ChildResult): boolean => run.code !== null && run.code !== 0;
 
-/** S 和短目录基址里各一个目录、一个普通文件，名字和内容都不写主人是谁。 */
 function unownedIn(sb: Sandbox): Leftovers {
   const token = randomBytes(6).toString("hex");
   return {
@@ -122,13 +101,11 @@ describe("#1234 标准 1、3：同时跑的另一套建完东西被整组 SIGKIL
   });
 });
 
-/** 子进程只拿到基址和名字开头两个分开的参数，完整路径不出现在命令里，免得被「参数里写着完整路径」那条规则代劳。 */
 const NODE_LEAVES = "require('node:fs').mkdtempSync(require('node:path').join(process.argv[1], process.argv[2]));";
 const NODE_LEAVES_AND_SPAWNS =
   `${NODE_LEAVES} require('node:child_process').execFileSync(process.execPath, ['-e', ${lit(NODE_LEAVES)}, process.argv[1], process.argv[3]]);`;
 const NODE_LEAVES_THEN_DIES = `${NODE_LEAVES} process.kill(process.pid, 'SIGKILL');`;
 
-/** 自己漏的各种建法各来一次，都不清；alias 是指向短目录基址的符号链接（像 macOS 上的 /tmp）。 */
 function ownLeaksProbe(sb: Sandbox, alias: string, report: string): string {
   const node = (script: string, ...names: readonly string[]): string => `process.execPath, ${lit(["-e", script, sb.sys, ...names])}`;
   return probe(
@@ -187,7 +164,6 @@ describe("#1234 标准 6：非 Node 的命令只给了模板，事后才知道�
   const mktemp = once(async () => {
     const sb = await scope.createSandbox();
     const template = join(sb.sys, "orca-template-XXXXXX");
-    // 建好以后再把完整路径交给另一条命令：起那条命令之前它已经在了，不能因此算成自己建的。
     const source = probe(
       'it("p1101 mktemp", () => {',
       `  const made = execFileSync("mktemp", ["-d", ${lit(template)}], { encoding: "utf8" }).trim();`,
@@ -212,7 +188,6 @@ describe("#1234 标准 3、4：同一次收尾里自己漏的和别人的都有"
     const sb = await scope.createSandbox();
     const deadPid = await strangerLeaves({ dirs: [], files: [] });
     const deadOwner = `orca-test-run-${String(deadPid)}-mine`;
-    // 本测试进程全程活着，又不是子 vitest 的主进程。
     const liveOwner = `orca-s-${String(process.pid)}-mine`;
     const held = await startHeld(scope, sb, "mixed", false, [
       `  for (const dir of ${lit([join(sb.sys, "orca-own-plain"), join(sb.sys, deadOwner), join(sb.shortBase, liveOwner)])}) fs.mkdirSync(dir);`,

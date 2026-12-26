@@ -1,20 +1,12 @@
 import fs from "node:fs";
 import { join, resolve, sep } from "node:path";
-// URL 要从这里引：happy-dom 会换掉全局的 URL，用全局的认不出 Node 的 file: URL。
 import { URL, fileURLToPath } from "node:url";
 import { threadId } from "node:worker_threads";
 
-// 账本：一次运行一本，放在运行目录里，一行一条。
-//   add <编号> <路径>   要在共用目录直接一层建这个条目（先记账、后动手，动手后马上被杀也不丢）
-//   void <编号>         上面那次没建成，作废
-//   end                 收尾时由主进程写，顺带证明账到最后都写得进
-// 本文件会被预加载进每个 Node 子进程，只许用 Node 自带的模块。
-// 加载时先留一份原函数：记账自己的读写不经过挂钩，也不受别的预加载影响。
 const { closeSync, constants, lstatSync, openSync, readFileSync, statSync, writeFileSync, writeSync } = fs;
 const LEDGER_FILE_NAME = "temp-ledger.log";
 const LEDGER_FILE_MODE = 0o600;
 const APPEND_FLAGS = constants.O_WRONLY | constants.O_APPEND;
-/** 进程号会被系统重用，加上启动时刻才不会撞编号。 */
 const WRITER_ID = `${String(process.pid)}.${String(threadId)}.${String(process.hrtime.bigint())}`;
 
 let nextSequence = 0;
@@ -38,7 +30,6 @@ function describe(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** 一条记录一次 write：O_APPEND 下几个进程同时追加也不会互相插断。 */
 function appendLine(runRoot: string, line: string): void {
   const file = ledgerFileOf(runRoot);
   const bytes = Buffer.from(`${line}\n`, "utf8");
@@ -53,7 +44,6 @@ function appendLine(runRoot: string, line: string): void {
       closeSync(fd);
     }
   } catch (err: unknown) {
-    // 运行目录整个没了，说明那次运行已经收尾，没有账可记；目录还在而账写不进才是坏了。
     if (lstatSync(runRoot, { throwIfNoEntry: false }) === undefined) return;
     throw new TempLedgerError(`Test temp ledger is not writable (${file}): ${describe(err)}`, err);
   }
@@ -80,7 +70,6 @@ function applyLine(line: string, added: Map<string, string>): boolean {
   return kind === "void" && path === undefined && added.delete(id);
 }
 
-/** 每条都带着换行一次写完；账尾没有换行就是最后一条没写全，再往后追加会粘成另一条。 */
 function assertLastLineComplete(file: string): void {
   const raw = readFileSync(file, "utf8");
   if (raw !== "" && !raw.endsWith("\n")) {
@@ -88,7 +77,6 @@ function assertLastLineComplete(file: string): void {
   }
 }
 
-/** 收尾读账。账没了、写不进、有认不出的行，一律报错，不当成「没有漏」。 */
 export function closeAndReadLedger(runRoot: string): ReadonlySet<string> {
   const file = ledgerFileOf(runRoot);
   let raw: string;
@@ -110,10 +98,7 @@ export function closeAndReadLedger(runRoot: string): ReadonlySet<string> {
   return new Set(added.values());
 }
 
-// ---- 判断要不要记 ----
 
-// 记账的判断部分：一个路径会不会在共用目录直接一层冒出 orca-*、冒出之前在不在。
-// 一个进程可能同时属于套着的几次运行（测试里再起一套 vitest），每次运行各记各的账、各认各的共用目录。
 export const TEMP_LEDGER_ENV = "ORCA_TEST_TEMP_LEDGER";
 
 const ENTRY_PREFIX = "orca-";
@@ -121,7 +106,6 @@ const NOT_REACHABLE_CODES = new Set(["EACCES", "EPERM", "ELOOP", "ENAMETOOLONG"]
 
 export interface TempLedgerRun {
   readonly runRoot: string;
-  /** 共用目录（系统临时目录、短目录基址），已解开符号链接。 */
   readonly baseDirs: readonly string[];
 }
 
@@ -151,7 +135,6 @@ declare global {
   var orcaTempLedgerState: RecorderState | undefined;
 }
 
-/** 预加载和 vitest 各会加载一份本模块，状态放全局，两份认同一个。 */
 export function recorderState(): RecorderState {
   return (globalThis.orcaTempLedgerState ??= { runs: [], hooked: false });
 }
@@ -160,7 +143,6 @@ function errnoCodeOf(err: unknown): string | null {
   return err instanceof Error && "code" in err && typeof err.code === "string" ? err.code : null;
 }
 
-/** 走不到的路径当作没有：真要在那里建东西，那次调用自己会报错。 */
 function orAbsent<T>(probe: () => T | undefined): T | undefined {
   try {
     return probe();
@@ -204,7 +186,6 @@ export function decodeRuns(raw: string): TempLedgerRun[] {
   });
 }
 
-/** Node 的路径参数可以是字符串、Buffer、file: URL；别的（文件描述符等）不是路径。 */
 function toPathText(value: unknown): string | null {
   if (typeof value === "string") return value;
   if (value instanceof Uint8Array) return Buffer.from(value).toString("utf8");
@@ -220,11 +201,9 @@ function sharedDirAt(parent: string, shared: readonly SharedDir[]): SharedDir | 
 
 interface SharedEntry {
   readonly path: string;
-  /** 这个条目就是路径本身；false 表示只是路上经过的上层目录，可能是别人的。 */
   readonly isTarget: boolean;
 }
 
-/** 路径上、共用目录直接一层的 orca-*；路上的符号链接（macOS 的 /tmp 等）按同一个目录认。 */
 function sharedEntriesOn(path: string, shared: readonly SharedDir[]): SharedEntry[] {
   const parts = resolve(path).split(sep);
   const found: SharedEntry[] = [];
@@ -237,10 +216,6 @@ function sharedEntriesOn(path: string, shared: readonly SharedDir[]): SharedEntr
   return found;
 }
 
-/**
- * 动手之前记账：只记现在还没有的。replaces 表示会顶掉原有的（改名）：目标本身原来有也算这次建的，
- * 经过的上层目录不会被顶掉，仍是原来没有才记。
- */
 export function beginCreate(value: unknown, replaces = false): PendingEntry[] {
   const { runs } = recorderState();
   const path = runs.length === 0 ? null : toPathText(value);
@@ -257,7 +232,6 @@ export function beginCreate(value: unknown, replaces = false): PendingEntry[] {
   return pending;
 }
 
-/** 没建成的作废；失败了但东西已经冒出来的（如递归复制到一半）仍算自己的。 */
 export function voidFailed(pending: readonly PendingEntry[], err: unknown): void {
   const takenByOthers = errnoCodeOf(err) === "EEXIST";
   for (const item of pending) {
@@ -265,7 +239,6 @@ export function voidFailed(pending: readonly PendingEntry[], err: unknown): void
   }
 }
 
-/** 事后才知道名字的（mkdtemp）：建成后立刻记。它只建最后一层，经过的上层目录一定原来就有，不记。 */
 export function recordCreated(value: unknown): void {
   const path = toPathText(value);
   if (path === null) return;

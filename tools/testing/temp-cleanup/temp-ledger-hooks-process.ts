@@ -4,15 +4,11 @@ import { basename, join } from "node:path";
 import { isCallable, replaceMethod, runRecorded } from "./temp-ledger-hooks-fs.ts";
 import { TEMP_LEDGER_ENV, beginCreate, encodeRuns, entryExists, recorderState, voidFailed } from "./temp-ledger-recorder.ts";
 
-// 挂在起子进程、绑 Unix socket、开 SQLite 文件这几处。
-// 子进程：环境里补上预加载和账本位置，Node 子进程、孙进程照样记账；非 Node 的命令按参数里写着的完整路径记。
 const NODE_OPTIONS_ENV = "NODE_OPTIONS";
-/** 不写 new URL("…", import.meta.url)：界面测试的 happy-dom 环境里 vite 会把它改写成 http 地址。 */
 const PRELOAD_PATH = join(import.meta.dirname, "temp-ledger.ts");
 const ABSOLUTE_PATH_IN_TEXT = /(?<![\w.~$}/-])\/[^\s'"`;&|<>()]+/gu;
 const QUOTED_ABSOLUTE_PATH = /'(\/[^']+)'|"(\/[^"]+)"/gu;
 const OPTION_WITH_PATH = /^--?[\w-]+=(\/.+)$/u;
-/** 带通配、变量、转义的不是写全了的路径，证明不了最后叫什么。 */
 const NOT_LITERAL = /[*?[\]{}$`\\]/u;
 
 function preloadOption(): string {
@@ -20,7 +16,6 @@ function preloadOption(): string {
   return /[\s"\\]/u.test(option) ? `"${option.replaceAll(/["\\]/gu, "\\$&")}"` : option;
 }
 
-/** 子进程环境里要改的变量；NODE_OPTIONS 只追加，已经有预加载的不重复加。 */
 export function ledgerEnvChanges(read: (key: string) => string | undefined): Record<string, string> {
   const { runs } = recorderState();
   if (runs.length === 0) return {};
@@ -34,7 +29,6 @@ export function ledgerEnvChanges(read: (key: string) => string | undefined): Rec
   return changes;
 }
 
-/** 命令参数里写着的绝对路径：整个参数就是路径的、--选项=路径、shell 命令文本里的（带不带引号都认）。 */
 export function literalPathsIn(argument: string): string[] {
   const found = [...argument.matchAll(ABSOLUTE_PATH_IN_TEXT)].map((match) => match[0]);
   for (const match of argument.matchAll(QUOTED_ABSOLUTE_PATH)) found.push(match[1] ?? match[2] ?? "");
@@ -44,7 +38,6 @@ export function literalPathsIn(argument: string): string[] {
   return [...new Set(found)].filter((path) => path !== "" && !NOT_LITERAL.test(path));
 }
 
-/** Node 子进程自己会记账，不看它的参数。 */
 function isNodeProgram(file: string): boolean {
   return file === process.execPath || /^node(?:\.exe)?$/u.test(basename(file));
 }
@@ -86,7 +79,6 @@ function hookSyncSpawn(name: string, takesArgs: boolean): void {
 }
 
 function hookChildProcess(): void {
-  // spawn、exec、execFile、fork 的异步写法最后都走这里，参数和环境已经定型。
   replaceMethod(childProcess.ChildProcess.prototype, "spawn", (original) => function recordedSpawn(...args) {
     const [options, ...rest] = args;
     if (recorderState().runs.length === 0 || typeof options !== "object" || options === null) {
@@ -111,7 +103,6 @@ function hookListen(): void {
   replaceMethod(net.Server.prototype, "listen", (original) => function recordedListen(...args) {
     const pending = beginCreate(socketPathOf(args[0]));
     const result = runRecorded(pending, () => Reflect.apply(original, this, args));
-    // 绑不上时 listen 不抛错、改发 error 事件；绑定本身是同步的，这时没有就是没建成。
     const missing = pending.filter((item) => !entryExists(item.path));
     voidFailed(missing, null);
     return result;
@@ -119,7 +110,6 @@ function hookListen(): void {
 }
 
 function hookSqlite(): void {
-  // node:sqlite 的具名导出在第一次 import 时定死、事后同步不了，所以这里不用 import，趁别人还没引先换掉。
   const sqlite = process.getBuiltinModule("node:sqlite");
   const original: unknown = Reflect.get(sqlite, "DatabaseSync");
   if (!isCallable(original)) return;

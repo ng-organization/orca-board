@@ -1,10 +1,3 @@
-// 验收：测试没给假的 tailscale 时一律当「没装」，真的一次都不被执行；测试自己给的假的照常叫得到。
-// 做法：每份探针单独起一次子 vitest（仓库自己的 vitest.config.ts），各用例只看自己那几条的记录和结果。
-// 核少的机器上子 vitest 只分到一个工作进程，几份探针放在一次里会排队跑过时限；所以拆开，用到哪份起哪份，一次只跑一份。
-// 「真的」是辅助文件写的留记录的假程序，见 tailscale-probe-run.acceptance.e2e-helper.ts 的文件头。
-//
-// 环境里连 PATH 都没有的子进程，系统会默认去 /usr/bin、/bin 找程序，装了 Tailscale 的电脑上那里就是真的。
-// 那一例因此不起后台也不起 orca：子进程只报告自己收到的 PATH 和 ORCA_TAILSCALE_APP_BIN，由探针判会落到哪里。
 import { afterAll, expect, it } from "vitest";
 import { probe, startProbeRun, type ProbeRun, type ProbeRunResult } from "./tailscale-probe-run.acceptance.e2e-helper.ts";
 
@@ -52,7 +45,6 @@ const CHILD_ENTRY_PROBE = probe(
   '  expect(seen.app, "ORCA_TAILSCALE_APP_BIN in the child").toEqual(expect.stringMatching(/^\\//));',
   '  expect(isReal(seen.app), "child is pointed at the real program: " + seen.app).toBe(false);',
   '  expect(seen.path, "PATH in the child (without it the system falls back to /usr/bin:/bin)").toEqual(expect.stringMatching(/./));',
-  // 按顺序找第一个 tailscale；还没找到就先走到系统目录的，等于会用上电脑里真装着的那个。
   "  const dirs = seen.path.split(delimiter);",
   '  const first = dirs.findIndex((dir) => existsSync(join(dir, "tailscale")));',
   '  const system = dirs.findIndex((dir) => ["/usr/bin", "/bin"].includes(dir));',
@@ -111,7 +103,6 @@ const PROBES: Readonly<Record<ProbeName, string>> = {
 };
 const runs = new Map<ProbeName, ProbeRun>();
 
-/** 这份探针那次运行的结果；还没起过就现在起。 */
 function resultOf(name: ProbeName): Promise<ProbeRunResult> {
   const run = runs.get(name) ?? startProbeRun({ [`${name}.e2e.test.ts`]: PROBES[name] });
   runs.set(name, run);
@@ -120,7 +111,6 @@ function resultOf(name: ProbeName): Promise<ProbeRunResult> {
 
 afterAll(async () => { for (const run of runs.values()) await run.dispose(); });
 
-/** 一条探针的结论：把真的执行了几次、自己过没过、没过的话为什么。 */
 function verdictOf(result: ProbeRunResult, title: string): unknown {
   return { realCalls: result.realCalls.filter((line) => line.includes(`/cases/${title}/`)), ...result.testOf(title) };
 }

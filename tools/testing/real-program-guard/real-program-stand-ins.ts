@@ -1,15 +1,3 @@
-// 两处目录。
-//
-// 常驻的（在缓存目录里，目录名带内容版本，不随运行清掉）：测试留下的子进程可能比运行目录活得久，
-// 它的 PATH 里替身要是跟着运行目录没了，就会一路找到真的。
-// quiet/      让产品代码判成「没装」的替身：解释器不存在的脚本，执行那一步系统就回 ENOENT，连进程都不起。
-// not-found/  紧跟在 quiet 后面。按名字找程序的 shell 和 execvp 碰到 ENOENT 会接着往后找，
-//             没有它就会一路找到真的；它能跑起来，照「命令不存在」退 127。
-//
-// 每次运行一个的（在运行目录里，跟着清掉）：
-// recorder/   自带核对：运行开始时放的留记录的假程序，当「真的」用，收尾时记录必须是空的。
-// touches/    自己拼的 PATH 里带着真的目录时，插在那个目录前面的替身，一条测试一个；被叫到就留下 touched。
-// violations/ 测试进程里当场拦下的，一次一个文件，内容就是报错。
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync,
@@ -23,7 +11,6 @@ const MESSAGE_FILE = "message.txt";
 const SCRIPT_MODE = 0o755;
 const QUIET_SCRIPT = "#!/nonexistent/orca-test-tailscale-not-installed\n";
 const NOT_FOUND_SCRIPT = "#!/bin/sh\necho 'tailscale: not found (test stand-in)' >&2\nexit 127\n";
-/** 替身内容改了就换个目录，还活着的旧子进程照旧用旧的。 */
 const PERSISTENT_VERSION = createHash("sha256").update(QUIET_SCRIPT).update(NOT_FOUND_SCRIPT).digest("hex").slice(0, 12);
 
 export interface StandIns {
@@ -33,7 +20,6 @@ export interface StandIns {
   readonly recorderDir: string;
   readonly recorderBin: string;
   readonly recorderCalls: string;
-  /** 不存在的路径，给 ORCA_TAILSCALE_APP_BIN 用。 */
   readonly missingAppBin: string;
   readonly touchScript: string;
   readonly touchesDir: string;
@@ -67,7 +53,6 @@ function isIntact(file: string, content: string): boolean {
   return stat?.isFile() === true && (stat.mode & 0o777) === SCRIPT_MODE && readFileSync(file, "utf8") === content;
 }
 
-/** 几个 vitest 可能同时写、别的子进程正在用：完好就不动，否则写好临时文件再原子改名换上去。 */
 function ensurePersistentScript(dir: string, content: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, DEFAULT_TAILSCALE_BIN);
@@ -82,7 +67,6 @@ function shellQuote(raw: string): string {
   return `'${raw.replaceAll("'", `'\\''`)}'`;
 }
 
-/** runDir 随运行清掉，persistentDir 不清。 */
 export function createStandIns(runDir: string, persistentDir: string): StandIns {
   const at = standInsAt(mkdtempSync(join(runDir, "real-programs-")), join(persistentDir, `tailscale-${PERSISTENT_VERSION}`));
   ensurePersistentScript(at.quietDir, QUIET_SCRIPT);
@@ -95,7 +79,6 @@ export function createStandIns(runDir: string, persistentDir: string): StandIns 
     `printf 'ORCA_HOME=%s cwd=%s args=%s\\n' "$ORCA_HOME" "$PWD" "$*" >> ${shellQuote(at.recorderCalls)}`,
     "exit 1",
   ]);
-  // 只用 shell 自带的命令：调用方的 PATH 里可能什么都没有。
   writeScript(at.touchScript, [
     "#!/bin/sh",
     'dir=${0%/*}',
@@ -112,7 +95,6 @@ function nextName(): string {
   return `${String(process.pid)}-${String(sequence)}`;
 }
 
-/** 放一个被叫到就留下记录的替身，回它所在的目录。 */
 export function createTouchDir(standIns: StandIns, message: string): string {
   const dir = join(standIns.touchesDir, nextName());
   mkdirSync(dir, { mode: 0o700 });
@@ -133,7 +115,6 @@ export function blockedError(messages: readonly string[]): Error {
   return Object.assign(new Error([...new Set(messages)].join("\n")), { code: REAL_PROGRAM_ERROR_CODE });
 }
 
-/** 收尾再核一遍。全部同步读完：隔离那一步的收尾会同时开始删运行目录。 */
 export function assertNoRealProgramTouches(standIns: StandIns): void {
   const messages = readdirSync(standIns.violationsDir).sort()
     .map((name) => readFileSync(join(standIns.violationsDir, name), "utf8"));

@@ -1,4 +1,3 @@
-// 一次 child_process 调用要不要拦、参数改成什么样。只算，不起进程。
 import { basename, delimiter, isAbsolute, resolve } from "node:path";
 import { DEFAULT_TAILSCALE_BIN } from "@orca-board/host-runtime";
 import { guardChildEnv, type RealProgramGuardContext } from "./real-program-env.ts";
@@ -16,7 +15,6 @@ export type GuardedCall =
   | { readonly blockedPath: string }
   | { readonly blockedPath: null; readonly args: readonly unknown[] };
 
-/** 会把自己的参数当命令跑的程序。 */
 const COMMAND_RUNNERS: ReadonlySet<string> = new Set(["sh", "bash", "dash", "zsh", "ksh", "env", "nohup", "timeout"]);
 const SHELL_WORD_BREAK = /[\s;&|()<>'"`$=]+/u;
 
@@ -37,7 +35,6 @@ interface SplitCall {
   readonly tail: readonly unknown[];
 }
 
-/** 把参数拆成「选项之前、选项、选项之后」。省掉的参数表补成空数组，后面那层包装才认得出选项在哪。 */
 function splitCall(method: ChildProcessMethod, args: readonly unknown[]): SplitCall {
   let head = args.slice(0, 1);
   let rest = args.slice(1);
@@ -60,7 +57,6 @@ function findRealInCommandText(text: string, ctx: RealProgramGuardContext): stri
   return text.split(SHELL_WORD_BREAK).find((word) => isAbsolute(word) && isRealProgram(word, ctx.list)) ?? null;
 }
 
-/** 这次调用里会被当命令跑的文字；没有时回 null。 */
 function shellTextOf(method: ChildProcessMethod, file: string, list: readonly unknown[], options: SplitCall["options"]): string | null {
   const viaShell = method === "exec" || method === "execSync"
     || (method !== "fork" && Boolean(options?.["shell"]));
@@ -70,7 +66,6 @@ function shellTextOf(method: ChildProcessMethod, file: string, list: readonly un
 
 type ProgramVerdict = { readonly kind: "blocked"; readonly path: string } | { readonly kind: "use"; readonly file: string };
 
-/** 直接起的程序：真的就拦；会找到替身的裸名字换成替身的绝对路径，系统就不会跳过它接着往后找。 */
 function judgeProgram(file: string, cwd: string, env: EnvMap, ctx: RealProgramGuardContext): ProgramVerdict {
   const { quietDir, quietBin } = ctx.standIns;
   if (file.includes("/")) {
@@ -97,7 +92,6 @@ export function guardCall(method: ChildProcessMethod, args: readonly unknown[], 
   const [rawFile, rawList] = head;
   const list: readonly unknown[] = Array.isArray(rawList) ? rawList : [];
   let nextHead = head;
-  // file 也可能是 URL（fork）或 child_process 自己会报错的东西，那些不归这里管。
   if (typeof rawFile === "string" && method !== "fork") {
     const shellText = shellTextOf(method, rawFile, list, options);
     const inText = shellText === null ? null : findRealInCommandText(shellText, ctx);
