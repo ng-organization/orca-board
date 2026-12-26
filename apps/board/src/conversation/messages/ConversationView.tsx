@@ -168,10 +168,6 @@ function resolveStateAfterShowLatest(params: ShowLatestInput): TerminalScreenVis
   };
 }
 
-/**
- * Showing the latest redraws twice: first with the conversation still on screen, then with the current one
- * (the same state unless an old session was open). The terminal input survives only if both show the terminal.
- */
 function keepsTerminalScreenOnShowLatest(params: ShowLatestInput): boolean {
   const beforeSwitch: TerminalScreenVisibilityInput = {
     manualTerminalMode: false,
