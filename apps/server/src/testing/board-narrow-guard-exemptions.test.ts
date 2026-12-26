@@ -31,10 +31,10 @@ it("小热区待修例外表只许变短，且每条都带真实 #数字 单号"
     expect(entry.issue).toMatch(/^#\d+$/u);
     expect(entry.reason.trim().length).toBeGreaterThan(0);
   }
-  const hit = partitionTinyHitTargets("ci", ["Filter by project (268x34)", "Refresh (74x30)"]);
+  const hit = partitionTinyHitTargets("project_list", ["Recent errors (80x30)", "Toggle project (24x24)"]);
   expect(hit.unexpected).toEqual([]);
   expect(hit.resolved).toEqual([]);
-  const stale = partitionTinyHitTargets("ci", ["Refresh (74x30)"]);
+  const stale = partitionTinyHitTargets("project_list", ["Toggle project (24x24)"]);
   expect(stale.resolved).toHaveLength(1);
 });
 
@@ -132,12 +132,12 @@ it("伪元素扩热区不因非对称定位与高度双重叠加而误判达标"
 });
 
 it("小热区例外按条消耗：同页出现第二个匹配同一正则的小热区必须报为新增", () => {
-  const result = partitionTinyHitTargets("ci", [
-    "Filter by project (268x34)",
-    "Refresh (74x30)",
-    "Refresh (40x30)",
+  const result = partitionTinyHitTargets("project_list", [
+    "Recent errors (80x30)",
+    "Toggle project (24x24)",
+    "Toggle project (20x20)",
   ]);
-  expect(result.unexpected).toEqual(["Refresh (40x30)"]);
+  expect(result.unexpected).toEqual(["Toggle project (20x20)"]);
   expect(result.resolved).toEqual([]);
 });
 
