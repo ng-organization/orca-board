@@ -68,7 +68,8 @@ function watchAgentsLeaving(boardStore: BoardStore, drafts: UnsentDrafts): () =>
     if (!board.hasSnapshot || board.projects === projects) return;
     projects = board.projects;
     const previous = listed;
-    listed = new Set(listAgents(board).map((agent) => agent.id));
+    const currentAgents = listAgents(board);
+    listed = new Set(currentAgents.map((agent) => agent.id));
     for (const agentId of previous) {
       if (listed.has(agentId)) continue;
       drafts.composer.agentLeft(agentId);
@@ -78,6 +79,7 @@ function watchAgentsLeaving(boardStore: BoardStore, drafts: UnsentDrafts): () =>
     for (const agentId of listed) {
       if (!previous.has(agentId)) drafts.outbound.agentAppeared(agentId);
     }
+    drafts.outbound.checkAgentInstances(currentAgents);
     drafts.outbound.resumePendingRetries();
   };
   sync();
