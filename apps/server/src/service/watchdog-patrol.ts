@@ -752,15 +752,6 @@ function createPatrolScreenReader(
   };
 }
 
-function hasCandidateNeedingCpu(candidates: readonly PatrolCandidate[], deps: WatchdogPatrolDeps): boolean {
-  const thresholdMs = deps.limits.stallMinutes * MS_PER_MINUTE;
-  return candidates.some(({ snapshot }) => {
-    if (snapshot.terminal.state === "finished" || !snapshot.onThisMachine) return false;
-    const lastMs = snapshot.lastActivityAtMs ?? snapshot.terminal.status_ms ?? snapshot.terminal.created_ms;
-    return deps.nowMs - lastMs >= thresholdMs;
-  });
-}
-
 function buildCanonicalLegacyEvents(
   raw: ReadonlySet<string> | undefined,
   maps: MachineMaps,
@@ -788,9 +779,7 @@ export async function runWholeMachinePatrol(
   if (candidates.length === 0) return 0;
 
   const legacyCovered = buildCanonicalLegacyEvents(deps.legacyCoveredLeadEvents, maps);
-  const cpuProbe: ProcessTreeCpuProbe = deps.cpuProbe ?? (hasCandidateNeedingCpu(candidates, deps)
-    ? createProcessTreeCpuProbe()
-    : { sample: (roots) => Promise.resolve(roots.map(() => ({ active: false, summary: "not measured: not silent past stall threshold", processes: [] }))) });
+  const cpuProbe: ProcessTreeCpuProbe = deps.cpuProbe ?? createProcessTreeCpuProbe();
 
   const judgements = await inspectTerminals({
     snapshots: candidates.map(({ snapshot }) => snapshot),
