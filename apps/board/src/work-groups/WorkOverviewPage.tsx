@@ -85,13 +85,19 @@ function OverviewContent(props: { readonly context: RowContext; readonly data: W
     section?.focus({ preventScroll: true });
     section?.scrollIntoView({ block: "start" });
   };
-  const waitingViewAll = onOpenAsks !== undefined && data.waiting.status === "ok" ? (
+  const waitingAskCount = data.waiting.status === "ok"
+    ? data.waiting.items.filter((item) => item.id.startsWith("report/") && !item.unrecorded).length
+    : 0;
+  const showAskCount = data.waiting.status === "ok" && (waitingAskCount > 0 || data.waiting.gaps.length === 0);
+  const waitingViewAll = onOpenAsks !== undefined ? (
     <button
       type="button"
       onClick={onOpenAsks}
       className="min-h-11 shrink-0 cursor-pointer appearance-none rounded-lg border border-border-subtle bg-transparent px-3 text-caption font-medium whitespace-nowrap text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
     >
-      {t(locale, "ask_page.view_all", { n: data.waiting.items.length })}
+      {showAskCount
+        ? t(locale, "ask_page.view_all", { n: waitingAskCount })
+        : t(locale, "board.issues_group_waiting_on_owner")}
     </button>
   ) : null;
   const renderBlock = (key: BlockKey): ReactElement => (

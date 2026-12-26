@@ -23,8 +23,13 @@ export interface AskItemView {
   readonly optionEffects?: readonly (OptionEffect | null)[];
   readonly since: string;
   readonly pending?: { readonly text: string; readonly sendAt: string; readonly version: number };
-  readonly unsent?: { readonly text: string; readonly reason: "question_changed" | "nobody_left" | "send_failed" };
-  readonly check?: { readonly askedAt: string; readonly notFoundAt: string | null };
+  readonly delivered?: { readonly text: string };
+  readonly unsent?: {
+    readonly text: string;
+    readonly reason: "question_changed" | "nobody_left" | "send_failed";
+    readonly acceptedAt?: string;
+  };
+  readonly check?: { readonly askedAt: string; readonly notFoundAt: string | null; readonly notFoundText?: string | null };
 }
 
 export interface AskAnswerInput {
@@ -102,6 +107,13 @@ export function computeRemainingSeconds(sendAtIso: string, serverNowMs: number):
   return Math.max(0, Math.ceil((sendAtMs - serverNowMs) / 1_000));
 }
 
+function formatUnsentTime(locale: Locale, acceptedAt: string | undefined): string {
+  if (acceptedAt === undefined) return "";
+  const ms = Date.parse(acceptedAt);
+  if (!Number.isFinite(ms)) return "";
+  return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(ms);
+}
+
 export function formatUnsentReason(
   locale: Locale,
   unsent: NonNullable<AskItemView["unsent"]>,
@@ -110,7 +122,10 @@ export function formatUnsentReason(
     case "question_changed":
       return {
         title: t(locale, "ask_page.question_updated"),
-        body: t(locale, "ask_page.question_updated_body", { v: unsent.text }),
+        body: t(locale, "ask_page.question_updated_body", {
+          time: formatUnsentTime(locale, unsent.acceptedAt),
+          v: unsent.text,
+        }),
       };
     case "nobody_left":
       return {

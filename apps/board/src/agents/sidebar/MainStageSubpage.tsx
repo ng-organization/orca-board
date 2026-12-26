@@ -20,6 +20,7 @@ import { RecentErrorsPage, RecentErrorsRefreshButton } from "../alerts/RecentErr
 import { useRecentErrorsList } from "../alerts/use-recent-errors.ts";
 import type { RecentErrorsViewModel } from "../alerts/use-recent-errors-nav.ts";
 import type { BottomNavEntry } from "../bottom-nav/bottom-nav-entry.ts";
+import type { BoardConnectionState } from "../state/board-store.ts";
 import { MainStageSubpageFrame } from "./MainStageSubpageFrame.tsx";
 import { SidebarProjectFilter, listRemoteRepoProjects } from "./SidebarProjectFilter.tsx";
 import type { MainSubpagesController } from "./use-sidebar-workspace.ts";
@@ -212,6 +213,8 @@ export interface MainStageOverviewModel {
 
 export interface MainStageAsksModel {
   readonly approvalsCount: number;
+  readonly inboxSyncTrigger?: number | undefined;
+  readonly connectionState?: BoardConnectionState | undefined;
   readonly onOpenApprovals: () => void;
   readonly onBackToOverview: () => void;
 }
@@ -269,6 +272,8 @@ function AsksStageSubpage(props: {
         <AskPageConnected
           locale={locale}
           apiBundle={apiBundle}
+          inboxSyncTrigger={asks.inboxSyncTrigger}
+          connectionState={asks.connectionState}
           approvalsCount={asks.approvalsCount}
           onOpenApprovals={asks.onOpenApprovals}
           onUnauthorized={subpages.onUnauthorized}

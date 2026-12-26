@@ -11,7 +11,6 @@ export interface AskPageOtherProps {
   readonly onSubmit: (text: string) => void;
 }
 
-/** Free-text answer or problem report input with >=16px font size to avoid iOS zoom. */
 export function AskPageOther(props: AskPageOtherProps): ReactElement {
   const { locale, placeholder, ariaLabel, submitLabel, disabled = false, onSubmit } = props;
   const [draft, setDraft] = useState("");

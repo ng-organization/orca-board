@@ -1,5 +1,6 @@
 import { t, type Locale } from "@orca-board/i18n";
 import { useMemo, type ReactElement } from "react";
+import type { BoardConnectionState } from "../agents/state/board-store.ts";
 import { getErrorMessageKey, type BoardApiClientBundle } from "../shared/api/api-client.ts";
 import { AskPage } from "./AskPage.tsx";
 import { createAskPageApiFromBundle, useAskPage, type AskPageApi } from "./use-ask-page.ts";
@@ -8,6 +9,8 @@ export interface AskPageConnectedProps {
   readonly locale: Locale;
   readonly apiBundle?: BoardApiClientBundle;
   readonly api?: AskPageApi;
+  readonly inboxSyncTrigger?: number | undefined;
+  readonly connectionState?: BoardConnectionState | undefined;
   readonly approvalsCount: number;
   readonly onOpenApprovals: () => void;
   readonly onUnauthorized?: () => void;
@@ -15,9 +18,19 @@ export interface AskPageConnectedProps {
   readonly subscribeInboxChanged?: (listener: () => void) => () => void;
 }
 
-/** 把 `useAskPage` 数据层接到 `AskPage` 上的容器组件，负责区分加载中、读不出来与空列表。 */
 export function AskPageConnected(props: AskPageConnectedProps): ReactElement {
-  const { locale, apiBundle, api, approvalsCount, onOpenApprovals, onUnauthorized, onVersionMismatch, subscribeInboxChanged } = props;
+  const {
+    locale,
+    apiBundle,
+    api,
+    inboxSyncTrigger,
+    connectionState,
+    approvalsCount,
+    onOpenApprovals,
+    onUnauthorized,
+    onVersionMismatch,
+    subscribeInboxChanged,
+  } = props;
   const resolvedApi = useMemo<AskPageApi>(() => {
     if (api !== undefined) return api;
     if (apiBundle !== undefined) return createAskPageApiFromBundle(apiBundle);
@@ -26,6 +39,8 @@ export function AskPageConnected(props: AskPageConnectedProps): ReactElement {
 
   const controller = useAskPage({
     api: resolvedApi,
+    ...(inboxSyncTrigger !== undefined ? { inboxSyncTrigger } : {}),
+    ...(connectionState !== undefined ? { connectionState } : {}),
     ...(subscribeInboxChanged !== undefined ? { subscribeInboxChanged } : {}),
     ...(onUnauthorized !== undefined ? { onUnauthorized } : {}),
     ...(onVersionMismatch !== undefined ? { onVersionMismatch } : {}),
