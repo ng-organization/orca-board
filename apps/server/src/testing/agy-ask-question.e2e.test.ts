@@ -4,7 +4,7 @@ import { z } from "zod";
 import {
   AGY_ASK_AGENT_ID,
   withAgyAskPhoneBoard,
-} from "./agy-ask-question-2031-test-fixture.ts";
+} from "./agy-ask-question-test-fixture.ts";
 import { IPHONE } from "./board-wide-layout-scrollbar-test-fixture.ts";
 
 function makeAgyConversation(questionsValue: unknown): readonly Readonly<Record<string, unknown>>[] {
@@ -62,7 +62,7 @@ async function readHasHorizontalOverflow(page: Page): Promise<boolean> {
     );
 }
 
-it("#2031 手机宽度 390×844：agy 文字写法 ask_question 算进「等你」，打开对话看得到题目与选项", async () => {
+it("手机宽度 390×844：agy 文字写法 ask_question 算进「等你」，打开对话看得到题目与选项", async () => {
   const questionText = "这次更新先在预发试一轮还是直接发正式？";
   const optionA = "先在预发试一轮";
   const optionB = "直接发正式";
@@ -110,7 +110,7 @@ it("#2031 手机宽度 390×844：agy 文字写法 ask_question 算进「等你�
   });
 });
 
-it("#2031 守门（手机宽度 390×844）：agy questions 文字不是合法 JSON 时不出题卡和可点选项", async () => {
+it("守门（手机宽度 390×844）：agy questions 文字不是合法 JSON 时不出题卡和可点选项", async () => {
   const broken = "[{\"question\":\"残缺的题目\",\"options\":[\"选一\"";
   await withAgyAskPhoneBoard(makeAgyConversation(broken), async (phone) => {
     const questions = await phone.listQuestions();
