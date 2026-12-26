@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-af30d5c06dfcebf7",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-af30d5c06dfcebf7. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-2f527d6e9b832161",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-2f527d6e9b832161. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -694,6 +694,11 @@
                   }
                 ]
               },
+              "instanceKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
               "status": {
                 "const": "waiting"
               },
@@ -1112,6 +1117,11 @@
                     "type": "null"
                   }
                 ]
+              },
+              "instanceKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
               },
               "status": {
                 "enum": [
@@ -4409,6 +4419,11 @@
               "idle"
             ],
             "type": "string"
+          },
+          "expectedInstanceKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
           },
           "text": {
             "type": "string",
@@ -14148,6 +14163,11 @@
                       "idle"
                     ],
                     "type": "string"
+                  },
+                  "expectedInstanceKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   "text": {
                     "type": "string",
