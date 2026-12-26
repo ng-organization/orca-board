@@ -10,6 +10,7 @@ import type { HerdrClientPort } from "./herdr-types.ts";
  * staying safely below 32-bit millisecond timer limits.
  */
 export const CLAUDE_HOOK_TIMEOUT_SECONDS = 604_800;
+const CLAUDE_SESSION_END_HOOK_TIMEOUT_SECONDS = 5;
 
 export interface StageHookAssetsParams {
   readonly token: string;
@@ -56,6 +57,17 @@ function buildClaudeSettingsJson(
               type: "command",
               command,
               timeout: CLAUDE_HOOK_TIMEOUT_SECONDS,
+            },
+          ],
+        },
+      ],
+      SessionEnd: [
+        {
+          hooks: [
+            {
+              type: "command",
+              command,
+              timeout: CLAUDE_SESSION_END_HOOK_TIMEOUT_SECONDS,
             },
           ],
         },
@@ -140,7 +152,7 @@ const REMOTE_STAGE_SCRIPT = [
   '  fs.writeFileSync(hookPath, payload.hookSource, { encoding: "utf8", mode: 0o700 });',
   '  fs.chmodSync(hookPath, 0o700);',
   '  const cmd = `${JSON.stringify(process.execPath)} ${JSON.stringify(hookPath)}`;',
-  '  const settings = { hooks: { PermissionRequest: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: payload.timeout }] }] } };',
+  '  const settings = { hooks: { PermissionRequest: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: payload.timeout }] }], SessionEnd: [{ hooks: [{ type: "command", command: cmd, timeout: payload.sessionEndTimeout }] }] } };',
   '  fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + "\\n", { encoding: "utf8", mode: 0o600 });',
   '  fs.chmodSync(settingsPath, 0o600);',
   '  fs.writeFileSync(credPath, payload.credentialJson, { encoding: "utf8", mode: 0o600 });',
@@ -160,6 +172,7 @@ export async function stageHookAssetsRemote(options: {
     hookSource: readHookScriptSource(),
     credentialJson: buildHookCredentialJson(options.params),
     timeout: CLAUDE_HOOK_TIMEOUT_SECONDS,
+    sessionEndTimeout: CLAUDE_SESSION_END_HOOK_TIMEOUT_SECONDS,
   });
   const res = await options.herdrClient.execOnMachine({
     machineName: options.machineName,

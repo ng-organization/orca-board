@@ -2,6 +2,7 @@ import {
   LIAISON_ROLE_ID, LOCAL_MACHINE_CODE, type AgentSummary, type MachineCode,
   type OrchestrationLimits, type TerminalId, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
+import { t, type Locale } from "@orca-board/i18n";
 import type { KnownCommandRule } from "../adapters/config-schema.ts";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
@@ -12,6 +13,7 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import { recognizeAgentProvider } from "./agent-recognition.ts";
 import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import type { BoardService } from "./board-service.ts";
+import { classifyTerminalExit } from "./status-calculator.ts";
 import {
   inspectTerminals, type WatchdogJudgement, type WatchdogReasonKind, type WatchdogTerminalSnapshot,
 } from "./watchdog-engine.ts";
@@ -21,18 +23,26 @@ import type { WatchdogSessionEndStore } from "./watchdog-session-end.ts";
 const SCRIPTED_TERMINAL_LABEL = "orca.scripted";
 const MS_PER_MINUTE = 60_000;
 const SCREEN_READ_BUDGET_MS = 20_000;
+const DEFAULT_PARENT_WAIT_MINUTES = 5;
+const MAX_PATROL_ENTRIES = 5_000;
 
 export interface WatchdogPushNotice {
   readonly title: string;
   readonly body: string;
   readonly tag: string;
+  readonly agentId?: string;
+  readonly agentName?: string;
+  readonly reasonKind?: WatchdogReasonKind;
+  readonly formatBody?: (filteredAgentName: string, locale: Locale) => string;
 }
 
 export interface WatchdogPatrolState {
   readonly wokenKeys: Set<string>;
   readonly pushedKeys: Set<string>;
   readonly liaisonWakeAtMs: Map<string, number>;
+  readonly helperParentWakeAtMs: Map<string, number>;
   readonly pendingConfirmByAddress: Map<string, string>;
+  readonly suppressedHelperTerminalIds: Set<string>;
 }
 
 export function createWatchdogPatrolState(): WatchdogPatrolState {
@@ -40,20 +50,23 @@ export function createWatchdogPatrolState(): WatchdogPatrolState {
     wokenKeys: new Set<string>(),
     pushedKeys: new Set<string>(),
     liaisonWakeAtMs: new Map<string, number>(),
+    helperParentWakeAtMs: new Map<string, number>(),
     pendingConfirmByAddress: new Map<string, string>(),
+    suppressedHelperTerminalIds: new Set<string>(),
   };
 }
 
 export interface WatchdogPatrolDeps {
   readonly herdrClient: Pick<HerdrClientPort, "readTerminalScreen">;
   readonly herdrDispatch: Pick<HerdrDispatchPort, "sendToTerminal">;
-  readonly boardService?: Pick<BoardService, "listMachineStates"> & Partial<Pick<BoardService, "listAgents">>;
+  readonly boardService?: Pick<BoardService, "listMachineStates"> & Partial<Pick<BoardService, "listAgents" | "pollMachinesOnce">>;
   readonly store?: Partial<Pick<StoragePort, "getAgentRecord">>;
   readonly knownCommands?: readonly KnownCommandRule[];
   readonly cpuProbe?: ProcessTreeCpuProbe;
-  readonly limits: Pick<OrchestrationLimits, "stallMinutes" | "backgroundWaitMinutes" | "liaisonWaitMinutes">;
+  readonly limits: Pick<OrchestrationLimits, "stallMinutes" | "backgroundWaitMinutes" | "liaisonWaitMinutes"> & { readonly parentWaitMinutes?: number };
   readonly state: WatchdogPatrolState;
   readonly sessionEndStore?: WatchdogSessionEndStore;
+  readonly locale?: Locale;
   readonly pushOwner?: (notice: WatchdogPushNotice) => Promise<boolean>;
   readonly logger: Pick<ServerLogger, "warn">;
   readonly nowMs: number;
@@ -62,20 +75,67 @@ export interface WatchdogPatrolDeps {
 type PatrolOwnership =
   | { readonly kind: "liaison"; readonly scripted: boolean; readonly ambiguous: boolean }
   | { readonly kind: "ignore" }
-  | { readonly kind: "product" }
-  | { readonly kind: "helper_of_product"; readonly parent: HerdrTerminal }
+  | { readonly kind: "product"; readonly project: string | null }
+  | { readonly kind: "helper_of_product"; readonly parent: HerdrTerminal; readonly project: string | null }
   | { readonly kind: "helper_of_owner"; readonly parent: HerdrTerminal }
-  | { readonly kind: "orphan_product" }
+  | { readonly kind: "orphan_product"; readonly project: string | null }
   | { readonly kind: "orphan_unknown" }
   | { readonly kind: "self_opened" };
 
 interface ActiveLiaisonInfo {
   readonly terminal: HerdrTerminal;
+  readonly project: string | null;
   readonly ambiguous: boolean;
 }
 
-function bareAddress(ref: string): string {
-  return ref.replace(/^m1:/u, "");
+interface MachineMaps {
+  readonly nameByCode: ReadonlyMap<string, string>;
+  readonly codeByName: ReadonlyMap<string, MachineCode>;
+}
+
+function trimSet(set: Set<string>, limit = MAX_PATROL_ENTRIES): void {
+  while (set.size > limit) {
+    const first = set.values().next().value;
+    if (first === undefined) break;
+    set.delete(first);
+  }
+}
+
+function trimMap<V>(map: Map<string, V>, limit = MAX_PATROL_ENTRIES): void {
+  while (map.size > limit) {
+    const first = map.keys().next().value;
+    if (first === undefined) break;
+    map.delete(first);
+  }
+}
+
+function buildMachineMaps(deps: WatchdogPatrolDeps): MachineMaps {
+  const nameByCode = new Map<string, string>();
+  const codeByName = new Map<string, MachineCode>();
+  for (const m of deps.boardService?.listMachineStates() ?? []) {
+    nameByCode.set(m.machineCode, m.hcMachineName);
+    codeByName.set(m.hcMachineName, m.machineCode);
+  }
+  return { nameByCode, codeByName };
+}
+
+function canonicalAddress(ref: string, maps?: MachineMaps): string {
+  const withoutLocal = ref.replace(/^m1:/u, "");
+  const colonIdx = withoutLocal.indexOf(":");
+  if (colonIdx > 0 && maps !== undefined) {
+    const code = withoutLocal.slice(0, colonIdx);
+    const localId = withoutLocal.slice(colonIdx + 1);
+    const name = maps.nameByCode.get(code);
+    if (name !== undefined) return `${name}/${localId}`;
+  }
+  return withoutLocal;
+}
+
+function scopedAgentIdOf(terminal: HerdrTerminal, maps: MachineMaps): string {
+  const { hcMachineName, rawLocalId } = parseHerdrAddress(terminal.address);
+  if (hcMachineName === null) return `${LOCAL_MACHINE_CODE}:${rawLocalId}`;
+  const code = maps.codeByName.get(hcMachineName);
+  return code !== undefined ? `${code}:${rawLocalId}` : terminal.address;
 }
 
 function displayName(terminal: HerdrTerminal): string {
@@ -84,6 +144,10 @@ function displayName(terminal: HerdrTerminal): string {
 
 function isScriptedTerminal(terminal: HerdrTerminal): boolean {
   return terminal.labels[SCRIPTED_TERMINAL_LABEL] === "1";
+}
+
+function isSideTaskTerminal(terminal: HerdrTerminal): boolean {
+  return terminal.labels["orca.side"] === "1" || (terminal.labels["group"] === "side" && terminal.labels["orca.managed"] === "1");
 }
 
 function isAiTerminal(terminal: HerdrTerminal, deps: WatchdogPatrolDeps): boolean {
@@ -101,30 +165,50 @@ function liaisonProjectOf(terminal: HerdrTerminal): string | null {
   return scriptProj !== undefined && scriptProj.length > 0 ? scriptProj : null;
 }
 
-function buildProductRegisteredRefs(rosters: readonly WorkGroupRosterDoc[]): ReadonlySet<string> {
-  const refs = new Set<string>();
-  for (const roster of rosters) {
-    refs.add(bareAddress(roster.leadTerminalId));
-    for (const member of roster.members) {
-      refs.add(bareAddress(member.terminalId));
-      refs.add(bareAddress(member.address));
-    }
-  }
-  return refs;
+interface ProductRegistry {
+  readonly refs: ReadonlySet<string>;
+  readonly projectByRef: ReadonlyMap<string, string>;
 }
 
-function resolveActiveLiaisons(terminals: readonly HerdrTerminal[]): ReadonlyMap<string, ActiveLiaisonInfo> {
-  const candidates = terminals.filter(
-    (t) => t.state === "live" && t.labels["orca.role"] === LIAISON_ROLE_ID,
+function buildProductRegistry(
+  rosters: readonly WorkGroupRosterDoc[],
+  terminals: readonly HerdrTerminal[],
+  maps: MachineMaps,
+): ProductRegistry {
+  const refs = new Set<string>();
+  const projectByRef = new Map<string, string>();
+  const register = (rawRef: string, project: string | null): void => {
+    const key = canonicalAddress(rawRef, maps);
+    refs.add(key);
+    if (project !== null && project.length > 0) projectByRef.set(key, project);
+  };
+  for (const roster of rosters) {
+    register(roster.leadTerminalId, roster.projectId);
+    for (const member of roster.members) {
+      register(member.terminalId, roster.projectId);
+      register(member.address, roster.projectId);
+    }
+  }
+  for (const terminal of terminals) {
+    if (isSideTaskTerminal(terminal)) {
+      register(terminal.address, liaisonProjectOf(terminal));
+    }
+  }
+  return { refs, projectByRef };
+}
+
+function resolveActiveLiaisons(terminals: readonly HerdrTerminal[], maps: MachineMaps): ReadonlyMap<string, ActiveLiaisonInfo> {
+  const liveCandidates = terminals.filter(
+    (term) => term.state === "live" && term.labels["orca.role"] === LIAISON_ROLE_ID,
   );
-  const candidateAddresses = new Set(candidates.map((t) => bareAddress(t.address)));
-  const active = candidates.filter((t) => {
-    const replaces = t.labels["orca.replaces"];
+  const liveAddresses = new Set(liveCandidates.map((term) => canonicalAddress(term.address, maps)));
+  const activeLive = liveCandidates.filter((term) => {
+    const replaces = term.labels["orca.replaces"];
     if (replaces === undefined || replaces.length === 0) return true;
-    return !candidateAddresses.has(bareAddress(replaces));
+    return !liveAddresses.has(canonicalAddress(replaces, maps));
   });
   const byProject = new Map<string, HerdrTerminal[]>();
-  for (const terminal of active) {
+  for (const terminal of activeLive) {
     const key = liaisonProjectOf(terminal) ?? "__none__";
     const bucket = byProject.get(key) ?? [];
     bucket.push(terminal);
@@ -134,14 +218,27 @@ function resolveActiveLiaisons(terminals: readonly HerdrTerminal[]): ReadonlyMap
   for (const bucket of byProject.values()) {
     const ambiguous = bucket.length > 1;
     for (const terminal of bucket) {
-      result.set(bareAddress(terminal.address), { terminal, ambiguous });
+      result.set(canonicalAddress(terminal.address, maps), {
+        terminal,
+        project: liaisonProjectOf(terminal),
+        ambiguous,
+      });
     }
+  }
+  for (const terminal of terminals) {
+    if (terminal.state !== "finished" || terminal.labels["orca.role"] !== LIAISON_ROLE_ID) continue;
+    if (classifyTerminalExit(terminal) !== "crashed") continue;
+    const project = liaisonProjectOf(terminal);
+    const projectKey = project ?? "__none__";
+    if (byProject.has(projectKey)) continue;
+    result.set(canonicalAddress(terminal.address, maps), { terminal, project, ambiguous: false });
   }
   return result;
 }
 
 interface ParentChainInfo {
   readonly nearestLiveAi: HerdrTerminal | null;
+  readonly allAiAncestors: readonly HerdrTerminal[];
   readonly finishedAiAncestors: readonly HerdrTerminal[];
   readonly hasMissingLink: boolean;
 }
@@ -150,13 +247,16 @@ function walkParentChain(
   terminal: HerdrTerminal,
   byAddress: ReadonlyMap<string, HerdrTerminal>,
   deps: WatchdogPatrolDeps,
+  maps: MachineMaps,
 ): ParentChainInfo {
-  const visited = new Set<string>([bareAddress(terminal.address)]);
+  const visited = new Set<string>([canonicalAddress(terminal.address, maps)]);
+  const allAiAncestors: HerdrTerminal[] = [];
   const finishedAiAncestors: HerdrTerminal[] = [];
+  let nearestLiveAi: HerdrTerminal | null = null;
   let hasMissingLink = false;
   let currentRef = terminal.parent;
   while (currentRef !== null && currentRef.length > 0) {
-    const key = bareAddress(currentRef);
+    const key = canonicalAddress(currentRef, maps);
     if (visited.has(key)) break;
     visited.add(key);
     const parent = byAddress.get(key);
@@ -165,51 +265,79 @@ function walkParentChain(
       break;
     }
     if (isAiTerminal(parent, deps)) {
-      if (parent.state === "live") {
-        return { nearestLiveAi: parent, finishedAiAncestors, hasMissingLink };
-      }
-      finishedAiAncestors.push(parent);
+      allAiAncestors.push(parent);
+      if (parent.state === "live") nearestLiveAi ??= parent;
+      else finishedAiAncestors.push(parent);
     }
     currentRef = parent.parent;
   }
-  return { nearestLiveAi: null, finishedAiAncestors, hasMissingLink };
+  return { nearestLiveAi, allAiAncestors, finishedAiAncestors, hasMissingLink };
+}
+
+function findProductProjectInAncestors(
+  ancestors: readonly HerdrTerminal[],
+  productRegistry: ProductRegistry,
+  activeLiaisons: ReadonlyMap<string, ActiveLiaisonInfo>,
+  maps: MachineMaps,
+): { readonly isProduct: boolean; readonly project: string | null } {
+  for (const anc of ancestors) {
+    const key = canonicalAddress(anc.address, maps);
+    if (productRegistry.refs.has(key)) {
+      return { isProduct: true, project: productRegistry.projectByRef.get(key) ?? liaisonProjectOf(anc) };
+    }
+    const liaison = activeLiaisons.get(key);
+    if (liaison !== undefined) {
+      return { isProduct: true, project: liaison.project };
+    }
+  }
+  return { isProduct: false, project: null };
 }
 
 function classifyTerminal(
   terminal: HerdrTerminal,
   byAddress: ReadonlyMap<string, HerdrTerminal>,
-  productRefs: ReadonlySet<string>,
+  productRegistry: ProductRegistry,
   activeLiaisons: ReadonlyMap<string, ActiveLiaisonInfo>,
   deps: WatchdogPatrolDeps,
+  maps: MachineMaps,
 ): PatrolOwnership {
-  const key = bareAddress(terminal.address);
+  const key = canonicalAddress(terminal.address, maps);
   const liaisonInfo = activeLiaisons.get(key);
   if (liaisonInfo !== undefined) {
     return { kind: "liaison", scripted: isScriptedTerminal(terminal), ambiguous: liaisonInfo.ambiguous };
   }
   if (isScriptedTerminal(terminal)) return { kind: "ignore" };
-  if (productRefs.has(key)) return { kind: "product" };
-
-  const chain = walkParentChain(terminal, byAddress, deps);
-  if (chain.nearestLiveAi !== null) {
-    const parent = chain.nearestLiveAi;
-    if (isScriptedTerminal(parent)) return { kind: "ignore" };
-    if (productRefs.has(bareAddress(parent.address))) return { kind: "helper_of_product", parent };
-    return { kind: "helper_of_owner", parent };
+  if (productRegistry.refs.has(key)) {
+    return { kind: "product", project: productRegistry.projectByRef.get(key) ?? liaisonProjectOf(terminal) };
   }
-  if (chain.finishedAiAncestors.length > 0 || chain.hasMissingLink) {
-    if (chain.finishedAiAncestors.some((a) => productRefs.has(bareAddress(a.address)))) {
-      return { kind: "orphan_product" };
-    }
-    if (chain.finishedAiAncestors.some((a) => isScriptedTerminal(a))) return { kind: "ignore" };
-    return { kind: "orphan_unknown" };
+  const chain = walkParentChain(terminal, byAddress, deps, maps);
+  const productAncestor = findProductProjectInAncestors(chain.allAiAncestors, productRegistry, activeLiaisons, maps);
+  if (productAncestor.isProduct) {
+    return chain.nearestLiveAi !== null
+      ? { kind: "helper_of_product", parent: chain.nearestLiveAi, project: productAncestor.project }
+      : { kind: "orphan_product", project: productAncestor.project };
   }
+  if (chain.allAiAncestors.some((anc) => isScriptedTerminal(anc))) return { kind: "ignore" };
+  if (chain.nearestLiveAi !== null) return { kind: "helper_of_owner", parent: chain.nearestLiveAi };
+  if (chain.finishedAiAncestors.length > 0 || chain.hasMissingLink) return { kind: "orphan_unknown" };
   return { kind: "self_opened" };
 }
 
-function readMachineCodes(deps: WatchdogPatrolDeps): ReadonlyMap<string, MachineCode> {
-  if (deps.boardService === undefined) return new Map();
-  return new Map(deps.boardService.listMachineStates().map((m) => [m.hcMachineName, m.machineCode]));
+async function resolveMachineCodes(deps: WatchdogPatrolDeps, terminals: readonly HerdrTerminal[]): Promise<MachineMaps> {
+  let maps = buildMachineMaps(deps);
+  const hasUnknown = terminals.some((terminal) => {
+    const { hcMachineName } = parseHerdrAddress(terminal.address);
+    return hcMachineName !== null && !maps.codeByName.has(hcMachineName);
+  });
+  if (hasUnknown && deps.boardService?.pollMachinesOnce !== undefined) {
+    try {
+      await deps.boardService.pollMachinesOnce();
+      maps = buildMachineMaps(deps);
+    } catch (err: unknown) {
+      deps.logger.warn("watchdog_patrol_machine_refresh_failed", { error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  return maps;
 }
 
 function readBoardAgents(deps: WatchdogPatrolDeps): ReadonlyMap<TerminalId, AgentSummary> {
@@ -218,15 +346,28 @@ function readBoardAgents(deps: WatchdogPatrolDeps): ReadonlyMap<TerminalId, Agen
   return new Map(projects.flatMap((project) => project.agents.map((agent) => [agent.terminalId, agent] as const)));
 }
 
-function reasonLabel(reasonKind: WatchdogReasonKind, ownBackground: boolean): string {
+function reasonI18nKey(reasonKind: WatchdogReasonKind, ownBackground: boolean) {
+  if (reasonKind === "silent_timeout" && ownBackground) return "alerts.push.watchdog_reason_background_timeout" as const;
   switch (reasonKind) {
-    case "quota_prompt": return "quota exhausted";
-    case "trust_prompt": return "waiting on trust prompt";
-    case "approval_prompt": return "waiting on permission approval prompt";
-    case "terminal_error": return "terminal error";
-    case "unexpected_exit": return "unexpected exit";
-    case "lost_background_wait": return "background command ended without waking terminal";
-    case "silent_timeout": return ownBackground ? "background command timed out without new output" : "silent timeout";
+    case "quota_prompt": return "alerts.push.watchdog_reason_quota_prompt" as const;
+    case "trust_prompt": return "alerts.push.watchdog_reason_trust_prompt" as const;
+    case "approval_prompt": return "alerts.push.watchdog_reason_approval_prompt" as const;
+    case "terminal_error": return "alerts.push.watchdog_reason_terminal_error" as const;
+    case "unexpected_exit": return "alerts.push.watchdog_reason_unexpected_exit" as const;
+    case "lost_background_wait": return "alerts.push.watchdog_reason_lost_background_wait" as const;
+    case "silent_timeout": return "alerts.push.watchdog_reason_silent_timeout" as const;
+  }
+}
+
+function formatWaitingSummary(waitingOn: WatchdogJudgement["evidence"]["waitingOn"]): string {
+  if (waitingOn === null) return "";
+  switch (waitingOn.kind) {
+    case "command": return `, waiting: ${waitingOn.command}`;
+    case "background": return `, waiting: ${waitingOn.tasks.join(", ")}`;
+    case "children": return `, waiting: children(${String(waitingOn.count)})`;
+    case "merge_queue": return `, waiting: merge_queue#${String(waitingOn.prNumber)}`;
+    case "own_background": return ", waiting: own_background";
+    case "owner": return ", waiting: owner";
   }
 }
 
@@ -235,9 +376,25 @@ function isOwnBackgroundJudgement(judgement: WatchdogJudgement): boolean {
 }
 
 function formatWakeMessage(terminal: HerdrTerminal, judgement: WatchdogJudgement, reasonKind: WatchdogReasonKind): string {
-  const tail = judgement.evidence.screenTailLines.slice(-5).join(" | ");
-  const ownBackground = isOwnBackgroundJudgement(judgement);
-  return `[orca:watchdog] ${displayName(terminal)} (${terminal.address}) ${reasonLabel(reasonKind, ownBackground)} (silent ${String(judgement.evidence.silentMinutes)}m)${tail.length > 0 ? `. Screen: ${tail}` : ""}`;
+  const { evidence } = judgement;
+  const tail = evidence.screenTailLines.slice(-5).join(" | ");
+  const reason = t("en", reasonI18nKey(reasonKind, isOwnBackgroundJudgement(judgement)));
+  const waitingText = formatWaitingSummary(evidence.waitingOn);
+  return `[orca:watchdog] ${displayName(terminal)} (${terminal.address}) ${reason} (silent ${String(evidence.silentMinutes)}m, cpu: ${evidence.cpuSummary}${waitingText})${tail.length > 0 ? `. Screen: ${tail}` : ""}`;
+}
+
+function buildPatrolEventKey(terminal: HerdrTerminal, judgement: WatchdogJudgement, maps: MachineMaps): string {
+  const rawKey = judgement.eventKey ?? "";
+  const atIdx = rawKey.indexOf("@");
+  const atPart = atIdx >= 0 ? rawKey.slice(atIdx) : "";
+  return `${canonicalAddress(terminal.address, maps)}|${judgement.reasonKind ?? "unknown"}${atPart}`;
+}
+
+function buildLiaisonWaitKey(terminal: HerdrTerminal, judgement: WatchdogJudgement, maps: MachineMaps): string {
+  const rawKey = judgement.eventKey ?? "";
+  const atIdx = rawKey.indexOf("@");
+  const atPart = atIdx >= 0 ? rawKey.slice(atIdx) : "";
+  return `${canonicalAddress(terminal.address, maps)}${atPart}`;
 }
 
 async function sendWakeOnce(params: {
@@ -250,6 +407,7 @@ async function sendWakeOnce(params: {
   try {
     await params.deps.herdrDispatch.sendToTerminal({ terminal: params.target.address, text: params.text });
     params.deps.state.wokenKeys.add(params.eventKey);
+    trimSet(params.deps.state.wokenKeys);
     return { kind: "sent" };
   } catch (err: unknown) {
     params.deps.logger.warn("watchdog_patrol_wake_failed", {
@@ -262,39 +420,70 @@ async function sendWakeOnce(params: {
 }
 
 async function pushOwnerOnce(params: {
+  readonly terminal: HerdrTerminal;
   readonly eventKey: string;
-  readonly body: string;
-  readonly tag: string;
+  readonly reasonKind: WatchdogReasonKind;
+  readonly ownBackground: boolean;
+  readonly subjectKind: "liaison" | "helper" | "orphan" | "orphan_unknown" | "plain";
+  readonly ambiguous?: boolean;
+  readonly parentName?: string;
   readonly deps: WatchdogPatrolDeps;
+  readonly maps: MachineMaps;
 }): Promise<void> {
-  if (params.deps.pushOwner === undefined || params.deps.state.pushedKeys.has(params.eventKey)) return;
+  const { terminal, eventKey, reasonKind, ownBackground, subjectKind, ambiguous, parentName, deps, maps } = params;
+  if (deps.pushOwner === undefined || deps.state.pushedKeys.has(eventKey)) return;
+  const locale: Locale = deps.locale ?? "zh-CN";
+  const agentName = displayName(terminal);
+  const formatBody = (filteredName: string, loc: Locale): string => {
+    const reason = t(loc, reasonI18nKey(reasonKind, ownBackground));
+    let subject = filteredName;
+    if (subjectKind === "liaison") {
+      subject = `${t(loc, "alerts.push.watchdog_liaison", { name: filteredName })}${ambiguous === true ? t(loc, "alerts.push.watchdog_ambiguous") : ""}`;
+    } else if (subjectKind === "helper" && parentName !== undefined) {
+      subject = t(loc, "alerts.push.watchdog_helper", { name: filteredName, parent: parentName });
+    } else if (subjectKind === "orphan") {
+      subject = t(loc, "alerts.push.watchdog_orphan", { name: filteredName });
+    } else if (subjectKind === "orphan_unknown") {
+      subject = t(loc, "alerts.push.watchdog_orphan_unknown", { name: filteredName });
+    }
+    return t(loc, "alerts.push.watchdog_body", { subject, reason });
+  };
   try {
-    const delivered = await params.deps.pushOwner({ title: "orca-board", body: params.body, tag: params.tag });
+    const delivered = await deps.pushOwner({
+      title: t(locale, "alerts.push.brand_title"),
+      body: formatBody(agentName, locale),
+      tag: `watchdog:${canonicalAddress(terminal.address, maps)}`,
+      agentId: scopedAgentIdOf(terminal, maps),
+      agentName,
+      reasonKind,
+      formatBody,
+    });
     if (delivered) {
-      params.deps.state.pushedKeys.add(params.eventKey);
+      deps.state.pushedKeys.add(eventKey);
+      trimSet(deps.state.pushedKeys);
     }
   } catch (err: unknown) {
-    params.deps.logger.warn("watchdog_patrol_push_failed", {
-      eventKey: params.eventKey,
+    deps.logger.warn("watchdog_patrol_push_failed", {
+      eventKey,
       error: err instanceof Error ? err.message : String(err),
     });
   }
 }
 
-function pickEscalationTarget(
-  terminal: HerdrTerminal,
-  byAddress: ReadonlyMap<string, HerdrTerminal>,
-  productRefs: ReadonlySet<string>,
+function findWakeableLiaisonForProject(
+  project: string | null,
   activeLiaisons: ReadonlyMap<string, ActiveLiaisonInfo>,
-  deps: WatchdogPatrolDeps,
 ): HerdrTerminal | null {
-  const chain = walkParentChain(terminal, byAddress, deps);
-  if (chain.nearestLiveAi !== null) {
-    const parentKey = bareAddress(chain.nearestLiveAi.address);
-    if (productRefs.has(parentKey) || activeLiaisons.has(parentKey)) return chain.nearestLiveAi;
+  for (const info of activeLiaisons.values()) {
+    if (info.terminal.state !== "live" || isScriptedTerminal(info.terminal)) continue;
+    if (project !== null && info.project === project) return info.terminal;
+    if (project === null && info.project === null) return info.terminal;
   }
-  const firstLiaison = activeLiaisons.values().next().value;
-  return firstLiaison?.terminal ?? null;
+  return null;
+}
+
+function isLoginDialog(terminal: HerdrTerminal): boolean {
+  return terminal.status?.state === "blocked" && terminal.status.kind === "auth";
 }
 
 async function handleLiaisonJudgement(params: {
@@ -305,34 +494,60 @@ async function handleLiaisonJudgement(params: {
   readonly reasonKind: WatchdogReasonKind;
   readonly eventKey: string;
   readonly deps: WatchdogPatrolDeps;
+  readonly maps: MachineMaps;
 }): Promise<void> {
-  const { terminal, scripted, ambiguous, judgement, reasonKind, eventKey, deps } = params;
-  const name = displayName(terminal);
-  const tag = `watchdog:${bareAddress(terminal.address)}`;
-  const ambiguousNote = ambiguous ? " (ambiguous: multiple active liaisons)" : "";
+  const { terminal, scripted, ambiguous, judgement, reasonKind, eventKey, deps, maps } = params;
   const ownBackground = isOwnBackgroundJudgement(judgement);
-  const body = `Current liaison ${name}${ambiguousNote} · ${reasonLabel(reasonKind, ownBackground)}`;
-
-  if (!ownBackground) {
-    await pushOwnerOnce({ eventKey, body, tag, deps });
-    return;
-  }
-  const wakeAt = deps.state.liaisonWakeAtMs.get(eventKey);
-  if (wakeAt === undefined) {
-    if (!scripted) {
-      const wake = await sendWakeOnce({
-        target: terminal,
-        eventKey,
-        text: formatWakeMessage(terminal, judgement, reasonKind),
-        deps,
-      });
-      if (wake.kind !== "sent") return;
+  const waitKey = buildLiaisonWaitKey(terminal, judgement, maps);
+  const wakeAt = deps.state.liaisonWakeAtMs.get(waitKey);
+  if (wakeAt !== undefined) {
+    if (deps.nowMs - wakeAt >= deps.limits.liaisonWaitMinutes * MS_PER_MINUTE) {
+      await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground: true, subjectKind: "liaison", ambiguous, deps, maps });
     }
-    deps.state.liaisonWakeAtMs.set(eventKey, deps.nowMs);
     return;
   }
-  if (deps.nowMs - wakeAt >= deps.limits.liaisonWaitMinutes * MS_PER_MINUTE) {
-    await pushOwnerOnce({ eventKey, body, tag, deps });
+  if (!ownBackground) {
+    await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground: false, subjectKind: "liaison", ambiguous, deps, maps });
+    return;
+  }
+  if (!scripted) {
+    const wake = await sendWakeOnce({
+      target: terminal,
+      eventKey,
+      text: formatWakeMessage(terminal, judgement, reasonKind),
+      deps,
+    });
+    if (wake.kind !== "sent") return;
+  }
+  deps.state.liaisonWakeAtMs.set(waitKey, deps.nowMs);
+  trimMap(deps.state.liaisonWakeAtMs);
+}
+
+async function handleHelperOfProductJudgement(params: {
+  readonly terminal: HerdrTerminal;
+  readonly parent: HerdrTerminal;
+  readonly judgement: WatchdogJudgement;
+  readonly reasonKind: WatchdogReasonKind;
+  readonly eventKey: string;
+  readonly deps: WatchdogPatrolDeps;
+  readonly maps: MachineMaps;
+}): Promise<void> {
+  const { terminal, parent, judgement, reasonKind, eventKey, deps, maps } = params;
+  if (isLoginDialog(terminal)) {
+    await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground: false, subjectKind: "helper", parentName: displayName(parent), deps, maps });
+    return;
+  }
+  await sendWakeOnce({ target: parent, eventKey, text: formatWakeMessage(terminal, judgement, reasonKind), deps });
+  if (reasonKind !== "approval_prompt") return;
+  const waitMinutes = deps.limits.parentWaitMinutes ?? DEFAULT_PARENT_WAIT_MINUTES;
+  const firstWakeAt = deps.state.helperParentWakeAtMs.get(eventKey);
+  if (firstWakeAt === undefined) {
+    deps.state.helperParentWakeAtMs.set(eventKey, deps.nowMs);
+    trimMap(deps.state.helperParentWakeAtMs);
+    return;
+  }
+  if (deps.nowMs - firstWakeAt >= waitMinutes * MS_PER_MINUTE) {
+    await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground: false, subjectKind: "helper", parentName: displayName(parent), deps, maps });
   }
 }
 
@@ -342,58 +557,40 @@ async function routeJudgement(params: {
   readonly judgement: WatchdogJudgement;
   readonly reasonKind: WatchdogReasonKind;
   readonly eventKey: string;
-  readonly byAddress: ReadonlyMap<string, HerdrTerminal>;
-  readonly productRefs: ReadonlySet<string>;
   readonly activeLiaisons: ReadonlyMap<string, ActiveLiaisonInfo>;
   readonly deps: WatchdogPatrolDeps;
+  readonly maps: MachineMaps;
 }): Promise<void> {
-  const { terminal, ownership, judgement, reasonKind, eventKey, byAddress, productRefs, activeLiaisons, deps } = params;
+  const { terminal, ownership, judgement, reasonKind, eventKey, activeLiaisons, deps, maps } = params;
   if (ownership.kind === "ignore") return;
-  const name = displayName(terminal);
-  const tag = `watchdog:${bareAddress(terminal.address)}`;
-  const reason = reasonLabel(reasonKind, isOwnBackgroundJudgement(judgement));
-
+  const ownBackground = isOwnBackgroundJudgement(judgement);
   switch (ownership.kind) {
     case "liaison":
-      await handleLiaisonJudgement({
-        terminal,
-        scripted: ownership.scripted,
-        ambiguous: ownership.ambiguous,
-        judgement,
-        reasonKind,
-        eventKey,
-        deps,
-      });
+      await handleLiaisonJudgement({ terminal, scripted: ownership.scripted, ambiguous: ownership.ambiguous, judgement, reasonKind, eventKey, deps, maps });
       return;
     case "product": {
-      const target = pickEscalationTarget(terminal, byAddress, productRefs, activeLiaisons, deps);
-      if (target !== null) {
-        await sendWakeOnce({ target, eventKey, text: formatWakeMessage(terminal, judgement, reasonKind), deps });
-      } else {
-        await pushOwnerOnce({ eventKey, body: `${name} · ${reason}`, tag, deps });
-      }
+      const target = findWakeableLiaisonForProject(ownership.project, activeLiaisons);
+      if (target !== null) await sendWakeOnce({ target, eventKey, text: formatWakeMessage(terminal, judgement, reasonKind), deps });
+      else await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "plain", deps, maps });
       return;
     }
     case "helper_of_product":
-      await sendWakeOnce({ target: ownership.parent, eventKey, text: formatWakeMessage(terminal, judgement, reasonKind), deps });
+      await handleHelperOfProductJudgement({ terminal, parent: ownership.parent, judgement, reasonKind, eventKey, deps, maps });
       return;
     case "helper_of_owner":
-      await pushOwnerOnce({ eventKey, body: `${name} (helper of ${displayName(ownership.parent)}) · ${reason}`, tag, deps });
+      await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "helper", parentName: displayName(ownership.parent), deps, maps });
       return;
     case "orphan_product": {
-      const liaison = activeLiaisons.values().next().value?.terminal ?? null;
-      if (liaison !== null) {
-        await sendWakeOnce({ target: liaison, eventKey, text: formatWakeMessage(terminal, judgement, reasonKind), deps });
-      } else {
-        await pushOwnerOnce({ eventKey, body: `${name} (parent exited) · ${reason}`, tag, deps });
-      }
+      const liaison = findWakeableLiaisonForProject(ownership.project, activeLiaisons);
+      if (liaison !== null) await sendWakeOnce({ target: liaison, eventKey, text: formatWakeMessage(terminal, judgement, reasonKind), deps });
+      else await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "orphan", deps, maps });
       return;
     }
     case "orphan_unknown":
-      await pushOwnerOnce({ eventKey, body: `${name} (parent exited, unknown parent) · ${reason}`, tag, deps });
+      await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "orphan_unknown", deps, maps });
       return;
     case "self_opened":
-      await pushOwnerOnce({ eventKey, body: `${name} · ${reason}`, tag, deps });
+      await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "plain", deps, maps });
       return;
   }
 }
@@ -403,16 +600,16 @@ function shouldWaitForConfirm(
   judgement: WatchdogJudgement,
   eventKey: string,
   state: WatchdogPatrolState,
+  maps: MachineMaps,
 ): boolean {
-  const addrKey = bareAddress(terminal.address);
+  const addrKey = canonicalAddress(terminal.address, maps);
   if (!judgement.confirmNextRound) {
     state.pendingConfirmByAddress.delete(addrKey);
     return false;
   }
-  if (state.pendingConfirmByAddress.get(addrKey) === eventKey) {
-    return false;
-  }
+  if (state.pendingConfirmByAddress.get(addrKey) === eventKey) return false;
   state.pendingConfirmByAddress.set(addrKey, eventKey);
+  trimMap(state.pendingConfirmByAddress);
   return true;
 }
 
@@ -426,26 +623,34 @@ function collectPatrolCandidates(
   deps: WatchdogPatrolDeps,
   terminals: readonly HerdrTerminal[],
   byAddress: ReadonlyMap<string, HerdrTerminal>,
-  productRefs: ReadonlySet<string>,
+  productRegistry: ProductRegistry,
   activeLiaisons: ReadonlyMap<string, ActiveLiaisonInfo>,
+  maps: MachineMaps,
 ): readonly PatrolCandidate[] {
-  const machineCodes = readMachineCodes(deps);
   const boardAgents = readBoardAgents(deps);
   const candidates: PatrolCandidate[] = [];
+  deps.state.suppressedHelperTerminalIds.clear();
   for (const terminal of terminals) {
+    if (terminal.status?.state === "working") {
+      deps.sessionEndStore?.clear(terminal.address);
+    }
     const { hcMachineName, rawLocalId } = parseHerdrAddress(terminal.address);
-    const machineCode = hcMachineName === null ? LOCAL_MACHINE_CODE : (machineCodes.get(hcMachineName) ?? null);
-    const scoped = machineCode === null ? null : buildScopedIds(machineCode, rawLocalId);
-    const persistedProvider = scoped === null ? null : (deps.store?.getAgentRecord?.(scoped.agentId)?.provider ?? null);
+    const machineCode = hcMachineName === null ? LOCAL_MACHINE_CODE : (maps.codeByName.get(hcMachineName) ?? null);
+    if (machineCode === null) continue;
+    const scoped = buildScopedIds(machineCode, rawLocalId);
+    const persistedProvider = deps.store?.getAgentRecord?.(scoped.agentId)?.provider ?? null;
     const provider = recognizeAgentProvider({
       terminal,
       persistedProvider,
       ...(deps.knownCommands !== undefined ? { extraCommands: deps.knownCommands } : {}),
     });
     if (provider === null) continue;
-    const ownership = classifyTerminal(terminal, byAddress, productRefs, activeLiaisons, deps);
+    const ownership = classifyTerminal(terminal, byAddress, productRegistry, activeLiaisons, deps, maps);
     if (ownership.kind === "ignore") continue;
-    const agent = scoped === null ? undefined : boardAgents.get(scoped.terminalId);
+    if (ownership.kind === "helper_of_product") {
+      deps.state.suppressedHelperTerminalIds.add(scoped.terminalId);
+    }
+    const agent = boardAgents.get(scoped.terminalId);
     const sessionEndReason = deps.sessionEndStore?.get(terminal.address) ?? null;
     candidates.push({
       terminal,
@@ -480,10 +685,11 @@ export async function runWholeMachinePatrol(
   terminals: readonly HerdrTerminal[],
   rosters: readonly WorkGroupRosterDoc[],
 ): Promise<number> {
-  const byAddress = new Map<string, HerdrTerminal>(terminals.map((t) => [bareAddress(t.address), t]));
-  const productRefs = buildProductRegisteredRefs(rosters);
-  const activeLiaisons = resolveActiveLiaisons(terminals);
-  const candidates = collectPatrolCandidates(deps, terminals, byAddress, productRefs, activeLiaisons);
+  const maps = await resolveMachineCodes(deps, terminals);
+  const byAddress = new Map<string, HerdrTerminal>(terminals.map((term) => [canonicalAddress(term.address, maps), term]));
+  const productRegistry = buildProductRegistry(rosters, terminals, maps);
+  const activeLiaisons = resolveActiveLiaisons(terminals, maps);
+  const candidates = collectPatrolCandidates(deps, terminals, byAddress, productRegistry, activeLiaisons, maps);
   if (candidates.length === 0) return 0;
 
   const judgements = await inspectTerminals({
@@ -503,11 +709,11 @@ export async function runWholeMachinePatrol(
     const judgement = judgements[idx];
     if (candidate === undefined || judgement === undefined) continue;
     if (judgement.verdict !== "stuck" || judgement.reasonKind === null || judgement.eventKey === null) {
-      deps.state.pendingConfirmByAddress.delete(bareAddress(candidate.terminal.address));
+      deps.state.pendingConfirmByAddress.delete(canonicalAddress(candidate.terminal.address, maps));
       continue;
     }
-    const eventKey = `${bareAddress(candidate.terminal.address)}|${judgement.eventKey}`;
-    if (shouldWaitForConfirm(candidate.terminal, judgement, eventKey, deps.state)) {
+    const eventKey = buildPatrolEventKey(candidate.terminal, judgement, maps);
+    if (shouldWaitForConfirm(candidate.terminal, judgement, eventKey, deps.state, maps)) {
       continue;
     }
     await routeJudgement({
@@ -516,10 +722,9 @@ export async function runWholeMachinePatrol(
       judgement,
       reasonKind: judgement.reasonKind,
       eventKey,
-      byAddress,
-      productRefs,
       activeLiaisons,
       deps,
+      maps,
     });
   }
 

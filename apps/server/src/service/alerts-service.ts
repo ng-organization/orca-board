@@ -14,9 +14,10 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import { VapidEnvConfiguredError, createVapidKeyStore, type VapidKeyStore, type VapidKeys } from "../adapters/vapid-key-store.ts";
 import { createDefaultWebPushFetch } from "../adapters/web-push-http.ts";
 import {
+  DEFAULT_PUSH_EXPIRATION_MS,
   createWebPushSender, type PushDeliveryAlert, type PushFetchFn, type WebPushSender,
 } from "../adapters/web-push-sender.ts";
-import type { AlertTriggeredDraft } from "./alert-payload-builder.ts";
+import { computeAlertUnreadCounts, type AlertTriggeredDraft } from "./alert-payload-builder.ts";
 import { createAlertPresenceTracker, type AlertPresenceTracker, type AlertPresenceTrackerOptions } from "./alert-presence-tracker.ts";
 import { createAlertQuestionLookup, type AlertQuestionLookup } from "./alert-question-lookup.ts";
 import { createAlertRuleEngine, type AlertRuleEngine, type AlertRuleEngineOptions } from "./alert-rule-engine.ts";
@@ -56,6 +57,16 @@ export interface AlertsServiceOptions {
   readonly alerts?: StartServerAlertsOptions;
 }
 
+export interface WatchdogPushRequest {
+  readonly title: string;
+  readonly body: string;
+  readonly tag: string;
+  readonly agentId?: string;
+  readonly agentName?: string;
+  readonly reasonKind?: string;
+  readonly formatBody?: (filteredAgentName: string, locale: Locale) => string;
+}
+
 export interface AlertsService {
   getPushConfig(): GetPushConfigOutput;
   subscribePush(deviceId: DeviceId | null, input: SubscribePushInput): SubscribePushOutput;
@@ -65,7 +76,8 @@ export interface AlertsService {
   reportPresence(deviceId: DeviceId | null, input: ReportPresenceInput): ReportPresenceOutput;
   reportOpened(deviceId: DeviceId | null, input: ContractInputs["alerts"]["reportOpened"]): ContractOutputs["alerts"]["reportOpened"];
   getDevicePushStatus(deviceId: DeviceId): DevicePushStatus;
-  sendWatchdogPush?(notice: { readonly title: string; readonly body: string; readonly tag: string }): Promise<boolean>;
+  setShouldSuppressPush?(fn: (agentId: string, waitingKind: string | null) => boolean): void;
+  sendWatchdogPush?(notice: WatchdogPushRequest): Promise<boolean>;
   close(): void;
 }
 
@@ -94,6 +106,7 @@ class AlertsServiceImpl implements AlertsService {
   private readonly options: AlertsServiceOptions;
   private readonly now: () => Date;
   private readonly locale: Locale;
+  private readonly privacyFilter: ReturnType<typeof createPushPrivacyFilter>;
   private readonly vapidKeyStore: VapidKeyStore;
   private readonly basePushFetch: PushFetchFn;
   private readonly shutdownController = new AbortController();
@@ -103,6 +116,8 @@ class AlertsServiceImpl implements AlertsService {
   private readonly ruleEngine: AlertRuleEngine;
   private readonly unsubscribeBoard: () => void;
   private readonly unsubscribeRevoke: () => void;
+  private readonly recentlyPushedByAgent = new Map<string, string>();
+  private shouldSuppressPushFn: ((agentId: string, waitingKind: string | null) => boolean) | undefined;
   private currentVapid: VapidKeys;
   private sender: WebPushSender;
   private closed = false;
@@ -123,6 +138,7 @@ class AlertsServiceImpl implements AlertsService {
       ...(options.alerts?.privacy ?? {}),
       logger: options.logger,
     });
+    this.privacyFilter = privacyFilter;
     this.presenceTracker = createAlertPresenceTracker(options.alerts?.presence);
     this.questionLookup = createAlertQuestionLookup({
       questionService: options.questionService, logger: options.logger,
@@ -142,16 +158,36 @@ class AlertsServiceImpl implements AlertsService {
     this.ruleEngine = createAlertRuleEngine({
       presenceTracker: { getSuppressionState: () => this.presenceTracker.getSuppressionState(this.now().getTime()) },
       onMergeWindowEntered: (agent) => { this.questionLookup.begin(agent); },
+      shouldSuppressPush: (item) => {
+        if (item.status === "waiting" && this.shouldSuppressPushFn?.(item.agentId, item.waitingKind) === true) {
+          return true;
+        }
+        return this.recentlyPushedByAgent.get(item.agentId) === item.status;
+      },
+      onAlertPushed: (items) => {
+        for (const item of items) {
+          this.recentlyPushedByAgent.set(item.agentId, item.status);
+        }
+      },
       emitSseAlert: (draft) => { this.emitSseAlert(draft); },
       sendWebPush: (draft) => { this.pushQueue.enqueue(draft); },
       ...(options.alerts?.rules ?? {}),
     });
-    this.unsubscribeBoard = options.boardService.onAgentLifecycleChange(
-      createBoardLifecycleBridge({
-        boardService: options.boardService, ruleEngine: this.ruleEngine,
-        logger: options.logger, isClosed: () => this.isClosed(),
-      }),
-    );
+    const bridge = createBoardLifecycleBridge({
+      boardService: options.boardService, ruleEngine: this.ruleEngine,
+      logger: options.logger, isClosed: () => this.isClosed(),
+    });
+    this.unsubscribeBoard = options.boardService.onAgentLifecycleChange((ev) => {
+      if (ev.kind === "removed" || ev.kind === "terminal_finished" || ev.kind === "marked_read") {
+        this.recentlyPushedByAgent.delete(ev.agentId);
+      } else if (ev.kind === "updated") {
+        const runtime = options.boardService.getAgentRuntime(ev.agentId);
+        if (runtime?.summary.status === "working") {
+          this.recentlyPushedByAgent.delete(ev.agentId);
+        }
+      }
+      bridge(ev);
+    });
     this.unsubscribeRevoke = options.authService.onDeviceRevoked((deviceId) => { this.presenceTracker.clearDevice(deviceId); });
   }
 
@@ -289,19 +325,37 @@ class AlertsServiceImpl implements AlertsService {
     return computeDevicePushStatus(this.options.store.getPushSubscription(deviceId), this.currentVapid.publicKey, this.now().getTime());
   }
 
-  async sendWatchdogPush(notice: { readonly title: string; readonly body: string; readonly tag: string }): Promise<boolean> {
+  setShouldSuppressPush(fn: (agentId: string, waitingKind: string | null) => boolean): void {
+    this.shouldSuppressPushFn = fn;
+  }
+
+  async sendWatchdogPush(notice: WatchdogPushRequest): Promise<boolean> {
     if (this.closed) return false;
+    const nowMs = this.now().getTime();
+    if (this.presenceTracker.getSuppressionState(nowMs).pushSuppressed) return false;
+    const dedupeStatus = notice.reasonKind === "terminal_error" ? "error" : null;
+    if (notice.agentId !== undefined && dedupeStatus !== null) {
+      if (this.recentlyPushedByAgent.get(notice.agentId) === dedupeStatus) return true;
+    }
     const targets = selectEligibleMobileSubscriptions(this.options.store, this.currentVapid.publicKey);
     if (targets.length === 0) return false;
+    const rawName = notice.agentName ?? notice.body;
+    const filtered = await this.privacyFilter.filter({ projectName: "", aiName: rawName, locale: this.locale });
+    const body = notice.formatBody !== undefined
+      ? notice.formatBody(filtered.aiName, this.locale)
+      : filtered.aiName;
+    const agents = this.options.boardService.listAgents({ kind: "owner" }).projects.flatMap((p) => p.agents);
+    const unreadCounts = computeAlertUnreadCounts(agents);
     const serialized = JSON.stringify({
       title: notice.title,
-      body: notice.body,
+      body,
       tag: notice.tag,
       url: "/",
-      unreadCounts: { total: 1, waiting: 1, error: 0, newReply: 0 },
+      unreadCounts,
     });
     const sender = this.buildSender(this.currentVapid);
     const topic = toWebPushTopic(notice.tag);
+    const expiresAtMs = nowMs + DEFAULT_PUSH_EXPIRATION_MS;
     const results = await Promise.allSettled(
       targets.map((target) =>
         sender.deliver({
@@ -311,10 +365,15 @@ class AlertsServiceImpl implements AlertsService {
           payload: serialized,
           urgency: "high",
           topic,
+          expiresAtMs,
         }),
       ),
     );
-    return results.some((result) => result.status === "fulfilled" && result.value.status === "ok");
+    const ok = results.some((result) => result.status === "fulfilled" && result.value.status === "ok");
+    if (ok && notice.agentId !== undefined && dedupeStatus !== null) {
+      this.recentlyPushedByAgent.set(notice.agentId, dedupeStatus);
+    }
+    return ok;
   }
 
   close(): void {

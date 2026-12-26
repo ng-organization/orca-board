@@ -75,14 +75,14 @@ describe("#1028 标准1：limits 默认值与局部覆写（契约层）", () =>
 
   it("#1028 标准1：OrchestrationLimitsSchema 接受各字段的上下边界值", () => {
     const edges = {
-      stallMinutes: 1440, backgroundWaitMinutes: 1440, liaisonWaitMinutes: 20, quotaRelaunchGapMinutes: 1, newGroupGraceSeconds: 0, supervisorIntervalSeconds: 600, gcSweepGapSeconds: 86400,
+      stallMinutes: 1440, backgroundWaitMinutes: 1440, liaisonWaitMinutes: 1440, quotaRelaunchGapMinutes: 1, newGroupGraceSeconds: 0, supervisorIntervalSeconds: 600, gcSweepGapSeconds: 86400,
       accountQuotaCapPct: 1, fiveHourQuotaCapPct: 100, burnBeforeResetHours: 168, borrowMinRemainingPct: 1, quotaMaxStaleSeconds: 86400,
       claimMaxFiles: 1,
       machineMaxLoadPerCore: 10, machineMinAvailableMemPct: 90,
       answerUndoSeconds: 60,
     };
     expect(parsedData(schemaExport("OrchestrationLimitsSchema"), edges)).toEqual(edges);
-    const lowest = { ...edges, stallMinutes: 1, backgroundWaitMinutes: 1, machineMaxLoadPerCore: 0.1, machineMinAvailableMemPct: 1, answerUndoSeconds: 1 };
+    const lowest = { ...edges, stallMinutes: 1, backgroundWaitMinutes: 1, liaisonWaitMinutes: 1, machineMaxLoadPerCore: 0.1, machineMinAvailableMemPct: 1, answerUndoSeconds: 1 };
     expect(parsedData(schemaExport("OrchestrationLimitsSchema"), lowest)).toEqual(lowest);
   });
 });
@@ -93,6 +93,9 @@ describe("#1028 标准3：limits 非法值被拒（契约层）", () => {
     { label: "backgroundWaitMinutes = 0", input: { backgroundWaitMinutes: 0 } },
     { label: "超上限 backgroundWaitMinutes = 1441", input: { backgroundWaitMinutes: 1441 } },
     { label: "小数 backgroundWaitMinutes = 1.5", input: { backgroundWaitMinutes: 1.5 } },
+    { label: "liaisonWaitMinutes = 0", input: { liaisonWaitMinutes: 0 } },
+    { label: "超上限 liaisonWaitMinutes = 1441", input: { liaisonWaitMinutes: 1441 } },
+    { label: "小数 liaisonWaitMinutes = 1.5", input: { liaisonWaitMinutes: 1.5 } },
     { label: "负数 newGroupGraceSeconds = -1", input: { newGroupGraceSeconds: -1 } },
     { label: "小数 quotaRelaunchGapMinutes = 1.5", input: { quotaRelaunchGapMinutes: 1.5 } },
     { label: "超上限 stallMinutes = 2000", input: { stallMinutes: 2000 } },

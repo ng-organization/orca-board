@@ -9,6 +9,7 @@ import type {
   StartSideTaskInput, StartSideTaskOutput, StartWorkGroupInput, StartWorkGroupOutput, WaitAllWorkGroupsInput, WaitAllWorkGroupsOutput,
   WaitWorkGroupInput, WaitWorkGroupOutput, WorkflowNode,
 } from "@orca-board/contract";
+import type { KnownCommandRule } from "../adapters/config-schema.ts";
 import type { SessionLocatorPort } from "../adapters/conversation-types.ts";
 import type { GithubMergeAdapter } from "../adapters/github-merge.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
@@ -38,6 +39,7 @@ export interface WorkGroupServiceOptions {
   /** 当前生效的编排配置；给了就以它为准，上面的版本号和四张表不再看。每次操作开头取一次，用到底。 */
   readonly getOrchestration?: () => LiveOrchestrationTables;
   readonly quotaService?: QuotaService; readonly supervisorLimits?: OrchestrationLimits;
+  readonly knownCommands?: readonly KnownCommandRule[];
   readonly mainAheadWatches?: readonly MainAheadWatchEntry[]; readonly projectResolver?: ProjectResolverPort; readonly githubMergeAdapter?: GithubMergeAdapter;
   readonly mergeConfig?: OrchestrationMergeConfig; readonly projectOverrides?: ProjectOverridesTable;
   readonly projectMergeMethodOrigins?: Readonly<Record<string, MergeMethodOverrideOrigin>>;
@@ -79,6 +81,8 @@ export interface WorkGroupService {
   handleHerdrSnapshot(snapshot: HerdrSnapshotPayload): Promise<void>;
   handleHerdrFactEvent(event: HerdrFactEvent): Promise<void>;
   recordSessionEnd?(terminalId: string, reason: WatchdogSessionEndReason): void;
+  getSessionEndReason?(terminalId: string): WatchdogSessionEndReason | null;
+  shouldSuppressHelperDialogPush?(terminalId: string, waitingKind: string | null): boolean;
   setOwnerPush?(push: (notice: WatchdogPushNotice) => Promise<boolean>): void;
   close(): void;
 }

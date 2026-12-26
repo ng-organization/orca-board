@@ -38,6 +38,8 @@ export interface AlertRuleEngineOptions {
   readonly presenceTracker: AlertPresenceReader;
   /** The alert of this AI is held long enough and now waits in the merge window; must not throw. */
   readonly onMergeWindowEntered?: (agent: AgentSummary) => void;
+  readonly shouldSuppressPush?: (item: AlertTriggeredItem) => boolean;
+  readonly onAlertPushed?: (items: readonly AlertTriggeredItem[]) => void;
   readonly emitSseAlert: (event: AlertTriggeredDraft) => void;
   readonly sendWebPush: (event: AlertTriggeredDraft) => void;
   readonly holdMs?: Partial<Readonly<Record<AlertSeverity, number>>>;
@@ -285,11 +287,27 @@ export function createAlertRuleEngine(options: AlertRuleEngineOptions): AlertRul
       },
       onItemsFlushed: (items) => {
         markItemsPushed(tracked, items);
+        options.onAlertPushed?.(items);
       },
       isPushSuppressed: (nowMs) =>
         options.presenceTracker.getSuppressionState(nowMs).pushSuppressed,
       emitSseAlert: options.emitSseAlert,
-      sendWebPush: options.sendWebPush,
+      sendWebPush: (draft) => {
+        const suppress = options.shouldSuppressPush;
+        const unsuppressed = suppress === undefined
+          ? draft.items
+          : draft.items.filter((item) => !suppress(item));
+        if (unsuppressed.length === 0) return;
+        const filteredDraft: AlertTriggeredDraft = unsuppressed.length === draft.items.length
+          ? draft
+          : {
+              ...draft,
+              items: unsuppressed,
+              agentCount: unsuppressed.length,
+              merged: unsuppressed.length > 1,
+            };
+        options.sendWebPush(filteredDraft);
+      },
     },
   );
   const ctx: UpsertContext = {

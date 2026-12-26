@@ -1,5 +1,3 @@
-// Records SessionEnd hook reasons so patrol can separate owner-initiated exits from crashes.
-
 export type WatchdogSessionEndReason =
   | "prompt_input_exit"
   | "logout"
@@ -12,6 +10,8 @@ export interface WatchdogSessionEndStore {
   get(terminalId: string): WatchdogSessionEndReason | null;
   clear(terminalId: string): void;
 }
+
+const MAX_SESSION_END_ENTRIES = 2_000;
 
 const SUPPRESSED_REASONS: ReadonlySet<WatchdogSessionEndReason> = new Set([
   "prompt_input_exit",
@@ -32,7 +32,14 @@ export function createWatchdogSessionEndStore(): WatchdogSessionEndStore {
   const byTerminal = new Map<string, WatchdogSessionEndReason>();
   return {
     record(terminalId, reason) {
-      byTerminal.set(normalizeTerminalKey(terminalId), reason);
+      const key = normalizeTerminalKey(terminalId);
+      byTerminal.delete(key);
+      byTerminal.set(key, reason);
+      while (byTerminal.size > MAX_SESSION_END_ENTRIES) {
+        const first = byTerminal.keys().next().value;
+        if (first === undefined) break;
+        byTerminal.delete(first);
+      }
     },
     get(terminalId) {
       return byTerminal.get(normalizeTerminalKey(terminalId)) ?? null;

@@ -32,22 +32,32 @@ export interface OrphanCleanupDeps {
 
 export async function readAllWorkGroupRosters(
   herdrClient: HerdrClientPort,
+  logger?: Pick<ServerLogger, "warn">,
 ): Promise<readonly WorkGroupRosterDoc[]> {
   const indexDoc = await readDocOrNull(
     herdrClient,
     WORK_GROUPS_INDEX_DOC_NAME,
-    (raw) => WorkGroupIndexDocSchema.parse(raw),
+    (raw) => WorkGroupIndexDocSchema.safeParse(raw),
   );
-  const groupIds = indexDoc.value?.groups ?? [];
+  if (indexDoc.value !== null && !indexDoc.value.success) {
+    logger?.warn("work_group_index_corrupt_skipped", { error: indexDoc.value.error.message });
+    return [];
+  }
+  const groupIds = indexDoc.value?.data.groups ?? [];
   if (groupIds.length === 0) return [];
   const rosters: WorkGroupRosterDoc[] = [];
   for (const groupId of groupIds) {
     const doc = await readDocOrNull(
       herdrClient,
       workGroupRosterDocName(groupId),
-      (raw) => WorkGroupRosterDocSchema.parse(raw),
+      (raw) => WorkGroupRosterDocSchema.safeParse(raw),
     );
-    if (doc.value !== null) rosters.push(doc.value);
+    if (doc.value === null) continue;
+    if (!doc.value.success) {
+      logger?.warn("work_group_roster_corrupt_skipped", { groupId, error: doc.value.error.message });
+      continue;
+    }
+    rosters.push(doc.value.data);
   }
   return rosters;
 }

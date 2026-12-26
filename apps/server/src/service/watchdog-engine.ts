@@ -208,16 +208,23 @@ function findSilentTimeout(observation: WatchdogObservation, limits: WatchdogLim
   if (!hasBackgroundEvidence && observation.onThisMachine) {
     return { reasonKind: "silent_timeout", prompt: null };
   }
-  if (silent < limits.backgroundWaitMinutes * MS_PER_MINUTE) return { hold: describeHold(waitingOn, parked) };
+  if (silent < limits.backgroundWaitMinutes * MS_PER_MINUTE) {
+    return hasBackgroundEvidence ? { hold: describeHold(waitingOn, parked) } : null;
+  }
   return hasBackgroundEvidence
     ? { reasonKind: "silent_timeout", prompt: null, ownBackground: true }
     : { reasonKind: "silent_timeout", prompt: null };
 }
 
+function isHookedClaude(observation: WatchdogObservation): boolean {
+  return observation.aiProgram === "claude" && observation.terminal.labels["orca.managed"] === "1";
+}
+
 function isLiveUnexpectedExit(observation: WatchdogObservation): boolean {
   const { terminal } = observation;
+  if (!isHookedClaude(observation)) return false;
   if (terminal.status !== null && terminal.status !== undefined) return false;
-  if (terminal.reported) return false;
+  if (!terminal.reported) return false;
   return !isSuppressedSessionEndReason(observation.sessionEndReason ?? null);
 }
 
