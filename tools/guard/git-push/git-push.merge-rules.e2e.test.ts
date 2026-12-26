@@ -17,7 +17,14 @@ afterEach(async () => {
 });
 
 function env(): Record<string, string | undefined> {
-  return { ...fx.baseEnv, PATH: [fx.baseEnv["PATH"], "/usr/bin", "/bin"].join(delimiter) };
+  return {
+    ...fx.baseEnv,
+    GIT_AUTHOR_NAME: "Test",
+    GIT_AUTHOR_EMAIL: "test@example.invalid",
+    GIT_COMMITTER_NAME: "Test",
+    GIT_COMMITTER_EMAIL: "test@example.invalid",
+    PATH: [fx.baseEnv["PATH"], "/usr/bin", "/bin"].join(delimiter),
+  };
 }
 
 function shim(args: readonly string[]) {

@@ -19,7 +19,13 @@ beforeEach(async () => {
   const writeMarker = `#!/bin/sh\necho RAN > "${markerFile}"\n`;
   await writeExecutableScript(join(extraPathDir, "git-merge-zzstrat"), `${writeMarker}exit 1\n`);
   await writeExecutableScript(join(fx.localRepo, "zzprog"), writeMarker);
-  env = { PATH: [fx.shimDir, extraPathDir, fx.toolBinDir].join(delimiter) };
+  env = {
+    PATH: [fx.shimDir, extraPathDir, fx.toolBinDir].join(delimiter),
+    GIT_AUTHOR_NAME: "Test",
+    GIT_AUTHOR_EMAIL: "test@example.invalid",
+    GIT_COMMITTER_NAME: "Test",
+    GIT_COMMITTER_EMAIL: "test@example.invalid",
+  };
 
   await fx.gitLocal(["checkout", "-q", "-b", "topic"]);
   await fx.commitFile("topic.txt", "topic\n", "topic");
