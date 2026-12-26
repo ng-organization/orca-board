@@ -76,8 +76,9 @@ it("#654 U18 验收 3（看之前的对话与回到当前对话 + 390×844 安�
 
       const prevGeo = await readLockGeometry(mobile);
       expect.soft(prevGeo.composerTextareaCount, "看之前的对话时底部无输入框").toBe(0);
-      expect.soft(prevGeo.lockBannerCount, "看之前的对话时底部显示只读说明").toBe(1);
-      expect.soft(prevGeo.lockBannerText, "看之前的对话时说明含只读与之前的对话提示").toMatch(/之前的对话.*只读|只读/u);
+      expect.soft(prevGeo.lockBannerCount, "看之前的对话时底部换成锁住条").toBe(1);
+      expect.soft(prevGeo.lockBannerText.trim(), "看之前的对话时底部只留「回到当前对话」").toBe("回到当前对话");
+      expect.soft(await mobile.getByTestId("conversation-header-meta").innerText(), "看之前的对话时页头写明只读").toMatch(/第\s*1\s*次对话[\s\S]*只读$/u);
       assertMobileSafeArea613(prevGeo, "390×844 之前的对话");
 
       const backBtn = mobile.getByTestId("back-to-current-session-button");

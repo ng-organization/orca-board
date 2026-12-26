@@ -370,7 +370,7 @@ async function openSurfaceFromConversation(
   await oldRow.waitFor({ state: "visible", timeout: 5_000 });
   if (surface === "session_list") return;
   await press(device, oldRow.first());
-  await page.getByTestId("previous-session-banner").filter({ visible: true }).waitFor({ state: "visible", timeout: 5_000 });
+  await page.getByTestId("back-to-current-session-button").filter({ visible: true }).waitFor({ state: "visible", timeout: 5_000 });
 }
 
 export async function focusTerminalInputOnPage(device: BoardDevice, page: Page): Promise<void> {

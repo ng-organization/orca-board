@@ -3,7 +3,7 @@
 import { PendingQuestionSchema } from "@orca-board/contract";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { resolveApprovalExplanation } from "./approval-readonly-reason.ts";
+import { resolveApprovalExplanation, resolveApprovalManualNoticeText } from "./approval-readonly-reason.ts";
 import { ApprovalDockPanel } from "./ApprovalDockPanel.tsx";
 
 const SAID = "answer: 可以继续吗？ (先停下 · 继续)";
@@ -36,4 +36,10 @@ it("只有没读到画面的卡拿带着的话当正文，空白的话不算", (
     resolveApprovalExplanation("zh-CN", { toolName: "question", summary: reason, command: null, inputPreview, suggestions: [] }, reason);
   expect(sentence("screen-unavailable", "  ")).toBe(sentence("screen-unavailable", null));
   expect(sentence("pending", SAID)).toBe(sentence("pending", null));
+});
+
+it("提问卡没写为什么只读，也叫人去终端回答，不写批准或拒绝", () => {
+  const detail = { toolName: "question", summary: null, command: null, inputPreview: SAID, suggestions: [] };
+  expect(resolveApprovalManualNoticeText("zh-CN", detail, null)).toBe("请在终端回答");
+  expect(resolveApprovalManualNoticeText("en", detail, null)).toBe("Answer in terminal");
 });

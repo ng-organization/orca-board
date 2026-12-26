@@ -125,11 +125,11 @@ async function expectSubSurfacesClosed(page: Page): Promise<void> {
       async () => ({
         terminal: await page.getByTestId("terminal-screen-view").filter({ visible: true }).count(),
         sessions: await page.getByTestId("sessions-drawer").filter({ visible: true }).count(),
-        oldBanner: await page.getByTestId("previous-session-banner").filter({ visible: true }).count(),
+        oldSession: await page.getByTestId("back-to-current-session-button").filter({ visible: true }).count(),
       }),
       { message: "已退出终端画面、旧会话和会话列表", timeout: 5_000 },
     )
-    .toEqual({ terminal: 0, sessions: 0, oldBanner: 0 });
+    .toEqual({ terminal: 0, sessions: 0, oldSession: 0 });
 }
 
 async function expectStoppedAtAlertedQuestion(

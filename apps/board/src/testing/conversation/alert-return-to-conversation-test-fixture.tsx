@@ -400,7 +400,7 @@ async function openSubSurface(
   await screen.findByTestId(`session-item-${OLD_SESSION_ID}`);
   if (surface === "session_list") return;
   await press(screen.getByTestId(`session-item-${OLD_SESSION_ID}`));
-  await screen.findByTestId("previous-session-banner");
+  await screen.findByTestId("back-to-current-session-button");
   await waitFor(() => {
     expect(screen.getByTestId("conversation-view").textContent).toContain(OLD_SESSION_TEXT);
   });
