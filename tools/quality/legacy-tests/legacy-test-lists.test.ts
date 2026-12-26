@@ -1,10 +1,11 @@
 // 出错路径：源码解析不了、清单不是合法 JSON、清单被删或换成符号链接，都要报出来并说清是哪个文件，不能当没事。
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
 import { readRepoTrackedFileText } from "../check-shared.ts";
 import { buildLegacyListTexts, checkLegacyTestLists } from "./legacy-test-lists.ts";
+import { createSourceTextReadConfig } from "./source-text-read-config.ts";
 import { NUMBERED_TEST_LIST, SOURCE_TEXT_READ_LIST } from "./test-file-scope.ts";
 
 const TEST_FILE = "apps/server/src/service/work-groups/queue.test.ts";
@@ -56,4 +57,13 @@ it.each(LISTS)("%s 被删掉时报错；基准取不到时也报错，不因为�
   const unreachable = await checkLegacyTestLists([], readCurrent, () => Promise.reject(new Error("算不出 merge-base")));
   expect(unreachable.map((violation) => violation.path)).toEqual(LISTS);
   expect(unreachable.every((violation) => violation.message.includes("算不出 merge-base"))).toBe(true);
+});
+
+it("没有存量清单文件时，读源码规则配置一个测试文件都不放过", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orca-legacy-no-list-"));
+  try {
+    expect(createSourceTextReadConfig(dir).ignores).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

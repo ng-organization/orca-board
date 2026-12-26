@@ -176,6 +176,7 @@ describe("#1208 留言一.4：记号", () => {
     expect((await runCheck(source)).violations.map((v) => v.line)).toEqual([2]);
     expect((await checkLine(`跑 ${SCRIPT} \`${sg("(#工单号)")}\``)).ok).toBe(false);
     expect((await checkLine(`跑 ${SCRIPT} ${sg("(8)")}`, { 8: OPEN })).ok).toBe(false);
+    expect((await checkLine(`跑 ${SCRIPT} ${sg("(#8)")} ${sg("(9)")}`, { 8: OPEN })).ok).toBe(false);
   });
 
   it("拿不到凭证时失败并写明原因", async () => {

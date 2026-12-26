@@ -375,10 +375,20 @@ describe("script-audit-own-shim 边界", () => {
     const [shebang = "", ...rest] = gitText.split("\n");
     const bloated = [shebang, marker, ...rest, `# ${"x".repeat(70_000)}`, ""].join("\n");
     await writeText(params.gitShimPath, bloated, 0o755);
-    expect(linesAbout((await audit()).output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
+    expect(linesAbout((await audit()).output, ".local/bin/git")).toEqual([
+      expect.stringMatching(/替身被改过.*文件过大/u),
+    ]);
 
     await rm(resolveShimInstallRecordPath(shimsDir));
     expect(linesAbout((await audit()).output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
+  });
+
+  it("快照 manifest.json 超过 256 KB 时按过大拦下并照列「替身被改过」", async () => {
+    await installSyntheticShims();
+    const manifestPath = join(releaseDir, "manifest.json");
+    await writeText(manifestPath, JSON.stringify({ version: "nogit-12345678", pad: "x".repeat(270_000) }));
+    const gitLines = linesAbout((await audit()).output, ".local/bin/git");
+    expect(gitLines).toEqual([expect.stringMatching(/替身被改过.*快照清单过大/u)]);
   });
 
   it("自写 git/gh 包装脚本只含个别 ORCA_BOARD_* 变量时仍按普通脚本判断", async () => {
