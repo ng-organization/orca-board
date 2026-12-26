@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, symlink, unlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import {
   createIsolatedToolBin,
@@ -10,20 +10,9 @@ import {
   writeExecutableScript,
 } from "../../testing/fixtures/guard-runner.ts";
 import { removeReadOnlyTree } from "../../testing/fixtures/writable-tree-cleanup.ts";
-import {
-  breakCheckoutWithMissingDep,
-  createFakeMainCheckout,
-  createInstallerFixture,
-  type InstallerFixture,
-} from "./install-shims-test-fixture.ts";
-import {
-  createShimAccount,
-  runInstallerCli,
-  writePrivateConfig,
-} from "./installed-shims-test-fixture.ts";
+import { assertMatchesRealExecPath, REPLACED_NAMES } from "./nested-git-dir-test-fixture.ts";
 import { buildNestedGitDir } from "./nested-git-dir.ts";
 
-const REPLACED_NAMES = new Set(["git", "git-push", "git-send-pack", "git-http-push"]);
 const TEMP_PREFIX = "iso-nested.";
 
 let workDir: string;
@@ -86,39 +75,6 @@ async function snapshotNestedDir(root: string): Promise<Record<string, string>> 
   return out;
 }
 
-async function assertMatchesRealExecPath(targetDir: string, expectedExecPath: string, expectedNames: readonly string[]): Promise<void> {
-  const actualNames = (await readdir(targetDir)).sort();
-  expect(actualNames).toEqual(expectedNames);
-  for (const name of expectedNames) {
-    const entryPath = join(targetDir, name);
-    const realEntryPath = join(expectedExecPath, name);
-    const info = await lstat(entryPath);
-    if (REPLACED_NAMES.has(name)) {
-      expect(info.isSymbolicLink(), name).toBe(false);
-      expect(info.isFile(), name).toBe(true);
-      expect((info.mode & 0o111) !== 0, name).toBe(true);
-    } else {
-      expect(info.isSymbolicLink(), name).toBe(true);
-      expect(await realpath(entryPath), name).toBe(await realpath(realEntryPath));
-    }
-  }
-}
-
-async function findNestedGitDir(root: string, expectedNames: readonly string[]): Promise<string | undefined> {
-  const expectedSet = new Set(expectedNames);
-  const entries = await readdir(root, { withFileTypes: true });
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const candidate = join(root, entry.name);
-    const childNames = await readdir(candidate);
-    if (childNames.length === expectedSet.size && childNames.every((name) => expectedSet.has(name))) {
-      return candidate;
-    }
-    const found = await findNestedGitDir(candidate, expectedNames);
-    if (found !== undefined) return found;
-  }
-  return undefined;
-}
 it("生成的目录包含真 git 程序目录的全部名字，四个入口换成可执行文件，其余链接到真 git 对应文件", async () => {
   const targetDir = join(workDir, "case1-nested");
   await buildNestedGitDir({ realGit: realGitPath, shim: fakeShimPath, targetDir });
@@ -224,69 +180,4 @@ it("安装时环境里已经带着别的程序目录，仍链接到真 git 自�
   vi.stubEnv("GIT_EXEC_PATH", targetDir);
   await buildNestedGitDir({ realGit: realGitPath, shim: fakeShimPath, targetDir });
   expect(await snapshotNestedDir(targetDir)).toEqual(baseline);
-});
-
-it("安装器完成后，账号级安装目录下存在内容完整的里层 git 目录", async () => {
-  const fx: InstallerFixture = await createInstallerFixture();
-  try {
-    const account = await createShimAccount(fx);
-    await writePrivateConfig(join(account.xdgConfig, "orca-board", "gitleaks-private.toml"));
-    const checkout = join(fx.tempDir, "fake-main-checkout");
-    await createFakeMainCheckout(checkout);
-
-    const installed = await runInstallerCli(fx, account, ["--source-root", checkout]);
-    expect(installed.code, installed.stderr).toBe(0);
-    await breakCheckoutWithMissingDep(checkout);
-
-    const newRoot = join(account.xdgData, "orca-board-shims");
-    const fxExecPath = await runRealGit(fx.realGitPath, fx.tempDir, ["--exec-path"], {
-      PATH: fx.toolBinDir,
-      HOME: account.home,
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_ALLOW_PROTOCOL: "file",
-    });
-    const fxRealNames = (await readdir(fxExecPath)).sort();
-    const nestedDir = await findNestedGitDir(newRoot, fxRealNames);
-    expect(nestedDir).toBeDefined();
-    await assertMatchesRealExecPath(String(nestedDir), fxExecPath, fxRealNames);
-
-    const gitShim = join(account.home, ".local", "bin", "git");
-    const runEnv = {
-      PATH: dirname(gitShim),
-      HOME: account.home,
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_ALLOW_PROTOCOL: "file",
-    };
-    const res = await spawnCommand({
-      bin: join(String(nestedDir), "git"),
-      args: ["--version"],
-      cwd: fx.tempDir,
-      env: runEnv,
-    });
-    expect(res.code, res.stderr).toBe(0);
-    expect(res.stdout).toMatch(/^git version\b/iu);
-
-    const nestedRoot = dirname(String(nestedDir));
-    const staleNames = [...Array(6).keys()].map((i) => `stale-${String(i)}`);
-    for (const [i, name] of staleNames.entries()) {
-      await mkdir(join(nestedRoot, name));
-      await utimes(join(nestedRoot, name), 1_000_000 + i, 1_000_000 + i);
-    }
-    const reinstalled = await runInstallerCli(fx, account, []);
-    expect(reinstalled.code, reinstalled.stderr).toBe(0);
-    const keptNames = (await readdir(nestedRoot)).sort();
-    expect(keptNames).toHaveLength(5);
-    expect(keptNames).toContain(basename(String(nestedDir)));
-    expect(keptNames.filter((name) => name.startsWith("stale-"))).toEqual(staleNames.slice(3));
-
-    const handedMarker = join(fx.tempDir, "handed.txt");
-    await writeExecutableScript(gitShim, `#!/bin/sh\nprintf '%s' "$*" > '${handedMarker}'\n`);
-    const pushed = await spawnCommand({ bin: join(String(nestedDir), "git"), args: ["push", "origin", "main"], cwd: fx.tempDir, env: runEnv });
-    expect(pushed.code, pushed.stderr).toBe(0);
-    expect(await readFile(handedMarker, "utf8")).toBe("push origin main");
-  } finally {
-    await fx.cleanup();
-  }
 });
