@@ -284,9 +284,6 @@ function recognizeLiveProvider(
     terminal.foreground !== undefined &&
     isInteractiveBareShell(terminal.foreground.name, terminal.foreground.argv)
   ) {
-    if (terminal.labels["orca.managed"] === "1" && terminal.reported) {
-      return recognizeFromLabels(terminal.labels) ?? persistedProvider ?? "claude_code";
-    }
     return null;
   }
 

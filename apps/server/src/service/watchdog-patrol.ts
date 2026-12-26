@@ -17,7 +17,7 @@ import { classifyTerminalExit } from "./status-calculator.ts";
 import {
   inspectTerminals, type WatchdogJudgement, type WatchdogReasonKind, type WatchdogTerminalSnapshot,
 } from "./watchdog-engine.ts";
-import { buildAiTerminalSnapshot } from "./watchdog-inspect.ts";
+import { buildAiTerminalSnapshot, recognizeWatchdogProvider } from "./watchdog-inspect.ts";
 import type { WatchdogSessionEndStore } from "./watchdog-session-end.ts";
 
 const SCRIPTED_TERMINAL_LABEL = "orca.scripted";
@@ -32,8 +32,9 @@ export interface WatchdogPushNotice {
   readonly tag: string;
   readonly agentId?: string;
   readonly agentName?: string;
+  readonly parentName?: string;
   readonly reasonKind?: WatchdogReasonKind;
-  readonly formatBody?: (filteredAgentName: string, locale: Locale) => string;
+  readonly formatBody?: (filteredAgentName: string, locale: Locale, filteredParentName?: string) => string;
 }
 
 export interface WatchdogPatrolState {
@@ -451,13 +452,13 @@ async function pushOwnerOnce(params: {
   if (deps.pushOwner === undefined || deps.state.pushedKeys.has(eventKey)) return;
   const locale: Locale = deps.locale ?? "zh-CN";
   const agentName = displayName(terminal);
-  const formatBody = (filteredName: string, loc: Locale): string => {
+  const formatBody = (filteredName: string, loc: Locale, filteredParent?: string): string => {
     const reason = t(loc, reasonI18nKey(reasonKind, ownBackground));
     let subject = filteredName;
     if (subjectKind === "liaison") {
       subject = `${t(loc, "alerts.push.watchdog_liaison", { name: filteredName })}${ambiguous === true ? t(loc, "alerts.push.watchdog_ambiguous") : ""}`;
     } else if (subjectKind === "helper" && parentName !== undefined) {
-      subject = t(loc, "alerts.push.watchdog_helper", { name: filteredName, parent: parentName });
+      subject = t(loc, "alerts.push.watchdog_helper", { name: filteredName, parent: filteredParent ?? parentName });
     } else if (subjectKind === "orphan") {
       subject = t(loc, "alerts.push.watchdog_orphan", { name: filteredName });
     } else if (subjectKind === "orphan_unknown") {
@@ -468,10 +469,11 @@ async function pushOwnerOnce(params: {
   try {
     const delivered = await deps.pushOwner({
       title: t(locale, "alerts.push.brand_title"),
-      body: formatBody(agentName, locale),
+      body: formatBody(agentName, locale, parentName),
       tag: `watchdog:${canonicalAddress(terminal.address, maps)}`,
       agentId: scopedAgentIdOf(terminal, maps),
       agentName,
+      ...(parentName !== undefined ? { parentName } : {}),
       reasonKind,
       formatBody,
     });
@@ -565,7 +567,7 @@ async function handleHelperOfProductJudgement(params: {
     waitingOn: judgement.evidence.waitingOn ?? fallbackWaiting ?? null,
     deps,
   });
-  if (reasonKind !== "approval_prompt") return;
+  if (reasonKind !== "approval_prompt" && reasonKind !== "trust_prompt" && reasonKind !== "quota_prompt") return;
   const waitMinutes = deps.limits.parentWaitMinutes ?? DEFAULT_PARENT_WAIT_MINUTES;
   const firstWakeAt = deps.state.helperParentWakeAtMs.get(eventKey);
   if (firstWakeAt === undefined) {
@@ -588,6 +590,40 @@ function isLegacyCoveredLeadEvent(
   return legacyCovered.has(`${canonicalAddress(terminal.address, maps)}|${reasonKind}`);
 }
 
+function isClosedOwnTerminalExit(terminal: HerdrTerminal, reasonKind: WatchdogReasonKind): boolean {
+  return terminal.state === "finished" && reasonKind === "unexpected_exit";
+}
+
+async function wakeLiaisonOrPushOwner(params: {
+  readonly terminal: HerdrTerminal;
+  readonly project: string | null;
+  readonly subjectKind: "plain" | "orphan";
+  readonly judgement: WatchdogJudgement;
+  readonly reasonKind: WatchdogReasonKind;
+  readonly ownBackground: boolean;
+  readonly eventKey: string;
+  readonly activeLiaisons: ReadonlyMap<string, ActiveLiaisonInfo>;
+  readonly legacyCovered: ReadonlySet<string> | null;
+  readonly fallbackWaiting: WatchdogJudgement["evidence"]["waitingOn"];
+  readonly deps: WatchdogPatrolDeps;
+  readonly maps: MachineMaps;
+}): Promise<void> {
+  const { terminal, project, subjectKind, judgement, reasonKind, ownBackground, eventKey, activeLiaisons, legacyCovered, fallbackWaiting, deps, maps } = params;
+  if (isLegacyCoveredLeadEvent(terminal, reasonKind, legacyCovered, maps)) return;
+  const target = findWakeableLiaisonForProject(project, activeLiaisons);
+  if (target !== null) {
+    await sendWakeOnce({
+      target,
+      eventKey,
+      text: formatWakeMessage(terminal, judgement, reasonKind, fallbackWaiting),
+      waitingOn: judgement.evidence.waitingOn ?? fallbackWaiting ?? null,
+      deps,
+    });
+    return;
+  }
+  await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind, deps, maps });
+}
+
 async function routeJudgement(params: {
   readonly terminal: HerdrTerminal;
   readonly ownership: PatrolOwnership;
@@ -602,53 +638,29 @@ async function routeJudgement(params: {
   const { terminal, ownership, judgement, reasonKind, eventKey, activeLiaisons, legacyCovered, deps, maps } = params;
   if (ownership.kind === "ignore") return;
   const ownBackground = isOwnBackgroundJudgement(judgement);
-  const fallbackWaiting = deps.state.pendingWakeEvidenceByKey.get(eventKey);
+  const fallbackWaiting = deps.state.pendingWakeEvidenceByKey.get(eventKey) ?? null;
   switch (ownership.kind) {
     case "liaison":
       await handleLiaisonJudgement({ terminal, scripted: ownership.scripted, ambiguous: ownership.ambiguous, judgement, reasonKind, eventKey, deps, maps });
       return;
-    case "product": {
-      if (isLegacyCoveredLeadEvent(terminal, reasonKind, legacyCovered, maps)) return;
-      const target = findWakeableLiaisonForProject(ownership.project, activeLiaisons);
-      if (target !== null) {
-        await sendWakeOnce({
-          target,
-          eventKey,
-          text: formatWakeMessage(terminal, judgement, reasonKind, fallbackWaiting),
-          waitingOn: judgement.evidence.waitingOn ?? fallbackWaiting ?? null,
-          deps,
-        });
-      } else {
-        await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "plain", deps, maps });
-      }
+    case "product":
+      await wakeLiaisonOrPushOwner({ terminal, project: ownership.project, subjectKind: "plain", judgement, reasonKind, ownBackground, eventKey, activeLiaisons, legacyCovered, fallbackWaiting, deps, maps });
       return;
-    }
     case "helper_of_product":
       await handleHelperOfProductJudgement({ terminal, parent: ownership.parent, judgement, reasonKind, eventKey, deps, maps });
       return;
     case "helper_of_owner":
+      if (isClosedOwnTerminalExit(terminal, reasonKind)) return;
       await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "helper", parentName: displayName(ownership.parent), deps, maps });
       return;
-    case "orphan_product": {
-      if (isLegacyCoveredLeadEvent(terminal, reasonKind, legacyCovered, maps)) return;
-      const liaison = findWakeableLiaisonForProject(ownership.project, activeLiaisons);
-      if (liaison !== null) {
-        await sendWakeOnce({
-          target: liaison,
-          eventKey,
-          text: formatWakeMessage(terminal, judgement, reasonKind, fallbackWaiting),
-          waitingOn: judgement.evidence.waitingOn ?? fallbackWaiting ?? null,
-          deps,
-        });
-      } else {
-        await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "orphan", deps, maps });
-      }
+    case "orphan_product":
+      await wakeLiaisonOrPushOwner({ terminal, project: ownership.project, subjectKind: "orphan", judgement, reasonKind, ownBackground, eventKey, activeLiaisons, legacyCovered, fallbackWaiting, deps, maps });
       return;
-    }
     case "orphan_unknown":
       await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "orphan_unknown", deps, maps });
       return;
     case "self_opened":
+      if (isClosedOwnTerminalExit(terminal, reasonKind)) return;
       await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "plain", deps, maps });
       return;
   }
@@ -688,14 +700,12 @@ function toPatrolCandidate(params: {
   readonly maps: MachineMaps;
 }): PatrolCandidate | null {
   const { deps, terminal, byAddress, productRegistry, activeLiaisons, boardAgents, maps } = params;
-  if (terminal.status?.state === "working") {
-    deps.sessionEndStore?.clear(terminal.address);
-  }
+  deps.sessionEndStore?.observeStatus(terminal.address, terminal.status?.state ?? null, terminal.status_ms ?? null);
   const { hcMachineName, rawLocalId } = parseHerdrAddress(terminal.address);
   const machineCode = hcMachineName === null ? LOCAL_MACHINE_CODE : (maps.codeByName.get(hcMachineName) ?? null);
   const scoped = machineCode !== null ? buildScopedIds(machineCode, rawLocalId) : null;
   const persistedProvider = scoped !== null ? (deps.store?.getAgentRecord?.(scoped.agentId)?.provider ?? null) : null;
-  const provider = recognizeAgentProvider({
+  const provider = recognizeWatchdogProvider({
     terminal,
     persistedProvider,
     ...(deps.knownCommands !== undefined ? { extraCommands: deps.knownCommands } : {}),
@@ -799,6 +809,25 @@ export async function runWholeMachinePatrol(
     if (candidate === undefined || judgement === undefined) continue;
     if (judgement.verdict !== "stuck" || judgement.reasonKind === null || judgement.eventKey === null) {
       deps.state.pendingConfirmByAddress.delete(canonicalAddress(candidate.terminal.address, maps));
+      const { terminal, ownership } = candidate;
+      if (
+        ownership.kind === "helper_of_product" &&
+        terminal.state === "live" &&
+        terminal.status?.state === "blocked" &&
+        terminal.status.kind === "question"
+      ) {
+        const atMs = terminal.status_ms ?? terminal.created_ms;
+        const eventKey = `${canonicalAddress(terminal.address, maps)}|question@${new Date(atMs).toISOString()}`;
+        await handleHelperOfProductJudgement({
+          terminal,
+          parent: ownership.parent,
+          judgement,
+          reasonKind: "approval_prompt",
+          eventKey,
+          deps,
+          maps,
+        });
+      }
       continue;
     }
     const eventKey = buildPatrolEventKey(candidate.terminal, judgement, maps);

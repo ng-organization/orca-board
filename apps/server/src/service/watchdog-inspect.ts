@@ -5,7 +5,7 @@ import type { HerdrClientPort, HerdrListResult, HerdrMachineView, HerdrTerminal 
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { ProcessTreeCpuProbe } from "../adapters/process-cpu-probe.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
-import { recognizeAgentProvider } from "./agent-recognition.ts";
+import { isInteractiveBareShell, recognizeAgentProvider } from "./agent-recognition.ts";
 import { ORCA_NAME_LABEL, buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import type { BoardService } from "./board-service.ts";
 import { inspectTerminals, type WatchdogJudgement, type WatchdogTerminalSnapshot } from "./watchdog-engine.ts";
@@ -181,6 +181,30 @@ export function buildAiTerminalSnapshot(params: {
   };
 }
 
+export function recognizeWatchdogProvider(params: {
+  readonly terminal: HerdrTerminal;
+  readonly persistedProvider: AgentProvider | null;
+  readonly extraCommands?: readonly KnownCommandRule[];
+}): AgentProvider | null {
+  const { terminal, persistedProvider, extraCommands } = params;
+  return (
+    recognizeAgentProvider({
+      terminal,
+      persistedProvider,
+      ...(extraCommands !== undefined ? { extraCommands } : {}),
+    }) ??
+    (terminal.state === "live" &&
+    terminal.labels["orca.managed"] === "1" &&
+    terminal.reported &&
+    (terminal.status === null || terminal.status === undefined) &&
+    terminal.foreground !== null &&
+    terminal.foreground !== undefined &&
+    isInteractiveBareShell(terminal.foreground.name, terminal.foreground.argv)
+      ? (persistedProvider ?? "claude_code")
+      : null)
+  );
+}
+
 async function collectAiTerminals(options: WatchdogInspectOptions): Promise<CollectedTerminals> {
   const { terminals, machines } = await listAllTerminals(options);
   const machineCodes = await resolveMachineCodes(options, terminals);
@@ -193,8 +217,11 @@ async function collectAiTerminals(options: WatchdogInspectOptions): Promise<Coll
       return [];
     }
     const { agentId, terminalId } = buildScopedIds(machineCode, parseHerdrAddress(terminal.address).rawLocalId);
-    const provider = recognizeAgentProvider({
-      terminal, persistedProvider: options.store.getAgentRecord(agentId)?.provider ?? null, extraCommands: options.knownCommands,
+    const persistedProvider = options.store.getAgentRecord(agentId)?.provider ?? null;
+    const provider = recognizeWatchdogProvider({
+      terminal,
+      persistedProvider,
+      extraCommands: options.knownCommands,
     });
     if (provider === null) return [];
     const agent = boardAgents.get(terminalId);

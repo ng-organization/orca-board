@@ -30,7 +30,7 @@ import { retryPendingLeadAndBaseStops } from "./work-group-disband-own.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
 import { runGcSweep } from "./work-group-gc-sweep.ts";
 import { checkMainAheadWatches } from "./work-group-main-ahead.ts";
-import { readAllWorkGroupRosters } from "./work-group-orphan-cleanup.ts";
+import { readReadableWorkGroupRosters } from "./work-group-orphan-cleanup.ts";
 import type { WorktreeReapGate } from "./work-group-reap.ts";
 import { isAwaitingFormalReport } from "./work-group-report-wake.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
@@ -366,7 +366,7 @@ async function runMaintenanceSweeps(deps: SupervisorScanDeps, snap: ScanSnapshot
       machineCtx,
       {
         listTerminals: async () => (await deps.herdrClient.listTerminals(true)).terminals,
-        readRosters: () => readAllWorkGroupRosters(deps.herdrClient, deps.logger),
+        readRosters: () => readReadableWorkGroupRosters(deps.herdrClient, deps.logger),
         stop: (address) => stopMemberTerminal(deps.herdrDispatch, address),
       },
     );
@@ -388,7 +388,7 @@ async function runMaintenanceSweeps(deps: SupervisorScanDeps, snap: ScanSnapshot
 
 export async function runSupervisorScan(deps: SupervisorScanDeps, options: { readonly includeMainAhead: boolean }): Promise<SupervisorScanOutput> {
   const nowDate = deps.now();
-  const rosters = await readAllWorkGroupRosters(deps.herdrClient, deps.logger);
+  const rosters = await readReadableWorkGroupRosters(deps.herdrClient, deps.logger);
   // 先读组文档、后列终端：任何已登记的成员，其终端在这份列表里要么还在、要么确已退出。
   const listed = await deps.herdrClient.listTerminals(true);
   const snap: ScanSnapshot = { rosters, listed, nowMs: nowDate.getTime(), nowIso: nowDate.toISOString() };

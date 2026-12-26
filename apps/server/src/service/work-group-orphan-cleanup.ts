@@ -30,8 +30,9 @@ export interface OrphanCleanupDeps {
   readonly logger: ServerLogger;
 }
 
-export async function readAllWorkGroupRosters(
+async function readWorkGroupRosters(
   herdrClient: HerdrClientPort,
+  skipCorrupt: boolean,
   logger?: Pick<ServerLogger, "warn">,
 ): Promise<readonly WorkGroupRosterDoc[]> {
   const indexDoc = await readDocOrNull(
@@ -40,6 +41,7 @@ export async function readAllWorkGroupRosters(
     (raw) => WorkGroupIndexDocSchema.safeParse(raw),
   );
   if (indexDoc.value !== null && !indexDoc.value.success) {
+    if (!skipCorrupt) throw new Error(`Invalid work-group index doc: ${indexDoc.value.error.message}`);
     logger?.warn("work_group_index_corrupt_skipped", { error: indexDoc.value.error.message });
     return [];
   }
@@ -54,12 +56,26 @@ export async function readAllWorkGroupRosters(
     );
     if (doc.value === null) continue;
     if (!doc.value.success) {
+      if (!skipCorrupt) throw new Error(`Invalid work-group roster doc for ${groupId}: ${doc.value.error.message}`);
       logger?.warn("work_group_roster_corrupt_skipped", { groupId, error: doc.value.error.message });
       continue;
     }
     rosters.push(doc.value.data);
   }
   return rosters;
+}
+
+export function readAllWorkGroupRosters(
+  herdrClient: HerdrClientPort,
+): Promise<readonly WorkGroupRosterDoc[]> {
+  return readWorkGroupRosters(herdrClient, false);
+}
+
+export function readReadableWorkGroupRosters(
+  herdrClient: HerdrClientPort,
+  logger?: Pick<ServerLogger, "warn">,
+): Promise<readonly WorkGroupRosterDoc[]> {
+  return readWorkGroupRosters(herdrClient, true, logger);
 }
 
 function resolveMemberMachine(
