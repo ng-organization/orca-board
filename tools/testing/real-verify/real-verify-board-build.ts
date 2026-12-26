@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 
-/** Board front-end inputs: directories walked recursively, and single files, relative to the repo root. */
 const FINGERPRINT_DIRS: readonly string[] = ["apps/board", "packages/contract", "packages/i18n"];
 const FINGERPRINT_FILES: readonly string[] = ["pnpm-lock.yaml"];
 const SKIPPED_DIR_NAMES: ReadonlySet<string> = new Set(["node_modules", "dist", ".vite-cache"]);
@@ -22,7 +21,6 @@ async function collectFiles(dir: string, out: string[]): Promise<void> {
   }
 }
 
-/** sha256 over each input file's relative path, size and mtime; any edit, add or delete changes it. */
 export async function computeBoardInputFingerprint(repoRoot: string): Promise<string> {
   const files: string[] = [];
   for (const dir of FINGERPRINT_DIRS) {
@@ -50,11 +48,6 @@ async function readTextOrNull(path: string): Promise<string | null> {
   }
 }
 
-/**
- * Runs `build` unless `boardDistDir` already holds an `index.html` built from the same inputs
- * (fingerprint stored inside the dist dir, so `--clean` of the instance removes it too).
- * Returns whether a build ran.
- */
 export async function buildBoardUnlessFresh(params: {
   readonly repoRoot: string;
   readonly boardDistDir: string;

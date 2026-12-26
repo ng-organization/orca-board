@@ -1,7 +1,3 @@
-// #280 验收预写：第 1 条静态那一半里「程序本身放在哪」。经 PATH 找到的 git、gh 程序本身（解开软链后）放在
-// orca 数据目录 <HOME>/.local/share/orca-board 里，包括 shims/ 下，都要报违规；放在兄弟目录 orca-board-shims/ 下照旧不报。
-// 不能真往数据目录里放程序：这里把帮手用的系统账号家目录（node:os 的 userInfo().homedir）换成 mkdtemp 建的临时目录，
-// 在临时目录里摆出 <HOME>/.local/share/orca-board/... 的样子。所有读写都只在这个临时目录里，真家目录一处不碰。
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type * as NodeOs from "node:os";
 import { tmpdir } from "node:os";
@@ -9,7 +5,6 @@ import { join } from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
 import { staticViolations } from "./test-runner-isolation.owner-tools.acceptance.integration-helper.ts";
 
-// vi.mock 会被提到文件最前面、在别的 import 之前跑，工厂里只能用 vi.hoisted 里的东西和动态 import。
 const fake = vi.hoisted(() => ({ home: "", prefix: "orca-280-home-" }));
 
 async function osWithFakeHome(importOriginal: <T = unknown>() => Promise<T>): Promise<Record<string, unknown>> {
@@ -34,7 +29,6 @@ afterAll(() => {
   if (isFakeHome(fake.home)) rmSync(fake.home, { recursive: true, force: true });
 });
 
-/** 在 <假 HOME>/<relativeParent> 下新建一个子目录，放一个可执行的 tool 文本脚本，返回这个子目录。 */
 function programUnder(relativeParent: string, tool: "git" | "gh"): string {
   if (!isFakeHome(fake.home)) throw new Error("假家目录没换上，不往任何地方写");
   const parent = join(fake.home, relativeParent);

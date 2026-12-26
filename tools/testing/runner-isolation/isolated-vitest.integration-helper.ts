@@ -1,6 +1,3 @@
-// 起一次真的子 vitest、看它红不红的共用夹具（从 test-runner-isolation-unit-port-fail.e2e.test.ts 原样抽出）。
-// 子 vitest 原样加载仓库的 vitest.config.ts（globalSetup、setupFiles、reporters 等照用，相对路径按仓库根解开），
-// 只把根目录换到 mkdtemp 建的临时目录；环境从零拼，HOME、XDG、TMPDIR 都在临时目录里，服务管理器一律答「连不上」。
 import { spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,7 +7,6 @@ import { removeReadOnlyTree } from "../fixtures/writable-tree-cleanup.ts";
 const REPO = resolve(import.meta.dirname, "..", "..", "..");
 const VITEST_ENTRY = join(REPO, "node_modules", "vitest", "vitest.mjs");
 export const PREBUILT_BOARD_DIST_ENV = "ORCA_TEST_PREBUILT_BOARD_DIST";
-/** 子 vitest 的家目录、XDG 目录和临时目录，都在工作区里。 */
 export const ISOLATED_DIRS = {
   HOME: "home", XDG_CONFIG_HOME: "config", XDG_DATA_HOME: "data", XDG_STATE_HOME: "state", XDG_CACHE_HOME: "cache", XDG_RUNTIME_DIR: "runtime", TMPDIR: "tmp",
 } as const;
@@ -21,11 +17,9 @@ export interface IsolatedVitestWorkspace {
   readonly started: string;
   readonly reports: string;
   readonly env: Readonly<Record<string, string>>;
-  /** 删掉整个工作区（只删 mkdtemp 返回、前缀核对过的路径）。 */
   readonly remove: () => Promise<void>;
 }
 
-/** 子 vitest 的配置：仓库的 vitest.config.ts 原样拿来，只换根目录；相对路径的 setupFiles、globalSetup、自定义 reporter 按仓库根解开。 */
 function childConfigSource(root: string): string {
   return [
     'import { isAbsolute, resolve } from "node:path";',
@@ -50,7 +44,6 @@ function childConfigSource(root: string): string {
   ].join("\n");
 }
 
-/** 建一个 mkdtemp 临时工作区：小测试放 tools/ 下，用完由调用方跑 remove。 */
 export async function createIsolatedVitestWorkspace(
   prefix: string,
   options?: { readonly withPrebuiltBoardStub?: boolean },
@@ -67,7 +60,6 @@ export async function createIsolatedVitestWorkspace(
   env["DBUS_SESSION_BUS_ADDRESS"] = `unix:path=${at("runtime", "no-such-bus")}`;
   env["NO_COLOR"] = "1";
   if (options?.withPrebuiltBoardStub === true) {
-    // e2e 端口探针不渲染看板 UI；按 #889 的预打包目录复用契约提供只读占位目录，避免在 5s integration 时限内重打整套前端包。
     const prebuiltDir = at("prebuilt-board");
     const indexPath = join(prebuiltDir, "index.html");
     await mkdir(prebuiltDir, { recursive: true, mode: 0o700 });
@@ -81,7 +73,6 @@ export async function createIsolatedVitestWorkspace(
 
 export interface IsolatedVitestRun { readonly code: number | null; readonly output: string }
 
-/** 在工作区里直接跑 vitest run，args 接在后面（只跑哪些文件、加哪个 reporter）；signal 触发时把子进程杀掉。 */
 export function runIsolatedVitest(
   ws: IsolatedVitestWorkspace,
   extraArgs: readonly string[],

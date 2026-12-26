@@ -1,12 +1,3 @@
-// #845 验收预写（端到端，在临时仓库副本里真跑 package.json 的 lint 脚本）：
-// AC1：分批覆盖的文件 === eslint . 会查的文件；新增未归批的文件 / 顶层目录时覆盖校验立刻报错退出非 0 并列出漏掉的路径；
-// AC2：每批独立 eslint --max-warnings=0 子进程、至少 2 批，任一批失败整体非 0，错误与告警都拦；
-// AC3：不传参数跑覆盖校验 + 全部批次；显式传文件路径（pnpm run lint -- <文件>）只对该文件跑 eslint 并给对退出码。
-// 夹具做法见 lint-batches.acceptance.e2e-helper.ts：批次模式下 eslint 子进程被探针接管、按模式直接退出，不真跑全仓 lint；
-// 显式路径模式放行真跑，被测文件旁放一份只含它的小 tsconfig，避免冷启动整仓类型服务。
-// 对实现的约定（不绑内部函数名）：eslint 子进程经 node 跑 eslint/bin/eslint.js（node_modules/.bin/eslint、
-// pnpm exec eslint、process.execPath + eslint.js 都算），且子进程环境继承 NODE_OPTIONS 与其他环境变量（可追加，不可整个替换）；
-// 覆盖校验在拉起第一个批次之前完成。
 // @reads-real-docs: createRepoCopy 把整个仓库复制成临时副本，复制时会读到文档
 import { rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -43,7 +34,6 @@ const cleanupPaths: string[] = [];
 beforeAll(async () => {
   copy = createRepoCopy();
   createdCopy = copy;
-  // 预热：加载 eslint.config.ts 并完成配置归一化，避免这部分耗时记进第一条用例
   await filterLintedByEslintDot(["eslint.config.ts"]);
 });
 
@@ -78,7 +68,6 @@ function getOracle(): ESLint {
   return oracle;
 }
 
-/** 与 eslint . 同一套规则（同一份 eslint.config.ts、同一仓库根）判断：这些文件里哪些会被 eslint . 查 */
 async function filterLintedByEslintDot(files: readonly string[]): Promise<string[]> {
   const linted: string[] = [];
   for (const file of files) {

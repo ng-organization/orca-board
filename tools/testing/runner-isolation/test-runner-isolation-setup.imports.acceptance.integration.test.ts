@@ -1,12 +1,3 @@
-// #257 验收预写：标准 1。测试运行器隔离的 setupFiles 不加载接口包和 zod。
-// 起一个只做 setupFiles 的 node 子进程：先读仓库的 vitest.config.ts，拿到 setupFiles（顶层和各 project 的），再按顺序 import 它们；
-// 子进程一开头就用 module.registerHooks 记下每次解析、加载的模块。断言加载过的模块里没有 @orca-board/contract、zod、@orpc/*，
-// 按模块所在包 package.json 的 name 认（不按路径猜）；同时核对记录真的记到了 setup（setup 文件本身在 setup 阶段加载过，
-// 隔离标记是 setup 设上的），免得空过。
-// 子进程用原生 node 去类型加载 TypeScript；仓库开了 verbatimModuleSyntax，import 留不留跟 vitest 转译后一样。
-// 读配置那一步也在同一个子进程里（会先加载 vitest/config 等），那一步要是就加载了上面几个包，也算不过（没法判 setup）。
-// 安全：子进程环境从零拼，HOME、XDG 目录、TMPDIR 都在 mkdtemp 建的临时目录；测试超时或被取消时用测试上下文的 signal 直接杀掉子进程；
-// 删目录只删 mkdtemp 返回、前缀核对过的路径。
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -24,14 +15,11 @@ const RECORD_ENV = "ORCA_257_RECORD_OUT";
 const RESULT_ENV = "ORCA_257_RESULT_OUT";
 const PHASE_KEY = "orca-board.acceptance-257.phase";
 
-/** 标准 1 点名的包。 */
 function isForbiddenPackage(name: string): boolean {
   return name === "@orca-board/contract" || name === "zod" || name.startsWith("@orpc/");
 }
 
-// ---- 子进程里的两段代码 ----
 
-/** 用 --import 先加载：记下每次解析（谁引了什么、解析到哪）和加载（哪个 URL），进程退出时写出。 */
 const RECORDER_SOURCE = [
   'import { registerHooks } from "node:module";',
   'import { writeFileSync } from "node:fs";',
@@ -53,7 +41,6 @@ const RECORDER_SOURCE = [
   "",
 ].join("\n");
 
-/** 主模块：读 vitest 配置拿 setupFiles（config 阶段），清掉隔离标记，再按顺序 import（setup 阶段）。 */
 function driverSource(): string {
   return [
     'import { writeFileSync } from "node:fs";',
@@ -78,7 +65,6 @@ function driverSource(): string {
   ].join("\n");
 }
 
-// ---- 跑子进程 ----
 
 const RecordSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("resolve"), phase: z.string(), specifier: z.string(), url: z.string(), parent: z.string().nullable() }),
@@ -143,12 +129,10 @@ async function runSetupOnlyChild(signal: AbortSignal): Promise<ChildRun> {
   return { code, output, records, result };
 }
 
-// ---- 模块归哪个包 ----
 
 const PackageJsonSchema = z.looseObject({ name: z.string().optional() });
 const packageNameCache = new Map<string, string | null>();
 
-/** 往上找第一个带 name 的 package.json（zod 这类包的子目录里有不带 name 的 package.json）。 */
 function packageNameOfDir(dir: string): string | null {
   const cached = packageNameCache.get(dir);
   if (cached !== undefined) return cached;
@@ -172,7 +156,6 @@ function shown(url: string | null): string {
   return rel.startsWith("..") ? path : rel;
 }
 
-/** 加载过的被点名的包（带阶段），以及每个被点名的包是从哪个别的包的文件引进来的。 */
 function forbiddenLoads(records: readonly ModuleRecord[]): { loaded: string[]; enteredFrom: string[] } {
   const loaded = new Set<string>();
   const enteredFrom = new Set<string>();
@@ -196,7 +179,6 @@ it("#257 1 只做 setupFiles 的子进程里，加载过的模块没有 @orca-bo
   expect({ code: run.code, wroteResult: run.result !== null }, run.output).toEqual({ code: 0, wroteResult: true });
   const setupFiles = run.result?.setupFiles ?? [];
   expect(setupFiles.length, "vitest.config.ts 里没读到 setupFiles").toBeGreaterThan(0);
-  // 记录真记到了 setup：每个 setup 文件都在 setup 阶段加载过；隔离标记是 setup 设上的（子进程开 setup 前清掉了）。
   const setupPhaseLoads = new Set(run.records.filter((r) => r.kind === "load" && r.phase === "setup").map((r) => r.url));
   expect(setupFiles.filter((file) => !setupPhaseLoads.has(pathToFileURL(file).href)).map((file) => relative(REPO, file))).toEqual([]);
   expect(run.result?.marker ?? "", `setup 跑完 ${MARKER} 应已设上`).not.toBe("");

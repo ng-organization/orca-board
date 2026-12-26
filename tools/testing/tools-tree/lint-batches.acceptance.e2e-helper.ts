@@ -1,7 +1,3 @@
-// #845 验收预写的共用夹具：在临时目录复制一份干净仓库（git 跟踪文件 + 未忽略的新文件，node_modules 软链回真仓库），
-// 用 NODE_OPTIONS --import 给子进程挂一个探针：凡是 eslint 命令行进程，都把参数记进日志；
-// 按模式直接以 0 / 1 退出（模拟批次通过 / 失败，不真跑全仓 lint），或放行真跑。
-// 跑法与 pnpm run lint 相同：读副本 package.json 的 scripts.lint，在 sh 里执行，PATH 前置 node_modules/.bin。
 import { spawn, spawnSync } from "node:child_process";
 import {
   appendFileSync,
@@ -58,7 +54,6 @@ export type ProbeMode = "pass" | "fail-first" | "fail-second" | "real";
 export interface EslintRun {
   readonly pid: number;
   readonly args: readonly string[];
-  /** 相对副本根目录的目标（文件、目录或通配） */
   readonly targets: readonly string[];
   readonly ignorePatterns: readonly string[];
 }
@@ -201,14 +196,12 @@ const NON_CANONICAL_PATH_RE = /\\|\/\/|(?:^|\/)\.\.?(?:\/|$)|\/$/u;
 function patternCovers(pattern: string, file: string): boolean {
   if (pattern === "" || pattern === ".") return true;
   if (file === pattern || file.startsWith(`${pattern}/`)) return true;
-  // 纯字面量且路径规范时，matchesGlob 语义等价于上面的等值/前缀判断，跳过以避免重复编译 glob
   if (!GLOB_META_RE.test(pattern) && !NON_CANONICAL_PATH_RE.test(pattern) && !NON_CANONICAL_PATH_RE.test(file)) {
     return false;
   }
   return matchesGlob(file, pattern) || matchesGlob(file, `${pattern}/**`);
 }
 
-/** 文件是否落在某个 eslint 批次的目标里（且没被该批 --ignore-pattern 排除） */
 export function isCoveredByRuns(runs: readonly EslintRun[], file: string): boolean {
   return runs.some(
     (run) => run.targets.some((target) => patternCovers(target, file)) && !run.ignorePatterns.some((pattern) => patternCovers(pattern, file)),
@@ -229,7 +222,6 @@ function killGroup(pid: number | undefined): void {
   }
 }
 
-/** 照 pnpm run lint [-- 参数] 的方式在副本里跑 package.json 的 scripts.lint */
 export function runLintScript(copy: RepoCopy, mode: ProbeMode, extraArgs: readonly string[]): Promise<LintRunResult> {
   const lint = parseJson(readFileSync(join(copy.root, "package.json"), "utf8"), PackageSchema).scripts["lint"] ?? "";
   runCounter += 1;

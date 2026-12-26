@@ -1,7 +1,3 @@
-// #845 验收预写（集成测试，进程内加载真实 eslint.config.ts，只算配置、不建 TypeScript 程序）：
-// AC2：eslint.config.ts 未放宽或关闭规则。按仓库各区域的代表文件算出最终生效配置，
-// 核对 eslint.config.ts 里显式写的规则（含取值）、类型感知预设里的代表规则仍是 error，
-// 且 noInlineConfig、reportUnusedDisableDirectives、projectService 不变。
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { ESLint, type Linter } from "eslint";

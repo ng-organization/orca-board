@@ -1,7 +1,3 @@
-// #791 验收预写：tools/layout/vocabulary.ts 功能词表增补 work-groups（对应 GLOSSARY.md「工作组」）。
-// 对应验收标准：第 1 条（词条字段与字母序）、第 2 条（FEATURE_NAME_SET 与目录结构检查放行 work-groups/）、
-// 第 3 条（既有功能词、禁用技术分类目录不删不放宽）。第 4 条看全套静态检查，不在这里。
-// 放在 tools/testing/tools-tree/：作为 tools/ 目录结构与功能词表的跨模块验收测试。
 import { describe, expect, it } from "vitest";
 import { checkBlockStructureAndNaming } from "../../layout/structure-rules.ts";
 import {
@@ -10,7 +6,6 @@ import {
   FEATURE_VOCABULARY,
 } from "../../layout/vocabulary.ts";
 
-// #791 增补前功能词表里已有的全部词及其 GLOSSARY 正式词；增补不得删改其中任何一项。
 const EXISTING_FEATURE_TERMS: ReadonlyArray<readonly [string, string | null]> = [
   ["agents", null],
   ["api-definition", null],
@@ -88,8 +83,6 @@ describe("功能词表增补 work-groups（#791）", () => {
       expect(FEATURE_NAME_SET.has(name), name).toBe(true);
       expect(byName.get(name)?.glossaryTerm, name).toBe(glossaryTerm);
     }
-    // 不写死总数：主干后续可合法新增功能词（如 #781 的 quota）；既有词逐个严格核对、
-    // work-groups 存在、无重名（见字母序用例）已足以保证本单未删改既有词条。
     expect(FEATURE_NAME_SET.has("work-groups")).toBe(true);
     expect(FEATURE_VOCABULARY.length).toBeGreaterThanOrEqual(EXISTING_FEATURE_TERMS.length + 1);
     expect(FEATURE_NAME_SET.size).toBe(FEATURE_VOCABULARY.length);

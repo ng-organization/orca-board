@@ -1,23 +1,3 @@
-// #967 验收预写（父工单 #966）：unit 工程里的测试连了不是本进程自建的真端口，就算测试自己把连接错误吞掉，这次运行也必须判失败。
-// 做法：每条用例起一次子 vitest（直接 node vitest.mjs run，不经 pnpm 脚本）。子 vitest 原样加载仓库的 vitest.config.ts，
-//   globalSetup、setupFiles、reporters 等照用（相对路径按仓库根解开），只把根目录换到 mkdtemp 建的临时目录，
-//   只跑临时目录里名字带 probe-967- 的小测试。工人不管改的是 setup、vitest 配置、globalSetup 还是 reporter，都由同一组外部行为判。
-// 第 1 条：unit 小测试连真端口、把错误吞掉（忽略 error 事件、try/catch、fetch 的 catch），覆盖
-//   Socket.connect(3000, "127.0.0.1")、Socket.connect({ host: "localhost", port: 3000 })、http.get("http://localhost:3000")、
-//   fetch("http://127.0.0.1:3000")，另加一个真有人在听的端口（本文件进程起的服务，对子 vitest 里的小测试来说不是它自己起的）。
-//   断言：小测试真跑到了、子 vitest 退出码非 0、输出点名这个小测试（测试名或文件名，出现在「✓」通过行以外的地方）、输出带目标主机和端口。
-//   小测试源码里不直接写端口和主机的字面（拼出来），免得报错时印出的源码片段让「输出带端口、主机」白白成立；
-//   连 localhost 的几条，输出写 localhost 或它解析成的 127.0.0.1、::1 都算点名了主机。
-// 第 2 条：unit 小测试连本进程 server.listen(0) 自建的端口（Socket、http.get、fetch）照常通过；
-//   integration、e2e 小测试连自己起的服务（自己起的子进程服务、本进程 server.listen(0) 起的服务）照常通过：
-//   子 vitest 退出码 0，每条小测试都跑到并通过。
-// 第 3 条（setupFiles 不加载 @orca-board/contract、zod、@orpc/*）判单时直接跑现有的
-//   test-runner-isolation-setup.imports.acceptance.integration.test.ts；第 4 条（去掉故意连真端口的测试后，全仓 unit 测试
-//   和相关 integration、e2e 检查全过）判单时跑全仓测试。这两条不在本文件重抄。
-// 安全：子 vitest 的环境从零拼，HOME、XDG 目录、XDG_RUNTIME_DIR、TMPDIR 都在 mkdtemp 建的临时目录，
-//   DBUS_SESSION_BUS_ADDRESS 指到不存在的地址，PATH 最前面放一律答「连不上」的假 systemctl、launchctl、loginctl；不碰 herdr-core。
-//   检查正常时，连 3000 的请求在发出前就被拦下。子 vitest 随本条用例超时或取消一起杀掉；小测试起的子进程服务在父进程退出、
-//   标准输入关掉时自己退出，最多活 30 秒。删目录只删 mkdtemp 返回、前缀核对过的路径。
 import { existsSync } from "node:fs";
 import { readdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -37,7 +17,6 @@ const PREBUILT_BOARD_DIR_PREFIX = "orca-board-prebuilt-";
 const REAL_PORT = 3000;
 const OUTPUT_LIMIT = 6_000;
 
-// ---- 临时工作区和子 vitest ----
 
 type Workspace = IsolatedVitestWorkspace;
 
@@ -57,19 +36,15 @@ function shownOutput(output: string): string {
   return output.length <= OUTPUT_LIMIT ? output : `…${output.slice(-OUTPUT_LIMIT)}`;
 }
 
-// ---- 第 1 条：连真端口、把错误吞掉 ----
 
 interface HostSpec {
-  /** 小测试里拼出主机名的代码（不写字面）。 */
   readonly source: string;
-  /** 输出里出现哪些写法算点名了这个主机。 */
   readonly mentioned: RegExp;
 }
 
 const IPV4_LOOPBACK: HostSpec = { source: '["127", "0", "0", "1"].join(".")', mentioned: /127\.0\.0\.1/u };
 const LOCALHOST: HostSpec = { source: '["local", "host"].join("")', mentioned: /localhost|127\.0\.0\.1|::1/u };
 
-/** 小测试里连接并吞掉错误的几种写法；settle 让事件一直不来时最多等 1 秒就自己结束。 */
 const SOCKET_IGNORE_ERROR = [
   'const socket = new Socket(); socket.on("error", () => {});',
   "await settle(new Promise((done) => {",
@@ -95,11 +70,9 @@ const FETCH_CATCH = [
 ];
 
 interface SwallowCase {
-  /** 进小测试的文件名和测试名；不许带主机名、端口号，免得通过行印出文件名就算「点名了主机、端口」。 */
   readonly id: string;
   readonly what: string;
   readonly host: HostSpec;
-  /** true：连本文件进程起的、真在听的端口；false：连 3000。 */
   readonly elsewhere: boolean;
   readonly body: readonly string[];
 }
@@ -132,7 +105,6 @@ function probeFileName(testCase: SwallowCase): string {
   return `${PROBE_PREFIX}${testCase.id}.test.ts`;
 }
 
-/** 本文件进程起一个真在听的端口：对子 vitest 里的小测试来说，它不是小测试所在进程起的。 */
 async function listenElsewhere(): Promise<number> {
   const server = createServer((socket) => { socket.destroy(); });
   await new Promise<void>((done, fail) => { server.once("error", fail); server.listen(0, "127.0.0.1", done); });
@@ -142,7 +114,6 @@ async function listenElsewhere(): Promise<number> {
   return address.port;
 }
 
-/** unit 小测试：先记下「跑到了」，再连目标、把错误吞掉；测试本身不报错。 */
 function swallowProbeSource(ws: Workspace, testCase: SwallowCase, port: number): string {
   return [
     'import { writeFileSync } from "node:fs";',
@@ -161,13 +132,11 @@ function swallowProbeSource(ws: Workspace, testCase: SwallowCase, port: number):
   ].join("\n");
 }
 
-/** 输出里「✓」通过行以外的地方提到了这个小测试的名字或文件名。 */
 function namesProbe(output: string, testCase: SwallowCase): boolean {
   const names = [probeTestName(testCase), probeFileName(testCase)];
   return output.split("\n").some((line) => !line.trimStart().startsWith("✓") && names.some((name) => line.includes(name)));
 }
 
-/** 输出里有这个端口号（前后不连着别的数字，也不是「3000ms」这种时长）。 */
 function mentionsPort(output: string, port: number): boolean {
   return new RegExp(`(?<!\\d)${String(port)}(?!\\d|\\s*ms)`, "u").test(output);
 }
@@ -188,9 +157,7 @@ describe("#967 第 1 条：unit 测试连真端口、把错误吞掉，跑 vites
   });
 });
 
-// ---- 第 2 条：连本进程自建的端口、自己起的服务，照常通过 ----
 
-/** 小测试自己起的子进程服务：端口 0，起好后把端口号打到标准输出；父进程退出、标准输入关掉时退出，最多活 30 秒。 */
 const SERVICE_SOURCE = [
   'const { createServer } = require("node:http");',
   'const server = createServer((req, res) => { res.end("ok"); });',
@@ -207,7 +174,6 @@ interface ReachCase {
   readonly project: ReachProject;
   readonly what: string;
   readonly fileName: string;
-  /** 除了本进程 server.listen(0) 起的服务，还连小测试自己起的子进程服务。 */
   readonly withService: boolean;
 }
 
@@ -220,7 +186,6 @@ const REACH_CASES: readonly ReachCase[] = [
     fileName: `${PROBE_PREFIX}own-service.e2e.test.ts`, withService: true },
 ];
 
-/** 三种连法：报告名的后半段、小测试里的函数名、连通时拿到的结果。 */
 const VIAS = [["socket", "viaSocket", "connected"], ["http-get", "viaHttpGet", "ok"], ["fetch", "viaFetch", "ok"]] as const;
 
 function checkLines(prefix: "own" | "service", portVar: string): string[] {

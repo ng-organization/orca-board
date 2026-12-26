@@ -1,4 +1,3 @@
-// #1776 打回的验收测试：盖掉、删掉记录之前问的那一句「还在不在」。只要还有一样东西在或认不清，就不许答「没了」。
 import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

@@ -1,5 +1,3 @@
-// unit-port-guard 集成测试写进子 vitest 的几份小测试源码：各自在不同时机连真端口、把错误吞掉。
-// 端口和主机都拼出来、不写字面，免得报错时印出的源码片段让「点名了地址」白白成立。
 function hostExpr(kind: "ipv4" | "localhost"): string {
   return kind === "ipv4" ? '["127", "0", "0", "1"].join(".")' : '["local", "host"].join("")';
 }

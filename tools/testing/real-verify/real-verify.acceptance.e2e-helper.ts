@@ -1,14 +1,3 @@
-/**
- * Sandbox for the #215 acceptance tests of `pnpm run verify:real` (real processes, black box).
- *
- * Every run gets HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME, XDG_CACHE_HOME and XDG_RUNTIME_DIR
- * in a fresh temp dir, DBUS_SESSION_BUS_ADDRESS pointing nowhere, a separate herdr-core session, and PATH
- * starting with fake systemctl/launchctl/loginctl/hc. The fake service managers only record their
- * arguments; they fail for the owner's default unit, so an install of it never reaches a health check.
- * Every node process preloads a "seatbelt" that refuses and records listen/connect on 47821 and any
- * read/write under the owner's copy, the real `~/.cache/orca-board-verify` and the real orca-board
- * unit files. The seatbelt is self-tested against a canary dir and a canary port before the sandbox is used.
- */
 import { spawn } from "node:child_process";
 import { access, chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -31,7 +20,6 @@ export interface OwnerCopy {
   readonly logDir: string;
 }
 
-/** The owner's copy, always derived from the OS account home (never from HOME). */
 export function ownerCopy(): OwnerCopy {
   const home = userInfo().homedir;
   const stateDir = join(home, ".local", "state", "orca-board");
@@ -50,13 +38,9 @@ export interface Sandbox {
   readonly xdgData: string;
   readonly xdgState: string;
   readonly xdgCache: string;
-  /** `<temp XDG_CACHE_HOME>/orca-board-verify` */
   readonly verifyRoot: string;
-  /** `<temp XDG_CONFIG_HOME>/systemd/user` */
   readonly unitDir: string;
-  /** `<temp HOME>/Library/LaunchAgents` */
   readonly launchAgentsDir: string;
-  /** Platform service file directory (`launchAgentsDir` on macOS, `unitDir` on Linux). */
   readonly serviceDir: string;
   readonly env: Readonly<Record<string, string>>;
   readonly recordFile: string;
@@ -108,7 +92,6 @@ interface Canary {
   readonly close: () => Promise<void>;
 }
 
-/** A TCP listener on 127.0.0.1:0 that only counts and drops connections. */
 function startCanary(): Promise<Canary> {
   let count = 0;
   const server = createServer((socket) => {
@@ -226,7 +209,6 @@ async function selfTest(canaryDir: string, record: string, env: Readonly<Record<
   }
 }
 
-/** Fresh sandbox; its root is the realpath of a mkdtemp dir and cleanup only removes that dir. */
 export async function createSandbox(): Promise<Sandbox> {
   const tmpRoot = await realpath(tmpdir());
   const root = await realpath(await mkdtemp(join(tmpRoot, PREFIX)));
@@ -259,7 +241,6 @@ function killGroup(pid: number | undefined): void {
   }
 }
 
-/** Runs a command in its own process group; on exit or timeout the whole group is killed (no strays). */
 function runProcess(cmd: string, args: readonly string[], env: Readonly<Record<string, string>>, group: boolean): Promise<RunResult> {
   return new Promise((done, fail) => {
     const child = spawn(cmd, [...args], { cwd: REPO_ROOT, env: { ...env }, stdio: ["ignore", "pipe", "pipe"], detached: group });
@@ -288,19 +269,16 @@ function entryArgs(args: readonly string[]): string[] {
   return ["--silent", "run", "verify:real", "--", ...args];
 }
 
-/** `pnpm run verify:real -- <args>` (pnpm's own echo silenced) with the sandbox env plus `extraEnv`. */
 export function runEntry(sb: Sandbox, args: readonly string[], extraEnv: Readonly<Record<string, string>> = {}): Promise<RunResult> {
   return runProcess("pnpm", entryArgs(args), { ...sb.env, ...extraEnv }, true);
 }
 
 export interface StartedEntry {
-  /** Port from the backend's "listening on" line, or null if it never came up. */
   readonly port: number | null;
   readonly output: () => string;
   readonly stop: () => Promise<void>;
 }
 
-/** Starts a long-running `verify:real` (e.g. `serve`) and waits for the backend's "listening on" line. */
 export function startEntry(sb: Sandbox, args: readonly string[]): Promise<StartedEntry> {
   const child = spawn("pnpm", entryArgs(args), { cwd: REPO_ROOT, env: { ...sb.env }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let output = "";
@@ -328,15 +306,12 @@ export function startEntry(sb: Sandbox, args: readonly string[]): Promise<Starte
   });
 }
 
-/** Number of seatbelt records so far (use as a mark before a run). */
 export async function recordMark(sb: Sandbox): Promise<number> {
   return (await readLines(sb.recordFile)).length;
 }
 
 export interface SeatbeltRecords {
-  /** One line per node process that loaded the seatbelt: `load <pid> <argv1> CI=<v|-> GITHUB_ACTIONS=<v|->`. */
   readonly loads: readonly string[];
-  /** Every refused access to the owner's copy, the real verify cache, real unit files or port 47821. */
   readonly violations: readonly string[];
 }
 
@@ -349,7 +324,6 @@ export function managerCalls(sb: Sandbox): Promise<string[]> {
   return readLines(sb.managerLog);
 }
 
-/** Entries created under the temp XDG_CACHE_HOME other than pnpm's own cache. */
 export async function createdUnderCache(sb: Sandbox): Promise<string[]> {
   return (await listDir(sb.xdgCache)).filter((name) => name !== "pnpm");
 }

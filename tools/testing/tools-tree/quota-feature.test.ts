@@ -1,10 +1,3 @@
-// #767 验收预写（额度页 1/5）：登记 quota 功能域并归档样子图。
-// 标准 1：功能词表含 quota（按字母序、附中文说明）。
-// 标准 2：packages/contract/src/quota/ 与 apps/board/src/quota/ 下放合法源码时，目录布局检查放行、不报未登记功能目录。
-// 标准 3：docs/design/quota-mockup.html 存在，含手机 390×844 主视图、左栏底行 5 入口、异常降级态与电脑宽屏视图；
-//         全文件无邮箱、无本机路径、无 GLOSSARY.md「别说」的词，且没有已废弃的「Codex 本地记录」与「agy 5 小时不限」示意。
-// 只读仓库内文件；布局检查用内存里的文件清单，不起子进程、不写盘、不碰仓库外文件。
-// 放在 tools/testing/tools-tree/：跨功能词表、文档词汇与样子图的布局检查测试按规矩放这里。
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
@@ -22,7 +15,6 @@ function readRepoText(relativePath: string): string {
   return existsSync(absolute) ? readFileSync(absolute, "utf8") : "";
 }
 
-// ---------- 标准 2 用的内存文件清单 ----------
 
 function featureFixture(feature: string): ReadonlyMap<string, string> {
   return new Map([
@@ -60,7 +52,6 @@ async function layoutViolationsFor(block: string, feature: string): Promise<read
 
 const BLOCKS = ["packages/contract", "apps/board"] as const;
 
-// ---------- 标准 3 用的样子图读取与可见文字提取 ----------
 
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   amp: "&", gt: ">", lt: "<", mdash: "—", middot: "·", nbsp: " ", quot: "\"", times: "×",
@@ -94,7 +85,6 @@ function mockupHtml(): string {
   return readRepoText(MOCKUP_PATH);
 }
 
-// 找出每个「agy」分组：从文字恰为 agy 的元素起，到下一个 AI 程序分组标题或本屏结束为止。
 function agyGroupChunks(html: string): readonly string[] {
   const source = stripComments(html);
   const starts = [...source.matchAll(/>\s*agy\s*</giu)].map((m) => m.index);
@@ -109,7 +99,6 @@ function agyGroupChunks(html: string): readonly string[] {
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/gu;
 const LOCAL_PATH_RE = /\/Users\/|\/home\/[A-Za-z0-9._-]|\/private\/(?:var|tmp|etc)\/|\/var\/folders\/|\/Volumes\/|file:\/\/|\b[A-Za-z]:\\(?:Users|Documents)/gu;
 
-// ---------- 标准 1 ----------
 
 it("标准 1：FEATURE_VOCABULARY 含 quota 条目，且附中文说明", () => {
   const entry = FEATURE_VOCABULARY.find((item) => item.name === "quota");
@@ -123,7 +112,6 @@ it("标准 1：FEATURE_VOCABULARY 整表按名字字母序排列（quota 插在�
   expect(names).toEqual([...names].sort(compareCodeUnitOrder));
 });
 
-// ---------- 标准 2 ----------
 
 it.each(BLOCKS)("标准 2：%s/src/quota/ 下放合法源码与紧邻测试时，目录布局检查放行、不报未登记功能目录", async (block) => {
   const violations = await layoutViolationsFor(block, "quota");
@@ -139,7 +127,6 @@ it.each(BLOCKS)("标准 2（守卫未放宽）：未登记的 quotas/ 放进 %s/
   expect(violations.some((line) => line.startsWith(`${block}/src/quotas: `) && line.includes("不在功能词表中"))).toBe(true);
 });
 
-// ---------- 标准 3：存在与四块视图 ----------
 
 it(`标准 3：${MOCKUP_PATH} 存在且是 HTML 页面`, () => {
   expect(existsSync(resolve(REPO_ROOT, MOCKUP_PATH)), `${MOCKUP_PATH} 不存在`).toBe(true);
@@ -170,7 +157,6 @@ it("标准 3：样子图含电脑宽屏视图", () => {
   expect(text).toContain("宽屏");
 });
 
-// ---------- 标准 3：不含邮箱、本机路径、别说的词 ----------
 
 it("标准 3：全文件不含任何邮箱形态的字符串", () => {
   const html = mockupHtml();
@@ -190,12 +176,10 @@ it("标准 3：全文件不含 GLOSSARY.md「别说」的词（看板页面扫�
   const glossary = parseGlossary("GLOSSARY.md", readRepoText("GLOSSARY.md"));
   expect(glossary.avoidTerms.length).toBeGreaterThan(0);
   expect(scanHtmlContent(MOCKUP_PATH, html, glossary).map((v) => v.message)).toEqual([]);
-  // 整篇逐字扫：把注释标记换成等长空格，让注释里的文字也参与扫描（行列号不变）。
   const wholeFile = html.replaceAll("<!--", "    ").replaceAll("-->", "   ");
   expect(scanMarkdownContent(MOCKUP_PATH, wholeFile, glossary).map((v) => `${String(v.line)}: ${v.message}`)).toEqual([]);
 });
 
-// ---------- 标准 3：已废弃示意 ----------
 
 it("标准 3：不含已废弃的「Codex 本地记录」示意", () => {
   const html = mockupHtml();

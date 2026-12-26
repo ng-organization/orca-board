@@ -1,18 +1,3 @@
-// #1102 验收测试（真进程，先写后做）：测试和真机验收起的隔离终端会话，跟着起它的那个进程一起退。入口当黑盒，只看外面看得到的
-// （进程在不在、目录在不在、替身 hc 收到了什么、输出写了什么），不 import 还没写的新模块。
-// 沙箱：#223 那套（临时 HOME/XDG、假服务管理器、PATH 里没有真 hc、拦下对本机真 herdr-core 目录的读写），本机真的 hc 会话一个都碰不到；
-//   入口直接起 `env -u XDG_RUNTIME_DIR node …/real-verify.ts …`：它就是「最上面的进程」，自成进程组，每个实例用自己的 /tmp/ov-* 运行目录。
-// 替身 hc（ORCA_HC_BIN，也在 PATH 最前面）照真 herdr-core 的规矩认 `$XDG_RUNTIME_DIR/herdr-core/$HC_SESSION.sock`：`server …`、`-…` 以外的命令
-//   发现该会话还没有服务，就脱离进程组在后台起一个不会自己退的常驻替身服务（命令行带会话名，进程号写进 .sock，另建
-//   `$XDG_STATE_HOME/herdr-core/$HC_SESSION/`）；`hc server stop` 照 .sock 停掉它、删掉文件。
-// 替身看板（ORCA_SERVER_ENTRY）：起来先调一次 `hc terminal list`（于是起了本实例会话的服务），记下进程号，在 ORCA_PORT 上应答一直跑（沙箱里出现 release 文件就正常退出）。
-// 1 正常退出、SIGINT/SIGTERM/SIGHUP：跑着时实例目录里有一份记录同时写着实例名、会话名、verify:real 自己的进程号；退出后看板进程、会话服务都没了，收到过本会话的 `server stop`。
-// 2 只 kill -9 最上面的 verify:real（或：起它的进程还在、工作目录删了），再跑一次 `verify:real -- --instance gamma --version`：那个实例的会话服务、
-//   看板进程、实例目录、/tmp/ov-* 运行目录都没了；仍活着的兄弟实例一样不少、没收到 `server stop`。
-// 3 `verify:real --list` 退出码 0；每个实例一行，有实例名、会话名、存活（活着的写 alive/running/活着 之类，整组 kill -9 掉的写 dead/stale/不在 之类）、
-//   多久没动了（带单位的时长或时间戳）。只读：不停会话、不删目录。
-// 4 子 vitest（仓库的 vitest 配置，只换根目录）里的测试直接、经子进程各起一个隔离终端会话，自己不停；子 vitest 正常跑完后两个服务都没了。
-// 安全：本文件起的进程组、替身服务、替身看板，每条用例结束都强杀；替身服务和替身看板 60 秒后也会自己退。
 import { spawn, spawnSync } from "node:child_process";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -35,7 +20,6 @@ const STRONG_DEAD_RE = /\b(?:dead|gone|exited)\b|已死|已退出|没了/iu;
 const IDLE_RE = /\d+(?:\.\d+)?\s*(?:ms|s|secs?|seconds?|m|mins?|minutes?|h|hours?|d|days?)(?![a-z])|\d+\s*(?:秒|分|小时|天)|\d{4}-\d\d-\d\d[T ]\d\d:\d\d/iu;
 
 interface Run { readonly pid: number; output: string; exit: { readonly code: number | null } | undefined }
-/** One `verify:real serve` instance: its dirs and session, the entry run, and the pids of its stand-in board and session service. */
 interface Instance {
   readonly name: string; readonly dir: string; readonly session: string; readonly runtimeDir: string;
   readonly run: Run; readonly board: number; readonly daemon: number;
@@ -92,7 +76,6 @@ if (args[0] === "server" && args[1] === "stop") {
 `;
 }
 
-/** Stand-in board: starts its session's service through hc, serves until `<root>/release` appears (then exits 0) or 60 s pass. */
 function boardSource(h: HcSandbox): string {
   return `import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync } from "node:fs";
@@ -121,14 +104,12 @@ async function pidRecords(file: string): Promise<Array<z.infer<typeof PidRecordS
 
 const pidsOf = async (file: string, session: string): Promise<number[]> => (await pidRecords(file)).filter((rec) => rec.session === session).map((rec) => rec.pid);
 
-/** Alive and not a zombie. */
 function alive(pid: number): boolean {
   try { process.kill(pid, 0); } catch (err: unknown) { return !isErrno(err, "ESRCH"); }
   const ps = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
   return ps.error !== undefined || !ps.stdout.trim().startsWith("Z");
 }
 
-/** Starts a process in its own process group (killed after each case); `exit` is set when it exits. */
 function track(cmd: string, args: readonly string[], env: Readonly<Record<string, string>>, cwd = REPO): Run {
   const child = spawn(cmd, [...args], { cwd, env: { ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   const run: Run = { pid: child.pid ?? -1, output: "", exit: undefined };
@@ -140,7 +121,6 @@ function track(cmd: string, args: readonly string[], env: Readonly<Record<string
   return run;
 }
 
-/** `verify:real -- <args>` without XDG_RUNTIME_DIR (`env` execs node, so the pid is the entry's own). */
 function startEntry(h: HcSandbox, args: readonly string[], cwd = REPO): Run {
   const env = { ...h.sb.env, ORCA_SERVER_ENTRY: join(h.sb.root, "board.mjs") };
   return track("env", ["-u", "XDG_RUNTIME_DIR", process.execPath, ENTRY, ...args], env, cwd);
@@ -151,7 +131,6 @@ async function waitExit(run: Run, timeout = 8_000): Promise<Run> {
   return run;
 }
 
-/** `verify:real -- --instance <name> serve` until its stand-in board is up and has started the session's service. */
 async function serveInstance(h: HcSandbox, name: string, cwd = REPO): Promise<Instance> {
   const dir = join(h.sb.verifyRoot, name);
   const session = deriveRealVerifyHcSession(dir);
@@ -166,7 +145,6 @@ async function serveInstance(h: HcSandbox, name: string, cwd = REPO): Promise<In
 
 interface Leftovers { board: number[]; daemon: number[]; stopped: boolean; dir: boolean; runtimeDir: boolean }
 
-/** What is left of an instance: live board and session-service pids, whether its session got `server stop`, whether its dirs exist. */
 async function leftovers(h: HcSandbox, inst: Instance): Promise<Leftovers> {
   const stopped = (await hcCalls(h)).some((c) => c.args[0] === "server" && c.args[1] === "stop" && c.HC_SESSION === inst.session);
   const [board, daemon] = [(await pidsOf(boardsLog(h), inst.session)).filter(alive), (await pidsOf(daemonsLog(h), inst.session)).filter(alive)];
@@ -180,7 +158,6 @@ async function expectSiblingUntouched(h: HcSandbox, sib: Instance): Promise<void
     .toEqual({ board: [sib.board], daemon: [sib.daemon], stopped: false, dir: true, runtimeDir: true, running: true });
 }
 
-/** Relative path of a file under `dir` (herdr state and board build skipped) whose text contains every needle. */
 async function findRecord(dir: string, needles: readonly string[]): Promise<string | null> {
   if (!(await exists(dir))) return null;
   for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
@@ -228,7 +205,6 @@ it.each(FAULTS)("#1102 $label，再跑一次 verify:real（--instance gamma --ve
   expect(await untouched(h)).toEqual({ seatbelt: [], realHerdrCore: [] });
 });
 
-/** The `--list` line of `inst` with its name, session and any path taken out (so they cannot fake a status or a duration). */
 function listLine(output: string, inst: Instance): string {
   const line = output.split("\n").find((l) => l.includes(inst.name) && l.includes(inst.session)) ?? "";
   return line.replaceAll(inst.session, " ").replaceAll(inst.name, " ").replace(/\S*\/\S*/gu, " ");
@@ -251,7 +227,6 @@ it("#1102 要做3 verify:real --list 只读：退出码 0，列出每个实例�
   await expectSiblingUntouched(h, bravo);
 });
 
-/** The repo's vitest config as is, with only the root moved to `ws` and setup paths made absolute. */
 function childConfig(ws: string): string {
   const q = JSON.stringify;
   return `import { resolve } from "node:path";
@@ -263,7 +238,6 @@ export default { ...base, root: ${q(ws)}, cacheDir: ${q(join(ws, ".vite"))}, tes
 `;
 }
 
-/** A test that starts one isolated terminal session itself and one through a child process, and stops neither. */
 function childProbe(sessions: readonly string[]): string {
   const grandchild = "require('node:child_process').spawnSync(process.env.ORCA_HC_BIN, ['terminal', 'list'], { stdio: 'ignore' })";
   return `import { spawnSync } from "node:child_process";
@@ -283,7 +257,6 @@ it("#1102 验收2 子 vitest 里的测试直接、经子进程各起一个隔离
   const token = "sx1102-probe";
   const sessions = [`${token}-direct-${String(process.pid)}`, `${token}-nested-${String(process.pid)}`];
   await mkdir(join(ws, "tools"), { recursive: true });
-  // The repo's globalSetup refuses to run when `systemctl --user` answers; the sandbox's fake one answers, so make it fail.
   await writeFile(join(dirname(h.fakeHc), "systemctl"), "#!/bin/sh\necho 'Failed to connect to bus' >&2\nexit 1\n", "utf8");
   await writeFile(join(ws, "vitest.config.mjs"), childConfig(ws), "utf8");
   await writeFile(join(ws, "tools", `${token}.test.ts`), childProbe(sessions), "utf8");

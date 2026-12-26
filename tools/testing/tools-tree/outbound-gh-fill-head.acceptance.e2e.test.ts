@@ -1,12 +1,3 @@
-// #368 验收预写：gh 替身 `gh pr create --fill* --head <分支>` 按 --head 那个分支的提交说明检查（标准 2），
-// 以及设了 CLAUDE_CONFIG_DIR 时 gh 替身照样认得 <HOME>/.claude 里的原话（标准 1 的替身部分）。
-// 这个文件跨 gh 替身、git 和原话库三处，按跨主题验收测试放在 tools/testing/。
-//
-// 做法照 tools/guard/outbound-github/outbound-github.owner-quote.acceptance.e2e.test.ts：起替身启动脚本（tools/check-outbound-github.ts），
-// 真 gh 换成假脚本，假脚本把收到的参数逐个记进文件、退出 0。只测外面看得到的：退出码、stderr、假的真 gh 收到的调用。
-// 当前目录是测试里用真 git 现造的临时仓库（main 上一个初始提交，几条分支各从 main 分出一个提交），不配远端、不联网。
-// 「拦下」= 退出 1、stderr 含「已拦下」、真 gh 一次没调；「放行」= 退出 0、真 gh 只被调这几次、参数原样。
-// 对话、原话、假密钥、私人词都是编的；HOME、XDG_DATA_HOME、XDG_CACHE_HOME、CLAUDE_CONFIG_DIR 都在临时目录下。
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -23,7 +14,6 @@ import { claudeOwnerLine } from "../../guard/owner-quote/owner-quote-test-fixtur
 import { OUTBOUND_GH_SCRIPT, createOutboundGhFixture, type OutboundGhFixture } from "../../guard/outbound-github/outbound-gh-test-fixture.ts";
 
 const ARG_SEP = "\u001f";
-/** 只在 CLAUDE_CONFIG_DIR 那份对话里出现的交办人原话（编的）。 */
 const ALT_QUOTE = "导出的对账单文件名里要带上月份和账户尾号，同一个月重复导出时在后面追加序号而不是直接覆盖";
 
 const BRANCH = {
@@ -74,7 +64,6 @@ async function branchWithCommit(name: string, message: string): Promise<void> {
   await commitTestFile({ realGitPath, repoDir, env: gitEnv(), fileName: `${name}.txt`, content: "clean change\n", message });
 }
 
-/** 造仓库：main 一个初始提交；各分支从 main 分出一个提交，只有提交说明不同；最后停在干净分支上。 */
 async function createFillRepo(): Promise<void> {
   repoDir = join(fx.tempDir, "repo");
   await mkdir(repoDir);
@@ -137,7 +126,6 @@ interface Outcome {
   readonly realGhCalls: readonly (readonly string[])[];
 }
 
-/** 一次调用外面看得到的结果：退出码、stderr 有没有「已拦下」、到目前为止假的真 gh 收到过的全部调用。 */
 async function outcome(res: ShimResult): Promise<Outcome> {
   return { exitCode: res.code, saysBlocked: res.stderr.includes("已拦下"), realGhCalls: await realGhCalls() };
 }

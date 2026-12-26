@@ -1,7 +1,3 @@
-// 核对守卫（../runner-isolation/test-runner-isolation-docs-guard.ts）在验收测试以外的三种情况（#1265）：
-// 复制整个目录、经软链接读、子进程原有的 NODE_OPTIONS 保留。
-// 另加一条：整次运行收尾时，端口守卫、迟到的读文档记录、残留三样同时出错，三样都报得出来。
-// 不起子进程：把一个临时目录登记成汇报目录，看守卫往里记了哪些文档。
 import { cp as cpCallback, cpSync, mkdirSync, mkdtempSync, readFile as readFileCallback, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { cp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -17,7 +13,6 @@ const work = mkdtempSync(join(tmpdir(), "orca-docs-guard-"));
 const childReports = join(work, "child-reports");
 
 afterAll(() => {
-  // 让守卫忘掉这里建的汇报目录，免得收尾核对时去读已经删掉的目录。
   installDocsGuard(childReports);
   rmSync(work, { recursive: true, force: true });
 });
@@ -29,7 +24,6 @@ function getReportDirs(): Set<unknown> {
   return dirs;
 }
 
-/** 跑一段读文件的代码，返回守卫记下的真实文档。 */
 async function docsRecordedBy(action: () => unknown): Promise<readonly string[]> {
   installDocsGuard(childReports);
   const reportDir = mkdtempSync(join(work, "report-"));
@@ -92,7 +86,6 @@ it("#1265 复制时的 filter 收到的 this 照旧是选项对象，三种写�
 it.for([0, ""])("#1265 filter 返回 %j 跟 Node 一样算不复制，不记成读了文档", async (skipped) => {
   const target = newTarget();
   const filter = (source: string): unknown => (source.endsWith(".md") ? skipped : 1);
-  // 类型上 filter 只许返回布尔值，Node 实际按真假值判断；经 Reflect.apply 照原样交过去。
   const docs = await docsRecordedBy(() => Reflect.apply(cpSync, undefined, [join(REPO, "docs/agents"), target, { recursive: true, filter }]));
   expect({ docs, copied: readdirSync(target) }).toEqual({ docs: [], copied: [] });
 });
@@ -123,7 +116,6 @@ it("#1265 子进程原有的 NODE_OPTIONS 原样留在最前，只在后面接�
   expect(env).toEqual({ KEEP: "yes", NODE_OPTIONS: existing });
 });
 
-/** 在自己的临时目录里走一遍整次运行的开头，prepare 往运行目录里放东西，再走收尾；环境变量用完还原。 */
 async function closeRunAfter(prepare: (runRoot: string, systemTmp: string) => void): Promise<string> {
   const sandbox = mkdtempSync(join(work, "run-"));
   const [systemTmp, shortBase, cache] = ["sys-tmp", "short-base", "cache"].map((name) => join(sandbox, name));

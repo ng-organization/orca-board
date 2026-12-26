@@ -1,10 +1,3 @@
-// #216 验收（第 7 条，按 #280 收紧范围）：经 PATH 找到的 git、gh 碰交办人那份的范围。
-// 允许：只读配置目录里的账号级文件（私人词 gitleaks-private.toml、release-keys/），
-// 以及解析这些路径时顺路看一眼配置目录本身的元数据（stat、access、readlink）。
-// 违反：读写数据目录、状态目录或单元文件里的任何东西（含看元数据）；
-// 读写配置目录里任何别的东西（config.toml、owner-credential.json……）；
-// 在那三个目录里写任何东西（包括账号级文件）。
-// 只记路径和系统调用名，不读、不打印交办人那份文件的内容；报错里家目录写成 ~。
 import { spawnSync } from "node:child_process";
 import {
   accessSync,
@@ -88,7 +81,6 @@ function findOnPath(name: string, pathValue: string): string | null {
   return null;
 }
 
-/** 文本脚本（#! 开头、不太大）的内容；二进制程序返回 null。 */
 function scriptText(file: string): string | null {
   const size = statSync(file).size;
   if (size > MAX_SCRIPT_BYTES) return null;
@@ -106,12 +98,9 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-/** 静态：经 PATH 找到的 git、gh（文本脚本）里写到的交办人那份路径，不在允许范围里的都列出来。 */
 export function staticViolations(pathValue: string): string[] {
   const found: string[] = [];
   const scope = [...OWNER_ROOTS, OWNER_UNIT_FILE].map(escapeRegExp).join("|");
-  // 按目录边界匹配：后跟 `/` 进入目录内部，或紧跟的不是路径名字符（POSIX 可移植文件名字符），
-  // 避免把 orca-board-shims 等兄弟目录误算进 orca-board，同时拦住 `${VAR:-...}` 等各类结尾边界。
   const referenced = new RegExp(`(?:${scope})(?:/[^\\s'"\`;|&<>()$]*|(?![A-Za-z0-9._-]))`, "gu");
   for (const tool of TOOLS) {
     const file = findOnPath(tool, pathValue);
@@ -132,7 +121,6 @@ export function staticViolations(pathValue: string): string[] {
 
 const SIMPLE_ESCAPES: Readonly<Record<string, number>> = { n: 10, t: 9, r: 13, v: 11, f: 12, '"': 34, "\\": 92 };
 
-/** strace 字符串里的 \" \\ \n \NNN \xHH 还原成原文。 */
 function unescapeStraceString(raw: string): string {
   const bytes: number[] = [];
   const re = /\\(?:([0-7]{1,3})|x([0-9a-fA-F]{1,2})|(.))|([^\\]+)/gsu;
@@ -151,10 +139,6 @@ interface TraceAccess {
   readonly write: boolean;
 }
 
-/**
- * 一个系统调用参数里碰到的路径：绝对路径照用；相对路径接在它前面那个 fd（strace -y 解出的路径）后面；
- * 后面没跟路径的 fd 本身也算碰到（比如 utimensat(fd, NULL)）。AT_FDCWD 本身（当前目录）不算。
- */
 function argPaths(syscall: string, argsText: string): string[] {
   const paths: string[] = [];
   const token = /(AT_FDCWD|-?\d+)<((?:[^>\\]|\\.)*)>|"((?:[^"\\]|\\.)*)"/gu;
@@ -170,7 +154,7 @@ function argPaths(syscall: string, argsText: string): string[] {
       state.baseIsCwd = m[1] === "AT_FDCWD";
       continue;
     }
-    if (EXEC_SYSCALLS.has(syscall) && state.strings >= 1) break; // execve 只看要跑的文件，不看 argv。
+    if (EXEC_SYSCALLS.has(syscall) && state.strings >= 1) break;
     state.strings += 1;
     const value = unescapeStraceString(m[3]);
     if (value.startsWith("/")) paths.push(value);
@@ -181,7 +165,6 @@ function argPaths(syscall: string, argsText: string): string[] {
   return paths;
 }
 
-/** 解析一行 strace -y 输出（-ff 每个进程一个文件，没有 unfinished/resumed），列出这行碰到的路径。 */
 function accessesOfLine(line: string): TraceAccess[] {
   const head = /^(\w+)\(/u.exec(line);
   if (head === null) return [];
@@ -202,7 +185,6 @@ function isTraceViolation(access: TraceAccess): boolean {
   return !(ANCESTORS_OF_ALLOWED.has(access.path) && METADATA_SYSCALLS.has(access.syscall));
 }
 
-/** 读 strace -ff 跟踪目录里的每个进程输出文件，返回碰交办人那份的违规说明。 */
 export function violationsInTrace(traceDir: string, label: string): string[] {
   const lines = readdirSync(traceDir).flatMap((name) => readFileSync(join(traceDir, name), "utf8").split("\n"));
   return lines
@@ -211,7 +193,6 @@ export function violationsInTrace(traceDir: string, label: string): string[] {
     .map((a) => `${label}：${a.syscall}${a.write ? "（写）" : ""} ${tilde(a.path)}`);
 }
 
-/** 本机能用的 strace（能 ptrace 子进程）；没有或用不了返回 null。 */
 export function usableStrace(pathValue: string): string | null {
   const strace = findOnPath("strace", pathValue);
   if (strace === null) return null;
@@ -220,15 +201,10 @@ export function usableStrace(pathValue: string): string | null {
 }
 
 export interface TracedToolRuns {
-  /** 没跑成的步骤（测试场景没走到替身，结论不算数）。 */
   readonly failures: string[];
   readonly violations: string[];
 }
 
-/**
- * 实跑：在 scratchRoot 下经 PATH 跑 git（--version、建裸库、建库、提交、推到裸库）和 gh --version，
- * 用 strace 跟踪它们和所有子孙进程按文件名做的系统调用，列出碰交办人那份的违规。
- */
 export function traceToolRuns(strace: string, pathValue: string, scratchRoot: string): TracedToolRuns {
   const root = mkdtempSync(join(scratchRoot, "run-"));
   const work = join(root, "work");
@@ -265,7 +241,6 @@ export function traceToolRuns(strace: string, pathValue: string, scratchRoot: st
   return { failures, violations: [...new Set(violations)] };
 }
 
-/** 测试进程起的子进程里看到的 PATH。 */
 export function childProcessPath(): string {
   const r = spawnSync(process.execPath, ["-e", "process.stdout.write(process.env.PATH ?? '')"], { encoding: "utf8" });
   if (r.status !== 0) throw new Error(`子进程没跑成：${r.stderr}`);

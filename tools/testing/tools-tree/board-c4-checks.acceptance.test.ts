@@ -1,11 +1,3 @@
-// #657 验收预写（纯单元测试，不起子进程、不加载 ESLint）：
-// 标准 1：apps/board/tailwind-checked-dirs.json 与读它的 tools/eslint-rules/tailwind/tailwind-checked-dirs.ts 已删除；
-//         eslint.config.ts、根目录配置以及 apps/、packages/、tools/ 下的代码不再引用 tailwind-checked-dirs
-//         （注释行不算；本文件自身除外）。
-// 标准 2：check-style-tokens.ts 导出的 checkStyleTokens（#635 起已是对外检查入口）对硬编码字号、间距、
-//         自定义属性定义与内联数值样式报错时，文案里不再出现已废弃的 --font-size-*、--space-*；
-//         字号提示新名 --text-*，间距提示 --spacing 或 --space-safe-*。
-// 标准 3：当前 apps/board/src/ 下只有白名单里的 5 份 .css（新加 .css 必须报的行为见同名 e2e 测试）。
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";

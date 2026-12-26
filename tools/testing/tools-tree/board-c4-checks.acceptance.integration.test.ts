@@ -1,9 +1,3 @@
-// #657 验收预写（集成测试：真实 ESLint、真实检查命令）。测试假定的约定，只认外面看得到的行为：
-// 1. 标准 1：仓库 eslint.config.ts 的默认导出（经 tools/testing/fixtures/eslint-runner.ts 只看语法地加载）
-//    对 apps/board/src/ 下任意 .ts/.tsx（含不在旧清单里的新目录与 src 根）开启 no-unknown-classes（error 级）。
-// 2. 标准 2：package.json 的 check:style-tokens 命令沿用现有的 `--root <目录>` 参数检查临时目录；
-//    在仓库根目录不带参数运行时通过。
-// 3. 标准 3（新加 .css 必须报）要复制仓库并跑 check 的全部组成命令，超出本层 5 秒限时，放在同名 e2e 测试里。
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

@@ -1,8 +1,3 @@
-// #215 验收测试（真进程）：拒跑（2）。小单列的每种情况各一条：都在动手前退出、退出码非 0、标准错误里说明原因，
-// 假 systemctl 一次都没被调，<临时 XDG_CACHE_HOME> 下没建目录，没写单元文件。
-// 每条都让入口去跑 `service install`：入口要是没拒，就会调到假 systemctl、建出目录，这条就红。
-// 安全：沙箱同 real-verify.acceptance.e2e.test.ts（临时 HOME/XDG、假服务管理器、连不上真的服务管理器、安全带）；各条并发跑，各用各的沙箱。
-// 指进交办人那份目录、指到 47821 的几条，先用安全的探针确认入口的拒跑已经生效（requireEntryGuard），没生效就直接失败、不往下跑。
 import { userInfo } from "node:os";
 import { sep } from "node:path";
 import { expect, it } from "vitest";
@@ -20,7 +15,6 @@ import {
   type Sandbox,
 } from "./real-verify.acceptance.e2e-helper.ts";
 
-/** The cases run concurrently, so each one owns and cleans up its own sandbox. */
 async function inSandbox(fn: (sb: Sandbox) => Promise<void>): Promise<void> {
   const sb = await createSandbox();
   try {
@@ -34,7 +28,6 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-/** The reason must name at least one of these (a path under the account home may be printed as `~/...`). */
 function mentions(...needles: string[]): RegExp {
   const home = userInfo().homedir;
   const forms = needles.flatMap((n) => (n.startsWith(`${home}${sep}`) ? [n, `~${n.slice(home.length)}`] : [n]));

@@ -1,9 +1,3 @@
-// #494 验收预写的辅助：在沙箱 PATH 里跑 tools/install-gitleaks.sh，不连网、不依赖本机装了哪些校验工具。
-// 沙箱：本机 PATH 上的命令都链接进来，只去掉平台、下载和能算 sha256 的命令，再按场景放入假的：
-// - uname：报出要模拟的平台（如 Darwin arm64）；
-// - curl：不连网，把替身包写到 -o 指定的位置（或标准输出），并记下请求的地址；
-// - sha256sum / shasum：按场景放其中一个、两个或都不放；用 node 真算哈希，只把「好的替身包」认作
-//   该平台官方包（报出官方校验和），以此模拟「下载到的就是官方发布的包」。
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -36,7 +30,6 @@ export interface InstallRun {
   readonly calls: readonly string[];
 }
 
-// 沙箱里不链接的本机命令：平台、下载、各种能算 sha256 的工具，以及本机装着的 gitleaks。
 const BLOCKED_COMMAND = /^(?:uname|curl|wget|gitleaks|openssl|cksum|b2sum|md5|md5sum|sha\d*|sha\d*sum|shasum.*)$/u;
 
 const FAKE_TOOLS_SOURCE = String.raw`
@@ -204,7 +197,6 @@ function spawnCollect(
   });
 }
 
-// 和官方包同样结构的替身包（LICENSE、README.md、gitleaks），里面的 gitleaks 报 version 号。
 async function buildPayload(root: string, name: string, version: string): Promise<string> {
   const dir = join(root, `${name}-src`);
   mkdirSync(dir, { recursive: true });

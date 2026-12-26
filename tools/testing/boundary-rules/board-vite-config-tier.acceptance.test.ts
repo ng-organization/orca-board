@@ -1,6 +1,3 @@
-// #670 验收预写：守护 5 秒集成测试档不再对真实仓库整仓执行 dependency-cruiser cruise，
-// 同时确保 board-vite-config 原有全部校验覆盖（含真实仓库受限包与 check:deps 零错误核对）未被删弱，
-// 且未通过自定义超时参数或修改 vitest.config.ts 分档限时来绕过。
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";

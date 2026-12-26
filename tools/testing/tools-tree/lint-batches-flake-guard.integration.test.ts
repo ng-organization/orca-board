@@ -1,13 +1,3 @@
-// #883 验收预写（单元测试，紧邻守卫）：lint-batches.acceptance.e2e.test.ts 里
-// 「AC1 / AC3：干净仓库上不传参数……」偶发超过 20s 时限。
-// 同一次运行里拆开计时：runLintScript(copy, "pass", []) 约 1.4s，filterLintedByEslintDot(copy.files) 约 0.1s，
-// 紧跟着的 expected.filter((file) => !isCoveredByRuns(...)) 约 3.9s——isCoveredByRuns 对每个「文件 × 批次目标」
-// 都调 node:path 的 matchesGlob（每次重新编译通配）；apps/server/src 直属文件两批共两百多个逐文件目标，
-// 排在后面的 packages/、tools/ 文件每个都要先试完这些目标，全仓几十万次。
-// AC-1：拿全仓真实分批计划逐个文件判覆盖，matchesGlob 调用次数随输入线性增长（不超过「文件数 + 目标数」），
-//        不再是「文件数 × 目标数」；判定结果与生产代码的覆盖判定（findUncoveredLintFiles）逐个文件一致。
-// AC-2：isCoveredByRuns 对 "."、目录、文件、通配、--ignore-pattern 的判定不变。
-// AC-3：vitest 配置不放宽：三个项目的时限、retry 0、没有 hookTimeout。全仓只在这里断言一次（#1264），读的是加载进来的配置对象。
 import { readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { loadConfigFromFile } from "vite";

@@ -1,12 +1,9 @@
-// #221 验收预写：第 3 条。扫 git ls-files tools：tools 根上正好是单子列的 9 个入口文件和 git-push-hooks/，
-// 加 11 个主题文件夹；点名不动的本机 git 替身入口位置和名字没变（git-push-hooks/pre-push 也在原处）。
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 
-// 单子「做什么」第 1 条：被 pull_request_target 安全检查钉住的 2 个、本机 git 替身 5 个文件、两个安装脚本。
 const ROOT_ENTRY_FILES = [
   "check-git-push.ts",
   "check-outbound-github.ts",
@@ -19,7 +16,6 @@ const ROOT_ENTRY_FILES = [
   "run-with-ci-env.ts",
 ] as const;
 
-// 单子「做什么」第 2 条：11 个主题文件夹，加本机 git 替身的 git-push-hooks/。
 const THEME_DIRS = [
   "ci-guards",
   "docs",

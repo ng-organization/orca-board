@@ -1,13 +1,3 @@
-// #216 验收测试（e2e 项目）：测试运行器统一隔离。
-// 1：本文件读到的 HOME 和四个 XDG 目录都在本文件自己的临时目录、不在系统账号家目录下；外面带进来的 ORCA_* 已清掉；标记已设。
-//    再起子 vitest（直接 `vitest run`，不经 pnpm 脚本；用仓库的 vitest 配置，只把根目录换到临时目录、只扫临时目录里的小测试），
-//    外面设上 ORCA_HOME、ORCA_DATA_DIR、ORCA_STATE_DIR、ORCA_LOG_DIR、ORCA_PORT、ORCA_URL：三个项目里每个文件都隔离好、
-//    两个测试文件的目录互不相同；只跑某一个 project 也一样。
-// 3：子 vitest 里让 globalSetup 核出不对（PATH 最前面放一个假装连上了服务管理器的假 systemctl）：整次运行退出码非 0、
-//    一个测试都不跑、报错写明。
-// 安全：子 vitest 的环境从零拼，HOME、XDG 目录、XDG_RUNTIME_DIR 都在 mkdtemp 建的临时目录，DBUS_SESSION_BUS_ADDRESS 指到不存在的地址，
-// PATH 最前面是假的 systemctl/launchctl/loginctl（只记参数），herdr-core 用单独的会话名；子 vitest 只认名字里带 PROBE_TOKEN 的测试文件，
-// 配置万一没换掉根目录也跑不到仓库里的测试；超时直接杀掉。删目录只删 mkdtemp 返回、前缀核对过的路径。
 import { spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -27,7 +17,6 @@ const SHARED_ROOTS = new Set(["/", "/tmp", "/var/tmp", "/private/tmp"]);
 const WORK_PREFIX = "orca-216-runner-";
 const PROBE_TOKEN = "runner-isolation-probe";
 const CHILD_TIMEOUT_MS = 15_000;
-/** 子 vitest 里的小测试：两个 unit、一个 integration、一个 e2e。 */
 const PROBE_FILES = {
   unitA: `tools/${PROBE_TOKEN}-a.test.ts`,
   unitB: `tools/${PROBE_TOKEN}-b.test.ts`,
@@ -36,7 +25,6 @@ const PROBE_FILES = {
 } as const;
 type ProbeName = keyof typeof PROBE_FILES;
 
-// ---- 第 1 条：看到的环境（本进程，或子 vitest 里的小测试报上来的） ----
 
 const SeenEnvSchema = z.object({
   dirs: z.record(z.string(), z.object({ value: z.string(), real: z.string() }).nullable()),
@@ -46,7 +34,6 @@ const SeenEnvSchema = z.object({
 type SeenEnv = z.infer<typeof SeenEnvSchema>;
 type Reports = Readonly<Record<string, SeenEnv>>;
 
-/** 解开符号链接后的绝对路径；路径还不存在时解开最近的已存在上级。 */
 function realOf(path: string): string {
   let current = resolve(path);
   const tail: string[] = [];
@@ -105,7 +92,6 @@ function isolationProblems(seen: SeenEnv): string[] {
   return problems;
 }
 
-/** 两两比较各文件自己的目录：不能相同，也不能一个在另一个里面。 */
 function sharedDirProblems(reports: Reports): string[] {
   const roots = Object.entries(reports).map(([name, seen]) => [name, fileRoot(seen)] as const);
   return roots.flatMap(([a, rootA], i) => roots.slice(i + 1)
@@ -117,9 +103,7 @@ it("#216 1 e2e 项目：HOME 和四个 XDG 目录在本文件自己的临时目�
   expect(isolationProblems(seenInThisProcess())).toEqual([]);
 });
 
-// ---- 子 vitest ----
 
-/** 仓库的 vitest 配置原样拿来，只把根目录换成临时目录、setup 路径按仓库根解开成绝对路径。 */
 function childConfigSource(root: string): string {
   return [
     'import { isAbsolute, resolve } from "node:path";',
@@ -137,7 +121,6 @@ function childConfigSource(root: string): string {
   ].join("\n");
 }
 
-/** 子 vitest 里的小测试：把自己读到的环境写进报告文件。 */
 function probeSource(reportFile: string): string {
   return [
     'import { existsSync, realpathSync, writeFileSync } from "node:fs";',
@@ -158,7 +141,6 @@ function probeSource(reportFile: string): string {
   ].join("\n");
 }
 
-/** 假的服务管理器：记下参数；unreachable 时像真的连不上，reachable 时假装连上了（退出码 0、有输出）。 */
 function fakeManagerSource(log: string, reachable: boolean): string {
   const answer = reachable
     ? "case \"$*\" in *show-environment*) printf 'HOME=/nonexistent\\nPATH=/usr/bin:/bin\\n' ;; *is-system-running*) echo running ;; esac\nexit 0"
@@ -210,7 +192,6 @@ async function createWorkspace(managerReachable: boolean): Promise<Workspace> {
   return { root, config: d("vitest.config.mjs"), reports: d("reports"), env };
 }
 
-/** 外面带进来的 ORCA_*：都指到这次的临时目录或不可能用上的地址。 */
 function outsideValues(ws: Workspace): Record<string, string> {
   return {
     ORCA_HOME: join(ws.root, "outside", "home"),
@@ -228,7 +209,6 @@ interface ChildRun {
   readonly output: string;
 }
 
-/** 直接跑 vitest（不经 pnpm 脚本），只认名字里带 PROBE_TOKEN 的测试文件。 */
 function runChildVitest(ws: Workspace, args: readonly string[], extraEnv: Readonly<Record<string, string>>): Promise<ChildRun> {
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, [VITEST_CLI, "run", "--config", ws.config, "--root", ws.root, ...args, PROBE_TOKEN], {
@@ -246,7 +226,6 @@ function runChildVitest(ws: Workspace, args: readonly string[], extraEnv: Readon
   });
 }
 
-/** 报告按小测试的名字（PROBE_FILES 的键）收起来。 */
 async function readReports(ws: Workspace): Promise<Reports> {
   const reports: Record<string, SeenEnv> = {};
   for (const file of (await readdir(ws.reports)).sort()) {

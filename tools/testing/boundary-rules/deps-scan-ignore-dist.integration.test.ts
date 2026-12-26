@@ -1,5 +1,3 @@
-// #306 验收测试：.dependency-cruiser.mjs 与 .gitignore 对齐，排除 dist/ 与 coverage/ 产物目录，
-// 同时保持源码扫描范围不缩、全部依赖规则照常生效、不误伤仅包含 dist/coverage 字样的正常源码文件。
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";

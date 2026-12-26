@@ -39,10 +39,8 @@ export type ParsedVerifyArgv =
     }
   | { readonly ok: false; readonly reason: string };
 
-/** Environment variable that swaps in a stand-in server entry (tests); a stand-in serves no board, so none is built. */
 const ORCA_SERVER_ENTRY_ENV = "ORCA_SERVER_ENTRY";
 
-/** Commands that start the backend and therefore need the board front end built into the instance directory. */
 function startsBackend(orcaArgs: readonly string[]): boolean {
   if (orcaArgs.some((arg) => arg === "-h" || arg === "--help")) return false;
   return orcaArgs[0] === "serve" || (orcaArgs[0] === "service" && orcaArgs[1] === "install");
@@ -60,9 +58,7 @@ export interface RealVerifyPlan {
   readonly clean: boolean;
   readonly list: boolean;
   readonly orcaArgs: readonly string[];
-  /** Where the board front end is built (inside `instanceDir`, so `--clean` removes it). */
   readonly boardDistDir: string;
-  /** Whether this run must build the board front end into `boardDistDir` before starting the CLI. */
   readonly buildsBoard: boolean;
   readonly verifyEnv: Readonly<Record<string, string | undefined>>;
 }
