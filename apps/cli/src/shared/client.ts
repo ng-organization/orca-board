@@ -14,6 +14,7 @@ import { z } from "zod";
 import {
   extractMergeTargetParams,
   fetchWithHeadersTimeout,
+  formatMergeQueueCheckCommand,
   isLongWaitMergeRequest,
   isMidFlightDisconnectError,
   resolveLongWaitTimeoutMs,
@@ -271,7 +272,12 @@ export async function callContractProcedure(
         ok: false,
         failure: buildCliFailure({
           code: "BACKEND_UNAVAILABLE",
-          params: { endpoint: options.apiBaseUrl, groupId: target.groupId, pr: target.pr },
+          params: {
+            endpoint: options.apiBaseUrl,
+            groupId: target.groupId,
+            pr: target.pr,
+            queueCheckCommand: formatMergeQueueCheckCommand(target.pr),
+          },
           retryable: false,
           aiHint: "report_internal_error",
           detailKey: CLI_DETAIL_I18N_KEYS.MERGE_CONNECTION_LOST,
