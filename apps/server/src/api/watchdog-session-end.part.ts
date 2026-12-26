@@ -17,13 +17,15 @@ export const part = defineRoutePart({
             logger,
             recentErrors: recentErrorsService,
           });
+          let targetTerminalId = input.terminalId;
           if (auth.identity.kind !== "owner") {
             const boundAgentId =
               auth.boundAgentId ??
               (auth.identity.kind === "standalone_agent" ? auth.identity.agentId : null);
             if (
               boundAgentId === null ||
-              normalizeSelfRef(boundAgentId) !== normalizeSelfRef(input.terminalId)
+              (targetTerminalId !== undefined &&
+                normalizeSelfRef(boundAgentId) !== normalizeSelfRef(targetTerminalId))
             ) {
               throw new ORPCError("FORBIDDEN", {
                 status: 403,
@@ -35,8 +37,18 @@ export const part = defineRoutePart({
                 },
               });
             }
+            targetTerminalId = boundAgentId;
+          } else if (targetTerminalId === undefined) {
+            throw new ORPCError("BAD_REQUEST", {
+              status: 400,
+              message: "INVALID_INPUT",
+              data: {
+                params: { field: "terminalId", procedure: "watchdog.sessionEnd" },
+                retryable: false,
+              },
+            });
           }
-          workGroupService.recordSessionEnd?.(input.terminalId, input.reason);
+          workGroupService.recordSessionEnd?.(targetTerminalId, input.reason);
           return { recorded: true };
         }),
       },

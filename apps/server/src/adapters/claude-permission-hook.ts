@@ -220,10 +220,33 @@ async function performWaitStep(deps: HookRuntimeDeps, config: HookCredentialConf
   return handleRetryOrGiveUp(deps, state, config);
 }
 
+const SESSION_END_REASONS = new Set(["prompt_input_exit", "logout", "clear", "resume", "other"]);
+const SESSION_END_TIMEOUT_MS = 4_000;
+
+async function reportSessionEndIfMatched(
+  deps: HookRuntimeDeps,
+  config: HookCredentialConfig,
+  rawInput: unknown,
+): Promise<boolean> {
+  if (!isRecord(rawInput) || rawInput["hook_event_name"] !== "SessionEnd") return false;
+  const rawReason = readStr(rawInput, "reason");
+  const reason = rawReason !== null && SESSION_END_REASONS.has(rawReason) ? rawReason : "other";
+  const ac = new AbortController();
+  const timer = setTimeout(() => { ac.abort(); }, SESSION_END_TIMEOUT_MS);
+  try {
+    await postJson(deps, config, "/watchdog/session-end", { reason }, ac.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+  return true;
+}
+
 export async function runPermissionHook(deps: HookRuntimeDeps): Promise<void> {
   const config = await deps.readConfig();
   if (config === null) return;
-  const payload = buildRegisterPayloadFromHookInput(await decodeJson(await deps.readStdin()), config.isWorkerRole);
+  const rawInput = await decodeJson(await deps.readStdin());
+  if (await reportSessionEndIfMatched(deps, config, rawInput)) return;
+  const payload = buildRegisterPayloadFromHookInput(rawInput, config.isWorkerRole);
   if (payload === null) return;
 
   const state: LoopState = { questionId: null, clientRequestId: deps.makeRequestId(), disconnectedSinceMs: null, reregisterCount: 0, resolved: false };

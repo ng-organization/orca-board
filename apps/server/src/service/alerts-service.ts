@@ -63,8 +63,9 @@ interface WatchdogPushRequest {
   readonly tag: string;
   readonly agentId?: string;
   readonly agentName?: string;
+  readonly parentName?: string;
   readonly reasonKind?: string;
-  readonly formatBody?: (filteredAgentName: string, locale: Locale) => string;
+  readonly formatBody?: (filteredAgentName: string, locale: Locale, filteredParentName?: string) => string;
 }
 
 export interface AlertsService {
@@ -333,7 +334,12 @@ class AlertsServiceImpl implements AlertsService {
     if (this.closed) return false;
     const nowMs = this.now().getTime();
     if (this.presenceTracker.getSuppressionState(nowMs).pushSuppressed) return false;
-    const dedupeStatus = notice.reasonKind === "terminal_error" ? "error" : null;
+    const dedupeStatus =
+      notice.reasonKind === "terminal_error"
+        ? "error"
+        : notice.reasonKind === "approval_prompt" || notice.reasonKind === "trust_prompt"
+          ? "waiting"
+          : null;
     if (notice.agentId !== undefined && dedupeStatus !== null) {
       if (this.recentlyPushedByAgent.get(notice.agentId) === dedupeStatus) return true;
     }
@@ -341,8 +347,11 @@ class AlertsServiceImpl implements AlertsService {
     if (targets.length === 0) return false;
     const rawName = notice.agentName ?? notice.body;
     const filtered = await this.privacyFilter.filter({ projectName: "", aiName: rawName, locale: this.locale });
+    const filteredParentName = notice.parentName !== undefined
+      ? (await this.privacyFilter.filter({ projectName: "", aiName: notice.parentName, locale: this.locale })).aiName
+      : undefined;
     const body = notice.formatBody !== undefined
-      ? notice.formatBody(filtered.aiName, this.locale)
+      ? notice.formatBody(filtered.aiName, this.locale, filteredParentName)
       : filtered.aiName;
     const agents = this.options.boardService.listAgents({ kind: "owner" }).projects.flatMap((p) => p.agents);
     const unreadCounts = computeAlertUnreadCounts(agents);

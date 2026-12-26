@@ -35,6 +35,7 @@ import {
   type WatchdogFeedbackListing,
 } from "./sqlite/sqlite-watchdog-feedback.ts";
 import { attachArtifacts } from "./sqlite/sqlite-artifacts.ts";
+import { attachWatchdogSessionEnds } from "./sqlite/sqlite-watchdog-session-ends.ts";
 import { attachWorkJournal } from "./sqlite/sqlite-work-journal.ts";
 import {
   AgentRecordRowSchema,
@@ -151,6 +152,7 @@ export class SqliteStorage implements StoragePort {
   constructor(params: OpenedSqliteDb) {
     this.db = params.db;
     attachArtifacts(this, params.db);
+    attachWatchdogSessionEnds(this, params.db);
     attachWorkJournal(this, params.db);
     this.isMemory = params.isMemory;
     this.migrationResult = params.migrationResult;

@@ -17,6 +17,7 @@ import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { GitRunner } from "../adapters/project-resolver-git.ts";
+import { getWatchdogSessionEndsIfPresent } from "../adapters/sqlite/sqlite-watchdog-session-ends.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
@@ -123,7 +124,7 @@ export class WorkGroupSupervisor {
   private readonly legacyCoveredLeadEvents = new Set<string>();
   private readonly liaison: LiaisonBacklog;
   private readonly patrolState = createWatchdogPatrolState();
-  private readonly sessionEndStore = createWatchdogSessionEndStore();
+  private readonly sessionEndStore: ReturnType<typeof createWatchdogSessionEndStore>;
   private pushOwner: ((notice: WatchdogPushNotice) => Promise<boolean>) | undefined;
   private readonly pendingNotices = new Map<string, SupervisorNotice>();
   private readonly waiters = new Set<PendingWaiter>();
@@ -140,6 +141,9 @@ export class WorkGroupSupervisor {
     const now = options.now ?? (() => new Date());
     this.logger = options.logger;
     this.store = options.store;
+    this.sessionEndStore = createWatchdogSessionEndStore(
+      getWatchdogSessionEndsIfPresent(options.store),
+    );
     this.getOrchestration = options.getOrchestration;
     this.knownCommands = options.knownCommands;
     this.scanDeps = {
@@ -270,8 +274,9 @@ export class WorkGroupSupervisor {
       );
       const leadCount = new Set(examined.filter((address) => address !== undefined)).size;
       this.lastScan = { at, examinedCount: leadCount };
-      this.recordLegacyCoveredLeadEvents(outcome.notices);
-      this.marks.delivered(await this.liaison.push(this.ingestNotices(outcome.notices), outcome));
+      const pushedToLiaison = await this.liaison.push(this.ingestNotices(outcome.notices), outcome);
+      this.recordLegacyCoveredLeadEvents(pushedToLiaison);
+      this.marks.delivered(pushedToLiaison);
       this.wakeMatchingWaiters();
       await this.marks.flush();
       if (this.pushOwner !== undefined && !this.isClosed()) {
@@ -346,7 +351,7 @@ export class WorkGroupSupervisor {
   }
 
   recordSessionEnd(terminalId: string, reason: WatchdogSessionEndReason): void {
-    this.sessionEndStore.record(terminalId, reason);
+    this.sessionEndStore.record(terminalId, reason, this.scanDeps.now().getTime());
   }
 
   getSessionEndReason(terminalId: string): WatchdogSessionEndReason | null {
