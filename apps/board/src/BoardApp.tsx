@@ -109,7 +109,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   const authHandlers = useSessionAuthHandlers({
     session: props.session, clearQuotes: quotesController.clearAll,
     onResetUiState: () => { setPendingAttempt(null); setSelectionState({ value: null, isAuto: false }); setActiveMainPage(null); setToken(null); },
-    setVersionMismatch, setErrorState: alerts.setErrorState, onReload: props.onReload,
+    setVersionMismatch, setErrorState: alerts.setErrorState,
   });
   const actionParams = {
     session: props.session, onTokenIssued: setToken, onCodeSettled: (): void => { setPendingAttempt(null); },
@@ -120,7 +120,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
     boardStore: props.session.boardStore, tokenHolder: props.session.tokenHolder,
     serviceWorkerContainer: props.session.serviceWorkerContainer,
     pairingSuccessDelayMs: props.pairingSuccessDelayMs, onPairingStarted: markPairingStarted,
-    onPairingSucceeded: () => { clearLastBoardSelection(); quotesController.clearAll(); }, onUnauthenticatedFallback: quotesController.clearAll,
+    onPairingSucceeded: () => { clearLastBoardSelection(); quotesController.clearAll(); }, onUnauthenticatedFallback: () => { clearLastBoardSelection(); quotesController.clearAll(); },
     onTokenIssued: setToken, onCodeSettled: actionParams.onCodeSettled,
     onVersionMismatch: authHandlers.handleVersionMismatch, onError: alerts.setErrorState,
   });
@@ -170,7 +170,7 @@ function usePinnedDefaultNavigation(
   suppressAutoOpen: boolean,
   waitForAlertPickup: boolean,
 ) {
-  const autoOpenNav = createSelectionHandlers({ markRead: state.markRead, setSelection: (next) => { state.setSelectionState({ value: next, isAuto: true }); } });
+  const autoOpenNav = createSelectionHandlers({ markRead: state.markRead, setSelection: (next) => { state.setSelectionState({ value: next, isAuto: true }); }, persist: true });
   const hasAnySelection = state.selection !== null || state.activeMainPage !== null;
   const restore = useRestoreLastSelection({
     isAuthenticated: state.token !== null, hasSnapshot: state.snapshot.hasSnapshot, projects: state.snapshot.projects,

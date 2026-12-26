@@ -278,7 +278,7 @@ export function useQuoteDraftsWithReloadHandoff(
     bundle.quotes.clearAll(); unsent.clearAll(); bundle.handoff.discardRemoteHandoff();
   }, [bundle, unsent]);
   const getQuotes = useCallback((id: string): readonly ComposerQuote[] => byAgent.get(id) ?? EMPTY_QUOTES, [byAgent]);
-  const hasAnyQuotes = useCallback((): boolean => byAgent.size > 0 || unsent.hasUnsent(), [byAgent, unsent]);
+  const hasAnyQuotes = useCallback((): boolean => bundle.quotes.getSnapshot().size > 0 || unsent.hasUnsent(), [bundle, unsent]);
   return useMemo(
     () => ({ getQuotes, addQuote, removeQuote, markQuotesSent, clearAll, hasAnyQuotes, unsent }),
     [getQuotes, addQuote, removeQuote, markQuotesSent, clearAll, hasAnyQuotes, unsent],
