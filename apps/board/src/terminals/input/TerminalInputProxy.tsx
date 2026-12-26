@@ -138,12 +138,11 @@ function flushHeldCommit(
   sendEncodedText(opts, held);
 }
 
-function flushPendingAndHeld(
+function flushPendingCommit(
   state: CompositionState,
   opts: ProxyActionOptions,
   el: HTMLTextAreaElement | null,
 ): void {
-  flushHeldCommit(state, opts, el);
   const pending = state.pendingCommit;
   if (pending === null) return;
   state.pendingCommit = null;
@@ -152,6 +151,15 @@ function flushPendingAndHeld(
     return;
   }
   sendEncodedText(opts, pending);
+}
+
+function flushPendingAndHeld(
+  state: CompositionState,
+  opts: ProxyActionOptions,
+  el: HTMLTextAreaElement | null,
+): void {
+  flushHeldCommit(state, opts, el);
+  flushPendingCommit(state, opts, el);
 }
 
 function armHoldTimer(
@@ -325,7 +333,8 @@ function useTerminalProxyEvents(
   const handleCompositionEnd = (event: CompositionEvent<HTMLTextAreaElement>): void => {
     const state = stateRef.current;
     const el = event.currentTarget;
-    const committed = el.value.length > 0 ? el.value : event.data;
+    const rawData: unknown = event.data;
+    const committed = el.value.length > 0 ? el.value : typeof rawData === "string" ? rawData : "";
     el.value = "";
     const blurredBeforeEnd = state.blurredWhileComposing || el.ownerDocument.activeElement !== el;
     state.isComposing = false;
@@ -339,25 +348,29 @@ function useTerminalProxyEvents(
     // Wait one microtask so a same-tick blur (Chromium) moves the commit into the held slot.
     state.pendingCommit = committed;
     queueMicrotask(() => {
-      flushPendingAndHeld(state, optsRef.current, localElRef.current);
+      flushPendingCommit(state, optsRef.current, localElRef.current);
       if (state.justCommitted === committed) state.justCommitted = null;
     });
   };
 
   const handleBlur = (event: FocusEvent<HTMLTextAreaElement>): void => {
     const state = stateRef.current;
-    event.currentTarget.value = "";
     if (opts.disabled) {
       discardCompositionState(state, event.currentTarget);
       return;
     }
     if (state.pendingCommit !== null) {
+      event.currentTarget.value = "";
       const pending = state.pendingCommit;
       state.pendingCommit = null;
       holdCommit(state, optsRef, localElRef, pending);
       return;
     }
-    if (state.isComposing) state.blurredWhileComposing = true;
+    if (state.isComposing) {
+      state.blurredWhileComposing = true;
+      return;
+    }
+    event.currentTarget.value = "";
   };
 
   const handleFocus = (): void => {
