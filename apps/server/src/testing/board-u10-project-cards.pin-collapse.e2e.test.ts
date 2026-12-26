@@ -130,7 +130,7 @@ it("#647 验收 2（第 83 条 · 桌面端默认收起、收起态琥珀色等�
     const p3 = findProject(initial.projects, "p3-idle");
     expect(p2.waitingText ?? "", "收起项目有 AI 等你时显示「1 个等你」").toMatch(/1\s*个等你/u);
     expect(isAmberColor(p2.waitingColor), `「1 个等你」应为琥珀色（实测 ${String(p2.waitingColor)}）`).toBe(true);
-    expect(p3.headerText, "收起的项目行应显示 AI 数量").toMatch(/2\s*个\s*AI/iu);
+    expect(p3.headerText, "收起的项目行应显示 AI 数量").toMatch(/p3-idle\s*2$/iu);
 
     await clickProjectToggle(page, SIDEBAR_SCOPE, "p3-idle");
     await expect

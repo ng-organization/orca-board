@@ -7,7 +7,7 @@ import { stopStalledScenes } from "./board-stalled-test-fixture.ts";
 import {
   readProjectHeaderFacts,
   readWaitingAndStalledColors,
-  toggleProjectCard,
+  setProjectExpanded,
   withBackgroundCommandScene,
   withWorkingCountScene,
   type ViewMode,
@@ -27,6 +27,7 @@ it.each(MODES)(
       { stalledMinutes: 65, clockNowMs: NOW + 20_000 },
       async ({ openPage }) => {
         const page = await openPage(mode, "zh-CN");
+        await setProjectExpanded(page, mode, PROJECT_NAME, false);
         await expect
           .poll(async () => {
             const facts = await readProjectHeaderFacts(page, mode, PROJECT_NAME);
@@ -46,7 +47,7 @@ it.each(MODES)(
         expect(collapsed?.headerFits).toBe(true);
         expect(collapsed?.pageOverflow).toBe(false);
 
-        await toggleProjectCard(page, mode, PROJECT_NAME);
+        await setProjectExpanded(page, mode, PROJECT_NAME, true);
         await expect
           .poll(async () => (await readProjectHeaderFacts(page, mode, PROJECT_NAME))?.spinningRowCount ?? -1, WAIT)
           .toBe(2);
@@ -82,7 +83,7 @@ it("桌面英文：屏幕上只留「2 / 5」和图标，读屏念得到 Process
 
 it("页面开着过了停住时限、中间无新消息：前一个数自己减下来", async () => {
   await withWorkingCountScene(
-    { stalledMinutes: 59, clockNowMs: NOW + 20_000 },
+    { stalledMinutes: 19, clockNowMs: NOW + 20_000 },
     async ({ rig, openPage }) => {
       const page = await openPage("desktop", "zh-CN");
       await expect
@@ -103,11 +104,11 @@ it("「等你回应」在电脑和手机上的颜色相等，停住那行仍是�
     { stalledMinutes: 65, clockNowMs: NOW + 20_000 },
     async ({ openPage }) => {
       const desktopPage = await openPage("desktop", "zh-CN");
-      await toggleProjectCard(desktopPage, "desktop", PROJECT_NAME);
+      await setProjectExpanded(desktopPage, "desktop", PROJECT_NAME, true);
       const desktopColors = await readWaitingAndStalledColors(desktopPage, "desktop", "等你回应", "停住");
 
       const phonePage = await openPage("phone", "zh-CN");
-      await toggleProjectCard(phonePage, "phone", PROJECT_NAME);
+      await setProjectExpanded(phonePage, "phone", PROJECT_NAME, true);
       const phoneColors = await readWaitingAndStalledColors(phonePage, "phone", "等你回应", "停住");
 
       expect(phoneColors.waitingOwnerColor).not.toBeNull();
@@ -150,7 +151,7 @@ it("终端报停着或说完了但还有后台命令在跑：计入处理中且�
     ],
     async ({ core, openPage }) => {
       const page = await openPage("desktop", "zh-CN");
-      await toggleProjectCard(page, "desktop", PROJECT_NAME);
+      await setProjectExpanded(page, "desktop", PROJECT_NAME, true);
 
       await expect
         .poll(async () => (await readProjectHeaderFacts(page, "desktop", PROJECT_NAME))?.visibleCountText ?? "", WAIT)
@@ -205,7 +206,7 @@ it("后台命令场景下，标题上的处理中人数与同一画面转着的�
     ],
     async ({ openPage }) => {
       const page = await openPage("desktop", "zh-CN");
-      await toggleProjectCard(page, "desktop", PROJECT_NAME);
+      await setProjectExpanded(page, "desktop", PROJECT_NAME, true);
 
       await expect
         .poll(async () => (await readProjectHeaderFacts(page, "desktop", PROJECT_NAME))?.visibleCountText ?? "", WAIT)
