@@ -1,6 +1,6 @@
 // 复现检查（check-bug-regression.ts）的演示仓：一次 git fast-import 建好「旧代码」和各条假改动分支，
 // 再从命令行跑检查，只看退出码和输出。
-import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnCommand } from "../../testing/fixtures/guard-runner.ts";
@@ -24,10 +24,19 @@ interface CheckResult {
   readonly code: number | null;
   readonly stdout: string;
   readonly stderr: string;
+  /** 检查退出后还留在临时目录里的回放工作树。 */
+  readonly leftoverTempDirs: readonly string[];
+}
+
+/** 跑检查前弄坏该分支里某份文件的 git 对象：整个删掉，或只留开头几个字节。 */
+export interface DemoDamage {
+  /** 写法同 `DemoBranch.files` 的路径。 */
+  readonly path: string;
+  readonly how: "missing" | "truncated";
 }
 
 export interface DemoRepo {
-  readonly check: (branch: string) => Promise<CheckResult>;
+  readonly check: (branch: string, damage?: DemoDamage) => Promise<CheckResult>;
   readonly dispose: () => Promise<void>;
 }
 
@@ -77,6 +86,14 @@ async function commitStream(params: {
   return `${lines.join("\n")}\n`;
 }
 
+async function damageObject(repoDir: string, branch: string, damage: DemoDamage): Promise<void> {
+  const oid = await runGit(repoDir, ["rev-parse", `${branch}:${repoPath(damage.path)}`]);
+  const objectPath = join(repoDir, "objects", oid.slice(0, 2), oid.slice(2));
+  const head = (await readFile(objectPath)).subarray(0, 20);
+  await rm(objectPath);
+  if (damage.how === "truncated") await writeFile(objectPath, head);
+}
+
 /** 在当前 HEAD 上叠一层「旧代码」，每条假改动各是它的一个分支。 */
 export async function createDemoRepo(
   baseFiles: Readonly<Record<string, string>>,
@@ -93,16 +110,20 @@ export async function createDemoRepo(
   await runGit(repoDir, ["fast-import"], streams.join(""));
 
   return {
-    check: async (branch) => {
+    check: async (branch, damage) => {
       // 每次跑用自己的一份裸仓，免得临时工作树的登记互相撞名。
       const runDir = await mkdtemp(join(root, "run-"));
       await cp(repoDir, runDir, { recursive: true });
-      return spawnCommand({
+      if (damage !== undefined) await damageObject(runDir, branch, damage);
+      const tempDir = await mkdtemp(join(root, "tmp-"));
+      const res = await spawnCommand({
         bin: process.execPath,
         args: [CHECK_SCRIPT, "--cwd", runDir, "--base", BASE_BRANCH, "--head", branch],
         cwd: REPO_ROOT,
-        env: { ...process.env, GITHUB_STEP_SUMMARY: "" },
+        env: { ...process.env, GITHUB_STEP_SUMMARY: "", TMPDIR: tempDir },
       });
+      const leftoverTempDirs = (await readdir(tempDir)).filter((name) => name.startsWith("orca-bug-regression-"));
+      return { code: res.code, stdout: res.stdout, stderr: res.stderr, leftoverTempDirs };
     },
     dispose: () => rm(root, { recursive: true, force: true }),
   };
