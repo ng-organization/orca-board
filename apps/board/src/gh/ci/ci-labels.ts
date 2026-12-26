@@ -20,13 +20,10 @@ const UNSTARTED_CI_JOB_STATUSES: ReadonlySet<string> = new Set([
   "requested",
 ]);
 
-export const GH_ACTION_BUTTON_CLASS =
-  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border-subtle bg-bg-raised px-3 py-1.5 text-caption leading-tight font-medium whitespace-nowrap text-text-primary no-underline transition-colors hover:border-border-strong hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50";
+const MERGE_QUEUE_BRANCH_PR_RE = /^gh-readonly-queue\/[^/]+\/pr-(\d+)(?:-|$)/u;
 
-export interface CiHeaderCounts {
-  readonly projectCount: number;
-  readonly runnerCount: number;
-}
+export const GH_ACTION_BUTTON_CLASS =
+  "inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border-subtle bg-bg-raised px-3 py-1.5 text-caption leading-tight font-medium whitespace-nowrap text-text-primary no-underline transition-colors hover:border-border-strong hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-0 lg:min-w-0";
 
 export interface AggregatedCiRunners {
   readonly items: readonly CiRunner[];
@@ -107,28 +104,32 @@ export function aggregateCiRunners(
   };
 }
 
-/** Computes visible project count and deduplicated available self-hosted runner count for the CI header. */
-export function computeCiHeaderCounts(
-  projects: readonly CiProject[],
-): CiHeaderCounts {
-  return {
-    projectCount: projects.length,
-    runnerCount: aggregateCiRunners(projects).items.length,
-  };
+export interface CiBranchLabel {
+  readonly text: LocalizedText;
+  readonly fullBranch: LocalizedText;
+  readonly isShortened: boolean;
 }
 
-/** Formats the CI subpage header summary line ("N projects · M self-hosted runners"). */
-export function formatCiHeaderSummary(
+/** Formats a branch name, shortening GitHub merge-queue branches with a PR number while keeping the full name. */
+export function formatCiBranchLabel(
   locale: Locale,
-  counts: CiHeaderCounts,
-): LocalizedText {
-  const projects = t(locale, "board.ci_header_project_count", {
-    count: counts.projectCount,
-  });
-  const runners = t(locale, "board.ci_header_runner_count", {
-    count: counts.runnerCount,
-  });
-  return t(locale, "board.ci_header_summary", { projects, runners });
+  branch: string,
+): CiBranchLabel {
+  const fullBranch = formatCiTextValue(locale, branch);
+  const match = MERGE_QUEUE_BRANCH_PR_RE.exec(branch);
+  const pr = match?.[1];
+  if (pr !== undefined) {
+    return {
+      text: t(locale, "board.ci_branch_merge_queue", { pr }),
+      fullBranch,
+      isShortened: true,
+    };
+  }
+  return {
+    text: fullBranch,
+    fullBranch,
+    isShortened: false,
+  };
 }
 
 /** Wraps a dynamic CI identifier or name as LocalizedText via the dictionary. */

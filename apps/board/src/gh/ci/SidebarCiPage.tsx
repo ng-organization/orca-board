@@ -1,6 +1,6 @@
 import type { ProjectId } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import { useEffect, useMemo, type ReactElement } from "react";
+import type { ReactElement } from "react";
 import { formatBoardApiError } from "../../agents/state/labels.ts";
 import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import type {
@@ -14,8 +14,6 @@ import { CiRunnersSection } from "./CiRunnersSection.tsx";
 import {
   GH_ACTION_BUTTON_CLASS,
   aggregateCiRunners,
-  computeCiHeaderCounts,
-  type CiHeaderCounts,
 } from "./ci-labels.ts";
 import { useCiList, type CiListState } from "./use-ci-list.ts";
 
@@ -25,7 +23,6 @@ export interface SidebarCiPageProps {
   readonly projectFilter: ReactElement;
   readonly apiBundle: BoardApiClientBundle;
   readonly referenceNowMs: number;
-  readonly onHeaderCountsChange?: (counts: CiHeaderCounts | null) => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
@@ -130,23 +127,6 @@ export function SidebarCiPage(props: SidebarCiPageProps): ReactElement {
     onUnauthorized: props.onUnauthorized,
     onVersionMismatch: props.onVersionMismatch,
   });
-
-  const counts = useMemo(
-    () => (state.status === "ready" ? computeCiHeaderCounts(state.projects) : null),
-    [state],
-  );
-  const projectCount = counts?.projectCount ?? null;
-  const runnerCount = counts?.runnerCount ?? null;
-  const onHeaderCountsChange = props.onHeaderCountsChange;
-
-  useEffect(() => {
-    if (onHeaderCountsChange === undefined) return;
-    onHeaderCountsChange(
-      projectCount !== null && runnerCount !== null
-        ? { projectCount, runnerCount }
-        : null,
-    );
-  }, [onHeaderCountsChange, projectCount, runnerCount]);
 
   const isBusy = state.status === "loading" || state.isRefreshing;
 

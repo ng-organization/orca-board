@@ -9,9 +9,7 @@ import { expect, it } from "vitest";
 import {
   CI_STUCK_QUEUED_THRESHOLD_MS,
   aggregateCiRunners,
-  computeCiHeaderCounts,
   formatCiConclusionLabel,
-  formatCiHeaderSummary,
   formatCiStartedAgo,
   formatCiTextValue,
   formatGithubErrorLabel,
@@ -147,17 +145,6 @@ it("deduplicates runners by name across projects and formats singular/plural CI 
     { name: "alpha-runner", online: false, busy: false, labels: ["self-hosted"] },
   ]);
   expect(aggregated.unavailableReasons).toEqual(["no_access"]);
-
-  const counts = computeCiHeaderCounts(projects);
-  expect(counts).toEqual({ projectCount: 3, runnerCount: 2 });
-  expect(formatCiHeaderSummary("zh-CN", counts)).toBe("3 个项目 · 2 台自托管机器");
-  expect(formatCiHeaderSummary("en", counts)).toBe("3 projects · 2 self-hosted runners");
-  expect(formatCiHeaderSummary("en", { projectCount: 1, runnerCount: 1 })).toBe(
-    "1 project · 1 self-hosted runner",
-  );
-  expect(formatCiHeaderSummary("en", { projectCount: 2, runnerCount: 0 })).toBe(
-    "2 projects · 0 self-hosted runners",
-  );
 });
 
 it("partitions queued runs strictly over 24h without started jobs into stuck while preserving order", () => {
