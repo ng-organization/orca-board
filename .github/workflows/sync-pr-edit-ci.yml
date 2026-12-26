@@ -45,7 +45,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_EDITED_AT: ${{ github.event.pull_request.updated_at }}
-          PREVIOUS_BODY: ${{ github.event.changes.body.from }}
           HAS_BODY_CHANGE: ${{ github.event.changes.body != null }}
         run: |
           node tools/run-with-ci-env.ts node tools/ci-guards/github/check-pr-edit-sync.ts \

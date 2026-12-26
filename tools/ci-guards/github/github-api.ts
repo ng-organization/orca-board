@@ -20,6 +20,7 @@ const GitHubPullRequestSchema = z.object({
   body: z.string().nullable(),
   merged: z.boolean().optional(),
   state: z.enum(["open", "closed"]).optional(),
+  draft: z.boolean().optional(),
   changed_files: z.number().int().nonnegative().optional(),
   base: z.object({ sha: z.string().min(7), ref: z.string().min(1) }),
   head: z.object({ sha: z.string().min(7), ref: z.string().min(1) }),
@@ -55,6 +56,7 @@ export interface PullRequestDetails {
   readonly merged: boolean;
   /** 合掉的也算关掉。 */
   readonly closed: boolean;
+  readonly draft: boolean;
   readonly changedFilesCount: number | null;
   readonly baseSha: string;
   readonly baseRef: string;
@@ -134,6 +136,7 @@ export async function fetchPullRequestDetails(
     body: parsed.body ?? "",
     merged: parsed.merged ?? false,
     closed: parsed.state === "closed",
+    draft: parsed.draft ?? false,
     changedFilesCount: parsed.changed_files ?? null,
     baseSha: parsed.base.sha,
     baseRef: parsed.base.ref,

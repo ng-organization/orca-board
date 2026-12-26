@@ -27,21 +27,26 @@ export function describeFailedRun(
   const before =
     run.conclusion === "cancelled"
       ? "这一遍已被取消，没能重新跑起来"
-      : "这一遍的结果是按旧标签算的，自动重跑没有成功";
+      : "这一遍的结果可能已过期，自动重跑没有成功";
   return { marker, text: `${name}：${before}（${reason}）。请运行 ${command}。` };
 }
 
 export function describeUnreadableRuns(headSha: string, reason: string): RerunFailureNotice {
   return {
     marker: `<!-- label-sync head=${headSha} -->`,
-    text: `没能查到这个提交有哪些检查（${reason}），一遍都没有重跑。请运行 \`gh run list --commit ${headSha}\` 找到 ci 和 pr-policy-guard 的编号，再对每个编号运行 \`gh run rerun <编号>\`。`,
+    text: `没能查到这个提交有哪些检查（${reason}），一遍都没有重跑。请运行 \`gh run list --commit ${headSha}\` 找到受影响的检查（ci；若改了工单标签还包括 pr-policy-guard）的编号，再对每个编号运行 \`gh run rerun <编号>\`。`,
   };
 }
 
-export function describeUnreadablePr(prNumber: number, reason: string): RerunFailureNotice {
+export function describeUnreadablePr(
+  prNumber: number,
+  reason: string,
+  editedAt?: string,
+): RerunFailureNotice {
   const pr = String(prNumber);
+  const editedSuffix = editedAt === undefined ? "" : ` editedAt=${editedAt}`;
   return {
-    marker: `<!-- label-sync pr=${pr} unreadable -->`,
+    marker: `<!-- label-sync pr=${pr} unreadable${editedSuffix} -->`,
     text: `没能读到 PR #${pr} 的当前内容（${reason}），没法判断要不要重跑 ci。请先运行 \`gh pr view ${pr} --json headRefOid\` 拿到提交号，再运行 \`gh run list --commit <提交号>\` 找到 ci 的编号并运行 \`gh run rerun <编号>\`。`,
   };
 }
