@@ -14,6 +14,12 @@ if [[ "$1" == *tools/guard-shared.ts ]]; then
   echo "guard $*" >> "$FAKE_LOG_DIR/calls"
   exit "$FAKE_GUARD_EXIT"
 fi
+if [[ "$1" == *tools/quality/push/pre-push-hook.ts ]]; then
+  exec "$REAL_NODE" "$@"
+fi
+if [[ "$1" == *tools/quality/push/check-push.ts ]]; then
+  exit 0
+fi
 echo "audit $*" >> "$FAKE_LOG_DIR/calls"
 cat > "$FAKE_LOG_DIR/audit-stdin"
 echo "盘点写到标准输出的字"
@@ -45,6 +51,7 @@ async function push(guardExit: number, auditEnd: string): Promise<{ readonly cod
     FAKE_LOG_DIR: logDir,
     FAKE_GUARD_EXIT: String(guardExit),
     FAKE_AUDIT_END: auditEnd,
+    REAL_NODE: process.execPath,
   };
   const result = await fx.runPrePush({ url: PUSH_URL, newSha: sha, oldSha: sha }, env);
   const calls = (await readFile(join(logDir, "calls"), "utf8")).trimEnd().split("\n");
