@@ -14,6 +14,7 @@ type WorkOverviewState =
 export interface WorkOverviewPageProps extends RowContext {
   readonly state: WorkOverviewState;
   readonly onRetry: () => void;
+  readonly onOpenAsks?: (() => void) | undefined;
 }
 
 const BLOCK_KEYS = ["waiting", "inProgress", "queued", "justMerged"] as const satisfies readonly BlockKey[];
@@ -56,8 +57,8 @@ function JumpBar(props: { readonly locale: Locale; readonly data: WorkOverview; 
   );
 }
 
-function OverviewContent(props: { readonly context: RowContext; readonly data: WorkOverview; readonly retry: RetryControl }): ReactElement {
-  const { context, data, retry } = props;
+function OverviewContent(props: { readonly context: RowContext; readonly data: WorkOverview; readonly retry: RetryControl; readonly onOpenAsks?: (() => void) | undefined }): ReactElement {
+  const { context, data, retry, onOpenAsks } = props;
   const { locale } = context;
   const [expandedIssues, setExpandedIssues] = useState<ReadonlySet<string>>(() => new Set());
   const [fullyShown, setFullyShown] = useState<ReadonlySet<string>>(() => new Set());
@@ -84,11 +85,21 @@ function OverviewContent(props: { readonly context: RowContext; readonly data: W
     section?.focus({ preventScroll: true });
     section?.scrollIntoView({ block: "start" });
   };
+  const waitingViewAll = onOpenAsks !== undefined && data.waiting.status === "ok" ? (
+    <button
+      type="button"
+      onClick={onOpenAsks}
+      className="min-h-11 shrink-0 cursor-pointer appearance-none rounded-lg border border-border-subtle bg-transparent px-3 text-caption font-medium whitespace-nowrap text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+    >
+      {t(locale, "ask_page.view_all", { n: data.waiting.items.length })}
+    </button>
+  ) : null;
   const renderBlock = (key: BlockKey): ReactElement => (
     <OverviewBlock
       locale={locale} blockKey={key} block={data[key]} rows={rows[key]} limit={ROW_LIMITS[key]} retry={retry}
       sectionRef={(node) => { sectionsRef.current[key] = node; }}
       isShowingAll={fullyShown.has(key)} onShowAll={() => { setFullyShown((previous) => new Set(previous).add(key)); }}
+      headerAction={key === "waiting" ? waitingViewAll : null}
       footer={key === "waiting" && data.waiting.status === "ok" ? <BeforeUpdateSection context={context} items={data.waiting.beforeUpdate} /> : null}
     />
   );
@@ -104,7 +115,7 @@ function OverviewContent(props: { readonly context: RowContext; readonly data: W
 }
 
 export function WorkOverviewPage(props: WorkOverviewPageProps): ReactElement {
-  const { locale, state, nowMs, onOpenAgent, onOpenIssue, onRetry } = props;
+  const { locale, state, nowMs, onOpenAgent, onOpenIssue, onRetry, onOpenAsks } = props;
   return (
     <section aria-label={t(locale, "work_overview.title")} className="box-border flex w-full max-w-full min-w-0 flex-col gap-2 pb-4 md:p-3">
       {state.status === "loading" ? (
@@ -116,7 +127,7 @@ export function WorkOverviewPage(props: WorkOverviewPageProps): ReactElement {
         </div>
       ) : null}
       {state.status === "ready" ? (
-        <OverviewContent context={{ locale, nowMs, onOpenAgent, onOpenIssue }} data={state.data} retry={{ isRefreshing: state.isRefreshing, onRetry }} />
+        <OverviewContent context={{ locale, nowMs, onOpenAgent, onOpenIssue }} data={state.data} retry={{ isRefreshing: state.isRefreshing, onRetry }} onOpenAsks={onOpenAsks} />
       ) : null}
     </section>
   );

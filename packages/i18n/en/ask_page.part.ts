@@ -36,6 +36,8 @@ export const part = defineTranslation<typeof zhCnPart>()({
   "ask_page.device_computer": "Computer",
   "ask_page.device_any": "Phone or computer",
   "ask_page.cancel": "Cancel",
+  "ask_page.view_all": "View all {n}",
+  "ask_page.back_to_overview": "Back to overview",
 });
 
 declare module "../src/message-parts.ts" {
