@@ -73,6 +73,82 @@ function evaluateNonResting(
   return history.lastStopWaiting;
 }
 
+function recordConsumedStarter(
+  history: AgentBackgroundHistory,
+  turnStarter: ClaudeTurnStarterObservation | null | undefined,
+): void {
+  if (turnStarter !== null && turnStarter !== undefined) {
+    history.consumedStarter = posOf(turnStarter);
+  }
+}
+
+function resetStopLedger(
+  history: AgentBackgroundHistory,
+  activeIds: ReadonlySet<string>,
+  waiting: boolean,
+): void {
+  history.lastStopActiveIds = activeIds;
+  history.lastStopWaiting = waiting;
+  history.workedSinceLastStop = false;
+  history.endedSinceLastStop = false;
+  history.seenActiveIdsSinceLastStop.clear();
+  history.pendingHumanCheck = false;
+}
+
+function resolveWaitingByTurnStarter(
+  history: AgentBackgroundHistory,
+  turnStarter: ClaudeTurnStarterObservation | null | undefined,
+): boolean {
+  if (isNewStarter(turnStarter, history.consumedStarter)) {
+    history.consumedStarter = posOf(turnStarter);
+    history.pendingHumanCheck = false;
+    const waiting = turnStarter.starter !== "human";
+    history.lastStopWaiting = waiting;
+    return waiting;
+  }
+  history.lastStopWaiting = true;
+  history.pendingHumanCheck = turnStarter !== undefined;
+  return true;
+}
+
+function evaluateResting(
+  history: AgentBackgroundHistory,
+  activeIds: ReadonlySet<string>,
+  turnStarter: ClaudeTurnStarterObservation | null | undefined,
+): boolean {
+  if (activeIds.size === 0) {
+    resetStopLedger(history, activeIds, false);
+    recordConsumedStarter(history, turnStarter);
+    return false;
+  }
+  if (history.lastStopActiveIds === null) {
+    // Service just started or no prior stop history: treat active records as waiting.
+    resetStopLedger(history, activeIds, true);
+    recordConsumedStarter(history, turnStarter);
+    return true;
+  }
+  const hasNew = hasAnyNew(activeIds, history.lastStopActiveIds);
+  if (!history.workedSinceLastStop) {
+    addAll(history.seenActiveIdsSinceLastStop, activeIds);
+    if (hasNew || history.endedSinceLastStop) {
+      history.lastStopWaiting = true;
+      history.pendingHumanCheck = false;
+      return true;
+    }
+    if (history.pendingHumanCheck && isNewStarter(turnStarter, history.consumedStarter)) {
+      return resolveWaitingByTurnStarter(history, turnStarter);
+    }
+    return history.lastStopWaiting;
+  }
+  const ended = history.endedSinceLastStop;
+  resetStopLedger(history, activeIds, false);
+  if (!hasNew && !ended) {
+    recordConsumedStarter(history, turnStarter);
+    return false;
+  }
+  return resolveWaitingByTurnStarter(history, turnStarter);
+}
+
 /**
  * In-memory per-agent tracker deciding whether active background records still count as
  * "waiting" when the terminal stops (`done` or `idle`), so long-lived dev servers do not
@@ -117,78 +193,7 @@ export class BackgroundWaitTracker {
       return evaluateNonResting(history, activeIds, state);
     }
 
-    if (activeIds.size === 0) {
-      history.lastStopActiveIds = activeIds;
-      history.lastStopWaiting = false;
-      history.workedSinceLastStop = false;
-      history.endedSinceLastStop = false;
-      history.seenActiveIdsSinceLastStop.clear();
-      history.pendingHumanCheck = false;
-      if (turnStarter !== null && turnStarter !== undefined) {
-        history.consumedStarter = posOf(turnStarter);
-      }
-      return false;
-    }
-
-    if (history.lastStopActiveIds === null) {
-      // Service just started or no prior stop history: treat active records as waiting.
-      history.lastStopActiveIds = activeIds;
-      history.lastStopWaiting = true;
-      history.workedSinceLastStop = false;
-      history.endedSinceLastStop = false;
-      history.seenActiveIdsSinceLastStop.clear();
-      history.pendingHumanCheck = false;
-      if (turnStarter !== null && turnStarter !== undefined) {
-        history.consumedStarter = posOf(turnStarter);
-      }
-      return true;
-    }
-
-    const hasNew = hasAnyNew(activeIds, history.lastStopActiveIds);
-
-    if (!history.workedSinceLastStop) {
-      addAll(history.seenActiveIdsSinceLastStop, activeIds);
-      if (hasNew || history.endedSinceLastStop) {
-        history.lastStopWaiting = true;
-        history.pendingHumanCheck = false;
-        return true;
-      }
-      if (history.pendingHumanCheck && isNewStarter(turnStarter, history.consumedStarter)) {
-        history.consumedStarter = posOf(turnStarter);
-        history.pendingHumanCheck = false;
-        const waiting = turnStarter.starter !== "human";
-        history.lastStopWaiting = waiting;
-        return waiting;
-      }
-      return history.lastStopWaiting;
-    }
-
-    const ended = history.endedSinceLastStop;
-    history.lastStopActiveIds = activeIds;
-    history.workedSinceLastStop = false;
-    history.endedSinceLastStop = false;
-    history.seenActiveIdsSinceLastStop.clear();
-
-    if (!hasNew && !ended) {
-      if (turnStarter !== null && turnStarter !== undefined) {
-        history.consumedStarter = posOf(turnStarter);
-      }
-      history.pendingHumanCheck = false;
-      history.lastStopWaiting = false;
-      return false;
-    }
-
-    if (isNewStarter(turnStarter, history.consumedStarter)) {
-      history.consumedStarter = posOf(turnStarter);
-      history.pendingHumanCheck = false;
-      const waiting = turnStarter.starter !== "human";
-      history.lastStopWaiting = waiting;
-      return waiting;
-    }
-
-    history.lastStopWaiting = true;
-    history.pendingHumanCheck = turnStarter !== undefined;
-    return true;
+    return evaluateResting(history, activeIds, turnStarter);
   }
 
   /** Seeds the baseline turn starter when the first async read lands while already resting. */

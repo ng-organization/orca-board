@@ -17,10 +17,9 @@ export interface ClaudeTurnStarterObservation {
 }
 
 const CLAUDE_TASK_NOTIFICATION_PREFIX_RE = /^\s*<task-notification\b/iu;
-const HC_OPEN_PREFIX = "<hc";
 const HC_CLOSE_TAG = "</hc>";
-const HC_FROM_ATTR_RE = /\sfrom\s*=/iu;
-const WHITESPACE_RE = /\s/u;
+const HC_OPEN_TAG_RE = /^<hc(?:\s+((?:[^>"']+|"[^"]*"|'[^']*')*))?>/iu;
+const HC_FROM_ATTR_RE = /(?:^|\s)from\s*=/iu;
 
 const TurnStarterRecordSchema = z.object({
   type: z.string().min(1),
@@ -32,40 +31,22 @@ const TurnStarterRecordSchema = z.object({
   message: z.record(z.string(), z.unknown()).optional().catch(undefined),
 });
 
+const ContentItemSchema = z.object({
+  type: z.string(),
+  text: z.string().optional(),
+});
+
 type TurnStarterRecord = z.infer<typeof TurnStarterRecordSchema>;
 
-function isAttrQuoteStart(text: string, quotePos: number, minPos: number): boolean {
-  for (let pos = quotePos - 1; pos >= minPos; pos -= 1) {
-    const ch = text[pos] ?? "";
-    if (!WHITESPACE_RE.test(ch)) return ch === "=";
-  }
-  return false;
-}
-
-function findHcOpenTagEnd(text: string, start: number): { readonly end: number; readonly hasFrom: boolean } | null {
-  const afterStart = start + HC_OPEN_PREFIX.length;
-  if (text.slice(start, afterStart).toLowerCase() !== HC_OPEN_PREFIX) return null;
-  const afterPrefix = text[afterStart];
-  if (afterPrefix === ">") return { end: afterStart + 1, hasFrom: false };
-  if (afterPrefix === undefined || !WHITESPACE_RE.test(afterPrefix)) return null;
-
-  let quote: '"' | "'" | null = null;
-  for (let i = afterStart + 1; i < text.length; i += 1) {
-    const ch = text[i] ?? "";
-    if (quote !== null) {
-      if (ch === quote) quote = null;
-    } else if ((ch === '"' || ch === "'") && isAttrQuoteStart(text, i, afterStart)) {
-      quote = ch;
-    } else if (ch === ">") {
-      const attrs = text.slice(afterStart, i);
-      return { end: i + 1, hasFrom: HC_FROM_ATTR_RE.test(attrs) };
-    }
-  }
-  return null;
+function matchHcOpenTag(text: string, start: number): { readonly end: number; readonly hasFrom: boolean } | null {
+  const match = HC_OPEN_TAG_RE.exec(text.slice(start));
+  if (match === null) return null;
+  const attrs = match[1] ?? "";
+  return { end: start + match[0].length, hasFrom: HC_FROM_ATTR_RE.test(attrs) };
 }
 
 function consumeSingleHcFromEnvelope(text: string, start: number): number | null {
-  const open = findHcOpenTagEnd(text, start);
+  const open = matchHcOpenTag(text, start);
   if (open === null || !open.hasFrom) return null;
   let depth = 1;
   let cursor = open.end;
@@ -77,7 +58,7 @@ function consumeSingleHcFromEnvelope(text: string, start: number): number | null
       cursor = lt + HC_CLOSE_TAG.length;
       continue;
     }
-    const nestedOpen = findHcOpenTagEnd(text, lt);
+    const nestedOpen = matchHcOpenTag(text, lt);
     if (nestedOpen !== null) {
       depth += 1;
       cursor = nestedOpen.end;
@@ -110,14 +91,13 @@ function hasTaskNotificationWrapper(content: unknown): boolean {
     return CLAUDE_TASK_NOTIFICATION_PREFIX_RE.test(content);
   }
   if (!Array.isArray(content)) return false;
-  for (const item of content) {
-    if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+  for (const rawItem of content) {
+    const parsed = ContentItemSchema.safeParse(rawItem);
     if (
-      "type" in item &&
-      item.type === "text" &&
-      "text" in item &&
-      typeof item.text === "string" &&
-      CLAUDE_TASK_NOTIFICATION_PREFIX_RE.test(item.text)
+      parsed.success &&
+      parsed.data.type === "text" &&
+      parsed.data.text !== undefined &&
+      CLAUDE_TASK_NOTIFICATION_PREFIX_RE.test(parsed.data.text)
     ) {
       return true;
     }
@@ -128,11 +108,11 @@ function hasTaskNotificationWrapper(content: unknown): boolean {
 function isImageOnlyHumanContent(content: unknown): boolean {
   if (!Array.isArray(content)) return false;
   let hasImage = false;
-  for (const item of content) {
-    if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
-    if (!("type" in item)) continue;
-    if (item.type === "tool_result") return false;
-    if (item.type === "image") hasImage = true;
+  for (const rawItem of content) {
+    const parsed = ContentItemSchema.safeParse(rawItem);
+    if (!parsed.success) continue;
+    if (parsed.data.type === "tool_result") return false;
+    if (parsed.data.type === "image") hasImage = true;
   }
   return hasImage;
 }
@@ -175,6 +155,13 @@ function tryParseTurnStarterRecord(trimmed: string): TurnStarterRecord | null {
   }
 }
 
+function classifyTurnStarterLine(line: Buffer): ClaudeTurnStarter | null {
+  const trimmed = line.toString("utf8").trim();
+  if (!trimmed.startsWith("{")) return null;
+  const parsed = tryParseTurnStarterRecord(trimmed);
+  return parsed === null ? null : classifyClaudeTurnStarterRecord(parsed);
+}
+
 /**
  * Scans a raw tail buffer of a Claude Code JSONL transcript from the end backwards
  * and returns the most recent turn-starting record with its exact file byte offset.
@@ -190,17 +177,9 @@ export function extractLastTurnStarterFromTail(
     const nl = tail.lastIndexOf(0x0a, lineEnd - 1);
     const lineStart = nl === -1 ? 0 : nl + 1;
     if (isTruncatedHead && lineStart === 0) break;
-    if (lineEnd > lineStart) {
-      const trimmed = tail.subarray(lineStart, lineEnd).toString("utf8").trim();
-      if (trimmed.startsWith("{")) {
-        const parsed = tryParseTurnStarterRecord(trimmed);
-        if (parsed !== null) {
-          const starter = classifyClaudeTurnStarterRecord(parsed);
-          if (starter !== null) {
-            return { starter, inode: meta.inode, byteOffset: tailStartOffset + lineStart };
-          }
-        }
-      }
+    const starter = lineEnd > lineStart ? classifyTurnStarterLine(tail.subarray(lineStart, lineEnd)) : null;
+    if (starter !== null) {
+      return { starter, inode: meta.inode, byteOffset: tailStartOffset + lineStart };
     }
     lineEnd = nl;
   }
