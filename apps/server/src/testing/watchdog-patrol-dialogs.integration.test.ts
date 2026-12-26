@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { WorkGroupRosterDocSchema, parseJson, workGroupRosterDocName } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrMachineView, HerdrRunParams, HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { deviceApi } from "../device-revoke-test-fixture.ts";
 import { inspectAll, verdictOf } from "./watchdog-1168-test-fixture.ts";
@@ -698,7 +699,7 @@ it("主扫描有一份花名册读坏时：通知照常发出，但清理（runG
       scene.core.base.writeDocDirect(workGroupRosterDocName("wg-1965-bad001"), { broken: true });
       scene.client.execOnMachine = (params) => {
         rmCalls.push(params.argv.join(" "));
-        return Promise.resolve({ code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: false, timed_out: false, ms: 1 });
+        return Promise.resolve(fakeHcExecResult());
       };
     },
   });
