@@ -350,7 +350,7 @@ it("窄屏头部出错计数排版回归：390/320 同时存在等待计数与�
       kind: "permission",
       app: "claude-code",
       msg: "approve Bash: echo ok",
-    };
+    } as const;
     const blockedMs = Date.parse("2026-12-09T09:05:00.000Z");
     env.fakeHerdr.patchTerminal("t1", { status: blockedStatus, reported: true, statusMs: blockedMs });
     env.fakeHerdr.emitEvent({
