@@ -108,9 +108,8 @@ type HookFailure = ReplayReport["hookFailures"][number];
 function uncountedOf(
   context: ReplayContext,
   messages: readonly string[],
-  options?: { readonly file?: string; readonly suiteLoad?: boolean },
 ): readonly UncountedFailure[] | null {
-  const reasons = findUncountedReasons(context, messages[0] ?? "", options);
+  const reasons = findUncountedReasons(context, messages[0] ?? "");
   return reasons.length === 0 ? null : reasons;
 }
 
@@ -128,7 +127,7 @@ function collectUncounted(context: ReplayContext, report: ReplayReport): readonl
   // 从里往外看：里层缺东西以后，外层收尾钩子的报错是连带的。
   for (const hook of [...report.hookFailures].sort((a, b) => b.scope.length - a.scope.length)) {
     const cascaded = spoiled.some((item) => item.file === hook.file && within(hook, item.name));
-    const reasons = uncountedOf(context, hook.messages, { file: hook.file, suiteLoad: hook.scope === "" });
+    const reasons = uncountedOf(context, hook.messages);
     if (reasons === null && !cascaded) return null;
     uncounted.push(...(reasons ?? []));
     spoiled.push({ file: hook.file, name: hook.scope });
@@ -171,7 +170,7 @@ function evaluateNonZeroReport(params: {
       return {
         ok: false,
         failureKind: "load_or_compile_failure",
-        reason: `旧夹具缺少导出，测试套件整份加载失败，不算复现——${describeUncounted(uncounted)}。请补齐核对或拆出只针对旧夹具已有行为的回归测试。`,
+        reason: `测试只因旧夹具缺导出而失败，不算复现——${describeUncounted(uncounted)}。请改成只测旧夹具已有导出的行为，或把新增导出拆到新夹具里。`,
         ...details,
       };
     }

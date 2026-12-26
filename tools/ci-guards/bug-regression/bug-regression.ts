@@ -25,6 +25,7 @@ import {
   findChangedFixtureFiles,
   buildReplayContext,
   readHeadTree,
+  stubMissingOldFixtureExports,
 } from "./replay-git.ts";
 import {
   tryPrepareReusableWorktreeDeps,
@@ -233,7 +234,7 @@ async function executeOldWorktreeVitest(params: {
     context: await buildReplayContext({ ...params, tree }),
   });
 
-  const keptOldFixtures = findKeptOldFixtures(params.changedFiles, carriedFiles);
+  const keptOldFixtures = findKeptOldFixtures(params.changedFiles, params.helperFiles);
   const shouldReplayWithOldFixtures =
     !evaluation.ok &&
     evaluation.failureKind === "passed_on_old_code" &&
@@ -259,6 +260,12 @@ async function executeOldWorktreeVitest(params: {
   const keptOldSet = new Set(keptOldFixtures);
   const remainingCarried = carriedFiles.filter((path) => !keptOldSet.has(path));
   await checkoutCommitFiles(params.worktreeDir, params.mergeBaseSha, keptOldFixtures);
+  await stubMissingOldFixtureExports({
+    cwd: params.cwd,
+    headSha: params.headSha,
+    worktreeDir: params.worktreeDir,
+    keptOldFixtures,
+  });
   const oldFixtureReportPath = params.reportPath.replace(/\.json$/u, "-old-fixtures.json");
   const oldFixtureRun = await runWorktreeVitest({
     worktreeDir: params.worktreeDir,
@@ -276,8 +283,7 @@ async function executeOldWorktreeVitest(params: {
     context: await buildReplayContext({
       ...params,
       tree,
-      keptOldFixtures,
-      importerFiles: [...params.testedFiles, ...remainingCarried],
+      checkMissingOldFixtureExport: true,
     }),
   });
   return {

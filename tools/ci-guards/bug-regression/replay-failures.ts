@@ -2,11 +2,6 @@
 import { posix } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
-export interface MissingFixtureExport {
-  readonly fixture: string;
-  readonly exportName: string;
-}
-
 export interface ReplayContext {
   /** 旧代码临时工作树的绝对路径（含解开符号链接后的写法）。 */
   readonly roots: readonly string[];
@@ -18,8 +13,8 @@ export interface ReplayContext {
   readonly newPackages: ReadonlySet<string>;
   /** 仓内包（给包名或目录）的这个出口在 PR 版本里是否指向产品代码。 */
   readonly isProductExport: (nameOrDir: string, subpath: string) => boolean;
-  /** 仅在「旧夹具留旧版」回放模式下提供：定位整份加载失败是不是因为旧夹具缺导出。 */
-  readonly findMissingOldFixtureExport?: (file: string, message: string) => readonly MissingFixtureExport[];
+  /** 仅在「旧夹具留旧版」回放模式下置 true：识别注入到旧夹具里的缺导出桩抛出的错误。 */
+  readonly checkMissingOldFixtureExport?: boolean;
 }
 
 export interface UncountedFailure {
@@ -115,29 +110,33 @@ function missingModules(context: ReplayContext, message: string): readonly Uncou
   return found.filter((item) => item !== null);
 }
 
-export interface UncountedCheckOptions {
-  readonly file?: string;
-  /** 是否为整份测试套件加载阶段的失败（`hookFailures` 且 `scope === ""`）。 */
-  readonly suiteLoad?: boolean;
+const MISSING_FIXTURE_EXPORT_PREFIX = "旧夹具缺导出：";
+const MISSING_FIXTURE_EXPORT_PATTERN = /旧夹具缺导出：([^\n]+?) 缺 ([A-Za-z_$][\w$]*|"[^"\n]+")/gu;
+const JS_IDENTIFIER = /^[A-Za-z_$][\w$]*$/u;
+
+export function formatMissingFixtureExportMessage(fixture: string, exportName: string): string {
+  const formattedName = JS_IDENTIFIER.test(exportName) ? exportName : JSON.stringify(exportName);
+  return `${MISSING_FIXTURE_EXPORT_PREFIX}${fixture} 缺 ${formattedName}`;
+}
+
+function findMissingFixtureExportMessages(message: string): readonly UncountedFailure[] {
+  return [...message.matchAll(MISSING_FIXTURE_EXPORT_PATTERN)].map((match) => ({
+    kind: "missing_fixture_export" as const,
+    what: `${match[1] ?? ""} 缺 ${match[2] ?? ""}`,
+  }));
 }
 
 /** 返回这条错误不算复现的原因；空数组表示算复现。被包住的原因（Caused by）一起看。 */
 export function findUncountedReasons(
   context: ReplayContext,
   rawMessage: string,
-  options?: UncountedCheckOptions,
 ): readonly UncountedFailure[] {
   const message = stripVTControlCharacters(rawMessage).trim();
   if (message === "") return [{ kind: "no_detail", what: "错误没有任何说明" }];
   const syntax = message.split("\nCaused by: ").map(syntaxError).find((found) => found !== null);
   if (syntax !== undefined) return [syntax];
   const missingFixtureExports =
-    options?.suiteLoad === true && context.findMissingOldFixtureExport !== undefined
-      ? context.findMissingOldFixtureExport(options.file ?? "", message).map((item) => ({
-          kind: "missing_fixture_export" as const,
-          what: `${item.fixture} 缺 ${item.exportName}`,
-        }))
-      : [];
+    context.checkMissingOldFixtureExport === true ? findMissingFixtureExportMessages(message) : [];
   return [...missingFiles(context, message), ...missingModules(context, message), ...missingFixtureExports];
 }
 
