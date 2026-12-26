@@ -222,6 +222,10 @@ jobs:
         id: check_style_tokens
         if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         run: pnpm run check:style-tokens
+      - name: Check comments (only external URLs and tool markers)
+        id: check_comments
+        if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
+        run: pnpm run check:comments
       - name: Report static check failures
         if: always() && !cancelled()
         env:
@@ -252,6 +256,7 @@ jobs:
           OUTCOME_CHECK_DOCS: ${{ steps.check_docs.outcome }}
           OUTCOME_CHECK_WORKFLOWS: ${{ steps.check_workflows.outcome }}
           OUTCOME_CHECK_STYLE_TOKENS: ${{ steps.check_style_tokens.outcome }}
+          OUTCOME_CHECK_COMMENTS: ${{ steps.check_comments.outcome }}
         run: |
           node -e '
           const fs = require("node:fs");
@@ -286,6 +291,7 @@ jobs:
             ["check_docs", "Check bilingual docs and instruction length"],
             ["check_workflows", "Check GitHub workflows"],
             ["check_style_tokens", "Check board style tokens"],
+            ["check_comments", "Check comments (only external URLs and tool markers)"],
           ];
           const failedPrep = prep.filter(([id]) => process.env[`OUTCOME_${id.toUpperCase()}`] === "failure").map(([, label]) => label);
           const failedChecks = checks.filter(([id]) => process.env[`OUTCOME_${id.toUpperCase()}`] === "failure").map(([, label]) => label);
