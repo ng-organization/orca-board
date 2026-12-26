@@ -14,6 +14,8 @@ import { removeReadOnlyTree } from "../../testing/fixtures/writable-tree-cleanup
 import { buildNestedGitDir } from "./nested-git-dir.ts";
 
 const TEMP_PREFIX = "iso-nested.";
+const BUILTIN_SHARD_COUNT = 6;
+const BUILTIN_SHARDS = [1, 2, 3, 4, 5, 6] as const;
 
 let workDir: string;
 let homeDir: string;
@@ -21,6 +23,7 @@ let toolBinDir: string;
 let realGitPath: string;
 let realExecPath: string;
 let realExecNames: Set<string>;
+let builtins: string[];
 let recordingRealGitPath: string;
 let realGitLogPath: string;
 let fakeShimPath: string;
@@ -115,6 +118,11 @@ beforeAll(async () => {
   };
   realExecPath = await runRealGit(realGitPath, workDir, ["--exec-path"], baseEnv);
   realExecNames = new Set(await readdir(realExecPath));
+  const rawBuiltins = await runRealGit(realGitPath, workDir, ["--list-cmds=builtins"], baseEnv);
+  builtins = rawBuiltins
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((name) => name.length > 0 && name !== "push" && name !== "send-pack" && name !== "http-push" && name !== "remote-ext");
 
   realGitLogPath = join(workDir, "real-git-calls.log");
   recordingRealGitPath = join(workDir, "recording-real-git");
@@ -158,25 +166,26 @@ afterAll(async () => {
   await removeReadOnlyTree(workDir, TEMP_PREFIX);
 });
 
-it("自带命令逐个原样送到真 git，空参数、带空格、带换行保持不变，假 shim 不被调用", async () => {
-  const rawBuiltins = await runRealGit(realGitPath, workDir, ["--list-cmds=builtins"], baseEnv);
-  const builtins = rawBuiltins
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((name) => name.length > 0 && name !== "push" && name !== "send-pack" && name !== "http-push" && name !== "remote-ext");
-  expect(builtins.length).toBeGreaterThan(0);
+it.each(BUILTIN_SHARDS)(
+  "自带命令第 %i/6 段逐个原样送到真 git，空参数、带空格、带换行保持不变，假 shim 不被调用",
+  async (shard) => {
+    expect(builtins.length).toBeGreaterThan(0);
+    const chunkSize = Math.ceil(builtins.length / BUILTIN_SHARD_COUNT);
+    const start = (shard - 1) * chunkSize;
+    const shardBuiltins = builtins.slice(start, start + chunkSize);
 
-  await resetLogs();
-  const expectedCalls: string[][] = [];
-  for (const builtin of builtins) {
-    const argv = [builtin, "", "arg with space", "line1\nline2"];
-    expectedCalls.push(argv);
-    await spawnCommand({ bin: nestedGit, args: argv, cwd: workDir, env: baseEnv });
-  }
+    await resetLogs();
+    const expectedCalls: string[][] = [];
+    for (const builtin of shardBuiltins) {
+      const argv = [builtin, "", "arg with space", "line1\nline2"];
+      expectedCalls.push(argv);
+      await spawnCommand({ bin: nestedGit, args: argv, cwd: workDir, env: baseEnv });
+    }
 
-  expect(await readNulCalls(shimLogPath)).toEqual([]);
-  expect(await readNulCalls(realGitLogPath)).toEqual(expectedCalls);
-});
+    expect(await readNulCalls(shimLogPath)).toEqual([]);
+    expect(await readNulCalls(realGitLogPath)).toEqual(expectedCalls);
+  },
+);
 
 it("push 及其前置全局参数均交到 shim 且远端不变；同名全局参数配 status 仍放给真 git", async () => {
   const repo = await createRepoPairWithCommit("global-flags");
