@@ -831,3 +831,34 @@ it("打回：从总览点一张单再返回，工单页原来选的项目筛选�
 
   expect((await filter()).value, "筛选没被清掉").toBe(chosen);
 });
+
+it("打回：一秒内 20 次变化分成几拨来（拨与拨隔得比静候时间长），查询也不超过 2 次", async () => {
+  vi.useFakeTimers({ toFake: [...FAKE_TIMERS] });
+  const board = mountBoard({ width: DESKTOP, initialOverview: overview({ waiting: found([]) }) });
+  board.push(makeSeg3BoardSnapshot());
+  await settle(100);
+  const callsBefore = board.getOverviewCalls();
+
+  // 0、280、560、840 毫秒各来 5 次，20 次都在一秒以内。
+  for (let burst = 0; burst < 4; burst += 1) {
+    for (let i = 0; i < 5; i += 1) board.push(makeInboxChanged(1));
+    await settle(280);
+  }
+  await settle(2_000);
+
+  const added = board.getOverviewCalls() - callsBefore;
+  expect(added, "一秒内 20 次变化查询不超过 2 次").toBeLessThanOrEqual(2);
+  expect(added, "变化过后确实查过").toBeGreaterThanOrEqual(1);
+});
+
+it("打回：件数查不到时，别的 AI 在等你，三条杠上的琥珀点照样在", async () => {
+  const board = mountBoard({ width: PHONE, initialStatus: 500, initialBody: { error: "INTERNAL_ERROR" } });
+  // 快照里 m1:t2 正在等批准；打开的是 m1:t1。
+  board.push(makeSeg3BoardSnapshot());
+  await openAgentOnPhone(board.user);
+  await waitFor(() => {
+    expect(screen.getByTestId("mobile-drawer-waiting-count").textContent).toBe(t("zh-CN", "quota.account_unavailable"));
+  });
+
+  expect(screen.queryByTestId("mobile-drawer-waiting-dot")).not.toBeNull();
+});
