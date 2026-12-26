@@ -6,7 +6,7 @@ import { runDeviceExec } from "./work-group-device-check-shims.ts";
 const SKILL_NAME = "gemini-task-worker";
 export const AGENT_DESKTOP_BIN = "agent-desktop";
 const SKILL_REL_PATH = `.agents/skills/${SKILL_NAME}`;
-const LOCAL_BIN_REL_PATH = `.local/bin/${AGENT_DESKTOP_BIN}`;
+const LOCAL_BIN_REL_PATH = `.local/bin/${AGENT_DESKTOP_BIN}`; // STOPGAP(#1703)
 const SKILL_REQUIRED_FILES: readonly string[] = ["SKILL.md", "scripts/gemini_ctl.py"];
 
 export type GeminiAppCheckId = "macos" | "gemini_app" | "accessibility" | "screen_unlocked";

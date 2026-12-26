@@ -1,3 +1,4 @@
+import { LAUNCHER_BIN_NAME } from "@orca-board/host-runtime";
 import { ALLOWED_LOCAL_BIN_NAMES, findExternalScriptPaths } from "./external-script-paths.ts";
 
 /** 各平台与包管理器的默认目录，只允许写在 packages/host-runtime/src/paths/ 里。 */
@@ -7,6 +8,9 @@ const DEFAULT_PLATFORM_DIR_PREFIXES = [
   "/usr/local/bin",
   "/home/linuxbrew",
   "/nix/store",
+  "/nix/var/nix/profiles/default/bin",
+  "/run/current-system/sw/bin",
+  "/etc/profiles/per-user",
   "/snap/bin",
   "/Applications",
 ] as const;
@@ -15,11 +19,17 @@ const PATHS_MODULE_RE = /^packages\/host-runtime\/src\/paths\//u;
 const ADR_FILE_RE = /^docs\/adr\//u;
 const SOURCE_CODE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/u;
 const TEST_FILE_EXT_RE = /\.test\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/u;
-const TEST_FIXTURE_OR_HELPER_RE = /(?:^|\/)[^/]+(?:-fixture|-helper)\.ts$/u;
+const TEST_FIXTURE_OR_HELPER_RE =
+  /(?:^|\/)[^/]+(?:-fixture|\.integration-helper|\.e2e-helper|\.acceptance-helper|-test-helper)\.ts$/u;
 const SHELL_OR_HOOK_RE = /(?:^|\/)(?:[^/]+\.sh)$|^\.githooks\//u;
 const TOML_FILE_RE = /\.toml$/u;
 
 export const RULES_DEFINITION_FILE = "tools/quality/external-scripts/hardcoded-location-rules.ts";
+export const LOCAL_BIN_ALLOWLIST_FILE = "tools/quality/external-scripts/external-script-paths.ts";
+export const PYTHON3_RULES_FILES: ReadonlySet<string> = new Set([
+  RULES_DEFINITION_FILE,
+  "tools/quality/external-scripts/source-literal-scanner.ts",
+]);
 
 const MARKER_PLACEHOLDER = `\`${["STOP", "GAP"].join("")}(#工单号)\``;
 
@@ -67,24 +77,27 @@ const DEFAULT_DIR_RE = new RegExp(
 );
 
 const VARIABLE_END = '(?:\\\\?")?/';
-const LOCAL_BIN_RE = new RegExp(
-  `(?:(?<![\\w.~/-])~/|\\$(?:HOME|\\{HOME\\})${VARIABLE_END}|(?<![\\w./~$}-])/(?:home|Users)/(?!\\.+/)(?:[\\p{L}\\p{N}._@+$-]|\\{\\w+\\})+/)\\.local/bin/(?<program>${PATH_SEG_CHAR}+)`,
+const LOCAL_BIN_HOME_PREFIX =
+  `(?:(?<![\\w.~/-])~/|\\$(?:HOME|\\{HOME\\})${VARIABLE_END}|(?<absHome>(?<![\\w./~$}-])/(?:home|Users)/(?!\\.+/)(?:[\\p{L}\\p{N}._@+$-]|\\{\\w+\\})+/))`;
+
+const LOCAL_BIN_TEXT_RE = new RegExp(
+  `${LOCAL_BIN_HOME_PREFIX}\\.local/bin/(?<program>${PATH_SEG_CHAR}+)`,
   "gu",
 );
 
-/** shell 命令位置的裸 python3：允许在行首、分隔符、控制流关键词或常见包装命令后。 */
-const SHELL_PYTHON3_RE = new RegExp(
-  "(?:^|[;&|(`]|\\$\\(|\\b(?:then|do|else|elif|exec|env|nohup|time|command|which)\\s+|command\\s+-v\\s+)\\s*(?<cmd>python3)(?=$|[\\s;&|)`\"'])",
+/** 源码里额外拦变量拼接的 .local/bin/<程序>（如 `${homeDir}/.local/bin/x`、`.local/bin/${BIN}`）。 */
+const LOCAL_BIN_SOURCE_RE = new RegExp(
+  `(?:${LOCAL_BIN_HOME_PREFIX}|(?<![A-Za-z0-9_]))\\.local/bin/(?<program>${PATH_SEG_CHAR}+)`,
   "gu",
 );
 
-const EMBEDDED_JS_PYTHON3_RE =
-  /\b(?:spawn|spawnSync|execFile|execFileSync|exec|execSync|runLocalCommand)\s*\(\s*\[?\s*["'`](?<cmd>python3)["'`]/gu;
+/** 非注释脚本/源码/配置里的 python3 单词（反向拦截：只放过明确是纯数据的写法）。 */
+const BARE_PYTHON3_WORD_RE = /(?<![A-Za-z0-9_-])(?<cmd>python3)(?![A-Za-z0-9_-])/gu;
 
 /** 粗筛文本：完全不含相关关键词的源码文件直接跳过 AST 解析。 */
 export const SOURCE_PREFILTER_RE = new RegExp(
   [
-    "\\.local/bin/",
+    "\\.local",
     "python3",
     "~/",
     "\\$HOME",
@@ -154,8 +167,10 @@ function stripTrailingHashComment(line: string): string {
   return line;
 }
 
-function isAllowedLocalBinProgram(rawProgram: string): boolean {
+function isAllowedLocalBinProgram(rawProgram: string, isAbsoluteHome: boolean): boolean {
   const cleaned = rawProgram.replace(/\.+$/u, "");
+  // 真实个人主目录绝对路径只放行 orca（#1208 原有口径），git/gh/orca-claude-statusline 交由 external-script 规则拦下。
+  if (isAbsoluteHome) return cleaned === LAUNCHER_BIN_NAME;
   return ALLOWED_LOCAL_BIN_NAMES.has(cleaned);
 }
 
@@ -163,7 +178,9 @@ function trimTrailingDots(raw: string): string {
   return raw.replace(/\.+$/u, "");
 }
 
-function findDefaultDirRanges(line: string): readonly { readonly start: number; readonly end: number; readonly raw: string }[] {
+function findDefaultDirRanges(
+  line: string,
+): readonly { readonly start: number; readonly end: number; readonly raw: string }[] {
   const ranges: { start: number; end: number; raw: string }[] = [];
   for (const match of line.matchAll(DEFAULT_DIR_RE)) {
     const raw = trimTrailingDots(match[0]);
@@ -173,19 +190,38 @@ function findDefaultDirRanges(line: string): readonly { readonly start: number; 
   return ranges;
 }
 
-function findLocalBinHits(line: string, lineNumber: number, colOffset: number): readonly HardcodedLocationHit[] {
+function createLocalBinHit(line: number, column: number, raw: string): HardcodedLocationHit {
+  return {
+    line,
+    column,
+    raw,
+    kind: "local-bin",
+    message: `写死了非放行程序位置 "${raw}"：${LOCAL_BIN_HOW_TO_FIX}`,
+  };
+}
+
+/** 为分参拼接（如 `join(homeDir, ".local", "bin", "tool")`）构造违规记录。 */
+export function createJoinedLocalBinHit(line: number, column: number, program: string): HardcodedLocationHit {
+  return createLocalBinHit(line, column, `.local/bin/${program}`);
+}
+
+function findLocalBinHits(
+  line: string,
+  lineNumber: number,
+  colOffset: number,
+  allowRelativeLocalBin: boolean,
+): readonly HardcodedLocationHit[] {
   const hits: HardcodedLocationHit[] = [];
-  for (const match of line.matchAll(LOCAL_BIN_RE)) {
+  const pattern = allowRelativeLocalBin ? LOCAL_BIN_SOURCE_RE : LOCAL_BIN_TEXT_RE;
+  for (const match of line.matchAll(pattern)) {
     const program = match.groups?.["program"] ?? "";
-    if (isAllowedLocalBinProgram(program)) continue;
+    const isAbsoluteHome = match.groups?.["absHome"] !== undefined;
+    const cleaned = trimTrailingDots(program);
+    if (isAllowedLocalBinProgram(cleaned, isAbsoluteHome)) continue;
+    // 绝对主目录 + 仅相对放行名单里的名字，交给 findExternalScriptPaths 报个人主目录违规，不重复。
+    if (isAbsoluteHome && ALLOWED_LOCAL_BIN_NAMES.has(cleaned)) continue;
     const raw = trimTrailingDots(match[0]);
-    hits.push({
-      line: lineNumber,
-      column: colOffset + match.index + 1,
-      raw,
-      kind: "local-bin",
-      message: `写死了非 orca 程序位置 "${raw}"：${LOCAL_BIN_HOW_TO_FIX}`,
-    });
+    hits.push(createLocalBinHit(lineNumber, colOffset + match.index + 1, raw));
   }
   return hits;
 }
@@ -214,18 +250,10 @@ export function findBarePython3InShellLine(
 ): readonly HardcodedLocationHit[] {
   const codePart = stripTrailingHashComment(line);
   if (codePart.trim().length === 0) return [];
-  return findBarePython3Matches(codePart, SHELL_PYTHON3_RE, lineNumber, colOffset);
+  return findBarePython3Matches(codePart, BARE_PYTHON3_WORD_RE, lineNumber, colOffset);
 }
 
-function findBarePython3InEmbeddedJsLine(
-  line: string,
-  lineNumber: number,
-  colOffset: number,
-): readonly HardcodedLocationHit[] {
-  return findBarePython3Matches(line, EMBEDDED_JS_PYTHON3_RE, lineNumber, colOffset);
-}
-
-export function createBarePython3Hit(line: number, column: number): HardcodedLocationHit {
+function createBarePython3Hit(line: number, column: number): HardcodedLocationHit {
   return {
     line,
     column,
@@ -250,8 +278,9 @@ export function deduplicateHits(hits: readonly HardcodedLocationHit[]): readonly
 export interface ScanLineOptions {
   readonly allowDefaultDirs: boolean;
   readonly allowLocalBin?: boolean;
+  readonly allowRelativeLocalBin?: boolean;
   readonly checkBarePython3: boolean;
-  readonly checkEmbeddedJs: boolean;
+  readonly stripHashCommentForPython3?: boolean;
   readonly colOffset?: number;
 }
 
@@ -278,7 +307,7 @@ export function scanLineForHardcodedLocations(
   }
 
   if (options.allowLocalBin !== true) {
-    for (const hit of findLocalBinHits(line, lineNumber, colOffset)) {
+    for (const hit of findLocalBinHits(line, lineNumber, colOffset, options.allowRelativeLocalBin === true)) {
       hits.push(hit);
     }
   }
@@ -297,10 +326,11 @@ export function scanLineForHardcodedLocations(
   }
 
   if (options.checkBarePython3) {
-    hits.push(...findBarePython3InShellLine(line, lineNumber, colOffset));
-  }
-  if (options.checkEmbeddedJs) {
-    hits.push(...findBarePython3InEmbeddedJsLine(line, lineNumber, colOffset));
+    if (options.stripHashCommentForPython3 === false) {
+      hits.push(...findBarePython3Matches(line, BARE_PYTHON3_WORD_RE, lineNumber, colOffset));
+    } else {
+      hits.push(...findBarePython3InShellLine(line, lineNumber, colOffset));
+    }
   }
 
   return deduplicateHits(hits);

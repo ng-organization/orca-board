@@ -30,7 +30,7 @@ const RUN_IF_REGISTRY_EXISTS = `script=$1 registry=$2
 shift 2
 case $registry in "~/"*) registry=$HOME/\${registry#"~/"} ;; esac
 [ -e "$registry" ] || exit 0
-exec python3 -c "$script" "$registry" "$@"`; // STOPGAP(#1706)
+exec python3 -c "$script" "$registry" "$@"`; // STOPGAP(#1703)
 
 const REAL_PATHS_PY = `import json, os, sys
 print(json.dumps([os.path.realpath(path) for path in sys.argv[2:]]))`;

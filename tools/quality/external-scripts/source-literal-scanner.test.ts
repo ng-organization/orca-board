@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { scanSourceCodeForHardcodedLocations } from "./source-literal-scanner.ts";
 
 describe("scanSourceCodeForHardcodedLocations", () => {
-  it("忽略注释、正则、导入和白名单里的独立 \"python3\" 字符串", () => {
+  it("忽略注释、正则、导入、纯数据 Set 查表和带分隔符的复合 python3 标识符", () => {
     const source = [
       'import foo from "/opt/homebrew/bin/foo";',
       "// /opt/homebrew/bin",
@@ -10,6 +10,7 @@ describe("scanSourceCodeForHardcodedLocations", () => {
       "const RE = /\\/home\\/demo-user\\/bin\\/tool/;",
       'const RUNNABLE = new Set(["git", "sh", "python3"]);',
       'const STATUS = { reason: "python3_not_found" };',
+      'const PKG = "python3-venv";',
     ].join("\n");
     expect(scanSourceCodeForHardcodedLocations("apps/server/src/sample.ts", source)).toEqual([]);
   });
@@ -48,5 +49,35 @@ describe("scanSourceCodeForHardcodedLocations", () => {
     expect(hits.map((h) => [h.kind, h.line, h.column, h.raw])).toEqual([
       ["default-dir", 1, 45, "/usr/local/bin/tool"],
     ]);
+  });
+
+  it("识别 join 分参拼接的 .local/bin/<程序>，但放行目录本身和精确放行名", () => {
+    const source = [
+      'const dir = join(homeDir, ".local", "bin");',
+      'const share = join(homeDir, ".local", "share", "pnpm");',
+      'const ok = join(homeDir, ".local", "bin", "orca");',
+      'const bad1 = join(homeDir, ".local", "bin", "sample-tool");',
+      'const bad2 = path.resolve(homeDir, ".local/bin", BIN_NAME);',
+    ].join("\n");
+    const hits = scanSourceCodeForHardcodedLocations("apps/server/src/sample.ts", source);
+    expect(hits.map((h) => [h.kind, h.line, h.raw])).toEqual([
+      ["local-bin", 4, ".local/bin/sample-tool"],
+      ["local-bin", 5, ".local/bin/BIN_NAME"],
+    ]);
+  });
+
+  it("规则文件自身不因写出默认目录表、放行表或 python3 说明而误报", () => {
+    expect(
+      scanSourceCodeForHardcodedLocations(
+        "tools/quality/external-scripts/hardcoded-location-rules.ts",
+        'const PREFIXES = ["/opt/homebrew"]; const MSG = "不要用 python3";',
+      ),
+    ).toEqual([]);
+    expect(
+      scanSourceCodeForHardcodedLocations(
+        "tools/quality/external-scripts/external-script-paths.ts",
+        'const ALLOW = `${HOME_STAND_IN}/.local/bin/${name}`;',
+      ),
+    ).toEqual([]);
   });
 });
