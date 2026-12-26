@@ -57,8 +57,9 @@ const SUBTITLE_SEP_CLASS = "inline-flex w-3 shrink-0 items-center justify-center
 const DESKTOP_ONLY_SEP_CLASS = "hidden shrink-0 items-center justify-center font-latin leading-none text-tree-guide select-none lg:inline-flex lg:w-auto";
 const SUBTITLE_ITEM_CLASS = "inline-flex max-w-full shrink-0 items-center lg:gap-1.5";
 const SUBTITLE_SHRINK_ITEM_CLASS = "inline-flex min-w-0 max-w-full shrink items-center lg:gap-1.5";
+const SUBTITLE_LONG_MACHINE_CLASS = "inline-flex grow shrink basis-[4.5rem] max-w-max min-w-0 items-center lg:basis-auto lg:grow-0 lg:min-w-[4.5rem] lg:shrink-[999] lg:gap-1.5";
+const SUBTITLE_LONG_ROLE_DESKTOP_CLASS = "lg:min-w-[4.5rem] lg:shrink-[999]";
 const SUBTITLE_FIRST_CLASS = "pl-3 lg:pl-0";
-const LONG_MACHINE_LABEL_THRESHOLD = 4;
 
 function HeaderBackButton(props: { readonly label: LocalizedText; readonly onClick: () => void }): ReactElement {
   return (
@@ -138,23 +139,55 @@ function SubtitleSegment(props: {
   readonly separator: LocalizedText;
   readonly desktopOnlySep?: boolean;
   readonly shrink?: boolean;
+  readonly className?: string | undefined;
   readonly children: ReactElement;
 }): ReactElement {
   const showSep = !props.isFirst || props.desktopOnlySep === true;
   const sepClass = props.desktopOnlySep === true ? DESKTOP_ONLY_SEP_CLASS : SUBTITLE_SEP_CLASS;
-  const itemClass = props.shrink === true ? SUBTITLE_SHRINK_ITEM_CLASS : SUBTITLE_ITEM_CLASS;
+  const baseClass = props.shrink === true ? SUBTITLE_SHRINK_ITEM_CLASS : SUBTITLE_ITEM_CLASS;
   return (
-    <span className={mergeClassNames(itemClass, props.isFirst ? SUBTITLE_FIRST_CLASS : undefined)}>
+    <span className={mergeClassNames(baseClass, props.className, props.isFirst ? SUBTITLE_FIRST_CLASS : undefined)}>
       {showSep ? <span className={sepClass}>{props.separator}</span> : null}
       {props.children}
     </span>
   );
 }
 
-function resolveMachineClass(machineLabel: string): string {
-  return machineLabel.length > LONG_MACHINE_LABEL_THRESHOLD
-    ? "min-w-12 max-w-14 shrink truncate lg:min-w-14 lg:max-w-none"
-    : "shrink-0";
+function RoleSubtitleSegment(props: { readonly roleText: LocalizedText; readonly separator: LocalizedText }): ReactElement {
+  const isLong = isLongRoleLabel(props.roleText);
+  return (
+    <SubtitleSegment
+      isFirst
+      separator={props.separator}
+      shrink={isLong}
+      className={isLong ? SUBTITLE_LONG_ROLE_DESKTOP_CLASS : undefined}
+    >
+      <span title={props.roleText} className={isLong ? "meta-role-long truncate" : "shrink-0"}>
+        {props.roleText}
+      </span>
+    </SubtitleSegment>
+  );
+}
+
+function MachineSubtitleSegment(props: {
+  readonly locale: Locale;
+  readonly label: string;
+  readonly isFirst: boolean;
+  readonly separator: LocalizedText;
+}): ReactElement {
+  const isLong = isLongRoleLabel(props.label);
+  const text = t(props.locale, "board.machine_label", { label: props.label });
+  return (
+    <SubtitleSegment
+      isFirst={props.isFirst}
+      separator={props.separator}
+      className={isLong ? SUBTITLE_LONG_MACHINE_CLASS : undefined}
+    >
+      <span data-testid="conversation-header-machine" title={text} className={isLong ? "min-w-0 truncate" : "shrink-0"}>
+        {text}
+      </span>
+    </SubtitleSegment>
+  );
 }
 
 function ConversationHeaderSubtitle(props: {
@@ -177,25 +210,11 @@ function ConversationHeaderSubtitle(props: {
     >
       <div className="-ml-3 flex flex-wrap items-center gap-y-0.5 lg:ml-0 lg:flex-nowrap lg:gap-1.5">
         {parts.role !== null && parts.hideRoleTag ? <span className="sr-only">{t(locale, "board.terminal_role_aria", { value: parts.role })}</span> : null}
-        {parts.visibleRoleText !== null ? (
-          <SubtitleSegment isFirst separator={separator} shrink={isLongRoleLabel(parts.visibleRoleText)}>
-            <span title={parts.visibleRoleText} className={isLongRoleLabel(parts.visibleRoleText) ? "meta-role-long truncate" : "shrink-0"}>
-              {parts.visibleRoleText}
-            </span>
-          </SubtitleSegment>
-        ) : null}
+        {parts.visibleRoleText !== null ? <RoleSubtitleSegment roleText={parts.visibleRoleText} separator={separator} /> : null}
         {parts.machineLabel !== null ? (
-          <SubtitleSegment
-            isFirst={!hasMobileBeforeMachine}
-            separator={separator}
-            shrink={parts.machineLabel.length > LONG_MACHINE_LABEL_THRESHOLD}
-          >
-            <span data-testid="conversation-header-machine" title={t(locale, "board.machine_label", { label: parts.machineLabel })} className={resolveMachineClass(parts.machineLabel)}>
-              {t(locale, "board.machine_label", { label: parts.machineLabel })}
-            </span>
-          </SubtitleSegment>
+          <MachineSubtitleSegment locale={locale} label={parts.machineLabel} isFirst={!hasMobileBeforeMachine} separator={separator} />
         ) : null}
-        <span className={mergeClassNames("hidden shrink-0 items-center lg:inline-flex lg:gap-1.5", !hasMobileBeforeModel ? SUBTITLE_FIRST_CLASS : undefined)}>
+        <span className="hidden shrink-0 items-center lg:inline-flex lg:gap-1.5">
           {hasMobileBeforeModel ? <span className={SUBTITLE_SEP_CLASS}>{separator}</span> : null}
           <span>{formatProviderLabel(locale, agent.provider)}</span>
         </span>
