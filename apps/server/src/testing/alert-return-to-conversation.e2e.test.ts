@@ -16,6 +16,7 @@ import {
   type ReturnBoardHandle,
   type ReturnSubSurface,
 } from "./alert-return-to-conversation-test-fixture.ts";
+import { waitPastReadPause } from "./approval-card-swap-double-tap-test-fixture.ts";
 import { aiSays, ownerSays, press, type BoardDevice } from "./board-wide-layout-scrollbar-test-fixture.ts";
 
 // 看板正开着某个 AI 的终端画面、旧会话或会话列表时，点它「等你回答」「等你批准」的手机提醒：
@@ -166,6 +167,12 @@ async function verifyAskLandingAndSelectOption(
 ): Promise<void> {
   const view = await expectStoppedAtAlertedQuestion(board.page, questionId, earlierId);
   await expectWhollyOnScreen(board.device, view.getByText(ASK_TITLE), "问题标题");
+  const paintedAtMs = z.number().parse(
+    await board.page.evaluate(
+      "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(performance.now()))))",
+    ),
+  );
+  await waitPastReadPause(board.page, paintedAtMs, 600);
   await press(board.device, view.getByText("明早 9:00 发", { exact: true }));
   await expect
     .poll(() => view.getByRole("radio", { name: "明早 9:00 发" }).isChecked(), { message: "选中该选项" })
