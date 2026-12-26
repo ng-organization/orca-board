@@ -100,9 +100,10 @@ it("bisect：view 与 visualize 均拦下；常规二分流程能找到引入提
     const verdict = content.startsWith("BAD") ? "bad" : "good";
     const step = await runShim(["bisect", verdict]);
     expect(step.code).toBe(0);
-    if (step.stdout.includes("is the first bad commit")) {
-      const match = step.stdout.match(/^([0-9a-f]{40}) is the first bad commit/mu);
-      foundSha = match?.[1] ?? "";
+    // git 2.55 起 bad 外面多了单引号，两种都认。
+    const match = step.stdout.match(/^([0-9a-f]{40}) is the first (?:bad|'bad') commit$/mu);
+    if (match !== null) {
+      foundSha = match[1] ?? "";
       break;
     }
   }
