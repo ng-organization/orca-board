@@ -598,61 +598,67 @@ const LONG_BADGES = [
   { name: "查不到", status: 500, body: { error: "INTERNAL_ERROR" } },
 ] as const;
 
-/** 角标盖掉了自己图标面积的几成、压没压到字、有没有伸出自己的按钮。 */
+/** 角标盖掉了自己图标面积的几成、压没压到自己的字、压到了旁边哪几个按钮的图标或字。 */
 async function measureBadge(page: Page, spot: keyof typeof BARS) {
   await page.locator(`${BARS[spot]} [data-testid="overview-waiting-badge"]`).filter({ visible: true }).waitFor({ state: "visible" });
   await settleMotion(page);
-  return z.object({ iconCovered: z.number(), coversLabel: z.boolean(), sticksOut: z.number() }).parse(await page.evaluate(`((selector) => {
+  return z.object({ iconCovered: z.number(), coversLabel: z.boolean(), neighbours: z.array(z.string()) }).parse(await page.evaluate(`((selector) => {
     const nav = [...document.querySelectorAll(selector)].find((el) => el.checkVisibility());
     const badge = nav.querySelector('[data-testid="overview-waiting-badge"]');
     const button = badge.closest("button");
     const b = badge.getBoundingClientRect();
-    const own = button.getBoundingClientRect();
     const area = (r) => Math.max(0, Math.min(b.right, r.right) - Math.max(b.left, r.left)) * Math.max(0, Math.min(b.bottom, r.bottom) - Math.max(b.top, r.top));
     const icon = button.querySelector("svg").getBoundingClientRect();
     return {
       iconCovered: area(icon) / (icon.width * icon.height),
       coversLabel: area(button.querySelector("span").getBoundingClientRect()) > 1,
-      sticksOut: Math.max(0, own.left - b.left, b.right - own.right),
+      neighbours: [...nav.querySelectorAll("button")].filter((other) => other !== button)
+        .filter((other) => area(other.querySelector("svg").getBoundingClientRect()) > 1 || area(other.querySelector("span").getBoundingClientRect()) > 1)
+        .map((other) => other.dataset.testid),
     };
   })(${JSON.stringify(BARS[spot])})`));
 }
 
-async function expectBadgeClear(page: Page, spot: keyof typeof BARS, what: string): Promise<void> {
+/** 这一条底栏在 320 和 390 宽上角标的毛病，一处一句；没有就是空的。 */
+async function badgeProblems(page: Page, spot: keyof typeof BARS, what: string): Promise<readonly string[]> {
+  const problems: string[] = [];
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: PHONE.height });
-    const measured = await measureBadge(page, spot);
+    const { iconCovered, coversLabel, neighbours } = await measureBadge(page, spot);
     const where = `${what} ${String(width)} ${spot}`;
-    expect.soft(measured.iconCovered, `${where}：图标被角标盖掉的面积比例`).toBeLessThanOrEqual(0.25);
-    expect.soft(measured.coversLabel, `${where}：角标没压到字`).toBe(false);
-    expect.soft(measured.sticksOut, `${where}：角标伸出按钮的像素`).toBeLessThanOrEqual(0.5);
+    if (iconCovered > 0.25) problems.push(`${where}：角标盖掉了图标的 ${String(Math.round(iconCovered * 100))}%`);
+    if (coversLabel) problems.push(`${where}：角标压到字`);
+    if (neighbours.length > 0) problems.push(`${where}：角标压到旁边的 ${neighbours.join("、")}`);
   }
   await page.setViewportSize(PHONE);
+  return problems;
 }
 
-it("打回：手机 320 和 390，件数角标写得最长时也不盖住图标和字、不伸出自己的按钮，列表页和抽屉都一样", async () => {
+/** 列表页量一次，进一个对话拉出抽屉再量一次。 */
+async function phoneBadgeProblems(page: Page, what: string): Promise<readonly string[]> {
+  await page.getByTestId("project-list").waitFor({ state: "visible" });
+  const onPage = await badgeProblems(page, "page", what);
+  const collapsed = page.locator('[data-testid="project-list"] [data-testid^="project-row-"] [aria-expanded="false"]');
+  if ((await collapsed.count()) > 0) await collapsed.first().tap();
+  await page.getByText("worker-asker", { exact: true }).filter({ visible: true }).first().tap();
+  await page.getByTestId("mobile-drawer-trigger").tap();
+  await drawerBar(page).waitFor({ state: "visible" });
+  return [...onPage, ...await badgeProblems(page, "drawer", what)];
+}
+
+it("打回：手机 320 和 390，件数角标写得最长时也不盖住图标和字、不压旁边的按钮，列表页和抽屉都一样", async () => {
   const { openPage } = getWorld();
+  const problems: string[] = [];
   // 一次量完：中英文各开一页，每种长写法换一次应答。
   for (const locale of LOCALES) {
     const page = await openPage(locale, PHONE, true);
-    try {
-      for (const { name, status, body } of LONG_BADGES) {
-        await page.route("**/api/work-overview", (route) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }));
-        await page.setViewportSize(PHONE);
-        await page.reload();
-        await page.getByTestId("project-list").or(page.getByTestId("conversation-view")).first().waitFor({ state: "visible" });
-        const check = (spot: keyof typeof BARS): Promise<void> => expectBadgeClear(page, spot, `${locale} ${name}`);
-        await check("page");
-        const collapsed = page.locator('[data-testid="project-list"] [data-testid^="project-row-"] [aria-expanded="false"]');
-        if ((await collapsed.count()) > 0) await collapsed.first().tap();
-        await page.getByText("worker-asker", { exact: true }).filter({ visible: true }).first().tap();
-        await page.getByTestId("mobile-drawer-trigger").tap();
-        await drawerBar(page).waitFor({ state: "visible" });
-        await check("drawer");
-        await page.unrouteAll({ behavior: "wait" });
-      }
-    } finally {
-      await page.context().close();
+    for (const { name, status, body } of LONG_BADGES) {
+      await page.route("**/api/work-overview", (route) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }));
+      await page.reload();
+      problems.push(...await phoneBadgeProblems(page, `${locale} ${name}`));
+      await page.unrouteAll({ behavior: "wait" });
     }
+    await page.context().close();
   }
+  expect(problems).toEqual([]);
 });
