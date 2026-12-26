@@ -249,6 +249,26 @@ function sceneOptions(device: BoardDevice = IPHONE) {
   return { projectName: PROJECT_NAME, ais: [COPYWRITER, PUBLISHER], windows: FAST_WINDOWS, device };
 }
 
+type RecordedInput = ReturnType<ReturnAlertBackend["inputSince"]>;
+
+function isInputEmpty(recorded: RecordedInput): boolean {
+  return (
+    recorded.attachBytes === "" &&
+    recorded.inputRpcMethods.length === 0 &&
+    recorded.inputPostPaths.length === 0
+  );
+}
+
+function formatRecordedInput(recorded: RecordedInput): string {
+  const attachHex = Buffer.from(recorded.attachBytes, "utf8").toString("hex");
+  return JSON.stringify({
+    attachHex,
+    attachText: recorded.attachBytes,
+    inputRpcMethods: recorded.inputRpcMethods,
+    inputPostPaths: recorded.inputPostPaths,
+  });
+}
+
 it.each(SUB_SURFACES)(
   "手机 390×844 触屏（等你回答，正开着$label）：点提醒后回到当前对话、停在那个问题上，手指能选",
   async ({ surface }) => {
@@ -357,19 +377,17 @@ it("手机 390×844 触屏（终端画面里打了一半的字）：输入法正
 
       const view = await expectStoppedAtAlertedQuestion(board.page, questionId, earlierId);
       await expectWhollyOnScreen(IPHONE, view.getByText(ASK_TITLE), "问题标题");
+      let lastInput = backend.inputSince(baseline);
       expect(
         await holdsFor(() => {
-          const after = backend.inputSince(baseline);
-          return (
-            after.attachBytes === "" &&
-            after.inputRpcMethods.length === 0 &&
-            after.inputPostPaths.length === 0
-          );
+          lastInput = backend.inputSince(baseline);
+          return isInputEmpty(lastInput);
         }, 800),
-        "因切回对话卸载终端画面时，打了一半的字没有送给后台",
+        `因切回对话卸载终端画面时，打了一半的字没有送给后台；实际收到: ${formatRecordedInput(lastInput)}`,
       ).toBe(true);
     });
-    expect(backend.inputSince(baseline)).toEqual({
+    const afterComposition = backend.inputSince(baseline);
+    expect(afterComposition, `离开终端画面后后台收到的输入: ${formatRecordedInput(afterComposition)}`).toEqual({
       attachBytes: "",
       inputRpcMethods: [],
       inputPostPaths: [],
