@@ -1,10 +1,12 @@
 import type { AgentId } from "@orca-board/contract";
+import type { TurnStarter } from "../adapters/claude-turn-starter.ts";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { listActiveBackgroundRecords } from "./watchdog-wait-commands.ts";
 
 interface AgentBackgroundHistory {
   lastStopActiveIds: ReadonlySet<string> | null;
   lastStopWaiting: boolean;
+  lastStopAllowHumanRelease: boolean;
   workedSinceLastStop: boolean;
   endedSinceLastStop: boolean;
   seenActiveIdsSinceLastStop: Set<string>;
@@ -91,6 +93,7 @@ export class BackgroundWaitTracker {
     if (activeIds.size === 0) {
       history.lastStopActiveIds = activeIds;
       history.lastStopWaiting = false;
+      history.lastStopAllowHumanRelease = false;
       history.workedSinceLastStop = false;
       history.endedSinceLastStop = false;
       history.seenActiveIdsSinceLastStop.clear();
@@ -101,6 +104,7 @@ export class BackgroundWaitTracker {
       // Service just started or no prior stop history: treat active records as waiting.
       history.lastStopActiveIds = activeIds;
       history.lastStopWaiting = true;
+      history.lastStopAllowHumanRelease = false;
       history.workedSinceLastStop = false;
       history.endedSinceLastStop = false;
       history.seenActiveIdsSinceLastStop.clear();
@@ -113,6 +117,7 @@ export class BackgroundWaitTracker {
       addAll(history.seenActiveIdsSinceLastStop, activeIds);
       if (hasNew || history.endedSinceLastStop) {
         history.lastStopWaiting = true;
+        history.lastStopAllowHumanRelease = false;
         return true;
       }
       return history.lastStopWaiting;
@@ -121,10 +126,22 @@ export class BackgroundWaitTracker {
     const waiting = hasNew || history.endedSinceLastStop;
     history.lastStopActiveIds = activeIds;
     history.lastStopWaiting = waiting;
+    history.lastStopAllowHumanRelease = waiting;
     history.workedSinceLastStop = false;
     history.endedSinceLastStop = false;
     history.seenActiveIdsSinceLastStop.clear();
     return waiting;
+  }
+
+  applyLocalTurnStarter(agentId: AgentId, starter: TurnStarter): boolean {
+    const history = this.historyByAgent.get(agentId);
+    if (history === undefined || !history.lastStopAllowHumanRelease || history.workedSinceLastStop) {
+      return false;
+    }
+    history.lastStopAllowHumanRelease = false;
+    if (starter !== "human") return false;
+    history.lastStopWaiting = false;
+    return true;
   }
 
   delete(agentId: AgentId): void {
@@ -145,6 +162,7 @@ export class BackgroundWaitTracker {
     const created: AgentBackgroundHistory = {
       lastStopActiveIds: null,
       lastStopWaiting: false,
+      lastStopAllowHumanRelease: false,
       workedSinceLastStop: false,
       endedSinceLastStop: false,
       seenActiveIdsSinceLastStop: new Set(),

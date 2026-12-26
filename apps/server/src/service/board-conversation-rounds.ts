@@ -2,13 +2,20 @@ import { LOCAL_MACHINE_CODE, type AgentId, type MachineCode } from "@orca-board/
 import type { LocatedSession } from "../adapters/conversation-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { isRemoteReadTimeout } from "../adapters/remote-file-tail-batch.ts";
-import { emitLiveDiff, snapshotBoardLiveFields, type BoardActivityEventState } from "./board-activity-events.ts";
+import type { ActivityThrottler } from "./activity-throttler.ts";
+import type { BackgroundWaitTracker } from "./background-wait-tracker.ts";
+import {
+  decorateAgentForPublish, emitLiveDiff, snapshotBoardLiveFields, type BoardActivityEventState,
+} from "./board-activity-events.ts";
 import type { BoardActivityTracker, ConversationTimes } from "./board-activity-tracker.ts";
 import {
   BoardConversationActivityProbe, describeReadFailure, type BoardConversationActivityProbeOptions,
   type ConversationActivityReading, type RemoteActivityItem,
 } from "./board-conversation-activity.ts";
-import type { MachineRegistry } from "./board-machine-registry.ts";
+import type { MachineRegistry, PublishedEntry } from "./board-machine-registry.ts";
+import type { ProjectLineageTracker } from "./board-project-grouping.ts";
+import { projectLiveTerminal } from "./board-reconciler.ts";
+import type { AgentLifecycleListener, BoardServiceOptions } from "./board-terminal-screen.ts";
 import type { ConversationActivityTarget } from "./conversation-session-finder.ts";
 
 const LOCAL_READ_CONCURRENCY = 8;
@@ -17,7 +24,15 @@ const FAILED_READS_BEFORE_UNREADABLE = 3;
 
 export type KnownConversationActivityFn = (target: ConversationActivityTarget) => string | null;
 
-type RoundBoardState = BoardActivityEventState & { readonly machines: MachineRegistry };
+type RoundBoardState = BoardActivityEventState & {
+  readonly machines: MachineRegistry;
+  readonly backgroundWaitTracker?: BackgroundWaitTracker;
+  readonly lineage?: ProjectLineageTracker;
+  readonly options?: Pick<BoardServiceOptions, "store" | "crashedAgentRetentionHours" | "homeDir" | "extraKnownCommands">;
+  readonly publishedByAgentId: Map<AgentId, PublishedEntry>;
+  readonly throttler?: ActivityThrottler;
+  readonly lifecycleListeners?: ReadonlySet<AgentLifecycleListener>;
+};
 
 /** One agent's reads. A removed agent drops its entry, which voids reads still under way. */
 interface AgentReads {
@@ -246,5 +261,69 @@ export class BoardConversationRounds {
       if (settles) this.tracker.settleFirstRead(agentId);
     }
     if (prev !== null) emitLiveDiff(state, prev, true);
+    this.applyLocalTurnStarters(state, items, readings);
+  }
+
+  private applyLocalTurnStarters(
+    state: RoundBoardState,
+    items: readonly RoundItem[],
+    readings: readonly ConversationActivityReading[],
+  ): void {
+    const tracker = state.backgroundWaitTracker;
+    if (tracker === undefined) return;
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+      const reading = readings[index];
+      if (item === undefined || reading?.turnStarter === undefined || !this.isCurrent(item)) continue;
+      if (!tracker.applyLocalTurnStarter(item.target.agentId, reading.turnStarter)) continue;
+      this.republishReleasedAgent(state, item.target.agentId);
+    }
+  }
+
+  private republishReleasedAgent(state: RoundBoardState, agentId: AgentId): void {
+    const address = state.addressByAgentId.get(agentId);
+    const entry = state.publishedByAgentId.get(agentId);
+    const terminal = address !== undefined ? state.terminalsByAddress.get(address) : undefined;
+    if (address === undefined || entry === undefined || terminal === undefined || terminal.state !== "live") return;
+    const statusState = terminal.status?.state;
+    if (statusState !== "done" && statusState !== "idle") return;
+    if (state.options === undefined || state.lineage === undefined) return;
+    const machineInfo = state.machines.resolveForAddress(address);
+    if (machineInfo === null) return;
+    const outcome = projectLiveTerminal({
+      terminal: state.lineage.withShownProjectName(terminal, entry.project),
+      machineInfo,
+      agentId,
+      terminalId: entry.summary.terminalId,
+      parentLabels: state.machines.extractParentLabels(terminal, machineInfo.machineCode),
+      provider: entry.summary.provider,
+      prevSummary: entry.summary,
+      nowIso: state.now().toISOString(),
+      project: entry.project,
+      store: state.options.store,
+      waitingForBackground: false,
+      ...(state.options.homeDir !== undefined ? { homeDir: state.options.homeDir } : {}),
+      ...(state.options.extraKnownCommands !== undefined ? { extraKnownCommands: state.options.extraKnownCommands } : {}),
+    });
+    if (outcome.action !== "publish") return;
+    const convSeq = state.conversationSeqByAgentId.get(agentId);
+    const withConv = convSeq !== undefined ? { ...outcome.summary, conversationSeq: convSeq } : outcome.summary;
+    const decorated = decorateAgentForPublish(state, withConv, outcome.activity, convSeq);
+    if (decorated.status === entry.summary.status && decorated.waitingKind === entry.summary.waitingKind) return;
+    state.publishedByAgentId.set(agentId, { summary: decorated, project: outcome.project });
+    state.throttler?.cancel(agentId);
+    state.eventBus.publishDurable(
+      { kind: "agent_upserted", serverTime: state.now().toISOString(), project: outcome.project, agent: decorated },
+      outcome.activity,
+    );
+    for (const listener of state.lifecycleListeners ?? []) {
+      listener({
+        kind: "updated",
+        agentId: decorated.id,
+        status: decorated.status,
+        statusSince: decorated.statusSince,
+        turnSeq: decorated.turnSeq,
+      });
+    }
   }
 }

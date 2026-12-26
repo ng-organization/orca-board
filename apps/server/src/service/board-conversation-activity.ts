@@ -1,8 +1,11 @@
 import { LOCAL_MACHINE_CODE, parseJson, type AgentId, type MachineCode } from "@orca-board/contract";
 import { z } from "zod";
+import { readLocalClaudeTurnStarterFromTail, type TurnStarter } from "../adapters/claude-turn-starter.ts";
 import type { LocatedSession, SessionLocatorPort } from "../adapters/conversation-types.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
-import { createLocalFileSliceReader, type FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
+import {
+  createLocalFileSliceReader, type FileRangeResult, type FileSliceReaderPort,
+} from "../adapters/local-file-slice-reader.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { PerMachineSerialQueue } from "../adapters/remote-file-slice-reader.ts";
 import {
@@ -40,6 +43,7 @@ export interface BoardConversationActivityProbeOptions {
  */
 export interface ConversationActivityReading extends ConversationTimes {
   readonly kind: "read" | "failed" | "pending";
+  readonly turnStarter?: TurnStarter;
 }
 
 export interface RemoteActivityItem {
@@ -47,8 +51,19 @@ export interface RemoteActivityItem {
   readonly session: LocatedSession;
 }
 
+interface CachedLocalTurnStarter {
+  readonly sizeBytes: number;
+  readonly mtimeMs: number;
+  readonly starter: TurnStarter;
+}
+
 type FileReading =
-  | { readonly kind: "read"; readonly lastRecordIso: string | null; readonly mtimeMs: number }
+  | {
+      readonly kind: "read";
+      readonly lastRecordIso: string | null;
+      readonly mtimeMs: number;
+      readonly turnStarter?: TurnStarter;
+    }
   | { readonly kind: "missing" | "failed" | "pending" };
 
 function clampValidTimestampToIso(rawMs: number, nowMs: number): string | null {
@@ -90,7 +105,9 @@ export function extractLastRecordTimestampFromTail(tailText: string, nowMs: numb
  * What a file says now. A clock ahead of ours writes records we first pass over; their time
  * comes without the file changing, so they are judged again each round, without reading it again.
  */
-function readingOf(file: CachedFileActivity, nowMs: number): FileReading {
+type ReadFileReading = Extract<FileReading, { readonly kind: "read" }>;
+
+function readingOf(file: CachedFileActivity, nowMs: number): ReadFileReading {
   const dueIsos = file.skippedRecordMs.map((ms) => clampValidTimestampToIso(ms, nowMs));
   return { kind: "read", lastRecordIso: dueIsos.find((iso) => iso !== null) ?? file.lastRecordIso, mtimeMs: file.mtimeMs };
 }
@@ -117,7 +134,8 @@ export class BoardConversationActivityProbe {
   private readonly remoteQueue: PerMachineSerialQueue;
   private readonly remoteExecTimeoutSeconds: number;
   private readonly fileCache = new ConversationFileCache();
-  /** The session each agent's last timed record came from, since this start. */
+  private readonly localTurnStarters = new Map<string, CachedLocalTurnStarter>();
+  private readonly localKeysByAgent = new Map<AgentId, Set<string>>();
   private readonly recordSessions = new Map<AgentId, LocatedSession["sessionId"]>();
 
   constructor(options: BoardConversationActivityProbeOptions) {
@@ -132,12 +150,19 @@ export class BoardConversationActivityProbe {
   delete(agentId: AgentId): void {
     this.sessions.delete(agentId);
     this.fileCache.keepOnly(agentId, new Set());
+    const localKeys = this.localKeysByAgent.get(agentId);
+    if (localKeys !== undefined) {
+      for (const key of localKeys) this.localTurnStarters.delete(key);
+      this.localKeysByAgent.delete(agentId);
+    }
     this.recordSessions.delete(agentId);
   }
 
   clear(): void {
     this.sessions.clear();
     this.fileCache.clear();
+    this.localTurnStarters.clear();
+    this.localKeysByAgent.clear();
     this.recordSessions.clear();
   }
 
@@ -176,32 +201,79 @@ export class BoardConversationActivityProbe {
     return stored?.sessionId === session.sessionId ? parseIsoTimestampClamped(stored.lastActivityAt, nowMs) : null;
   }
 
-  private async readLocalFile(cacheKey: string, filePath: string, nowMs: number): Promise<FileReading> {
+  private readCachedLocalFile(
+    cacheKey: string,
+    stat: { readonly inode: string; readonly sizeBytes: number; readonly mtimeMs: number },
+    nowMs: number,
+    detectStarter: boolean,
+  ): FileReading | null {
+    const prev = this.fileCache.get(cacheKey);
+    if (prev?.inode !== stat.inode || prev.sizeBytes !== stat.sizeBytes || prev.mtimeMs !== stat.mtimeMs) {
+      return null;
+    }
+    if (!detectStarter) return readingOf(prev, nowMs);
+    const prevStarter = this.localTurnStarters.get(cacheKey);
+    if (prevStarter?.sizeBytes !== stat.sizeBytes || prevStarter.mtimeMs !== stat.mtimeMs) {
+      return null;
+    }
+    return { ...readingOf(prev, nowMs), turnStarter: prevStarter.starter };
+  }
+
+  private async readLocalFile(
+    cacheKey: string,
+    filePath: string,
+    nowMs: number,
+    detectStarter = false,
+  ): Promise<FileReading> {
     const stat = await this.localFileReader.statFile(filePath);
     if (!stat.exists) {
       this.fileCache.evict(cacheKey);
+      this.localTurnStarters.delete(cacheKey);
       return { kind: "missing" };
     }
+    const cached = this.readCachedLocalFile(cacheKey, stat, nowMs, detectStarter);
+    if (cached !== null) return cached;
     const { inode, sizeBytes, mtimeMs } = stat;
-    const prev = this.fileCache.get(cacheKey);
-    if (prev?.inode === inode && prev.sizeBytes === sizeBytes && prev.mtimeMs === mtimeMs) return readingOf(prev, nowMs);
     let lastRecordIso: string | null = null;
     let skippedRecordMs: number[] = [];
+    let lastTail: FileRangeResult | null = null;
     for (const tailBytes of [TAIL_PROBE_BYTES, LONG_TAIL_PROBE_BYTES]) {
       const tail = await this.localFileReader.readTail(filePath, tailBytes);
-      if (!tail.exists) return { kind: "missing" };
+      if (!tail.exists) {
+        this.fileCache.evict(cacheKey);
+        this.localTurnStarters.delete(cacheKey);
+        return { kind: "missing" };
+      }
+      lastTail = tail;
       skippedRecordMs = [];
       lastRecordIso = extractLastRecordTimestampFromTail(tail.bytes.toString("utf8"), nowMs, skippedRecordMs);
       if (lastRecordIso !== null || sizeBytes <= tailBytes) break;
     }
     this.fileCache.set(cacheKey, { inode, sizeBytes, mtimeMs, lastRecordIso, skippedRecordMs });
-    return { kind: "read", lastRecordIso, mtimeMs };
+    if (!detectStarter || lastTail === null) return { kind: "read", lastRecordIso, mtimeMs };
+    const turnStarter = await readLocalClaudeTurnStarterFromTail(this.localFileReader, filePath, lastTail);
+    if (lastTail.sizeBytes === sizeBytes && lastTail.inode === inode) {
+      this.localTurnStarters.set(cacheKey, { sizeBytes, mtimeMs, starter: turnStarter });
+    }
+    return { kind: "read", lastRecordIso, mtimeMs, turnStarter };
   }
 
   /** Ties the files just read to the agent and lets go of those it no longer uses. */
   private keepFiles(agentId: AgentId, keys: readonly string[]): void {
     for (const key of keys) this.fileCache.addOwner(agentId, key);
     this.fileCache.keepOnly(agentId, new Set(keys));
+  }
+
+  private keepLocalStarterKeys(agentId: AgentId, keys: readonly string[]): void {
+    const prev = this.localKeysByAgent.get(agentId);
+    const keep = new Set(keys);
+    if (prev !== undefined) {
+      for (const key of prev) {
+        if (!keep.has(key)) this.localTurnStarters.delete(key);
+      }
+    }
+    if (keep.size === 0) this.localKeysByAgent.delete(agentId);
+    else this.localKeysByAgent.set(agentId, keep);
   }
 
   /** Reads one agent whose conversation file is on this machine. */
@@ -215,21 +287,33 @@ export class BoardConversationActivityProbe {
       if (lookup.kind === "failed") return { kind: "failed", lastActivityAt: null };
       if (lookup.kind === "none") {
         this.fileCache.keepOnly(agentId, new Set());
+        this.keepLocalStarterKeys(agentId, []);
         return { kind: "read", lastActivityAt: null };
       }
       const nowMs = now();
       const files: FileReading[] = [];
       const keys: string[] = [];
-      for (const filePath of sessionFilesOf(lookup.session)) {
+      const detectStarter = lookup.session.provider === "claude_code";
+      let turnStarter: TurnStarter | undefined;
+      for (const [index, filePath] of sessionFilesOf(lookup.session).entries()) {
         const cacheKey = fileKeyOf(LOCAL_MACHINE_CODE, filePath);
         keys.push(cacheKey);
-        files.push(await this.readLocalFile(cacheKey, filePath, nowMs).catch((err: unknown): FileReading => {
-          logFailure(err);
-          return { kind: "failed" };
-        }));
+        const reading = await this.readLocalFile(cacheKey, filePath, nowMs, detectStarter && index === 0)
+          .catch((err: unknown): FileReading => {
+            logFailure(err);
+            return { kind: "failed" };
+          });
+        if (reading.kind === "read" && reading.turnStarter !== undefined) {
+          turnStarter = reading.turnStarter;
+        }
+        files.push(reading);
       }
       this.keepFiles(agentId, keys);
-      return this.judge(agentId, lookup.session, files, nowMs);
+      this.keepLocalStarterKeys(agentId, detectStarter ? keys.slice(0, 1) : []);
+      const judged = this.judge(agentId, lookup.session, files, nowMs);
+      return judged.kind === "read" && turnStarter !== undefined
+        ? { ...judged, turnStarter }
+        : judged;
     } catch (err: unknown) {
       logFailure(err);
       return { kind: "failed", lastActivityAt: null };
