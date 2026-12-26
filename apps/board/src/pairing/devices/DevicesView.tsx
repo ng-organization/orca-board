@@ -122,6 +122,7 @@ function DevicesErrorAlert(props: {
   readonly code: BoardApiErrorCode;
   readonly detail: InternalErrorDetail | null;
   readonly retryAfterSeconds: number | null;
+  readonly fallbackStep: "errors.step.devices_list" | "errors.step.devices_revoke";
   readonly onRetry?: () => void;
 }): ReactElement {
   const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
@@ -138,7 +139,7 @@ function DevicesErrorAlert(props: {
     return <DetailedErrorAlert locale={props.locale} detail={props.detail} variant="card" trailingAction={retryBtn} />;
   }
   const message = props.code === "INTERNAL_ERROR"
-    ? t(props.locale, "errors.step.devices_list")
+    ? t(props.locale, props.fallbackStep)
     : formatBoardApiError(props.locale, props.code, { retryAfterSeconds: props.retryAfterSeconds, suppressTailscaleHint });
   return (
     <div
@@ -172,7 +173,8 @@ function DevicesListSection(props: {
     return (
       <DevicesErrorAlert
         locale={locale} code={listState.error.code} detail={listState.error.detail}
-        retryAfterSeconds={listState.error.retryAfterSeconds} onRetry={controller.retryList}
+        retryAfterSeconds={listState.error.retryAfterSeconds} fallbackStep="errors.step.devices_list"
+        onRetry={controller.retryList}
       />
     );
   }
@@ -258,7 +260,7 @@ export function DevicesView(props: DevicesViewProps): ReactElement {
         {controller.actionError !== null ? (
           <DevicesErrorAlert
             locale={props.locale} code={controller.actionError.code} detail={controller.actionError.detail}
-            retryAfterSeconds={controller.actionError.retryAfterSeconds}
+            retryAfterSeconds={controller.actionError.retryAfterSeconds} fallbackStep="errors.step.devices_revoke"
           />
         ) : null}
         {isAddingDevice ? (
