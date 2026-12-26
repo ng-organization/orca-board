@@ -87,6 +87,43 @@ function looksLikeOwnShim(kind: ShimKind, content: string): boolean {
   return matched >= 2;
 }
 
+async function readHandleBounded(
+  handle: Awaited<ReturnType<typeof open>>,
+  initialExceeded: boolean,
+  maxBytes: number,
+  signal: AbortSignal | undefined,
+  hashContent: boolean,
+): Promise<CandidateRead> {
+  const chunkBuf = Buffer.alloc(Math.min(maxBytes + 1, READ_CHUNK_BYTES));
+  const chunks: Buffer[] = [];
+  const hash = hashContent ? createHash("sha256") : null;
+  let total = 0;
+  let exceeded = initialExceeded;
+  for (;;) {
+    signal?.throwIfAborted();
+    const remaining = maxBytes - total;
+    const readSize = Math.min(chunkBuf.length, exceeded ? remaining : remaining + 1);
+    if (readSize <= 0) break;
+    const { bytesRead } = await handle.read(chunkBuf, 0, readSize, total);
+    if (bytesRead === 0) break;
+    const allowed = Math.min(bytesRead, remaining);
+    if (allowed > 0) {
+      const slice = Buffer.from(chunkBuf.subarray(0, allowed));
+      chunks.push(slice);
+      hash?.update(slice);
+      total += allowed;
+    }
+    if (bytesRead > remaining) {
+      exceeded = true;
+      break;
+    }
+  }
+  const text = Buffer.concat(chunks, total).toString("utf8");
+  return exceeded
+    ? { kind: "too_large", prefix: text }
+    : { kind: "ok", content: text, sha256: hash?.digest("hex") ?? "" };
+}
+
 async function readBoundedBytes(
   filePath: string,
   maxBytes: number,
@@ -99,33 +136,7 @@ async function readBoundedBytes(
   try {
     const openedInfo = await handle.stat();
     if (!openedInfo.isFile()) return { kind: "not_regular" };
-    const chunkBuf = Buffer.alloc(Math.min(maxBytes + 1, READ_CHUNK_BYTES));
-    const chunks: Buffer[] = [];
-    const hash = hashContent ? createHash("sha256") : null;
-    let total = 0;
-    let exceeded = openedInfo.size > maxBytes;
-    for (;;) {
-      signal?.throwIfAborted();
-      const remaining = maxBytes - total;
-      const readSize = exceeded ? Math.min(chunkBuf.length, remaining) : Math.min(chunkBuf.length, remaining + 1);
-      if (readSize <= 0) break;
-      const { bytesRead } = await handle.read(chunkBuf, 0, readSize, total);
-      if (bytesRead === 0) break;
-      if (total + bytesRead > maxBytes) {
-        exceeded = true;
-        const allowed = maxBytes - total;
-        if (allowed > 0) chunks.push(Buffer.from(chunkBuf.subarray(0, allowed)));
-        total = maxBytes;
-        break;
-      }
-      const slice = Buffer.from(chunkBuf.subarray(0, bytesRead));
-      chunks.push(slice);
-      hash?.update(slice);
-      total += bytesRead;
-    }
-    const text = Buffer.concat(chunks, total).toString("utf8");
-    if (exceeded) return { kind: "too_large", prefix: text };
-    return { kind: "ok", content: text, sha256: hash?.digest("hex") ?? "" };
+    return await readHandleBounded(handle, openedInfo.size > maxBytes, maxBytes, signal, hashContent);
   } finally {
     await handle.close();
   }

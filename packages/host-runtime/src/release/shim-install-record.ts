@@ -110,7 +110,6 @@ function shimInstallRecordEntriesEqual(a: ShimInstallRecordEntry, b: ShimInstall
 
 export function shimInstallRecordsEqual(a: ShimInstallRecord, b: ShimInstallRecord): boolean {
   return (
-    a.version === b.version &&
     shimInstallRecordEntriesEqual(a.shims.git, b.shims.git) &&
     shimInstallRecordEntriesEqual(a.shims.gh, b.shims.gh)
   );
@@ -124,15 +123,49 @@ function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === "AbortError";
 }
 
-export async function readShimInstallRecord(
-  shimsDir: string,
-  options?: { readonly maxBytes?: number; readonly signal?: AbortSignal },
-): Promise<ReadShimInstallRecordResult> {
-  const recordPath = resolveShimInstallRecordPath(shimsDir);
-  const maxBytes = options?.maxBytes ?? DEFAULT_MAX_SHIM_INSTALL_RECORD_BYTES;
-  options?.signal?.throwIfAborted();
+type BoundedRecordRead =
+  | { readonly ok: true; readonly text: string }
+  | { readonly ok: false; readonly kind: "invalid" | "too_large"; readonly detail: string };
 
-  let rawText: string;
+async function readHandleWithinLimit(
+  recordPath: string,
+  maxBytes: number,
+  signal: AbortSignal | undefined,
+): Promise<BoundedRecordRead> {
+  const handle = await open(recordPath, "r");
+  try {
+    const openedInfo = await handle.stat();
+    if (!openedInfo.isFile()) {
+      return { ok: false, kind: "invalid", detail: "record path is not a regular file" };
+    }
+    if (openedInfo.size > maxBytes) {
+      return { ok: false, kind: "too_large", detail: `record exceeds ${String(maxBytes)} bytes` };
+    }
+    const chunkBuf = Buffer.alloc(Math.min(maxBytes + 1, 4096));
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for (;;) {
+      signal?.throwIfAborted();
+      const remaining = maxBytes + 1 - total;
+      const { bytesRead } = await handle.read(chunkBuf, 0, Math.min(chunkBuf.length, remaining), total);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) {
+        return { ok: false, kind: "too_large", detail: `record exceeds ${String(maxBytes)} bytes` };
+      }
+      chunks.push(Buffer.from(chunkBuf.subarray(0, bytesRead)));
+    }
+    return { ok: true, text: Buffer.concat(chunks, total).toString("utf8") };
+  } finally {
+    await handle.close();
+  }
+}
+
+async function readRecordText(
+  recordPath: string,
+  maxBytes: number,
+  signal: AbortSignal | undefined,
+): Promise<{ readonly ok: true; readonly text: string } | Extract<ReadShimInstallRecordResult, { readonly ok: false }>> {
   try {
     const info = await lstat(recordPath);
     if (info.isSymbolicLink() || !info.isFile()) {
@@ -141,33 +174,8 @@ export async function readShimInstallRecord(
     if (info.size > maxBytes) {
       return { ok: false, kind: "too_large", path: recordPath, detail: `record exceeds ${String(maxBytes)} bytes` };
     }
-    const handle = await open(recordPath, "r");
-    try {
-      const openedInfo = await handle.stat();
-      if (!openedInfo.isFile()) {
-        return { ok: false, kind: "invalid", path: recordPath, detail: "record path is not a regular file" };
-      }
-      if (openedInfo.size > maxBytes) {
-        return { ok: false, kind: "too_large", path: recordPath, detail: `record exceeds ${String(maxBytes)} bytes` };
-      }
-      const chunkBuf = Buffer.alloc(Math.min(maxBytes + 1, 4096));
-      const chunks: Buffer[] = [];
-      let total = 0;
-      for (;;) {
-        options?.signal?.throwIfAborted();
-        const remaining = maxBytes + 1 - total;
-        const { bytesRead } = await handle.read(chunkBuf, 0, Math.min(chunkBuf.length, remaining), total);
-        if (bytesRead === 0) break;
-        total += bytesRead;
-        if (total > maxBytes) {
-          return { ok: false, kind: "too_large", path: recordPath, detail: `record exceeds ${String(maxBytes)} bytes` };
-        }
-        chunks.push(Buffer.from(chunkBuf.subarray(0, bytesRead)));
-      }
-      rawText = Buffer.concat(chunks, total).toString("utf8");
-    } finally {
-      await handle.close();
-    }
+    const read = await readHandleWithinLimit(recordPath, maxBytes, signal);
+    return read.ok ? read : { ok: false, kind: read.kind, path: recordPath, detail: read.detail };
   } catch (err: unknown) {
     if (isAbortError(err)) throw err;
     if (isEnoent(err)) {
@@ -175,10 +183,26 @@ export async function readShimInstallRecord(
     }
     return { ok: false, kind: "unreadable", path: recordPath, detail: err instanceof Error ? err.message : String(err) };
   }
+}
 
+export async function readShimInstallRecord(
+  shimsDir: string,
+  options?: { readonly maxBytes?: number; readonly signal?: AbortSignal },
+): Promise<ReadShimInstallRecordResult> {
+  const recordPath = resolveShimInstallRecordPath(shimsDir);
+  const maxBytes = options?.maxBytes ?? DEFAULT_MAX_SHIM_INSTALL_RECORD_BYTES;
+  options?.signal?.throwIfAborted();
+
+  const rawRead = await readRecordText(recordPath, maxBytes, options?.signal);
+  if (!rawRead.ok) return rawRead;
+
+  const [{ parseJson }, { z }] = await Promise.all([
+    import("@orca-board/contract"),
+    import("zod"),
+  ]);
   let parsedJson: unknown;
   try {
-    parsedJson = JSON.parse(rawText);
+    parsedJson = parseJson(rawRead.text, z.unknown());
   } catch (err: unknown) {
     return { ok: false, kind: "invalid", path: recordPath, detail: err instanceof Error ? err.message : String(err) };
   }
