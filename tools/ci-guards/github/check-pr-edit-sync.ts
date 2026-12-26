@@ -144,6 +144,7 @@ function recognizePolicyFromJobs(
 async function waitAndRecognizePolicy(params: {
   readonly client: GitHubApiClientOptions;
   readonly ciRunId: number;
+  readonly ciRunCompleted: boolean;
   readonly draft: boolean;
   readonly plan: WaitPlan;
 }): Promise<RecognizedPolicy | null> {
@@ -153,7 +154,7 @@ async function waitAndRecognizePolicy(params: {
     const jobs = await listWorkflowRunJobs(params.client, params.ciRunId);
     const recognized = recognizePolicyFromJobs(jobs, params.draft);
     if (recognized.kind === "recognized") return recognized.policy;
-    if (recognized.kind === "unrecognizable") return null;
+    if (recognized.kind === "unrecognizable" || params.ciRunCompleted) return null;
     const remainingMs = deadlineMs - params.plan.now();
     if (remainingMs <= 0) return null;
     await params.plan.sleep(Math.min(params.plan.pollIntervalMs, remainingMs));
@@ -229,6 +230,7 @@ async function shouldRerunForCurrentBody(params: {
   }
 
   let ciRunId: number;
+  let ciRunCompleted: boolean;
   try {
     const ciRun = (await listLatestCheckRuns(params.client, params.pr.headSha)).find(
       (run) => run.path === CI_WORKFLOW_PATH,
@@ -237,6 +239,7 @@ async function shouldRerunForCurrentBody(params: {
       return { rerun: false, reason: `PR 当前提交尚无历史 ci.yml 运行记录，无需重跑。` };
     }
     ciRunId = ciRun.id;
+    ciRunCompleted = ciRun.status === "completed";
   } catch (err: unknown) {
     return {
       rerun: true,
@@ -249,6 +252,7 @@ async function shouldRerunForCurrentBody(params: {
     before = await waitAndRecognizePolicy({
       client: params.client,
       ciRunId,
+      ciRunCompleted,
       draft: params.pr.draft,
       plan: params.plan,
     });
