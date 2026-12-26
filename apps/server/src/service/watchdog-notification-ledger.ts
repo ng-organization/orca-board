@@ -42,6 +42,7 @@ interface ActiveQuotaState {
 
 const MAX_LEDGER_ENTRIES = 5_000;
 const AUDIENCES: readonly NotificationAudience[] = ["supervisor", "owner"];
+const QUOTA_SUPPRESSED_STATES: ReadonlySet<string> = new Set(["error", "waiting", "blocked"]);
 
 export function isHelperWaitingHandledByPatrol(waitingKind: string | null | undefined): boolean {
   return waitingKind !== "login";
@@ -86,12 +87,11 @@ export function createWatchdogNotificationLedger(): WatchdogNotificationLedger {
   const activeQuotaByTerminal = new Map<string, ActiveQuotaState>();
 
   const matchesActiveQuota = (query: NotificationEventQuery): boolean => {
-    const quota = activeQuotaByTerminal.get(buildQuotaKey(query.terminalId, query.audience));
-    if (quota === undefined) return false;
-    if (isVolatileState(query.statusState) && hasNewerOutput(query.currentLastOutputMs, quota.lastOutputMsAtReport)) {
+    if (query.statusState === null || query.statusState === undefined || !QUOTA_SUPPRESSED_STATES.has(query.statusState)) {
       return false;
     }
-    return true;
+    const quota = activeQuotaByTerminal.get(buildQuotaKey(query.terminalId, query.audience));
+    return quota !== undefined;
   };
 
   return {
@@ -111,6 +111,7 @@ export function createWatchdogNotificationLedger(): WatchdogNotificationLedger {
     },
 
     markReported(entry) {
+      if (entry.statusMs === null && entry.lastOutputMsAtReport === null) return;
       const keyMs = resolveKeyMs(entry.statusMs, entry.lastOutputMsAtReport);
       const key = buildRecordKey(entry.terminalId, entry.audience, keyMs);
       const existing = records.get(key);

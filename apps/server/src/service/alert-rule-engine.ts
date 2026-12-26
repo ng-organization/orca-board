@@ -305,7 +305,6 @@ export function createAlertRuleEngine(options: AlertRuleEngineOptions): AlertRul
               agentCount: unsuppressed.length,
               merged: unsuppressed.length > 1,
             };
-        options.onAlertPushed?.(unsuppressed);
         options.sendWebPush(filteredDraft);
       },
     },
