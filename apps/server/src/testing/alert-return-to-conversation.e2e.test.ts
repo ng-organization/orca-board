@@ -251,6 +251,92 @@ function sceneOptions(device: BoardDevice = IPHONE) {
 
 type RecordedInput = ReturnType<ReturnAlertBackend["inputSince"]>;
 
+const BrowserTimelineEventSchema = z.object({
+  atMs: z.number(),
+  kind: z.string(),
+  detail: z.string(),
+});
+
+const BrowserTimelineReadSchema = z.array(BrowserTimelineEventSchema);
+
+interface TimelineEntry {
+  readonly atMs: number;
+  readonly relMs: number;
+  readonly source: "browser" | "node";
+  readonly kind: string;
+  readonly detail: string;
+}
+
+const INSTALL_IME_TIMELINE_SCRIPT = `(() => {
+  const events = [];
+  const record = (kind, detail) => {
+    events.push({ atMs: Date.now(), kind, detail });
+  };
+  const describeTarget = (el) => {
+    if (!el) return "null";
+    const tag = el.tagName ? el.tagName.toLowerCase() : String(el);
+    const dataTestId = typeof el.getAttribute === "function" ? el.getAttribute("data-testid") : null;
+    const id = el.id || null;
+    const rawText = typeof el.textContent === "string" ? el.textContent.replace(/\\s+/gu, " ").trim() : "";
+    const text = rawText.length > 40 ? rawText.slice(0, 40) : rawText;
+    return JSON.stringify({ tag, dataTestId, id, text });
+  };
+  const inputSelector = '[data-testid="terminal-input-proxy"]';
+  let removedRecorded = false;
+  let hadInput = document.querySelector(inputSelector) !== null;
+  const onBlur = (event) => {
+    const target = event.target;
+    if (!target || typeof target.closest !== "function" || !target.closest(inputSelector)) return;
+    record("input_blur", "relatedTarget=" + describeTarget(event.relatedTarget));
+  };
+  const onCompositionEnd = (event) => {
+    const target = event.target;
+    if (!target || typeof target.closest !== "function" || !target.closest(inputSelector)) return;
+    record("compositionend", "data=" + JSON.stringify(event.data ?? ""));
+  };
+  const onMessage = (event) => {
+    const msg = event.data;
+    const summary = msg && typeof msg === "object" && "type" in msg ? String(msg.type) : typeof msg;
+    record("page_message", "data=" + JSON.stringify(summary));
+  };
+  const observer = new MutationObserver(() => {
+    const exists = document.querySelector(inputSelector) !== null;
+    if (exists) {
+      hadInput = true;
+      return;
+    }
+    if (hadInput && !removedRecorded) {
+      removedRecorded = true;
+      record("input_removed", "selector=" + inputSelector);
+    }
+  });
+  document.addEventListener("blur", onBlur, true);
+  document.addEventListener("compositionend", onCompositionEnd, true);
+  window.addEventListener("message", onMessage);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  globalThis.__orca2068Timeline = {
+    read: () => events.slice(),
+    cleanup: () => {
+      document.removeEventListener("blur", onBlur, true);
+      document.removeEventListener("compositionend", onCompositionEnd, true);
+      window.removeEventListener("message", onMessage);
+      observer.disconnect();
+    },
+  };
+  return hadInput;
+})()`;
+
+const READ_IME_TIMELINE_SCRIPT = "globalThis.__orca2068Timeline ? globalThis.__orca2068Timeline.read() : []";
+
+const CLEANUP_IME_TIMELINE_SCRIPT = `(() => {
+  const handle = globalThis.__orca2068Timeline;
+  if (!handle) return [];
+  const events = handle.read();
+  handle.cleanup();
+  delete globalThis.__orca2068Timeline;
+  return events;
+})()`;
+
 function isInputEmpty(recorded: RecordedInput): boolean {
   return (
     recorded.attachBytes === "" &&
@@ -259,13 +345,62 @@ function isInputEmpty(recorded: RecordedInput): boolean {
   );
 }
 
-function formatRecordedInput(recorded: RecordedInput): string {
+function buildSortedTimeline(
+  startAtMs: number,
+  nodeEvents: readonly Omit<TimelineEntry, "relMs" | "source">[],
+  browserEvents: readonly z.infer<typeof BrowserTimelineEventSchema>[],
+  recorded: RecordedInput,
+  firstRpcObservedAtMs: number | null,
+): readonly TimelineEntry[] {
+  const entries: TimelineEntry[] = [];
+  for (const evt of nodeEvents) {
+    entries.push({ atMs: evt.atMs, relMs: evt.atMs - startAtMs, source: "node", kind: evt.kind, detail: evt.detail });
+  }
+  for (const evt of browserEvents) {
+    entries.push({ atMs: evt.atMs, relMs: evt.atMs - startAtMs, source: "browser", kind: evt.kind, detail: evt.detail });
+  }
+  if (recorded.firstAttachByteAtMs !== null) {
+    entries.push({
+      atMs: recorded.firstAttachByteAtMs,
+      relMs: recorded.firstAttachByteAtMs - startAtMs,
+      source: "node",
+      kind: "backend_first_attach_byte",
+      detail: `hex=${Buffer.from(recorded.attachBytes, "utf8").toString("hex")}`,
+    });
+  }
+  if (recorded.firstInputPostAtMs !== null) {
+    entries.push({
+      atMs: recorded.firstInputPostAtMs,
+      relMs: recorded.firstInputPostAtMs - startAtMs,
+      source: "node",
+      kind: "backend_first_input_post",
+      detail: `paths=${JSON.stringify(recorded.inputPostPaths)}`,
+    });
+  }
+  if (firstRpcObservedAtMs !== null) {
+    entries.push({
+      atMs: firstRpcObservedAtMs,
+      relMs: firstRpcObservedAtMs - startAtMs,
+      source: "node",
+      kind: "backend_first_input_rpc_observed",
+      detail: `methods=${JSON.stringify(recorded.inputRpcMethods)}`,
+    });
+  }
+  entries.sort((a, b) => a.atMs - b.atMs);
+  return entries;
+}
+
+function formatRecordedDiagnostic(
+  recorded: RecordedInput,
+  timeline: readonly TimelineEntry[],
+): string {
   const attachHex = Buffer.from(recorded.attachBytes, "utf8").toString("hex");
   return JSON.stringify({
     attachHex,
     attachText: recorded.attachBytes,
     inputRpcMethods: recorded.inputRpcMethods,
     inputPostPaths: recorded.inputPostPaths,
+    timeline,
   });
 }
 
@@ -367,27 +502,64 @@ it("手机 390×844 触屏（终端画面里打了一半的字）：输入法正
       APPROVAL_PAYLOAD,
     );
 
+    const startAtMs = Date.now();
+    const nodeEvents: Omit<TimelineEntry, "relMs" | "source">[] = [
+      { atMs: startAtMs, kind: "ime_composition_start", detail: "draft=\"nihao\"" },
+    ];
+    const rpcObserved: { atMs: number | null } = { atMs: null };
+    let savedBrowserEvents: readonly z.infer<typeof BrowserTimelineEventSchema>[] = [];
+    const readBrowserEvents = async (): Promise<readonly z.infer<typeof BrowserTimelineEventSchema>[]> =>
+      BrowserTimelineReadSchema.parse(await board.page.evaluate(READ_IME_TIMELINE_SCRIPT));
+    const formatFailure = async (recorded: RecordedInput, liveBrowser: boolean): Promise<string> => {
+      const browserEvents = liveBrowser ? await readBrowserEvents() : savedBrowserEvents;
+      const timeline = buildSortedTimeline(startAtMs, nodeEvents, browserEvents, recorded, rpcObserved.atMs);
+      return formatRecordedDiagnostic(recorded, timeline);
+    };
+
     await withUncommittedImeComposition(board.page, "nihao", async () => {
-      expect(
-        await holdsFor(() => backend.inputSince(baseline).attachBytes === "", 200),
-        "选字上屏前不往后台送拼音",
-      ).toBe(true);
+      await board.page.evaluate(INSTALL_IME_TIMELINE_SCRIPT);
+      try {
+        expect(
+          await holdsFor(() => backend.inputSince(baseline).attachBytes === "", 200),
+          "选字上屏前不往后台送拼音",
+        ).toBe(true);
 
-      await board.tapWhileOpen(payload);
+        nodeEvents.push({ atMs: Date.now(), kind: "tap_while_open_start", detail: "payload" });
+        await board.tapWhileOpen(payload);
+        nodeEvents.push({ atMs: Date.now(), kind: "tap_while_open_done", detail: "payload" });
 
-      const view = await expectStoppedAtAlertedQuestion(board.page, questionId, earlierId);
-      await expectWhollyOnScreen(IPHONE, view.getByText(ASK_TITLE), "问题标题");
-      let lastInput = backend.inputSince(baseline);
-      expect(
-        await holdsFor(() => {
+        const view = await expectStoppedAtAlertedQuestion(board.page, questionId, earlierId);
+        await expectWhollyOnScreen(IPHONE, view.getByText(ASK_TITLE), "问题标题");
+        let lastInput = backend.inputSince(baseline);
+        const holdsOk = await holdsFor(() => {
           lastInput = backend.inputSince(baseline);
+          if (rpcObserved.atMs === null && lastInput.inputRpcMethods.length > 0) {
+            rpcObserved.atMs = Date.now();
+          }
           return isInputEmpty(lastInput);
-        }, 800),
-        `因切回对话卸载终端画面时，打了一半的字没有送给后台；实际收到: ${formatRecordedInput(lastInput)}`,
-      ).toBe(true);
+        }, 800);
+        const holdsDiagnostic = holdsOk ? "" : await formatFailure(lastInput, true);
+        expect(
+          holdsOk,
+          `因切回对话卸载终端画面时，打了一半的字没有送给后台；实际收到: ${holdsDiagnostic}`,
+        ).toBe(true);
+      } finally {
+        savedBrowserEvents = BrowserTimelineReadSchema.parse(await board.page.evaluate(CLEANUP_IME_TIMELINE_SCRIPT));
+      }
     });
     const afterComposition = backend.inputSince(baseline);
-    expect(afterComposition, `离开终端画面后后台收到的输入: ${formatRecordedInput(afterComposition)}`).toEqual({
+    if (rpcObserved.atMs === null && afterComposition.inputRpcMethods.length > 0) {
+      rpcObserved.atMs = Date.now();
+    }
+    const afterDiagnostic = isInputEmpty(afterComposition) ? "" : await formatFailure(afterComposition, false);
+    expect(
+      {
+        attachBytes: afterComposition.attachBytes,
+        inputRpcMethods: afterComposition.inputRpcMethods,
+        inputPostPaths: afterComposition.inputPostPaths,
+      },
+      `离开终端画面后后台收到的输入: ${afterDiagnostic}`,
+    ).toEqual({
       attachBytes: "",
       inputRpcMethods: [],
       inputPostPaths: [],

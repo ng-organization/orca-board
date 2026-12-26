@@ -64,9 +64,19 @@ export interface ReturnSceneOptions {
   readonly device?: BoardDevice;
 }
 
+interface TimestampedAttachChunk {
+  readonly atMs: number;
+  readonly bytes: Buffer;
+}
+
+interface TimestampedPostRequest {
+  readonly atMs: number;
+  readonly path: string;
+}
+
 interface InputBaselineMark {
   readonly address: string;
-  readonly attachByteLength: number;
+  readonly attachChunkCount: number;
   readonly rpcCount: number;
   readonly postCount: number;
 }
@@ -75,6 +85,8 @@ interface RecordedInputSince {
   readonly attachBytes: string;
   readonly inputRpcMethods: readonly string[];
   readonly inputPostPaths: readonly string[];
+  readonly firstAttachByteAtMs: number | null;
+  readonly firstInputPostAtMs: number | null;
 }
 
 export interface ReturnAlertBackend {
@@ -267,11 +279,13 @@ function createReturnBackendHandle(params: {
   readonly inbox: PushInbox;
   readonly sub: FakeSubscription;
   readonly phoneToken: string;
-  readonly attachChunks: ReadonlyMap<string, readonly Buffer[]>;
-  readonly postPaths: readonly string[];
+  readonly attachChunks: ReadonlyMap<string, readonly TimestampedAttachChunk[]>;
+  readonly postRequests: readonly TimestampedPostRequest[];
 }): ReturnAlertBackend {
-  const { root, server, clock, fakeHerdr, inbox, sub, phoneToken, attachChunks, postPaths } = params;
-  const attachBufferOf = (address: string): Buffer => Buffer.concat([...(attachChunks.get(address) ?? [])]);
+  const { root, server, clock, fakeHerdr, inbox, sub, phoneToken, attachChunks, postRequests } = params;
+  const attachChunksOf = (address: string): readonly TimestampedAttachChunk[] => attachChunks.get(address) ?? [];
+  const attachBufferOf = (address: string): Buffer =>
+    Buffer.concat(attachChunksOf(address).map((chunk) => chunk.bytes));
 
   return {
     server,
@@ -301,21 +315,27 @@ function createReturnBackendHandle(params: {
     attachTextOf: (ai) => attachBufferOf(ai.address).toString("utf8"),
     markInput: (ai) => ({
       address: ai.address,
-      attachByteLength: attachBufferOf(ai.address).byteLength,
+      attachChunkCount: attachChunksOf(ai.address).length,
       rpcCount: fakeHerdr.getCalls().length,
-      postCount: postPaths.length,
+      postCount: postRequests.length,
     }),
-    inputSince: (mark) => ({
-      attachBytes: attachBufferOf(mark.address).subarray(mark.attachByteLength).toString("utf8"),
-      inputRpcMethods: fakeHerdr
-        .getCalls()
-        .slice(mark.rpcCount)
-        .map((call) => call.method)
-        .filter((method) => INPUT_RPC_METHODS.has(method)),
-      inputPostPaths: postPaths
+    inputSince: (mark) => {
+      const chunks = attachChunksOf(mark.address).slice(mark.attachChunkCount);
+      const matchedPosts = postRequests
         .slice(mark.postCount)
-        .filter((path) => /\/screen\/input$|\/messages$/u.test(path)),
-    }),
+        .filter((req) => /\/screen\/input$|\/messages$/u.test(req.path));
+      return {
+        attachBytes: Buffer.concat(chunks.map((chunk) => chunk.bytes)).toString("utf8"),
+        inputRpcMethods: fakeHerdr
+          .getCalls()
+          .slice(mark.rpcCount)
+          .map((call) => call.method)
+          .filter((method) => INPUT_RPC_METHODS.has(method)),
+        inputPostPaths: matchedPosts.map((req) => req.path),
+        firstAttachByteAtMs: chunks.find((chunk) => chunk.bytes.byteLength > 0)?.atMs ?? null,
+        firstInputPostAtMs: matchedPosts[0]?.atMs ?? null,
+      };
+    },
   };
 }
 
@@ -416,8 +436,8 @@ export async function withReturnBoard(
   const root = mkdtempSync(join(tmpdir(), "orca-alert-return-"));
   const clock = createClock();
   const inbox = createPushInbox();
-  const attachChunks = new Map<string, Buffer[]>();
-  const postPaths: string[] = [];
+  const attachChunks = new Map<string, TimestampedAttachChunk[]>();
+  const postRequests: TimestampedPostRequest[] = [];
   const locator = createMultiSessionLocator(root, options.ais);
   const dist = await resolvePrebuiltBoardDist();
   let fakeHerdr: FakeHerdrServerHandle | null = null;
@@ -430,7 +450,7 @@ export async function withReturnBoard(
       initialAttachOutput: (terminalId) => `TERM_READY_${terminalId}\r\n`,
       onAttachInput: (terminalId, data) => {
         const list = attachChunks.get(terminalId) ?? [];
-        list.push(Buffer.from(data));
+        list.push({ atMs: Date.now(), bytes: Buffer.from(data) });
         attachChunks.set(terminalId, list);
       },
     });
@@ -485,7 +505,7 @@ export async function withReturnBoard(
       sub,
       phoneToken: pairedPhone.token,
       attachChunks,
-      postPaths,
+      postRequests,
     });
     await withBoardBrowserContext(device.context, async (context) => {
       context.setDefaultTimeout(8_000);
@@ -497,7 +517,7 @@ export async function withReturnBoard(
       });
       page.on("request", (req) => {
         if (req.method() === "POST") {
-          postPaths.push(decodeURIComponent(new URL(req.url()).pathname));
+          postRequests.push({ atMs: Date.now(), path: decodeURIComponent(new URL(req.url()).pathname) });
         }
       });
       clock.advance(EXCHANGE_GAP_MS);
