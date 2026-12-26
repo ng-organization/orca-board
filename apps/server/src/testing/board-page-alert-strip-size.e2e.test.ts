@@ -6,9 +6,9 @@ import { aiSays, ownerSays } from "./board-wide-layout-scrollbar-test-fixture.ts
 
 // 真浏览器：顶部提醒条的大小与底色/焦点框边界。手机上按钮热区放大到 44，电脑上照旧。
 // - 电脑 1280×800 用鼠标：多个 AI 照旧显示整句，这一条占的高跟放大按钮以前一样，
-//   鼠标停在两个按钮上、以及键盘焦点时，看得见的底色和焦点框都不许涂出卡片上下边，状态词跟图标同色；
-// - 手机 390×844 触屏：两个按钮热区到 44×44，按住和键盘焦点时看得见的底色和焦点框也都不许涂出卡片上下边；
-// - 安卓手机 390×844：「开启提醒」那一行的按钮也到 44 高。
+//   鼠标停在两个按钮上、以及键盘焦点时，看得见的底色和焦点框都不许涂出卡片上下边，状态词跟图标同色，整句里别的字颜色照旧；
+// - 手机 390×844 触屏：两个按钮热区到 44×44，按住和键盘焦点时看得见的底色和焦点框也都不许涂出卡片上下边，个数跟图标同色；
+// - 「开启提醒」那一行的按钮：安卓手机 390×844 到 44 高，宽屏照旧 36。
 
 const NAMES: SceneNames = { viewed: "对接", w1: "样式回归工人-超长标题", w2: "接口工人", w3: "手机回归工人", e1: "发布工人" };
 const LAST_LINE = "最新回复最后一行";
@@ -17,6 +17,8 @@ const WAIT = { timeout: 8_000, interval: 100 } as const;
 const MIN_HIT_PX = 44;
 /** 放大手机按钮以前，电脑上整条占 32px；留 2px 余量。 */
 const DESKTOP_STRIP_MAX_PX = 34;
+/** 放大手机按钮以前，「开启提醒」按钮高 36px，宽屏上照旧。 */
+const WIDE_PUSH_BUTTON_PX = 36;
 
 const PaintedSchema = z.object({
   painted: z.number(),
@@ -33,6 +35,22 @@ const READ_COUNT_COLORS = `[...document.querySelectorAll('[data-testid="page-ale
   const icon = el.closest('[data-testid="page-alert-summary"]').querySelector(".status-dot--" + status);
   return { status, count: getComputedStyle(el).color, icon: getComputedStyle(icon).color };
 })`;
+
+/** 电脑整句里每一段字（不含状态词）的颜色是哪一档：主要、次要，都不是就写原值。 */
+const READ_PLAIN_TONES = `(() => {
+  const open = [...document.querySelectorAll('[data-testid="page-alert-summary-open"]')].find((el) => el.getBoundingClientRect().height > 0);
+  const probe = open.appendChild(document.createElement("i"));
+  const tones = ["primary", "secondary"].map((tone) => { probe.style.color = "var(--color-text-" + tone + ")"; return [getComputedStyle(probe).color, tone]; });
+  probe.remove();
+  const walker = document.createTreeWalker(open, NodeFilter.SHOW_TEXT);
+  const parts = [];
+  for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) {
+    if (n.data.trim() === "" || n.parentElement.closest("[data-summary-status]") !== null) continue;
+    const color = getComputedStyle(n.parentElement).color;
+    parts.push([n.data.trim(), new Map(tones).get(color) ?? color]);
+  }
+  return parts;
+})()`;
 
 /** 卡片里涂了底色、画了轮廓框的元素各几处，以及最多超出卡片上下边多少像素；整条占多高。 */
 const READ_PAINT = `(() => {
@@ -68,6 +86,10 @@ it("电脑 1280×800：照旧显示整句，提醒条不比原来高，悬停和
 
     const colors = CountColorsSchema.parse(await page.evaluate(READ_COUNT_COLORS));
     expect.soft(colors.map(({ status, count }) => [status, count]), "状态词跟自己的图标同色（第 85 条）").toEqual(colors.map(({ status, icon }) => [status, icon]));
+    expect.soft(await page.evaluate(READ_PLAIN_TONES), "整句里别的字照旧：前半句主要色，后半句的个数次要色").toEqual([
+      [t("zh-CN", "board.page_alert_summary_lead", { count: 1 }).trim(), "primary"],
+      [t("zh-CN", "board.page_alert_summary_more", { count: 1 }).trim(), "secondary"],
+    ]);
 
     const hoverSpills: Record<string, number> = {};
     const focusBgSpills: Record<string, number> = {};
@@ -103,6 +125,8 @@ it("手机 390×844：两个按钮热区到 44×44，按住和键盘焦点时底
   await withSummaryBoard({ device: IPHONE, scheme: "dark", names: NAMES, conversation: CONVERSATION, lastText: LAST_LINE }, async ({ page, fire }) => {
     for (const key of ["w1", "e1"] as const) await fire(key);
     await expect.poll(() => page.locator('[data-testid="page-alert-summary"] [data-summary-status]').filter({ visible: true }).count(), { message: "写着等你、出错两个个数", ...WAIT }).toBe(2);
+    const colors = CountColorsSchema.parse(await page.evaluate(READ_COUNT_COLORS));
+    expect.soft(colors.map(({ status, count }) => [status, count]), "个数跟自己的图标同色（第 85 条）").toEqual(colors.map(({ status, icon }) => [status, icon]));
 
     const activeSpills: Record<string, number> = {};
     const focusBgSpills: Record<string, number> = {};
@@ -147,17 +171,22 @@ const ANDROID: SummaryDevice = {
   touch: true,
   context: { ...IPHONE.context, userAgent: "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36" },
 };
+/** 这一行只在能装手机提醒的设备上出，电脑浏览器摆不出；大小只看屏宽，拿横放的平板量宽屏那一档。 */
+const ANDROID_WIDE: SummaryDevice = { touch: true, context: { ...ANDROID.context, viewport: DESKTOP.context.viewport ?? null } };
 const PERMISSION_NOT_ASKED = `Object.defineProperty(Notification, "permission", { configurable: true, get: () => "default" });`;
 
-it("手机 390×844 触屏：「开启提醒」那一行的按钮到 44 高", async () => {
+it.each([
+  { label: "手机 390×844 触屏：「开启提醒」那一行的按钮到 44 高", device: ANDROID, fits: (px: number) => px >= MIN_HIT_PX },
+  { label: "宽屏 1280×800（安卓平板横放）：「开启提醒」那一行的按钮照旧 36 高", device: ANDROID_WIDE, fits: (px: number) => px === WIDE_PUSH_BUTTON_PX },
+])("$label", async ({ device, fits }) => {
   expect.hasAssertions();
-  await withSummaryBoard({ device: ANDROID, scheme: "dark", names: NAMES, conversation: CONVERSATION, lastText: LAST_LINE }, async ({ page }) => {
+  await withSummaryBoard({ device, scheme: "dark", names: NAMES, conversation: CONVERSATION, lastText: LAST_LINE }, async ({ page }) => {
     await page.addInitScript(PERMISSION_NOT_ASKED);
     await page.reload();
     // 刷新后快照加载中会先在 NarrowListChrome 挂载一次提醒区，恢复上次对话时卸载并重挂到 ConversationView；等对话恢复稳后再量。
     await page.getByTestId("conversation-view").getByText(LAST_LINE).first().waitFor({ state: "visible", ...WAIT });
     const button = page.getByTestId("push-enable-prompt").getByRole("button", { name: t("zh-CN", "board.push_enable_button") }).filter({ visible: true }).first();
-    await expect.poll(async () => (await button.boundingBox())?.height ?? 0, { message: "开启提醒按钮的高 >= 44px", ...WAIT }).toBeGreaterThanOrEqual(MIN_HIT_PX);
+    await expect.poll(async () => fits((await button.boundingBox())?.height ?? 0), { message: "开启提醒按钮的高", ...WAIT }).toBe(true);
     await expect.poll(async () => (await button.boundingBox())?.width ?? 0, { message: "开启提醒按钮的宽 >= 44px", ...WAIT }).toBeGreaterThanOrEqual(MIN_HIT_PX);
   });
 });
