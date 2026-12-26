@@ -331,13 +331,17 @@ function layoutFieldSpans(box: Element): {
   return { bySpan, fieldBottomByKey };
 }
 
-function stubFieldsLineGeometry(boxHeight: number): () => void {
+function stubFieldsLineGeometry(boxHeight: number): {
+  readonly restore: () => void;
+  readonly getCreateRangeCalls: () => number;
+} {
   const protoGetRectDesc = Object.getOwnPropertyDescriptor(Element.prototype, "getBoundingClientRect");
   const scrollHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
   const clientHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
   const getComputedStyleOrig = globalThis.getComputedStyle;
-  const createRangeDesc = Object.getOwnPropertyDescriptor(Document.prototype, "createRange");
+  const createRangeDesc = Object.getOwnPropertyDescriptor(document, "createRange");
   const origRO = globalThis.ResizeObserver;
+  let createRangeCalls = 0;
   FakeResizeObserver.instances = [];
   vi.stubGlobal("ResizeObserver", FakeResizeObserver);
 
@@ -405,9 +409,10 @@ function stubFieldsLineGeometry(boxHeight: number): () => void {
     },
   });
 
-  Object.defineProperty(Document.prototype, "createRange", {
+  Object.defineProperty(document, "createRange", {
     configurable: true,
     value(this: Document) {
+      createRangeCalls += 1;
       let selected: Node | null = null;
       return {
         selectNodeContents(node: Node) {
@@ -433,29 +438,35 @@ function stubFieldsLineGeometry(boxHeight: number): () => void {
     },
   });
 
-  return () => {
-    if (protoGetRectDesc !== undefined) {
-      Object.defineProperty(Element.prototype, "getBoundingClientRect", protoGetRectDesc);
-    }
-    if (scrollHeightDesc !== undefined) {
-      Object.defineProperty(HTMLElement.prototype, "scrollHeight", scrollHeightDesc);
-    }
-    if (clientHeightDesc !== undefined) {
-      Object.defineProperty(HTMLElement.prototype, "clientHeight", clientHeightDesc);
-    }
-    if (createRangeDesc !== undefined) {
-      Object.defineProperty(Document.prototype, "createRange", createRangeDesc);
-    }
-    vi.stubGlobal("getComputedStyle", getComputedStyleOrig);
-    vi.stubGlobal("ResizeObserver", origRO);
+  return {
+    getCreateRangeCalls: () => createRangeCalls,
+    restore: () => {
+      if (protoGetRectDesc !== undefined) {
+        Object.defineProperty(Element.prototype, "getBoundingClientRect", protoGetRectDesc);
+      }
+      if (scrollHeightDesc !== undefined) {
+        Object.defineProperty(HTMLElement.prototype, "scrollHeight", scrollHeightDesc);
+      }
+      if (clientHeightDesc !== undefined) {
+        Object.defineProperty(HTMLElement.prototype, "clientHeight", clientHeightDesc);
+      }
+      if (createRangeDesc !== undefined) {
+        Object.defineProperty(document, "createRange", createRangeDesc);
+      } else {
+        Reflect.deleteProperty(document, "createRange");
+      }
+      vi.stubGlobal("getComputedStyle", getComputedStyleOrig);
+      vi.stubGlobal("ResizeObserver", origRO);
+    },
   };
 }
 
 function renderFieldsCard(fields: Record<string, string>, boxHeight: number): {
   readonly allowVisible: boolean;
   readonly noticeVisible: boolean;
+  readonly createRangeCalls: number;
 } {
-  const restore = stubFieldsLineGeometry(boxHeight);
+  const stub = stubFieldsLineGeometry(boxHeight);
   try {
     const question = makeQuestion({
       command: null,
@@ -477,9 +488,10 @@ function renderFieldsCard(fields: Record<string, string>, boxHeight: number): {
     return {
       allowVisible: screen.queryByTestId(`question-allow-once-${QUESTION_ID}`) !== null,
       noticeVisible: screen.queryByTestId("approval-clipped-notice") !== null,
+      createRangeCalls: stub.getCreateRangeCalls(),
     };
   } finally {
-    restore();
+    stub.restore();
   }
 }
 
@@ -534,7 +546,11 @@ it.each([
   },
 ])("分项值行数判法：$label", ({ fields, boxHeight, expectedAllow }) => {
   const result = renderFieldsCard(fields, boxHeight);
-  expect(result).toEqual({
+  expect(result.createRangeCalls, "前提：真正走到了范围矩形测量").toBeGreaterThan(0);
+  expect({
+    allowVisible: result.allowVisible,
+    noticeVisible: result.noticeVisible,
+  }).toEqual({
     allowVisible: expectedAllow,
     noticeVisible: !expectedAllow,
   });

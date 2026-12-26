@@ -15,6 +15,7 @@ import {
   applyViewportPreset,
   buildHookApprovalPayload,
   makeHookWaitingAi,
+  setSoftKeyboard,
   withApprovalBoardPage,
   type HookApprovalPayloadOptions,
   type ViewportPreset,
@@ -176,11 +177,21 @@ function generateCases(seed: number): readonly RandomCase[] {
   });
 }
 
-const VIEWPORTS: readonly { readonly name: string; readonly preset: ViewportPreset }[] = [
+const VIEWPORTS: readonly {
+  readonly name: string;
+  readonly preset: ViewportPreset;
+  readonly keyboardPx?: number;
+}[] = [
   { name: "desktop-800", preset: DESKTOP_NORMAL },
+  { name: "desktop-444", preset: { ...DESKTOP_NORMAL, height: 444 } },
+  { name: "desktop-438", preset: { ...DESKTOP_NORMAL, height: 438 } },
+  { name: "desktop-432", preset: { ...DESKTOP_NORMAL, height: 432 } },
+  { name: "desktop-426", preset: { ...DESKTOP_NORMAL, height: 426 } },
   { name: "desktop-410", preset: { ...DESKTOP_NORMAL, height: 410 } },
   { name: "desktop-340", preset: { ...DESKTOP_NORMAL, height: 340 } },
   { name: "phone-portrait", preset: PHONE_PORTRAIT },
+  { name: "phone-portrait-kb-510", preset: PHONE_PORTRAIT, keyboardPx: 510 },
+  { name: "phone-portrait-kb-500", preset: PHONE_PORTRAIT, keyboardPx: 500 },
   { name: "phone-portrait-short", preset: { ...PHONE_PORTRAIT, height: 500 } },
   { name: "phone-se", preset: PHONE_SE_PORTRAIT },
   { name: "phone-landscape", preset: PHONE_LANDSCAPE },
@@ -295,6 +306,9 @@ it.each(GENERATED_CASES)("固定种子随机分项批准内容 × 多视口（�
       async ({ page }) => {
         for (const vp of VIEWPORTS) {
           await applyViewportPreset(page, vp.preset);
+          if (vp.keyboardPx !== undefined) {
+            await setSoftKeyboard(page, vp.keyboardPx);
+          }
           const result = await checkVisibleInvariant(page, card.id);
           if (result.allowEnabled) checkedAllowStates += 1;
           if (result.allowEnabled && !result.requiredBottomInView) {
