@@ -22,6 +22,7 @@ type ApprovalClippedNoticeKey =
 
 interface ApprovalVisibilityHookParams {
   readonly answerable: boolean;
+  readonly hasExpectedBody: boolean;
   readonly questionId: QuestionId;
   readonly allowOnceLabel: string;
   readonly hasSuggestions: boolean;
@@ -213,9 +214,16 @@ function measurePreElement(
   initialTop: number,
   initialBottom: number,
 ): BlockVisibilityOutcome {
+  const boxRect = preEl.getBoundingClientRect();
+  if (boxRect.width <= 0 || boxRect.height <= 0) {
+    return { meetsThreshold: false, canFitAtMaxBoxHeight: false };
+  }
   const lh = readLineHeightPx(preEl);
   const clip = computeBoxContentClip(preEl, cardEl, boundaryEl, initialTop, initialBottom);
   const totalH = Math.max(0, preEl.scrollHeight - clip.padTop - clip.padBottom);
+  if (totalH <= 0) {
+    return { meetsThreshold: false, canFitAtMaxBoxHeight: false };
+  }
   return evaluateSpanVisibility(preEl, clip, clip.boxContentTop, clip.boxContentTop + totalH, lh);
 }
 
@@ -244,18 +252,128 @@ function measureScreenBoxElement(
   initialTop: number,
   initialBottom: number,
 ): BlockVisibilityOutcome {
+  const boxRect = cmdEl.getBoundingClientRect();
+  if (boxRect.width <= 0 || boxRect.height <= 0) {
+    return { meetsThreshold: false, canFitAtMaxBoxHeight: false };
+  }
   const bodyRows = findScreenBoxBodyRows(cmdEl);
   if (bodyRows === null) return measurePreElement(cmdEl, cardEl, boundaryEl, initialTop, initialBottom);
   const firstRow = bodyRows[0];
   const lastRow = bodyRows.at(-1);
   if (firstRow === undefined || lastRow === undefined) {
-    return { meetsThreshold: true, canFitAtMaxBoxHeight: true };
+    return { meetsThreshold: false, canFitAtMaxBoxHeight: false };
   }
   const lh = readLineHeightPx(firstRow);
   const clip = computeBoxContentClip(cmdEl, cardEl, boundaryEl, initialTop, initialBottom);
   const bodyTop = firstRow.getBoundingClientRect().top + cmdEl.scrollTop + clip.ancScrollSum;
   const bodyBottom = lastRow.getBoundingClientRect().bottom + cmdEl.scrollTop + clip.ancScrollSum;
+  if (bodyBottom <= bodyTop) {
+    return { meetsThreshold: false, canFitAtMaxBoxHeight: false };
+  }
   return evaluateSpanVisibility(cmdEl, clip, bodyTop, bodyBottom, lh);
+}
+
+type FieldsRequiredOffsetResult =
+  | { readonly kind: "not_applicable" }
+  | { readonly kind: "unmeasurable" }
+  | { readonly kind: "measured"; readonly requiredOffsetPx: number };
+
+function countNodeVisualLinesUntil(
+  doc: Document,
+  node: Node,
+  startCount: number,
+  targetLines: number,
+): { readonly counted: number; readonly targetBottom: number | null; readonly sawRect: boolean } {
+  if (typeof doc.createRange !== "function") {
+    return { counted: startCount, targetBottom: null, sawRect: false };
+  }
+  const range = doc.createRange();
+  range.selectNodeContents(node);
+  const rects = range.getClientRects();
+  let counted = startCount;
+  let curLineBottom = Number.NEGATIVE_INFINITY;
+  let sawRect = false;
+
+  for (const rect of rects) {
+    if (rect.height <= 0) continue;
+    sawRect = true;
+    if (curLineBottom === Number.NEGATIVE_INFINITY || rect.top >= curLineBottom - 1) {
+      counted += 1;
+      curLineBottom = rect.bottom;
+      if (counted >= targetLines) {
+        return { counted, targetBottom: curLineBottom, sawRect: true };
+      }
+    } else if (rect.bottom > curLineBottom) {
+      curLineBottom = rect.bottom;
+    }
+  }
+  return { counted, targetBottom: null, sawRect };
+}
+
+function readEmptyLineBottom(doc: Document, span: Element): number | null {
+  const spanRect = span.getBoundingClientRect();
+  if (spanRect.height > 0) return spanRect.bottom;
+  if (typeof doc.createRange !== "function") return null;
+  const range = doc.createRange();
+  range.setStart(span, 0);
+  range.collapse(true);
+  for (const rect of range.getClientRects()) {
+    if (rect.height > 0) return rect.bottom;
+  }
+  return null;
+}
+
+function measureValueLinesUntil(
+  doc: Document,
+  valueEl: Element,
+  startCount: number,
+  targetLines: number,
+): {
+  readonly counted: number;
+  readonly targetBottom: number | null;
+  readonly uncountable: boolean;
+} {
+  const text = valueEl.textContent;
+  if (text.length === 0) {
+    return { counted: startCount, targetBottom: null, uncountable: false };
+  }
+
+  const lineSpans = [...valueEl.children].filter((child) => child.tagName === "SPAN");
+  if (lineSpans.length === 0) {
+    const res = countNodeVisualLinesUntil(doc, valueEl, startCount, targetLines);
+    return {
+      counted: res.counted,
+      targetBottom: res.targetBottom,
+      uncountable: !res.sawRect,
+    };
+  }
+
+  let counted = startCount;
+  const hasNewline = text.includes("\n");
+  for (const span of lineSpans) {
+    const spanText = span.textContent;
+    if (spanText.length === 0) {
+      if (!hasNewline) continue;
+      counted += 1;
+      if (counted >= targetLines) {
+        return {
+          counted,
+          targetBottom: readEmptyLineBottom(doc, span),
+          uncountable: false,
+        };
+      }
+      continue;
+    }
+    const res = countNodeVisualLinesUntil(doc, span, counted, targetLines);
+    if (!res.sawRect) {
+      return { counted, targetBottom: null, uncountable: true };
+    }
+    counted = res.counted;
+    if (res.targetBottom !== null) {
+      return { counted, targetBottom: res.targetBottom, uncountable: false };
+    }
+  }
+  return { counted, targetBottom: null, uncountable: false };
 }
 
 function findFieldsBoxBodyFields(boxEl: HTMLElement): readonly HTMLElement[] | null {
@@ -264,32 +382,56 @@ function findFieldsBoxBodyFields(boxEl: HTMLElement): readonly HTMLElement[] | n
   return bodyFieldEls.length > 0 ? bodyFieldEls : null;
 }
 
-function computeFieldsRequiredContentHeight(boxEl: HTMLElement): number | null {
+function toMeasuredOffsetResult(offset: number): FieldsRequiredOffsetResult {
+  return Number.isFinite(offset) && offset > 0
+    ? { kind: "measured", requiredOffsetPx: offset }
+    : { kind: "unmeasurable" };
+}
+
+function scanFieldsTargetBottom(
+  doc: Document,
+  bodyFieldEls: readonly HTMLElement[],
+): { readonly kind: "ok"; readonly targetBottom: number | null } | { readonly kind: "unmeasurable" } {
+  let counted = 0;
+  let uncountable = false;
+  let targetBottom: number | null = null;
+  for (const fieldEl of bodyFieldEls) {
+    const valueEl = fieldEl.querySelector("[data-field-value='true']");
+    if (valueEl === null) return { kind: "unmeasurable" };
+    if (uncountable || targetBottom !== null) continue;
+    const res = measureValueLinesUntil(doc, valueEl, counted, REQUIRED_BODY_LINES);
+    if (res.uncountable) {
+      uncountable = true;
+      continue;
+    }
+    counted = res.counted;
+    if (counted >= REQUIRED_BODY_LINES && res.targetBottom !== null) {
+      targetBottom = res.targetBottom;
+    } else if (counted >= REQUIRED_BODY_LINES) {
+      uncountable = true;
+    }
+  }
+  return { kind: "ok", targetBottom };
+}
+
+function computeFieldsRequiredContentHeight(boxEl: HTMLElement): FieldsRequiredOffsetResult {
   const bodyFieldEls = findFieldsBoxBodyFields(boxEl);
-  if (bodyFieldEls === null) return null;
-  const win = boxEl.ownerDocument.defaultView;
+  if (bodyFieldEls === null) return { kind: "not_applicable" };
+  const lastField = bodyFieldEls.at(-1);
+  if (lastField === undefined) return { kind: "not_applicable" };
+
+  const doc = boxEl.ownerDocument;
+  const win = doc.defaultView;
   const boxSt = win !== null ? win.getComputedStyle(boxEl) : null;
   const borderTop = boxSt !== null ? parseCssPx(boxSt.borderTopWidth) : 0;
   const padTop = boxSt !== null ? parseCssPx(boxSt.paddingTop) : 0;
   const boxContentTopRaw = boxEl.getBoundingClientRect().top + borderTop + padTop;
   const scrollTop = boxEl.scrollTop;
 
-  let remainingLines = REQUIRED_BODY_LINES;
-  for (const fieldEl of bodyFieldEls) {
-    const valueEl = fieldEl.querySelector("[data-field-value='true']");
-    if (valueEl === null) continue;
-    const lh = readLineHeightPx(valueEl);
-    const rect = valueEl.getBoundingClientRect();
-    const lines = Math.max(0, rect.height) / lh;
-    if (lines >= remainingLines) {
-      return rect.top + scrollTop - boxContentTopRaw + remainingLines * lh;
-    }
-    remainingLines -= lines;
-  }
-
-  const lastField = bodyFieldEls.at(-1);
-  if (lastField === undefined) return null;
-  return Math.max(0, lastField.getBoundingClientRect().bottom + scrollTop - boxContentTopRaw);
+  const scan = scanFieldsTargetBottom(doc, bodyFieldEls);
+  if (scan.kind === "unmeasurable") return { kind: "unmeasurable" };
+  const bottom = scan.targetBottom ?? lastField.getBoundingClientRect().bottom;
+  return toMeasuredOffsetResult(bottom + scrollTop - boxContentTopRaw);
 }
 
 function measureFieldsBoxElement(
@@ -299,12 +441,25 @@ function measureFieldsBoxElement(
   initialTop: number,
   initialBottom: number,
 ): BlockVisibilityOutcome {
-  const requiredH = computeFieldsRequiredContentHeight(boxEl);
-  if (requiredH === null) {
+  const boxRect = boxEl.getBoundingClientRect();
+  if (boxRect.width <= 0 || boxRect.height <= 0) {
+    return { meetsThreshold: false, canFitAtMaxBoxHeight: false };
+  }
+  const result = computeFieldsRequiredContentHeight(boxEl);
+  if (result.kind === "not_applicable") {
     return measurePreElement(boxEl, cardEl, boundaryEl, initialTop, initialBottom);
   }
+  if (result.kind === "unmeasurable") {
+    return { meetsThreshold: false, canFitAtMaxBoxHeight: false };
+  }
   const clip = computeBoxContentClip(boxEl, cardEl, boundaryEl, initialTop, initialBottom);
-  return evaluateRequiredOffsetVisibility(boxEl, clip, clip.boxContentTop, requiredH, requiredH);
+  return evaluateRequiredOffsetVisibility(
+    boxEl,
+    clip,
+    clip.boxContentTop,
+    result.requiredOffsetPx,
+    result.requiredOffsetPx,
+  );
 }
 
 function isHiddenWithinCard(el: HTMLElement, cardEl: HTMLElement): boolean {
@@ -333,10 +488,13 @@ function computeBoxRequiredOuterHeight(boxEl: HTMLElement): number {
   const boxRect = boxEl.getBoundingClientRect();
   const paddingBoxH = Math.max(0, boxRect.height - borderTop - borderBottom);
   const horizScrollbarH = paddingBoxH - boxEl.clientHeight > 1 ? paddingBoxH - boxEl.clientHeight : 0;
-  const fieldsRequiredH =
+  const fieldsResult =
     boxEl.getAttribute("data-fields-box") === "true" ? computeFieldsRequiredContentHeight(boxEl) : null;
-  if (fieldsRequiredH !== null) {
-    return fieldsRequiredH + borderTop + borderBottom + padTop + padBottom + horizScrollbarH;
+  if (fieldsResult !== null && fieldsResult.kind === "measured") {
+    return fieldsResult.requiredOffsetPx + borderTop + borderBottom + padTop + padBottom + horizScrollbarH;
+  }
+  if (fieldsResult !== null && fieldsResult.kind === "unmeasurable") {
+    return boxRect.height;
   }
   const lh = readLineHeightPx(boxEl);
   const totalH = Math.max(0, boxEl.scrollHeight - padTop - padBottom);
@@ -685,6 +843,7 @@ function resolveTouchClippedNoticeKey(
 function evaluateClippedNoticeKey(
   dockEl: HTMLElement,
   params: ApprovalProbeParams,
+  hasExpectedBody: boolean,
 ): ApprovalClippedNoticeKey | null {
   if (!params.answerable) return null;
   const win = dockEl.ownerDocument.defaultView;
@@ -697,13 +856,18 @@ function evaluateClippedNoticeKey(
   const cardRect = cardEl.getBoundingClientRect();
   if (dockRect.width <= 0 || cardRect.width <= 0 || cardRect.height <= 0) return null;
 
-  if (collectBodyBoxes(cardEl, LIVE_BODY_BOX_SELECTOR).length === 0) return null;
+  if (collectBodyBoxes(cardEl, LIVE_BODY_BOX_SELECTOR).length === 0) {
+    return hasExpectedBody ? "approval_clipped.terminal_only" : null;
+  }
 
   const shellEl = dockEl.closest<HTMLElement>(".board-shell");
   const viewportSpan = readViewportVerticalSpan(win);
   const outcome = measureLiveCardWithAllowInPlace(dockEl, cardEl, shellEl, params, viewportSpan);
 
-  if (!outcome.hasBodyBoxes || outcome.meetsThreshold) return null;
+  if (!outcome.hasBodyBoxes) {
+    return hasExpectedBody ? "approval_clipped.terminal_only" : null;
+  }
+  if (outcome.meetsThreshold) return null;
   if (!outcome.canFitAtMaxBoxHeight) return "approval_clipped.terminal_only";
 
   if (!readIsCoarsePointer()) return "approval_clipped.taller_window";
@@ -750,8 +914,30 @@ function bindDockLayoutObservers(
   dockEl: HTMLElement,
   questionId: QuestionId,
   onLayoutChange: () => void,
-): () => void {
+): { readonly detach: () => void; readonly flush: () => void } {
   let resizeObserver: ResizeObserver | null = null;
+  const mutationObservers: MutationObserver[] = [];
+  let boxContentObserver: MutationObserver | null = null;
+
+  const rebindBoxContentObserver = (): void => {
+    if (typeof MutationObserver !== "function") return;
+    boxContentObserver?.disconnect();
+    const cardEl = dockEl.querySelector<HTMLElement>(`[data-testid="approval-dock-${questionId}"]`);
+    if (cardEl === null) return;
+    const boxes = cardEl.querySelectorAll<HTMLElement>(LIVE_BODY_BOX_SELECTOR);
+    if (boxes.length === 0) return;
+    boxContentObserver = new MutationObserver(onLayoutChange);
+    for (const box of boxes) {
+      boxContentObserver.observe(box, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["class", "style", "hidden", "aria-hidden"],
+      });
+    }
+  };
+
   const rebindResizeTargets = (): void => {
     if (typeof ResizeObserver !== "function") return;
     resizeObserver?.disconnect();
@@ -760,10 +946,17 @@ function bindDockLayoutObservers(
       resizeObserver.observe(target);
     }
   };
-  rebindResizeTargets();
 
-  const mutationObservers: MutationObserver[] = [];
+  rebindResizeTargets();
+  rebindBoxContentObserver();
+
   if (typeof MutationObserver === "function") {
+    const doc = dockEl.ownerDocument;
+    for (const rootTarget of [doc.documentElement, doc.body]) {
+      const rootObserver = new MutationObserver(onLayoutChange);
+      rootObserver.observe(rootTarget, { attributes: true, attributeFilter: ["class", "style"] });
+      mutationObservers.push(rootObserver);
+    }
     const shellEl = dockEl.closest<HTMLElement>(".board-shell");
     if (shellEl !== null) {
       const shellObserver = new MutationObserver(onLayoutChange);
@@ -774,6 +967,7 @@ function bindDockLayoutObservers(
     if (viewEl !== null) {
       const viewObserver = new MutationObserver(() => {
         rebindResizeTargets();
+        rebindBoxContentObserver();
         onLayoutChange();
       });
       viewObserver.observe(viewEl, { childList: true });
@@ -781,9 +975,16 @@ function bindDockLayoutObservers(
     }
   }
 
-  return () => {
-    resizeObserver?.disconnect();
-    for (const obs of mutationObservers) obs.disconnect();
+  return {
+    flush: () => {
+      boxContentObserver?.takeRecords();
+      for (const obs of mutationObservers) obs.takeRecords();
+    },
+    detach: () => {
+      resizeObserver?.disconnect();
+      boxContentObserver?.disconnect();
+      for (const obs of mutationObservers) obs.disconnect();
+    },
   };
 }
 
@@ -800,10 +1001,20 @@ export function useApprovalClippedNoticeKey(params: ApprovalVisibilityHookParams
   readonly dockRef: RefObject<HTMLDivElement | null>;
   readonly clippedNoticeKey: ApprovalClippedNoticeKey | null;
 } {
-  const { answerable, questionId, allowOnceLabel, hasSuggestions, suggestionLabelsJoined, contentFingerprint } = params;
+  const {
+    answerable,
+    hasExpectedBody,
+    questionId,
+    allowOnceLabel,
+    hasSuggestions,
+    suggestionLabelsJoined,
+    contentFingerprint,
+  } = params;
   const dockRef = useRef<HTMLDivElement | null>(null);
-  const [clippedNoticeKey, setClippedNoticeKey] = useState<ApprovalClippedNoticeKey | null>(null);
-  const clippedRef = useRef<ApprovalClippedNoticeKey | null>(null);
+  const initialNoticeKey: ApprovalClippedNoticeKey | null =
+    answerable && hasExpectedBody ? "approval_clipped.terminal_only" : null;
+  const [clippedNoticeKey, setClippedNoticeKey] = useState<ApprovalClippedNoticeKey | null>(initialNoticeKey);
+  const clippedRef = useRef<ApprovalClippedNoticeKey | null>(initialNoticeKey);
 
   useLayoutEffect(() => {
     const dockEl = dockRef.current;
@@ -824,13 +1035,32 @@ export function useApprovalClippedNoticeKey(params: ApprovalVisibilityHookParams
     };
     let disposed = false;
     let measuring = false;
+    let observers: { readonly detach: () => void; readonly flush: () => void } | null = null;
+    const readNextNoticeKey = (): {
+      readonly noticeKey: ApprovalClippedNoticeKey | null;
+      readonly reason: "ok" | "measure_error";
+    } => {
+      try {
+        return {
+          noticeKey: evaluateClippedNoticeKey(dockEl, probeParams, hasExpectedBody),
+          reason: "ok",
+        };
+      } catch {
+        return {
+          noticeKey: "approval_clipped.terminal_only",
+          reason: "measure_error",
+        };
+      }
+    };
+
     const syncVisibility = (): void => {
       if (disposed || measuring || dockRef.current === null) return;
       measuring = true;
       let next: ApprovalClippedNoticeKey | null;
       try {
-        next = evaluateClippedNoticeKey(dockRef.current, probeParams);
+        next = readNextNoticeKey().noticeKey;
       } finally {
+        observers?.flush();
         measuring = false;
       }
       if (clippedRef.current !== next) {
@@ -840,19 +1070,19 @@ export function useApprovalClippedNoticeKey(params: ApprovalVisibilityHookParams
     };
 
     syncVisibility();
-    const detachObservers = bindDockLayoutObservers(dockEl, questionId, syncVisibility);
+    observers = bindDockLayoutObservers(dockEl, questionId, syncVisibility);
     const unsubViewport = subscribeWindowViewport(syncVisibility);
     const unsubPointer = subscribeCoarsePointer(syncVisibility);
     const unsubFonts = bindFontLoadingListener(dockEl.ownerDocument, syncVisibility);
 
     return () => {
       disposed = true;
-      detachObservers();
+      observers.detach();
       unsubViewport();
       unsubPointer();
       unsubFonts();
     };
-  }, [answerable, questionId, allowOnceLabel, hasSuggestions, suggestionLabelsJoined, contentFingerprint]);
+  }, [answerable, hasExpectedBody, questionId, allowOnceLabel, hasSuggestions, suggestionLabelsJoined, contentFingerprint]);
 
   return {
     dockRef,
