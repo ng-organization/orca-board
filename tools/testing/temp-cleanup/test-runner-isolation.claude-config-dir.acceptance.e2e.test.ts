@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { isPidAlive } from "./temp-cleanup-fs.ts";
 import {
   REPO, Scope, isInside, killGroup, lit, probe, tail, writeChildRoot, type ChildResult, type RunningChild, type Sandbox,
 } from "./test-temp-cleanup.acceptance.e2e-helper.ts";
@@ -257,34 +258,49 @@ describe("#1363 外面设的 CLAUDE_CONFIG_DIR 不漏进 unit、integration、e2
 
 // ---- #1894 回归：主进程退出后，同组不占管道的子进程还在往沙盒编译缓存目录写，Scope.dispose 必须先收净进程组再删目录 ----
 
-function isPidAlive(pid: number): boolean {
+function isErrnoCode(err: unknown, code: string): boolean {
+  return err instanceof Error && "code" in err && err.code === code;
+}
+
+function isGroupAlive(pgid: number): boolean {
+  if (!Number.isInteger(pgid) || pgid <= 1) return false;
   try {
-    process.kill(pid, 0);
+    process.kill(-pgid, 0);
     return true;
   } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === "ESRCH") return false;
-    if (err instanceof Error && "code" in err && err.code === "EPERM") return true;
+    if (isErrnoCode(err, "ESRCH")) return false;
+    // macOS 上组里只剩退了还没收走的进程时发信号会报 EPERM，等它彻底退出才算空。
+    if (isErrnoCode(err, "EPERM")) return true;
     throw err;
   }
 }
 
-function forceKillPid(pid: number): void {
-  if (!isPidAlive(pid)) return;
+function forceKillGroup(pgid: number): void {
+  if (!Number.isInteger(pgid) || pgid <= 1) return;
   try {
-    process.kill(pid, "SIGKILL");
+    process.kill(-pgid, "SIGKILL");
   } catch (err: unknown) {
-    if (!(err instanceof Error && "code" in err && err.code === "ESRCH")) throw err;
+    if (!isErrnoCode(err, "ESRCH") && !isErrnoCode(err, "EPERM")) throw err;
   }
 }
 
 describe("#1894 Scope.dispose 删沙盒前先停净同组晚退进程", () => {
-  const strayPids: number[] = [];
+  const strayGroups: number[] = [];
   const strayDirs: string[] = [];
 
   afterEach(async () => {
-    for (const pid of strayPids.splice(0)) {
-      forceKillPid(pid);
-      await expect.poll(() => !isPidAlive(pid), { timeout: 3_000, interval: 10 }).toBe(true);
+    const errors: unknown[] = [];
+    for (const pgid of strayGroups.splice(0)) {
+      try {
+        forceKillGroup(pgid);
+        await expect.poll(() => !isGroupAlive(pgid), { timeout: 3_000, interval: 10 }).toBe(true);
+      } catch (err: unknown) {
+        errors.push(err);
+      }
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) {
+      throw new AggregateError(errors, `failed to stop ${String(errors.length)} process group(s)`);
     }
     for (const dir of strayDirs.splice(0)) {
       await rm(dir, { recursive: true, force: true });
@@ -306,6 +322,8 @@ describe("#1894 Scope.dispose 删沙盒前先停净同组晚退进程", () => {
       `const dir = ${lit(cacheBucket)};`,
       `fs.mkdirSync(dir, { recursive: true });`,
       `fs.writeFileSync(${lit(pidFile)}, String(process.pid));`,
+      // 兜底自退：即使测试进程被强杀没来得及跑 afterEach，孙进程也会自己退出。
+      "setTimeout(() => { process.exit(0); }, 15_000);",
       "let seq = 0;",
       "const tick = () => {",
       "  try {",
@@ -334,6 +352,7 @@ describe("#1894 Scope.dispose 删沙盒前先停净同组晚退进程", () => {
       timeout: 5_000,
       killSignal: "SIGKILL",
     });
+    if (child.pid !== undefined) strayGroups.push(child.pid);
     const closed = new Promise<ChildResult>((done, fail) => {
       child.once("error", fail);
       child.once("close", (code, signal) => { done({ code, signal, output: "" }); });
@@ -342,7 +361,6 @@ describe("#1894 Scope.dispose 删沙盒前先停净同组晚退进程", () => {
 
     expect(await closed).toMatchObject({ code: 0, signal: null });
     const grandchildPid = Number((await readFile(pidFile, "utf8")).trim());
-    strayPids.push(grandchildPid);
     expect(isPidAlive(grandchildPid), "dispose 前同组晚退子进程应仍在运行").toBe(true);
 
     await scope.dispose();
