@@ -27,6 +27,7 @@ import {
   migrateLegacyShimsIfNeeded,
   type LegacyMigrationOutcome,
 } from "./shim-location-migration.ts";
+import { buildNestedGitDir } from "./nested-git-dir.ts";
 import { bundleShimSnapshotToDir } from "./shim-snapshot-bundle.ts";
 import { captureCommand } from "../scan/types.ts";
 
@@ -276,10 +277,11 @@ export async function installShims(params: InstallShimsParams = {}): Promise<Ins
   const cwd = params.cwd ?? process.cwd();
   const paths = await resolveAllInstallPaths(params);
   const releasesRoot = join(paths.installDir, "releases");
+  const nestedGitRoot = join(paths.installDir, "nested-git");
   const runtimeDir = join(paths.installDir, "runtime");
   const runtimeNodePath = join(runtimeDir, "node");
   assertNotOwnerCopyInIsolatedRun({
-    dirs: [paths.installDir, releasesRoot, runtimeDir],
+    dirs: [paths.installDir, releasesRoot, nestedGitRoot, runtimeDir],
     files: [join(paths.binDir, "git"), join(paths.binDir, "gh"), runtimeNodePath],
   });
 
@@ -301,6 +303,12 @@ export async function installShims(params: InstallShimsParams = {}): Promise<Ins
     releaseDir: staged.releaseDir,
     releasesRoot,
   });
+  await buildNestedGitDir({
+    realGit: paths.realGit,
+    shim: gitShimPath,
+    targetDir: join(nestedGitRoot, staged.version),
+  });
+  await pruneOldReleases(nestedGitRoot, staged.version);
   const legacyMigration = await migrateLegacyShimsIfNeeded({
     legacyDir: paths.legacyInstallDir,
     installDir: paths.installDir,
