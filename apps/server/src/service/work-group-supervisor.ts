@@ -21,6 +21,7 @@ import type { BoardService } from "./board-service.ts";
 import type { LiveOrchestrationTables } from "./orchestration-config-holder.ts";
 import { createWorktreeReapGate } from "./work-group-gc-sweep.ts";
 import type { QuotaService } from "./quota-service.ts";
+import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
 import type { AccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { DeliveredReportMarks } from "./work-group-inbox-read.ts";
@@ -45,6 +46,7 @@ export interface WorkGroupSupervisorOptions extends Pick<SupervisorScanDeps, "se
   /** 当前生效的编排配置；给了就每一轮开头取一次，上面三张表不再看。 */
   readonly getOrchestration?: () => Pick<LiveOrchestrationTables, "roles" | "aiPrograms" | "accountBindings">;
   readonly quotaService?: QuotaService;
+  readonly quoteSync?: WorkGroupQuoteSync;
   readonly authService?: AuthService;
   readonly accountRuntime?: AccountSelectionRuntime;
   readonly cleanupTracker?: WorkGroupCleanupTracker;
@@ -135,6 +137,7 @@ export class WorkGroupSupervisor {
       aiPrograms: options.aiPrograms,
       accountBindings: options.accountBindings,
       ...(options.quotaService !== undefined ? { quotaService: options.quotaService } : {}),
+      ...(options.quoteSync !== undefined ? { quoteSync: options.quoteSync } : {}),
       ...(options.authService !== undefined ? { authService: options.authService } : {}),
       ...(options.sessionLocator !== undefined ? { sessionLocator: options.sessionLocator } : {}),
       ...(options.activeSpawningAgentIds !== undefined ? { activeSpawningAgentIds: options.activeSpawningAgentIds } : {}),

@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { homedir } from "node:os";
 import { resolveRoleCharterBundle } from "@orca-board/charters";
 import {
   DEFAULT_LEAD_ROLE_ID, LOCAL_MACHINE_CODE,
@@ -238,6 +239,30 @@ async function stageAndRunLeadTerminal(params: {
   return { staged, terminal };
 }
 
+function checkRemoteLeadCwd(
+  cwd: string | undefined,
+  machineSpecified: boolean,
+  target: ResolvedSpawnTargetMachine,
+): WorkGroupServiceError | null {
+  if (target.isLocal || cwd === undefined) return null;
+  if (cwd === "~" || cwd.startsWith("~/")) {
+    return invalidInput(
+      "cwd",
+      `A path starting with "~" cannot be expanded for remote machine "${target.machineCode}". Pass an absolute path on "${target.machineCode}" instead.`,
+    );
+  }
+  if (!machineSpecified) {
+    const controllerHome = homedir().replace(/\/+$/u, "");
+    if (controllerHome.length > 0 && (cwd === controllerHome || cwd.startsWith(`${controllerHome}/`))) {
+      return invalidInput(
+        "cwd",
+        `Refusing to use controller home directory path for remote machine "${target.machineCode}" when "machine" is omitted. Pass an absolute path on "${target.machineCode}" instead.`,
+      );
+    }
+  }
+  return null;
+}
+
 export async function startWorkGroupWithDirectLead(
   deps: DirectLeadLaunchDeps,
   input: StartWorkGroupInput,
@@ -251,6 +276,8 @@ export async function startWorkGroupWithDirectLead(
     deps, input, role: roleRes.role, program: roleRes.program, machines: listed.machines,
   });
   if (!targetRes.ok) return targetRes;
+  const cwdErr = checkRemoteLeadCwd(input.cwd, input.machine !== undefined, targetRes.target);
+  if (cwdErr !== null) return cwdErr;
   const bindingRes = validateRoleAccountBinding({
     role: roleRes.role, program: roleRes.program, target: targetRes.target, accountBindings: deps.accountBindings, localCoreId: deps.localCoreId,
   });
