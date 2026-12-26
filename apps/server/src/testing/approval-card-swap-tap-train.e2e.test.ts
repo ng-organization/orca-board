@@ -119,8 +119,8 @@ it("第 1 条·连着点三下（390×844 手机触屏）：每下隔 0.45 秒�
     const firstAnswer = page.waitForResponse(isAnswerPost);
     for (let tap = 0; tap < 3; tap += 1) {
       if (tap > 0) {
-        const tapWaitStart = await page.evaluate(() => performance.now());
-        await page.waitForFunction(({ start, ms }) => performance.now() - start >= ms, { start: tapWaitStart, ms: TAP_RHYTHM_MS });
+        // test-guard-reason: 故意按固定 450ms 节奏连点，测半秒双击保护期挡住换卡误批
+        await page.waitForTimeout(TAP_RHYTHM_MS);
       }
       await page.touchscreen.tap(point.x, point.y);
     }

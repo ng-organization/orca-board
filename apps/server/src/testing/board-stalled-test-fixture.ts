@@ -8,7 +8,7 @@
 // 3. 屏幕读几次由 countScreenReads 数：用来确认「隔一轮还这样才算」。
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
@@ -49,7 +49,9 @@ export function spawnWaitCommand(): number {
   cleanups.push(() => { rmSync(dir, { recursive: true, force: true }); });
   execFileSync("mkfifo", [join(dir, "never")]);
   const script = join(dir, "orca-heavy");
-  writeFileSync(script, `exec 3<>'${join(dir, "never")}'\nread line <&3\n`, "utf8");
+  const tmpScript = `${script}.${String(process.pid)}.tmp`;
+  writeFileSync(tmpScript, `exec 3<>'${join(dir, "never")}'\nread line <&3\n`, "utf8");
+  renameSync(tmpScript, script);
   const child = spawn("/bin/sh", [script], { detached: true, stdio: "ignore" });
   const pid = child.pid;
   if (pid === undefined) throw new Error("failed to spawn the waiting command");

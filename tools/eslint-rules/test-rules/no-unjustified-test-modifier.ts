@@ -1,35 +1,45 @@
-import { AST_NODE_TYPES, AST_TOKEN_TYPES, type TSESTree } from "@typescript-eslint/utils";
-import { getStaticMemberName, isTestBlockCallee } from "../core/ast-nodes.ts";
+import { AST_NODE_TYPES, type TSESTree } from "@typescript-eslint/utils";
+import {
+  getObjectPropertyName,
+  getStaticMemberName,
+  hasStandaloneGuardReasonComment,
+  isTestBlockCallee,
+} from "../core/ast-nodes.ts";
 import { createOrcaRule } from "../core/rule-creator.ts";
 
 type MessageId = "noUnjustifiedTestModifier";
 
 const GUARDED_MODIFIERS = new Set(["skipIf", "runIf", "todo", "fails"]);
-const REASON_COMMENT_RE = /^\s*test-guard-reason:\s*\S/u;
+const GUARDED_OPTION_MODIFIERS = new Set(["todo", "fails"]);
 
-function findStatementStartLine(node: TSESTree.Node): number {
-  let current: TSESTree.Node = node;
-  while (
-    current.parent !== undefined &&
-    current.parent.type !== AST_NODE_TYPES.Program &&
-    current.parent.type !== AST_NODE_TYPES.BlockStatement
-  ) {
-    current = current.parent;
+function checkModifierOptionObject(
+  obj: TSESTree.ObjectExpression,
+  callStartLine: number,
+  sourceCode: Readonly<{
+    readonly getAllComments: () => readonly TSESTree.Comment[];
+    readonly lines: readonly string[];
+  }>,
+  report: (prop: TSESTree.Property, modifier: string) => void,
+): void {
+  for (const prop of obj.properties) {
+    if (prop.type !== AST_NODE_TYPES.Property) {
+      continue;
+    }
+    const modifier = getObjectPropertyName(prop);
+    if (modifier === null || !GUARDED_OPTION_MODIFIERS.has(modifier)) {
+      continue;
+    }
+    if (prop.value.type !== AST_NODE_TYPES.Literal || prop.value.value !== true) {
+      continue;
+    }
+    const hasReason =
+      hasStandaloneGuardReasonComment(sourceCode, callStartLine) ||
+      (prop.loc.start.line !== callStartLine &&
+        hasStandaloneGuardReasonComment(sourceCode, prop.loc.start.line));
+    if (!hasReason) {
+      report(prop, modifier);
+    }
   }
-  return current.loc.start.line;
-}
-
-function hasGuardReasonComment(
-  node: TSESTree.Node,
-  comments: readonly TSESTree.Comment[],
-): boolean {
-  const targetLine = findStatementStartLine(node);
-  return comments.some(
-    (comment) =>
-      comment.type === AST_TOKEN_TYPES.Line &&
-      comment.loc.end.line === targetLine - 1 &&
-      REASON_COMMENT_RE.test(comment.value),
-  );
 }
 
 export const noUnjustifiedTestModifierRule = createOrcaRule<[], MessageId>({
@@ -39,7 +49,7 @@ export const noUnjustifiedTestModifierRule = createOrcaRule<[], MessageId>({
     defaultOptions: [],
     docs: {
       description:
-        "禁止在 it/test/describe 上无理由使用 skipIf、runIf、todo、fails（含串接写法）",
+        "禁止在 it/test/describe 上无理由使用 skipIf、runIf、todo、fails（含串接和选项写法）",
     },
     schema: [],
     messages: {
@@ -48,7 +58,14 @@ export const noUnjustifiedTestModifierRule = createOrcaRule<[], MessageId>({
     },
   },
   create(context) {
-    const comments = context.sourceCode.getAllComments();
+    const reportModifier = (node: TSESTree.Node, modifier: string): void => {
+      context.report({
+        node,
+        messageId: "noUnjustifiedTestModifier",
+        data: { modifier },
+      });
+    };
+
     return {
       MemberExpression(node) {
         const modifier = getStaticMemberName(node);
@@ -58,14 +75,30 @@ export const noUnjustifiedTestModifierRule = createOrcaRule<[], MessageId>({
         if (!isTestBlockCallee(node.object)) {
           return;
         }
-        if (hasGuardReasonComment(node, comments)) {
+        if (
+          hasStandaloneGuardReasonComment(
+            context.sourceCode,
+            node.property.loc.start.line,
+          )
+        ) {
           return;
         }
-        context.report({
-          node,
-          messageId: "noUnjustifiedTestModifier",
-          data: { modifier },
-        });
+        reportModifier(node, modifier);
+      },
+      CallExpression(node) {
+        if (!isTestBlockCallee(node.callee)) {
+          return;
+        }
+        for (const arg of node.arguments) {
+          if (arg.type === AST_NODE_TYPES.ObjectExpression) {
+            checkModifierOptionObject(
+              arg,
+              node.loc.start.line,
+              context.sourceCode,
+              reportModifier,
+            );
+          }
+        }
       },
     };
   },

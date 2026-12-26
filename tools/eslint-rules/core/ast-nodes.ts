@@ -1,4 +1,6 @@
-import { AST_NODE_TYPES, type TSESTree } from "@typescript-eslint/utils";
+import { AST_NODE_TYPES, AST_TOKEN_TYPES, type TSESTree } from "@typescript-eslint/utils";
+
+const REASON_COMMENT_RE = /^\s*test-guard-reason:\s*\S/u;
 
 export const GLOBAL_ROOTS: ReadonlySet<string> = new Set([
   "globalThis",
@@ -13,6 +15,29 @@ const TEST_ROOT_NAMES: ReadonlySet<string> = new Set([
   "describe",
   "suite",
 ]);
+
+export function hasStandaloneGuardReasonComment(
+  sourceCode: Readonly<{
+    readonly getAllComments: () => readonly TSESTree.Comment[];
+    readonly lines: readonly string[];
+  }>,
+  targetLine: number,
+): boolean {
+  const prevLine = targetLine - 1;
+  if (prevLine < 1) {
+    return false;
+  }
+  const lineText = sourceCode.lines[prevLine - 1];
+  if (lineText === undefined || !/^\s*\/\//u.test(lineText)) {
+    return false;
+  }
+  return sourceCode.getAllComments().some(
+    (comment) =>
+      comment.type === AST_TOKEN_TYPES.Line &&
+      comment.loc.end.line === prevLine &&
+      REASON_COMMENT_RE.test(comment.value),
+  );
+}
 
 export function getStaticMemberName(node: TSESTree.MemberExpression): string | null {
   if (!node.computed && node.property.type === AST_NODE_TYPES.Identifier) {

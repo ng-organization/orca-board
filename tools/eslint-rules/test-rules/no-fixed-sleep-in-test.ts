@@ -1,5 +1,9 @@
 import { AST_NODE_TYPES, type TSESTree } from "@typescript-eslint/utils";
-import { GLOBAL_ROOTS, getStaticMemberName } from "../core/ast-nodes.ts";
+import {
+  GLOBAL_ROOTS,
+  getStaticMemberName,
+  hasStandaloneGuardReasonComment,
+} from "../core/ast-nodes.ts";
 import { createOrcaRule } from "../core/rule-creator.ts";
 
 type MessageId = "noFixedSleep";
@@ -81,13 +85,20 @@ export const noFixedSleepInTestRule = createOrcaRule<[], MessageId>({
       },
       CallExpression(node) {
         const forbiddenName = getForbiddenCalleeName(node);
-        if (forbiddenName !== null) {
-          context.report({
-            node,
-            messageId: "noFixedSleep",
-            data: { name: forbiddenName },
-          });
+        if (forbiddenName === null) {
+          return;
         }
+        if (
+          forbiddenName.endsWith("waitForTimeout") &&
+          hasStandaloneGuardReasonComment(context.sourceCode, node.loc.start.line)
+        ) {
+          return;
+        }
+        context.report({
+          node,
+          messageId: "noFixedSleep",
+          data: { name: forbiddenName },
+        });
       },
     };
   },
