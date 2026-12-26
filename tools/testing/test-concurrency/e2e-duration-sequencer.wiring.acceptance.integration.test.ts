@@ -1,7 +1,8 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { BaseSequencer } from "vitest/node";
 import { z } from "zod";
@@ -35,19 +36,22 @@ const vitestConfigModuleSchema = z.object({
   }),
 });
 
+const execFileAsync = promisify(execFile);
+
 afterEach(() => {
   disposeTempDirs();
 });
 
-function listE2eFilesViaCli(extraArgs: readonly string[]): string[] {
-  const result = spawnSync(VITEST_BIN, ["list", "--project", "e2e", "--filesOnly", ...extraArgs], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-  });
-  if (result.status !== 0) {
-    throw new Error(`vitest list failed (${String(result.status)}): ${result.stderr}`);
-  }
-  return result.stdout
+async function listE2eFilesViaCli(extraArgs: readonly string[]): Promise<string[]> {
+  const { stdout } = await execFileAsync(
+    VITEST_BIN,
+    ["list", "--project", "e2e", "--filesOnly", ...extraArgs],
+    {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+    },
+  );
+  return stdout
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
@@ -55,6 +59,14 @@ function listE2eFilesViaCli(extraArgs: readonly string[]): string[] {
       expect(line.startsWith(FILE_LIST_PREFIX)).toBe(true);
       return line.slice(FILE_LIST_PREFIX.length);
     });
+}
+
+function listAllShardsViaCli(extraArgs: readonly string[]): Promise<string[][]> {
+  const tasks: Promise<string[]>[] = [];
+  for (let index = 1; index <= SHARD_COUNT; index += 1) {
+    tasks.push(listE2eFilesViaCli([`--shard=${String(index)}/${String(SHARD_COUNT)}`, ...extraArgs]));
+  }
+  return Promise.all(tasks);
 }
 
 function writeFakeGh(options: { readonly mode: "broken-log" | "http-404" }): string {
@@ -104,8 +116,11 @@ describe("vitest.config.ts 与 Vitest 5.1.1 CLI 接线", () => {
     expect(E2eDurationSequencer.prototype instanceof BaseSequencer).toBe(true);
   });
 
-  it("真实 vitest list --project e2e --shard=1..6 与无分片全量一致且遵循按用时分片", () => {
-    const allViaCli = listE2eFilesViaCli([]);
+  it("真实 vitest list --project e2e --shard=1..6 与无分片全量一致且遵循按用时分片", async () => {
+    const [allViaCli, actualShards] = await Promise.all([
+      listE2eFilesViaCli([]),
+      listAllShardsViaCli([]),
+    ]);
     const realFiles = collectRealE2eFiles();
     assertExactPartition(allViaCli, realFiles);
 
@@ -117,21 +132,14 @@ describe("vitest.config.ts 与 Vitest 5.1.1 CLI 接线", () => {
       REPO_ROOT,
     ).map((shard) => shard.map((item) => toPosixRelative(item.moduleId)));
 
-    const actualShards: string[][] = [];
-    for (let index = 1; index <= SHARD_COUNT; index += 1) {
-      actualShards.push(listE2eFilesViaCli([`--shard=${String(index)}/${String(SHARD_COUNT)}`]));
-    }
     assertExactPartition(actualShards.flat(), allViaCli);
     expect(actualShards).toEqual(expectedShards);
   });
 
-  it("真实 vitest list 只改文档子集 --shard=1..6 并集与子集一份不差、一份不重", () => {
+  it("真实 vitest list 只改文档子集 --shard=1..6 并集与子集一份不差、一份不重", async () => {
     const docFiles = listDocReadingE2eFiles();
     expect(docFiles.length).toBeGreaterThanOrEqual(SHARD_COUNT);
-    const actualShards: string[][] = [];
-    for (let index = 1; index <= SHARD_COUNT; index += 1) {
-      actualShards.push(listE2eFilesViaCli([`--shard=${String(index)}/${String(SHARD_COUNT)}`, ...docFiles]));
-    }
+    const actualShards = await listAllShardsViaCli(docFiles);
     expect(actualShards).toHaveLength(SHARD_COUNT);
     assertExactPartition(actualShards.flat(), docFiles);
   });
