@@ -27,8 +27,6 @@ import { DEFAULT_SERVICE_READY_TIMEOUT_MS, executeServiceCommand } from "../syst
 import { parseLingerOutput } from "../system-service/service-parsers.ts";
 import type { ServicePlatformAdapter } from "../system-service/service-platform.ts";
 
-export { findExecutableOnPath };
-
 const HC_PROBE_TIMEOUT_MS = 3_000;
 
 const GIT_FAST_PATH_POLICY: GitLauncherFastPathPolicy = {
