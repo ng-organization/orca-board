@@ -35,6 +35,7 @@ export const EMPTY_BOARD_STORE_SNAPSHOT = {
   unhandledAgentCount: 0,
   totalTerminalCount: 0,
   questionsSyncTrigger: 0,
+  inboxSyncTrigger: 0,
   latestVapidRotation: null,
   pushDeliveryAlerts: [],
 };

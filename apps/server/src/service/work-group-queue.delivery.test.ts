@@ -8,12 +8,14 @@ import {
   type RoleEntry,
   type WorkGroupRoleIdentity,
 } from "@orca-board/contract";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrSetTerminalLabelsParams } from "../adapters/herdr-types.ts";
+import { createNoopLogger } from "../adapters/logger.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import { FakeWorkGroupCore } from "../testing/work-group-core-test-fixture.ts";
 import { checkSetWorkGroupQueueAccess } from "./work-group-access.ts";
+import { connectInboxPush } from "./work-group-inbox-changes.ts";
 import { deliverWorkGroupReport } from "./work-group-inbox.ts";
 import { setWorkGroupQueueInDocs, updateLeadIssueLabels } from "./work-group-queue.ts";
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
@@ -203,6 +205,24 @@ describe("updateLeadIssueLabels and setWorkGroupQueueInDocs safeguards", () => {
     });
     expect(leadName).toBeUndefined();
     expect(seen).toEqual([{ terminal: "t1", labels: { "orca.ticket": "303" } }]);
+  });
+
+  it("notifies inbox listeners when only the queue tail changes", async () => {
+    const core = await setupQueuedCore([101, 102]);
+    const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+    const close = new AbortController();
+    tearDowns.push(() => { close.abort(); store.close(); });
+    const publishInboxChanged = vi.fn();
+    const client = makeClientWithLabels(core, () => Promise.resolve());
+    connectInboxPush({ herdrClient: client, eventBus: { publishInboxChanged }, logger: createNoopLogger() }, close.signal);
+
+    const result = await setWorkGroupQueueInDocs({
+      herdrClient: client, herdrDispatch: core.dispatch,
+      boardService: { listMachineStates: () => [] }, store, nowIso: NOW,
+    }, { groupId: GROUP_ID, issues: [101, 102, 103] });
+
+    expect(result).toMatchObject({ ok: true, output: { groupId: GROUP_ID, issueNumber: 101, issueQueue: [101, 102, 103] } });
+    expect(publishInboxChanged.mock.calls).toEqual([[PROJECT_ID, GROUP_ID]]);
   });
 });
 
