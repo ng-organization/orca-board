@@ -1,9 +1,9 @@
 // 验收测试：#1537 收下还没送的那句，中途出错也不丢、不谎报。假时钟；发话、写文档、读终端的失败由共享夹具注入。
 import {
-  DEFAULT_ORCHESTRATION_LIMITS, WorkGroupDocGroupIdSchema, WorkGroupInboxDocSchema, type Identity, type WorkGroupInboxEntry,
+  DEFAULT_ORCHESTRATION_LIMITS, ReportPayloadSchema, WorkGroupDocGroupIdSchema, WorkGroupInboxDocSchema, type Identity, type WorkGroupInboxEntry,
 } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
-import { GROUP_A, LEAD, askEntry, groupRole, runAsksCleanups, startAsksRig, type AsksRig, type Fields } from "../testing/work-group-asks-test-fixture.ts";
+import { GROUP_A, LEAD, askEntry, groupRole, runAsksCleanups, standalone, startAsksRig, type AsksRig, type Fields } from "../testing/work-group-asks-test-fixture.ts";
 import { createWorkGroupAnswerService, type WorkGroupAnswerService } from "./work-group-answer-service.ts";
 
 const OWNER: Identity = { kind: "owner" };
@@ -291,4 +291,69 @@ it.each([[10, "不到清旧的数"], [60, "超过清旧的数"]])("另有 %i 条
   await vi.advanceTimersByTimeAsync(10_000);
   expect(world.rig.textsTo("t5").filter((text) => text.includes(TEXT))).toHaveLength(0);
   expect(world.entry("t5#2").unsent).toMatchObject({ text: TEXT, reason: "question_changed" });
+});
+
+it("收下时写进去了、返回却出错，也没再点：到点照送，不会一直停在等着送", async () => {
+  const world = await startWorld();
+  let isReplyLost = true;
+  world.rig.beforeWrite = () => {
+    if (!isReplyLost) return;
+    isReplyLost = false;
+    world.rig.putInbox(GROUP_A, [askEntry(ID, { pending: { ...PENDING, acceptedAt: "2026-12-20T08:00:00.000Z", sendAt: "2026-12-20T08:00:10.000Z" } })]);
+    throw new Error("reply lost");
+  };
+  expect(await accept(world)).toMatchObject({ ok: false });
+  await vi.advanceTimersByTimeAsync(70_000);
+  expect(world.rig.textsTo("t5")).toHaveLength(1);
+  expect(world.entry().pending).toBeUndefined();
+});
+
+it.each(["撤回", "别人马上答"])("送到了、还没记成时%s：回已回答过，对方只收到一遍", async (action) => {
+  const world = await startWorld();
+  await accept(world);
+  world.rig.beforeWrite = () => { throw new Error("disk"); };
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(world.rig.textsTo("t5")).toHaveLength(1);
+  world.rig.beforeWrite = () => undefined;
+  const result = action === "撤回"
+    ? await world.service.undoAnswer(OWNER, TARGET)
+    : await world.service.answer(LEAD.identity, { entryId: ID, text: "负责人答" }, LEAD.boundAgentId);
+  expect(result).toMatchObject({ ok: true, output: { status: "already_answered", entry: { answer: { text: TEXT } } } });
+  await vi.advanceTimersByTimeAsync(70_000);
+  expect(world.rig.textsTo("t5")).toHaveLength(1);
+  expect(world.entry()).toMatchObject({ answer: { text: TEXT, via: "sent" } });
+});
+
+it("撤回期里调度把同一件又报一遍：返回里看不到还没送的那句", async () => {
+  const world = await startWorld();
+  const report = ReportPayloadSchema.parse({ kind: "decide", question: "Go?", options: ["A", "B"], recommendation: "A", reason: "r" });
+  const caller = standalone().identity;
+  const again = () => world.rig.workGroups().reportDispatch(caller, { from: "m1:t9", seq: 1, report });
+  const first = await again();
+  if (!first.ok) throw new Error(first.code);
+  const { id: entryId } = first.output.entry;
+  expect(await world.service.answer(OWNER, { entryId, groupId: "dispatch", text: TEXT, undoable: true })).toMatchObject({ ok: true, output: { status: "pending" } });
+  const second = await again();
+  expect(second).toMatchObject({ ok: true, output: { duplicate: true, entry: { id: entryId } } });
+  expect(JSON.stringify(second)).not.toContain(TEXT);
+});
+
+it("撤回写到一半就改口重答、旧的又到点：新的那句照样等满，等着时还能撤回", async () => {
+  const world = await startWorld();
+  await accept(world);
+  await vi.advanceTimersByTimeAsync(9_990);
+  let release = (): void => undefined;
+  world.rig.beforeWrite = () => new Promise<void>((resolve) => { release = resolve; });
+  const undoing = world.service.undoAnswer(OWNER, TARGET);
+  await vi.advanceTimersByTimeAsync(5);
+  const again = accept(world, { text: "改选 B" });
+  await vi.advanceTimersByTimeAsync(100);
+  world.rig.beforeWrite = () => undefined;
+  release();
+  expect(await undoing).toMatchObject({ ok: true, output: { status: "undone" } });
+  expect(await again).toMatchObject({ ok: true, output: { status: "pending", entry: { pending: { text: "改选 B" } } } });
+  await vi.advanceTimersByTimeAsync(9_000);
+  expect(world.rig.core.sends).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(world.rig.textsTo("t5")).toEqual([expect.stringContaining("改选 B")]);
 });
