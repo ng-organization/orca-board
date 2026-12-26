@@ -40,7 +40,10 @@ const EXPANDED_TEXT_PATTERNS: readonly RegExp[] = [
 ];
 
 function classifyFileMode(file: string): "text" | "source" | null {
-  if (TEXT_SCANNED_PATTERNS.some((pattern) => pattern.test(file))) return "text";
+  if (TEXT_SCANNED_PATTERNS.some((pattern) => pattern.test(file))) {
+    if (file.startsWith("packages/charters/") && isSourceCodeFile(file)) return "source";
+    return "text";
+  }
   if (EXPANDED_TEXT_PATTERNS.some((pattern) => pattern.test(file))) return "text";
   if (isSourceCodeFile(file) && !isTestFile(file) && !isTestFixtureOrHelperFile(file)) return "source";
   return null;
@@ -95,7 +98,6 @@ function scanTextFile(file: string, content: string): readonly FlaggedLine[] {
       allowDefaultDirs,
       allowLocalBin: adrFile,
       checkBarePython3: checkShellPython3,
-      checkEmbeddedJs: false,
     });
     allHits.push(...hits);
   }

@@ -12,14 +12,12 @@ describe("scanLineForHardcodedLocations", () => {
       scanLineForHardcodedLocations("运行 ~/.local/bin/orca serve", 1, {
         allowDefaultDirs: false,
         checkBarePython3: false,
-        checkEmbeddedJs: false,
       }),
     ).toEqual([]);
 
     const hits = scanLineForHardcodedLocations("运行 ~/.local/bin/orca-helper && ~/.local/bin/tool", 1, {
       allowDefaultDirs: false,
       checkBarePython3: false,
-      checkEmbeddedJs: false,
     });
     expect(hits.map((h) => [h.kind, h.raw, h.column])).toEqual([
       ["local-bin", "~/.local/bin/orca-helper", 4],
@@ -35,14 +33,12 @@ describe("scanLineForHardcodedLocations", () => {
       scanLineForHardcodedLocations('const DIRS = ["/opt/homebrew/bin", "/home/linuxbrew/.linuxbrew/bin"];', 1, {
         allowDefaultDirs: true,
         checkBarePython3: false,
-        checkEmbeddedJs: false,
       }),
     ).toEqual([]);
 
     const personal = scanLineForHardcodedLocations('const HOME_DIR = "/home/demo-user/bin";', 1, {
       allowDefaultDirs: true,
       checkBarePython3: false,
-      checkEmbeddedJs: false,
     });
     expect(personal).toHaveLength(1);
     expect(personal[0]?.kind).toBe("external-script");
@@ -52,7 +48,6 @@ describe("scanLineForHardcodedLocations", () => {
     const hits = scanLineForHardcodedLocations('dir = "/home/linuxbrew/.linuxbrew/bin"', 3, {
       allowDefaultDirs: false,
       checkBarePython3: false,
-      checkEmbeddedJs: false,
     });
     expect(hits).toHaveLength(1);
     expect(hits[0]?.kind).toBe("default-dir");
@@ -67,19 +62,30 @@ describe("scanLineForHardcodedLocations", () => {
     expect(hits.map((h) => [h.line, h.column, h.raw])).toEqual([[2, 1, "python3"]]);
   });
 
-  it("放行产品自己装的 ~/.local/bin/{orca,git,gh,orca-claude-statusline}，但拦前缀相似的名称", () => {
+  it("放行产品自己装的 ~/.local/bin/{orca,git,gh,orca-claude-statusline}，但拦前缀相似的名称和真实主目录绝对路径", () => {
     expect(
       scanLineForHardcodedLocations(
-        "运行 ~/.local/bin/orca ~/.local/bin/git ~/.local/bin/gh ~/.local/bin/orca-claude-statusline",
+        "运行 ~/.local/bin/orca $HOME/.local/bin/git ${HOME}/.local/bin/gh ~/.local/bin/orca-claude-statusline",
         1,
-        { allowDefaultDirs: false, checkBarePython3: false, checkEmbeddedJs: false },
+        { allowDefaultDirs: false, checkBarePython3: false },
       ),
     ).toEqual([]);
+
+    const absHits = scanLineForHardcodedLocations(
+      "运行 /home/demo-user/.local/bin/git /Users/demo-user/.local/bin/gh /home/demo-user/.local/bin/orca-claude-statusline",
+      1,
+      { allowDefaultDirs: false, checkBarePython3: false },
+    );
+    expect(absHits.map((h) => [h.kind, h.raw])).toEqual([
+      ["external-script", "/home/demo-user/.local/bin/git"],
+      ["external-script", "/Users/demo-user/.local/bin/gh"],
+      ["external-script", "/home/demo-user/.local/bin/orca-claude-statusline"],
+    ]);
 
     const hits = scanLineForHardcodedLocations(
       "运行 ~/.local/bin/git-custom && ~/.local/bin/gh-helper && ~/.local/bin/orca-claude-statusline-extra",
       1,
-      { allowDefaultDirs: false, checkBarePython3: false, checkEmbeddedJs: false },
+      { allowDefaultDirs: false, checkBarePython3: false },
     );
     expect(hits.map((h) => [h.kind, h.raw])).toEqual([
       ["local-bin", "~/.local/bin/git-custom"],
@@ -88,16 +94,22 @@ describe("scanLineForHardcodedLocations", () => {
     ]);
   });
 
-  it("非 charters/docs 的 *-fixture.ts 与 *-helper.ts 放行，packages/charters/ 夹具仍拦", async () => {
+  it("非 charters/docs 的测试辅助文件名放行，普通 -helper.ts 和 packages/charters/ 夹具仍拦", async () => {
     const { source } = createMemorySource({
       files: {
         "apps/server/src/sample-test-fixture.ts": 'export const DIR = "/home/demo-user/work";\n',
         "apps/cli/src/sample.acceptance-helper.ts": 'export const BIN = ["python3", "-V"];\n',
+        "apps/cli/src/sample.e2e-helper.ts": 'export const BIN = ["python3", "-V"];\n',
+        "apps/cli/src/sample-test-helper.ts": 'export const BIN = ["python3", "-V"];\n',
+        "apps/cli/src/askpass-helper.ts": 'export const BIN = "/opt/homebrew/bin/tool";\n',
         "packages/charters/src/sample-test-fixture.ts": 'export const DIR = "/home/demo-user/work";\n',
       },
     });
     const result = await runCheck(source);
-    expect(result.violations.map((v) => v.file)).toEqual(["packages/charters/src/sample-test-fixture.ts"]);
+    expect(result.violations.map((v) => v.file)).toEqual([
+      "apps/cli/src/askpass-helper.ts",
+      "packages/charters/src/sample-test-fixture.ts",
+    ]);
   });
 
   it("docs/adr/ 放行默认目录和 ~/.local/bin，但仍拦真实个人主目录", async () => {
@@ -117,7 +129,6 @@ describe("scanLineForHardcodedLocations", () => {
     const hits = scanLineForHardcodedLocations('PATH="/usr/bin:/bin:/usr/sbin:/sbin"', 1, {
       allowDefaultDirs: false,
       checkBarePython3: false,
-      checkEmbeddedJs: false,
     });
     expect(hits).toEqual([]);
   });

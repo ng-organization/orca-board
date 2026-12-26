@@ -90,7 +90,7 @@ export const REMOTE_READ_PY = [
   "   sys.stdout.buffer.write(b);rem-=len(b)",
 ].join("\n");
 
-export const REMOTE_SHELL_DRIVER =
+export const REMOTE_SHELL_DRIVER = (
   [
     "",
     "if command -v python3 >/dev/null 2>&1; then", // STOPGAP(#1706)
@@ -130,7 +130,7 @@ printf 'OK %s %s %s %s\\n' "$ino" "$sz" "$mt" "$off"
 if [ "$maxb" -gt 0 ] && [ "$off" -lt "$sz" ]; then
   tail -c +$(( off + 1 )) "$p" | head -c "$maxb"
 fi
-`.trim();
+`).trim();
 
 interface ParsedRemotePayload {
   readonly exists: boolean;

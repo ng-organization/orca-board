@@ -26,7 +26,7 @@ export interface ExternalPathHit {
 const HOME_STAND_IN = "/~";
 const STAND_IN_OPTIONS = { env: { HOME: HOME_STAND_IN } } as const;
 
-/** 产品自己装进 ~/.local/bin/ 的命令名，精确匹配放行。 */
+/** 产品自己装进 ~/.local/bin/ 的命令名，精确匹配放行（其中 git/gh/orca-claude-statusline 仅放行 ~/ 与 $HOME/ 写法）。 */
 export const ALLOWED_LOCAL_BIN_NAMES: ReadonlySet<string> = new Set([
   LAUNCHER_BIN_NAME,
   GIT_SHIM_BIN_NAME,
@@ -34,11 +34,18 @@ export const ALLOWED_LOCAL_BIN_NAMES: ReadonlySet<string> = new Set([
   CLAUDE_STATUSLINE_WRAPPER_BIN_NAME,
 ]);
 
-/** 放行名单：产品自己装的东西。以 / 结尾的放行整个目录，否则只放行这一个文件。 */
-const ALLOWED_LOCATIONS: readonly string[] = [
+/** 即使写成 /home/<账号>/ 或 /Users/<账号>/ 也放行的位置（#1208 原有口径）。 */
+const ALLOWED_ABSOLUTE_HOME_LOCATIONS: readonly string[] = [
   `${resolveShimsInstallDir(STAND_IN_OPTIONS)}/`,
-  ...[...ALLOWED_LOCAL_BIN_NAMES].map((name) => `${HOME_STAND_IN}/.local/bin/${name}`),
+  `${HOME_STAND_IN}/.local/bin/${LAUNCHER_BIN_NAME}`,
 ];
+
+/** 仅在 ~/、$HOME/、${HOME}/ 相对家目录写法下放行的位置；真实个人主目录绝对路径仍照拦。 */
+const ALLOWED_HOME_VAR_LOCATIONS: readonly string[] = [
+  GIT_SHIM_BIN_NAME,
+  GH_SHIM_BIN_NAME,
+  CLAUDE_STATUSLINE_WRAPPER_BIN_NAME,
+].map((name) => `${HOME_STAND_IN}/.local/bin/${name}`);
 
 const XDG_BASES: ReadonlyMap<string, string> = new Map([
   ["CACHE", resolveXdgCacheHome(STAND_IN_OPTIONS)],
@@ -78,13 +85,19 @@ function resolveBaseDir(groups: Readonly<Record<string, string | undefined>>): s
   return XDG_BASES.get(xdgName) ?? `${HOME_STAND_IN}/XDG_${xdgName}_HOME`;
 }
 
-function isAllowed(baseDir: string, body: string): boolean {
+function matchesAnyLocation(normalized: string, locations: readonly string[]): boolean {
+  return locations.some((location) =>
+    location.endsWith("/") ? normalized.startsWith(location) : normalized === location,
+  );
+}
+
+function isAllowed(baseDir: string, body: string, isAbsoluteHome: boolean): boolean {
   // {a,../b} 展开后会往外跳，按字面化 .. 化不对，不放行。
   if (/\{[^{}]*\.\.[^{}]*\}/u.test(body)) return false;
   const normalized = posix.normalize(`${baseDir}/${body}`);
-  return ALLOWED_LOCATIONS.some((location) =>
-    location.endsWith("/") ? normalized.startsWith(location) : normalized === location,
-  );
+  if (matchesAnyLocation(normalized, ALLOWED_ABSOLUTE_HOME_LOCATIONS)) return true;
+  if (isAbsoluteHome) return false;
+  return matchesAnyLocation(normalized, ALLOWED_HOME_VAR_LOCATIONS);
 }
 
 function readPathBody(line: string, start: number): string {
@@ -107,10 +120,11 @@ export function findExternalScriptPaths(line: string): readonly ExternalPathHit[
     if (match.index < resumeAt) continue;
     const groups = match.groups ?? {};
     const bodyStart = match.index + match[0].length;
-    const reported = cutReportedBody(readPathBody(line, bodyStart), groups["absolute"] !== undefined);
+    const isAbsoluteHome = groups["absolute"] !== undefined;
+    const reported = cutReportedBody(readPathBody(line, bodyStart), isAbsoluteHome);
     if (reported === null) continue;
     resumeAt = bodyStart + reported.length;
-    if (isAllowed(resolveBaseDir(groups), reported)) continue;
+    if (isAllowed(resolveBaseDir(groups), reported, isAbsoluteHome)) continue;
     hits.push({ column: match.index + 1, path: line.slice(match.index, resumeAt) });
   }
   return hits;

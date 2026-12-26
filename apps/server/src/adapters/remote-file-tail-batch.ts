@@ -57,7 +57,7 @@ const BATCH_PY = [
   "out.write(b'END\\n')",
 ].join("\n");
 
-const BATCH_SHELL_DRIVER =
+const BATCH_SHELL_DRIVER = (
   [
     "",
     "if command -v python3 >/dev/null 2>&1; then", // STOPGAP(#1706)
@@ -82,7 +82,7 @@ while read -r cap known && IFS= read -r p; do
   fi
 done
 echo END
-`.trim();
+`).trim();
 
 function encodeRequests(requests: readonly TailBatchRequest[], maxTailBytes: number): string {
   const lines = requests.map(({ filePath, wantTail, tailBytes, known }) => {
