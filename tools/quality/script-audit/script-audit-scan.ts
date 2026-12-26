@@ -50,7 +50,6 @@ function countNewlineBytes(chunk: Buffer): number {
   return count;
 }
 
-/** 边读边算，不把整个文件放进内存（.ts 也可能是很大的视频）。 */
 async function summarizeScript(path: string, handle: FileHandle): Promise<ScannedScript> {
   const hash = createHash("sha256");
   let newlines = 0;

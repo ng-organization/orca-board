@@ -50,7 +50,6 @@ async function loadRepoEslintConfig(repoRoot: string): Promise<Linter.Config[]> 
 
 async function listLintableRepoFiles(repoRoot: string): Promise<string[]> {
   const candidates = collectCandidateFiles(repoRoot).sort(compareCodeUnitOrder);
-  // 保持 overrideConfigFile: true + baseConfig 以满足 orca/no-unbounded-test-compile（本函数只算配置、不起类型服务）。
   const baseConfig = await loadRepoEslintConfig(repoRoot);
   const eslint = new ESLint({ cwd: repoRoot, overrideConfigFile: true, baseConfig });
   const lintable: string[] = [];

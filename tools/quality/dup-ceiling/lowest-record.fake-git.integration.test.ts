@@ -169,7 +169,6 @@ it("子进程异步触发 error 事件时撤掉 SIGINT、SIGTERM、SIGHUP 监听
   expect(listenerCounts()).toEqual(before);
 });
 
-// 只有 macOS 上挡得住：一组进程都退了、还没收尸时，那边给整组发信号报 EPERM；Linux 不报错，这条在那边总是绿的。
 it("到点那一刻 git 刚好自己退了：照样当超时返回，不抛错", async () => {
   await writeExecutableScript(join(dir, "git"), `#!/bin/sh\necho $$ > '${dir}/git-pid'\n`);
   putFakeGitFirst();
