@@ -85,6 +85,7 @@ it.each([1, 3])("送到了、记的时候连着 %i 次写不进：最后写成�
   expect(world.entry().unsent, "对方已经收到了").toBeUndefined();
   await vi.advanceTimersByTimeAsync(240_000);
   expect(world.entry()).toMatchObject({ answer: { text: TEXT, via: "sent" } });
+  expect(world.rig.textsTo("t5"), "再试只补记，不许再送").toHaveLength(1);
   expect([world.entry().pending, world.entry().unsent]).toEqual([undefined, undefined]);
 });
 
@@ -356,4 +357,26 @@ it("撤回写到一半就改口重答、旧的又到点：新的那句照样等�
   expect(world.rig.core.sends).toHaveLength(0);
   await vi.advanceTimersByTimeAsync(1_000);
   expect(world.rig.textsTo("t5")).toEqual([expect.stringContaining("改选 B")]);
+});
+
+it("送到了、一直记不进去时撤回：报错，不说撤掉了；记得进去以后写成已回答，对方只收到一遍", async () => {
+  const world = await startWorld();
+  await accept(world);
+  world.rig.beforeWrite = () => { throw new Error("disk"); };
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(await world.service.undoAnswer(OWNER, TARGET)).toMatchObject({ ok: false, code: "BACKEND_UNAVAILABLE" });
+  world.rig.beforeWrite = () => undefined;
+  await vi.advanceTimersByTimeAsync(70_000);
+  expect(world.entry()).toMatchObject({ answer: { text: TEXT, via: "sent" } });
+  expect(world.rig.textsTo("t5")).toHaveLength(1);
+});
+
+it("计时是照旧的那份排的、文档里已经换成晚些才送的：到新的时间才送，不提前也不漏", async () => {
+  const world = await startWorld([askEntry(ID, { pending: { ...PENDING, sendAt: "2026-12-20T08:00:02.000Z" } })]);
+  await world.service.start();
+  world.rig.putInbox(GROUP_A, [askEntry(ID, { pending: { ...PENDING, sendAt: "2026-12-20T08:00:10.000Z" } })]);
+  await vi.advanceTimersByTimeAsync(9_000);
+  expect(world.rig.core.sends).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(world.rig.textsTo("t5")).toHaveLength(1);
 });
