@@ -14,10 +14,14 @@ import {
   writeBrowserStorageItem,
 } from "../../shared/shell/safe-storage.ts";
 import type { WorkspaceSelection } from "./use-sidebar-workspace.ts";
+import {
+  evaluateReloadGuard,
+  markVersionReloadGuardConnected,
+  readVersionReloadGuard,
+  writeVersionReloadGuard,
+} from "./version-reload-guard.ts";
 
 const LAST_SELECTION_STORAGE_KEY = "orca-board.last-selection";
-const RELOAD_GUARD_KEY = "orca-board.version-reload-attempted";
-const NO_VERSION_SENTINEL = "__no_version__";
 const HEALTH_VERSION_TIMEOUT_MS = 3_000;
 
 type VersionMismatchStatus = "reloading" | "held_by_draft" | "reload_blocked";
@@ -167,49 +171,6 @@ async function fetchContractVersionFromHealth(
   }
 }
 
-const CONNECTED_GUARD_PREFIX = "connected:";
-const PENDING_GUARD_PREFIX = "pending:";
-
-interface ReloadGuardRecord {
-  readonly version: string;
-  readonly connected: boolean;
-}
-
-function parseReloadGuard(raw: string | null): ReloadGuardRecord | null {
-  if (raw === null || raw.length === 0) return null;
-  if (raw.startsWith(CONNECTED_GUARD_PREFIX)) {
-    const version = raw.slice(CONNECTED_GUARD_PREFIX.length);
-    return version.length > 0 ? { version, connected: true } : null;
-  }
-  if (raw.startsWith(PENDING_GUARD_PREFIX)) {
-    const version = raw.slice(PENDING_GUARD_PREFIX.length);
-    return version.length > 0 ? { version, connected: false } : null;
-  }
-  return { version: raw, connected: false };
-}
-
-function writeReloadGuard(record: ReloadGuardRecord): boolean {
-  const prefix = record.connected ? CONNECTED_GUARD_PREFIX : PENDING_GUARD_PREFIX;
-  return writeBrowserStorageItem("session", RELOAD_GUARD_KEY, `${prefix}${record.version}`);
-}
-
-function markVersionReloadGuardConnected(): void {
-  const guard = parseReloadGuard(readBrowserStorageItem("session", RELOAD_GUARD_KEY));
-  if (guard === null || guard.connected) return;
-  writeReloadGuard({ version: guard.version, connected: true });
-}
-
-function shouldBlockReload(
-  previousGuard: ReloadGuardRecord | null,
-  serverVersion: string | null,
-): string | null {
-  if (previousGuard === null) return null;
-  if (serverVersion === null) {
-    return previousGuard.connected ? null : "no_version_after_reload_attempted";
-  }
-  return previousGuard.version === serverVersion ? "same_version_reload_attempted" : null;
-}
-
 async function fetchContractVersionWithTimeout(
   fetchHealth: () => Promise<Response>,
 ): Promise<HealthVersionResult> {
@@ -240,13 +201,11 @@ async function attemptVersionMismatchReload(params: {
   const healthRes = await fetchContractVersionWithTimeout(params.fetchHealth);
   if (params.shouldHold()) return { kind: "held" };
   const serverVersion = healthRes.ok ? healthRes.value : null;
-  const previousGuard = parseReloadGuard(readBrowserStorageItem("session", RELOAD_GUARD_KEY));
-  const blockReason = shouldBlockReload(previousGuard, serverVersion);
-  if (blockReason !== null) {
-    return { kind: "blocked", reason: blockReason };
+  const decision = evaluateReloadGuard(readVersionReloadGuard(), serverVersion);
+  if (decision.kind === "block") {
+    return { kind: "blocked", reason: decision.reason };
   }
-  const guardToken = serverVersion ?? NO_VERSION_SENTINEL;
-  if (!writeReloadGuard({ version: guardToken, connected: false }) && !params.wasConnected) {
+  if (!writeVersionReloadGuard(decision.nextGuard) && !params.wasConnected) {
     return { kind: "blocked", reason: "guard_not_stored" };
   }
   params.onReload();
