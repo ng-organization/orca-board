@@ -54,6 +54,7 @@ interface PinRequest {
 afterEach(() => {
   cleanup();
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
+  globalThis.sessionStorage.clear();
 });
 
 function buildProjectJson(projectId: string, projectName: string, specs: readonly TermSpec[]) {
