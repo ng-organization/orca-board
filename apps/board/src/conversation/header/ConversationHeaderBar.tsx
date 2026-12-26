@@ -23,6 +23,7 @@ import { ConversationRenameDialog } from "./ConversationRenameDialog.tsx";
 import {
   HeaderStatusGroup,
   HeaderWaitingOrAnomalyMeta,
+  resolveHeaderWaitingOrAnomaly,
 } from "./HeaderWaitingAnomalyMeta.tsx";
 
 export interface ViewingPreviousSessionHeaderInfo {
@@ -50,7 +51,7 @@ export interface ConversationHeaderBarProps {
   readonly onQuotaDetailsOpen?: () => void;
 }
 
-const META_SEP_CLASS = "shrink-0 font-latin text-tree-guide select-none";
+const META_SEP_CLASS = "inline-flex shrink-0 items-center justify-center font-latin leading-none text-tree-guide select-none";
 
 function HeaderBackButton(props: { readonly label: LocalizedText; readonly onClick: () => void }): ReactElement {
   return (
@@ -102,56 +103,79 @@ function SubpageSubtitleRow(props: {
   );
 }
 
-function ConversationHeaderSubtitle(props: {
-  readonly locale: Locale; readonly agent: AgentSummary; readonly displayName: string;
-  readonly telemetry: ConversationTelemetry | null; readonly isDisconnected: boolean; readonly dotPaused: boolean;
-}): ReactElement {
-  const { locale, agent, displayName, telemetry, isDisconnected, dotPaused } = props;
+function resolveSubtitleParts(
+  locale: Locale,
+  agent: AgentSummary,
+  displayName: string,
+  telemetry: ConversationTelemetry | null,
+) {
   const { roleLabel, hideRoleTag } = resolveTreeRowLabels(locale, agent.roleLabel, null, true, displayName);
   const role = roleLabel !== null && roleLabel.length > 0 ? roleLabel : null;
   const roleText = role !== null ? t(locale, "board.terminal_role_tag", { value: role }) : null;
   const rawMachineLabel = agent.machineLabel?.trim() ?? "";
-  const machineLabel = rawMachineLabel.length > 0 ? rawMachineLabel : null;
-  const separator = t(locale, "conversation.header_meta_separator");
+  const machineLabel = agent.machineCode !== "m1" && rawMachineLabel.length > 0 ? rawMachineLabel : null;
   const rawShortModel = telemetry?.modelShortName?.trim() ?? "";
   const modelShortName = rawShortModel.length > 0 ? rawShortModel : null;
-  const effort = modelShortName !== null ? (telemetry?.effort ?? null) : null;
+  return {
+    role,
+    hideRoleTag,
+    visibleRoleText: !hideRoleTag ? roleText : null,
+    machineLabel,
+    modelShortName,
+    effort: modelShortName !== null ? (telemetry?.effort ?? null) : null,
+  };
+}
+
+function ConversationHeaderSubtitle(props: {
+  readonly locale: Locale; readonly agent: AgentSummary; readonly displayName: string;
+  readonly telemetry: ConversationTelemetry | null; readonly isDisconnected: boolean;
+  readonly dotPaused: boolean; readonly referenceNowMs: number | undefined;
+}): ReactElement {
+  const { locale, agent, displayName, telemetry, isDisconnected, dotPaused, referenceNowMs } = props;
+  const parts = resolveSubtitleParts(locale, agent, displayName, telemetry);
+  const separator = t(locale, "conversation.header_meta_separator");
+  const replacementMeta = resolveHeaderWaitingOrAnomaly(locale, agent, agent.anomaly ?? null, isDisconnected, referenceNowMs);
+  const hasMobileBeforeModel = parts.visibleRoleText !== null || parts.machineLabel !== null;
+  const hasMobileBeforeStatus = hasMobileBeforeModel || parts.modelShortName !== null;
+  const desktopOnlySepClass = mergeClassNames(META_SEP_CLASS, "hidden lg:inline-flex");
 
   return (
     <div
       data-testid="conversation-header-meta"
-      className="flex min-w-0 items-center gap-0.5 overflow-hidden text-compact leading-tight whitespace-nowrap text-text-muted lg:gap-1.5 lg:text-caption"
+      className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-compact leading-tight whitespace-nowrap text-text-muted lg:flex-nowrap lg:gap-1.5 lg:text-caption"
     >
-      {role !== null && hideRoleTag ? <span className="sr-only">{t(locale, "board.terminal_role_aria", { value: role })}</span> : null}
-      {roleText !== null && !hideRoleTag ? (
-        <>
-          <span title={roleText} className={isLongRoleLabel(roleText) ? "meta-role-long truncate" : "shrink-0"}>{roleText}</span>
-          <span className={META_SEP_CLASS}>{separator}</span>
-        </>
+      {parts.role !== null && parts.hideRoleTag ? <span className="sr-only">{t(locale, "board.terminal_role_aria", { value: parts.role })}</span> : null}
+      {parts.visibleRoleText !== null ? (
+        <span title={parts.visibleRoleText} className={isLongRoleLabel(parts.visibleRoleText) ? "meta-role-long truncate" : "shrink-0"}>{parts.visibleRoleText}</span>
       ) : null}
-      {machineLabel !== null ? (
+      {parts.machineLabel !== null ? (
         <>
-          <span data-testid="conversation-header-machine" title={t(locale, "board.machine_label", { label: machineLabel })} className="min-w-0 shrink truncate">
-            {t(locale, "board.machine_label", { label: machineLabel })}
+          {parts.visibleRoleText !== null ? <span className={META_SEP_CLASS}>{separator}</span> : null}
+          <span data-testid="conversation-header-machine" title={t(locale, "board.machine_label", { label: parts.machineLabel })} className="min-w-12 max-w-full shrink truncate">
+            {t(locale, "board.machine_label", { label: parts.machineLabel })}
           </span>
-          <span className={META_SEP_CLASS}>{separator}</span>
         </>
       ) : null}
-      <span className="min-w-0 shrink truncate">{formatProviderLabel(locale, agent.provider)}</span>
-      {modelShortName !== null ? (
+      {hasMobileBeforeModel ? <span className={desktopOnlySepClass}>{separator}</span> : null}
+      <span className="hidden min-w-0 shrink truncate lg:inline">{formatProviderLabel(locale, agent.provider)}</span>
+      {parts.modelShortName !== null ? (
+        <>
+          <span className={hasMobileBeforeModel ? META_SEP_CLASS : desktopOnlySepClass}>{separator}</span>
+          <span className="shrink-0 tracking-tight text-text-secondary">{t(locale, "conversation.raw_text", { text: parts.modelShortName })}</span>
+        </>
+      ) : null}
+      {parts.effort !== null ? (
         <>
           <span className={META_SEP_CLASS}>{separator}</span>
-          <span className="shrink-0 tracking-tight text-text-secondary">{t(locale, "conversation.raw_text", { text: modelShortName })}</span>
+          <span className="shrink-0 text-text-secondary">{formatReasoningEffortLabel(locale, parts.effort)}</span>
         </>
       ) : null}
-      {effort !== null ? (
-        <>
-          <span className={META_SEP_CLASS}>{separator}</span>
-          <span className="shrink-0 text-text-secondary">{formatReasoningEffortLabel(locale, effort)}</span>
-        </>
-      ) : null}
-      <span className={META_SEP_CLASS}>{separator}</span>
-      <HeaderStatusGroup locale={locale} agent={agent} isDisconnected={isDisconnected} dotPaused={dotPaused} />
+      <span className={hasMobileBeforeStatus ? META_SEP_CLASS : desktopOnlySepClass}>{separator}</span>
+      {replacementMeta !== null ? (
+        <HeaderWaitingOrAnomalyMeta meta={replacementMeta} />
+      ) : (
+        <HeaderStatusGroup locale={locale} agent={agent} isDisconnected={isDisconnected} dotPaused={dotPaused} />
+      )}
     </div>
   );
 }
@@ -227,16 +251,11 @@ function resolveHeaderChrome(props: ConversationHeaderBarProps, displayName: str
     leftControl: <MobileDrawerTrigger locale={locale} />,
     subtitle: agent !== null
       ? (
-        <div className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap">
-          <ConversationHeaderSubtitle
-            locale={locale} agent={agent} displayName={displayName}
-            telemetry={props.telemetry ?? null} isDisconnected={isDisconnected} dotPaused={anomaly !== null}
-          />
-          <HeaderWaitingOrAnomalyMeta
-            locale={locale} agent={agent} anomaly={anomaly} isDisconnected={isDisconnected}
-            referenceNowMs={props.referenceNowMs}
-          />
-        </div>
+        <ConversationHeaderSubtitle
+          locale={locale} agent={agent} displayName={displayName}
+          telemetry={props.telemetry ?? null} isDisconnected={isDisconnected}
+          dotPaused={anomaly !== null} referenceNowMs={props.referenceNowMs}
+        />
       )
       : null,
     showMenu: true,
