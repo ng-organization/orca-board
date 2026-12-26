@@ -8,9 +8,9 @@ import { build as viteBuild } from "vite";
 import { assertSafeOwnedRuntimeDir, cleanSafeOwnedRuntimeDir, ensureSafeOwnedRuntimeDir, stopHerdrCoreSession } from "./real-verify-hc.ts";
 import {
   PORT_RELEASE_TIMEOUT_MS, TERMINATE_GRACE_MS, describeStillThere, findDirectChildPid, formatListedInstanceLine,
-  instanceRecordPath, judgeInstancePresence, listVerifyInstances, readOwnInstanceRecord, readProcessStartTime,
-  removeInstanceRecord, stopRecordedInstanceProcesses, sweepStaleInstances, waitForInstanceGone,
-  withDiscoveredServerPid, writeInstanceRecord, type InstanceRecord,
+  instanceRecordPath, isPortListening, judgeInstancePresence, listVerifyInstances, readOwnInstanceRecord,
+  readProcessStartTime, removeInstanceRecord, stopRecordedInstanceProcesses, sweepStaleInstances,
+  waitForInstanceGone, withDiscoveredServerPid, writeInstanceRecord, type InstanceRecord,
 } from "./real-verify-instances.ts";
 import { buildBoardUnlessFresh } from "./real-verify-board-build.ts";
 import { VERIFY_CACHE_SUBDIR, planRealVerifyRun, type RealVerifyPlan } from "./real-verify-plan.ts";
@@ -274,11 +274,9 @@ async function finishTrackedServe(plan: RealVerifyPlan): Promise<boolean> {
   return true;
 }
 
-/** Sweeps what earlier runs left behind, says which instance this is, and builds its board. */
+/** Sweeps what earlier runs left behind and builds its board. */
 async function prepareRun(plan: RealVerifyPlan): Promise<void> {
   await sweepStaleInstances(plan.verifyRoot, { excludeInstanceName: plan.instanceName, env: plan.verifyEnv });
-  process.stderr.write(`[verify:real] instance=${plan.instanceName} dir=${plan.instanceDir} port=${String(plan.port)} service=${plan.serviceName} session=${plan.hcSession}\n`);
-  writeIgnoredHcSessionNotice(plan);
   if (plan.buildsBoard) await buildBoardIntoInstance(plan);
 }
 
@@ -286,6 +284,10 @@ async function runTrackedServe(plan: RealVerifyPlan): Promise<number> {
   const before = await judgeInstancePresence(plan.instanceDir);
   if (before.state !== "gone") {
     process.stderr.write(`[verify:real] ${describeStillThere(plan.instanceName, before)}; not starting another serve over its record "${instanceRecordPath(plan.instanceDir)}". Run --clean --instance ${plan.instanceName} first\n`);
+    return 1;
+  }
+  if (plan.port > 0 && (await isPortListening(plan.port))) {
+    process.stderr.write(`[verify:real] port ${String(plan.port)} is already listening; not starting serve for instance ${plan.instanceName} or writing its record "${instanceRecordPath(plan.instanceDir)}"\n`);
     return 1;
   }
   const startedAt = new Date().toISOString();
@@ -333,6 +335,8 @@ async function runRealVerifyCli(
     const ensured = await ensureSafeOwnedRuntimeDir(plan.ownedRuntimeDir);
     if (!ensured.ok) { process.stderr.write(`${ensured.reason}\n`); return 1; }
   }
+  process.stderr.write(`[verify:real] instance=${plan.instanceName} dir=${plan.instanceDir} port=${String(plan.port)} service=${plan.serviceName} session=${plan.hcSession}\n`);
+  writeIgnoredHcSessionNotice(plan);
   if (isForegroundServe(plan.orcaArgs)) return runTrackedServe(plan);
   await prepareRun(plan);
   return spawnOrcaCli(plan.orcaArgs, plan.verifyEnv);

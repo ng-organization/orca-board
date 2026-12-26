@@ -128,7 +128,7 @@ function defaultSignalPid(pid: number, signal: NodeJS.Signals): boolean {
   }
 }
 
-function isPortListening(port: number): Promise<boolean> {
+export function isPortListening(port: number): Promise<boolean> {
   return new Promise<boolean>((resolvePromise) => {
     const socket = connect({ host: "127.0.0.1", port });
     const finish = (open: boolean): void => {
@@ -517,6 +517,7 @@ interface SweepSingleContext {
   readonly cleanRuntimeDir: NonNullable<InstanceDeps["cleanRuntimeDir"]>;
   readonly waitMs: (ms: number) => Promise<void>;
   readonly writeStderr: (line: string) => void;
+  readonly discoverServerPid: (record: InstanceRecord) => InstanceRecord;
 }
 
 /** Non-null when the sweep must not stop anything: the entry that wrote the record still runs it, or may. */
@@ -542,7 +543,7 @@ async function sweepSingleEntry(name: string, ctx: SweepSingleContext): Promise<
   const { record } = own;
   const held = heldByItsEntry(name, record, ctx);
   if (held !== null) return held;
-  const term = await terminateProcessTree(record, ctx);
+  const term = await terminateProcessTree(ctx.discoverServerPid(record), ctx);
   if (!term.ok) {
     const summary = term.failures.map((f) => `${f.role} pid=${String(f.pid)} (${f.reason})`).join("; ");
     ctx.writeStderr(`[verify:real] stale sweep could not stop recorded process(es) for ${name}: ${summary}\n`);
@@ -578,6 +579,10 @@ export async function sweepStaleInstances(
 ): Promise<StaleSweepResult> {
   const realRoot = await readRealVerifyRoot(verifyRoot);
   if (realRoot === null) return { removedInstances: [], skippedInstances: [], failedInstances: [] };
+  const hasFakeProcessProbe =
+    options.deps?.checkPidAlive !== undefined ||
+    options.deps?.checkProcessMatches !== undefined ||
+    options.deps?.inspectProcess !== undefined;
   const ctx: SweepSingleContext = {
     verifyRoot, realRoot, baseEnv: options.env,
     nowMs: options.deps?.nowMs ?? Date.now,
@@ -590,6 +595,7 @@ export async function sweepStaleInstances(
     cleanRuntimeDir: options.deps?.cleanRuntimeDir ?? cleanSafeOwnedRuntimeDir,
     waitMs: options.deps?.waitMs ?? defaultWaitMs,
     writeStderr: options.deps?.writeStderr ?? ((line) => { process.stderr.write(line); }),
+    discoverServerPid: hasFakeProcessProbe ? (record) => record : withDiscoveredServerPid,
   };
   const removedInstances: string[] = [];
   const skippedInstances: string[] = [];
