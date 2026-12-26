@@ -354,3 +354,16 @@ it("#1776 3 后端进程号一直没记上、CLI 先没了而后端还占着端�
   await vi.waitFor(() => { expect(running(fg.entry)).toBe(false); }, READY);
   expect(await dishonestParts(await clean(sb, "never-found"), fg)).toEqual([]);
 });
+
+it("#1776 1 入口没了、后端号没记上而 CLI 还在，起过兄弟实例以后，--clean 照样收得掉后端", async () => {
+  const sb = await sandbox();
+  const fg = await serve(sb, "half-swept", { ignoreTerm: true });
+  await serverRecorded(fg);
+  const record = await readFile(fg.recordFile, "utf8");
+  kill(fg.entry);
+  await writeFile(fg.recordFile, record.replace(/"serverPid": \d+/u, '"serverPid": null'), "utf8");
+  await runEntry(sb, ["--instance", "neighbour", "--version"]);
+  const run = await clean(sb, "half-swept");
+  expect(await liveness(fg), `${run.stdout}\n${run.stderr}`).toEqual(ALL_GONE);
+  expect(await dishonestParts(run, fg)).toEqual([]);
+});
