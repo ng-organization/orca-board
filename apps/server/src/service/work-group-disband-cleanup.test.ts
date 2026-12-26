@@ -105,6 +105,45 @@ describe("解散收登记的工作目录", () => {
   });
 });
 
+describe("解散收登记的工作目录：没有自己 PR 的分支也按内容比主干 (#1957)", () => {
+  const OTHER = "b".repeat(40);
+  const NO_PR = {
+    gh: fakeHcExecResult({ stdout: "[]" }),
+    "merge-base": fakeHcExecResult({ code: 1 }),
+  };
+
+  it("没有 PR、提交已变基进主干（git cherry 全是 -）→ 工作目录收掉", async () => {
+    const { steps, deps } = fakeMachine({ ...NO_PR, cherry: fakeHcExecResult({ stdout: `- ${OTHER}\n- ${SHA}\n` }) });
+    expect(await removeDisbandedWorktree(deps, { ...TREE, force: false })).toEqual({ status: "removed" });
+    expect(steps).toEqual(["worktree remove -- /srv/wt/one"]);
+  });
+
+  it("没有 PR、多一个主干里没有的提交（git cherry 有一行 +）→ 不收，说明原因", async () => {
+    const { steps, deps } = fakeMachine({ ...NO_PR, cherry: fakeHcExecResult({ stdout: `- ${OTHER}\n+ ${SHA}\n` }) });
+    const outcome = await removeDisbandedWorktree(deps, { ...TREE, force: false });
+    expect(outcome.status).toBe("unmerged_preserved");
+    expect(outcome.detail).toContain("the registered branch is not merged");
+    expect(outcome.detail).toContain("feat/1");
+    expect(steps).toEqual([]);
+  });
+
+  it("没有 PR、git cherry 失败 → 不收", async () => {
+    const { steps, deps } = fakeMachine({ ...NO_PR, cherry: fakeHcExecResult({ code: 128, stderr: "unknown revision" }) });
+    const outcome = await removeDisbandedWorktree(deps, { ...TREE, force: false });
+    expect(outcome.status).not.toBe("removed");
+    expect(steps).toEqual([]);
+  });
+
+  it.each([
+    { when: "目录里有没提交的改动", extra: { status: fakeHcExecResult({ stdout: "?? new.md\n" }) }, status: "dirty_preserved" },
+    { when: "查 PR 出错", extra: { gh: fakeHcExecResult({ code: 1, stderr: "offline" }) }, status: "check_failed_preserved" },
+  ])("没有 PR、内容全在主干，但$when → 不收", async ({ extra, status }) => {
+    const { steps, deps } = fakeMachine({ ...NO_PR, cherry: fakeHcExecResult({ stdout: `- ${SHA}\n` }), ...extra });
+    expect(await removeDisbandedWorktree(deps, { ...TREE, force: false })).toMatchObject({ status });
+    expect(steps).toEqual([]);
+  });
+});
+
 describe("解散收验收临时目录", () => {
   const clean = async (answers: Readonly<Record<string, HerdrExecResult>>, options?: { readonly force: boolean }) => {
     const { steps, deps } = fakeMachine({ find: fakeHcExecResult({ stdout: "/srv/scratch/app/.git\n" }), "rev-parse": fakeHcExecResult({ stdout: "\n.git\n" }), ...answers });

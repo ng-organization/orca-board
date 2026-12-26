@@ -86,7 +86,7 @@ describe("没收的工作目录什么时候告诉负责人 (#1379)", () => {
     core.writeDocDirect(`oin-${GROUP_ID}`, { groupId: GROUP_ID, entries: [] });
     await core.addTerminal("m1:t1", {}, "/srv/work");
     // 目录现在停在别的分支上；登记的分支合没合入由 merged 定。
-    const answers = { gh: params.merged ? JSON.stringify([{ number: 1, state: "MERGED", headRefOid: SHA }]) : "[]", "symbolic-ref": "refs/heads/feat/2\n", "rev-parse": `${SHA}\n` };
+    const answers = { gh: params.merged ? JSON.stringify([{ number: 1, state: "MERGED", headRefOid: SHA }]) : "[]", "symbolic-ref": "refs/heads/feat/2\n", "rev-parse": `${SHA}\n`, cherry: `+ ${SHA}\n` };
     const execOnMachine = ({ argv }: RemoteExecParams) =>
       Promise.resolve(fakeHcExecResult({ stdout: argv[0] === "realpath" ? `${argv[1] ?? ""}\n` : Object.entries(answers).find(([verb]) => argv.includes(verb))?.[1] ?? "" }));
     const deps = {
@@ -94,7 +94,7 @@ describe("没收的工作目录什么时候告诉负责人 (#1379)", () => {
       logger: { ...createNoopLogger(), info }, nowIso: "2026-12-21T00:00:00.000Z",
     };
     await reapRosterResources(deps, { roster, terminals: [], machineCtx: { byCode: new Map(), byName: new Map() }, scope: { issueNumber: params.byIssue ?? null, worktrees: true } });
-    expect(info, "日志照旧记").toHaveBeenCalledWith("work_group_reap_worktree_skipped", expect.objectContaining({ worktreePath: "/srv/wt/one", reason: params.merged ? "branch_changed" : "no_merged_pr" }));
+    expect(info, "日志照旧记").toHaveBeenCalledWith("work_group_reap_worktree_skipped", expect.objectContaining({ worktreePath: "/srv/wt/one", reason: params.merged ? "branch_changed" : "unmerged_commits" }));
     return { entries: WorkGroupInboxDocSchema.parse(core.readDoc(`oin-${GROUP_ID}`).value).entries.length, wakes: core.sendsTo("m1:t1").length };
   }
 

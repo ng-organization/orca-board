@@ -10,6 +10,7 @@ let repoCount = 0;
 interface Repo {
   readonly merged?: boolean; readonly inTrunk?: boolean; readonly unpushed?: boolean; readonly dirty?: boolean;
   readonly branchExists?: boolean; readonly treeExists?: boolean; readonly statusFails?: boolean; readonly deleteFails?: boolean;
+  readonly cherry?: ReturnType<typeof fakeHcExecResult>;
 }
 
 const fail = (code: number) => fakeHcExecResult({ code });
@@ -23,7 +24,7 @@ const ANSWERS: Readonly<Record<string, (repo: Repo) => ReturnType<typeof fakeHcE
   "show-ref": (repo) => (repo.branchExists === false ? fail(1) : ok()),
   "rev-parse": () => ok(`${TIP}\n`),
   "symbolic-ref": () => ok("refs/heads/feat/one\n"),
-  cherry: () => ok(`- ${TIP}\n`),
+  cherry: (repo) => repo.cherry ?? ok(`- ${TIP}\n`),
   "rev-list": (repo) => ok(repo.unpushed === true ? `${STRAY} ${TIP}\n` : ""),
   "merge-base": (repo) => (repo.inTrunk === true ? ok() : fail(1)),
   status: (repo) => (repo.statusFails === true ? fail(128) : ok(repo.dirty === true ? "?? draft.md\n" : "")),
@@ -44,7 +45,7 @@ describe("解散时收本地分支 (#1380)", () => {
   it.each([
     { when: "已合入、都推了", repo: { merged: true }, result: { status: "removed" }, deletes: 1 },
     { when: "没干过活的空分支，主干已包含它的头", repo: { inTrunk: true }, result: { status: "removed" }, deletes: 1 },
-    { when: "没合入", repo: {}, result: { status: "kept", kind: "unmerged" }, deletes: 0 },
+    { when: "没合入", repo: { cherry: ok(`+ ${TIP}\n`) }, result: { status: "kept", kind: "unmerged" }, deletes: 0 },
     { when: "合入以后又有没推的提交", repo: { merged: true, unpushed: true, inTrunk: true }, result: { status: "kept", kind: "unpushed" }, deletes: 0 },
     { when: "分支早没了", repo: { branchExists: false }, result: { status: "already_absent" }, deletes: 0 },
     { when: "git 不肯删", repo: { merged: true, deleteFails: true }, result: { status: "kept", kind: "unknown" }, deletes: 1 },
@@ -59,13 +60,35 @@ describe("解散时收本地分支 (#1380)", () => {
     expect(await dropGroupBranch(fake.deps, { ...fake.input, branch })).toMatchObject({ status: "kept" });
     expect(fake.calls).toEqual([]);
   });
+
+  it("没有 PR、提交已变基进主干（git cherry 全是 -）→ 本地分支收掉 (#1957)", async () => {
+    const other = "b".repeat(40);
+    const fake = fakeRepo({ cherry: ok(`- ${other}\n- ${TIP}\n`) });
+    expect(await dropGroupBranch(fake.deps, fake.input)).toEqual({ status: "removed" });
+    expect(fake.deletes()).toBe(1);
+  });
+
+  it("没有 PR、多一个主干里没有的提交（git cherry 有一行 +）→ 不收，说明原因 (#1957)", async () => {
+    const other = "b".repeat(40);
+    const fake = fakeRepo({ cherry: ok(`- ${other}\n+ ${TIP}\n`) });
+    const outcome = await dropGroupBranch(fake.deps, fake.input);
+    expect(outcome).toMatchObject({ status: "kept", kind: "unmerged" });
+    expect(outcome.status === "kept" ? outcome.detail : "").toContain("the registered branch is not merged");
+    expect(fake.deletes()).toBe(0);
+  });
+
+  it("没有 PR、git cherry 失败 → 不收 (#1957)", async () => {
+    const fake = fakeRepo({ cherry: fail(128) });
+    expect(await dropGroupBranch(fake.deps, fake.input)).toMatchObject({ status: "kept" });
+    expect(fake.deletes()).toBe(0);
+  });
 });
 
 describe("关人之前核目录 (#1380)", () => {
   it.each([
     { when: "都过了", repo: { merged: true }, problem: null },
     { when: "目录已经没了，分支合入了", repo: { merged: true, treeExists: false, dirty: true }, problem: null },
-    { when: "没合入", repo: {}, problem: { kind: "unmerged", mergeProven: false } },
+    { when: "没合入", repo: { cherry: ok(`+ ${TIP}\n`) }, problem: { kind: "unmerged", mergeProven: false } },
     { when: "有没推的提交", repo: { merged: true, unpushed: true }, problem: { kind: "unpushed", mergeProven: true } },
     { when: "有没提交的改动", repo: { merged: true, dirty: true }, problem: { kind: "dirty", mergeProven: true } },
     { when: "看不了有没有改动", repo: { merged: true, statusFails: true }, problem: { kind: "unknown", mergeProven: true } },
