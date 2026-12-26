@@ -59,7 +59,7 @@ function ProjectItemCount(props: {
       </span>
       <span className="sr-only">{t(locale, "board.status_working")}</span>
       {t(locale, "board.project_agent_working_ratio", {
-        working: String(section.workingCount),
+        active: String(section.workingCount),
         total: String(section.agentCount),
       })}
     </span>

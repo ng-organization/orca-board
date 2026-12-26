@@ -140,7 +140,7 @@ export const zhCnBoard = {
   "board.ci_text_value": "{value}",
   "board.project_agent_count": { other: "{count} 个 AI" },
   "board.project_agent_total_value": "{count}",
-  "board.project_agent_working_ratio": "{working} / {total}",
+  "board.project_agent_working_ratio": "{active} / {total}",
   "board.project_terminal_count": { other: "{count} 个普通终端" },
   "board.project_waiting_badge": { other: "{count} 个等你" },
   "board.agent_waiting_mark": "等你",
