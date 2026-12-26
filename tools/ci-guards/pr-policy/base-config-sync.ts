@@ -88,7 +88,7 @@ export async function listGitDiffChangedFiles(
   return entries;
 }
 
-export async function readGitBlobText(
+async function readGitBlobText(
   cwd: string,
   rev: string,
   filePath: string,
