@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { t } from "@orca-board/i18n";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -143,6 +144,24 @@ describe("DevicesView current-device omission & AlertDialog revoke (#573 / #652)
 });
 
 describe("DevicesView in-flight guards & unmount error dispatch (#573 / #652)", () => {
+  it("后台没给步骤的撤掉失败：写「撤掉设备失败」，不写成读取设备列表失败", async () => {
+    const user = userEvent.setup();
+    const backend = createMutableDevicesBackend({ holdDelete: true });
+    renderWithBackend(backend.fetchFn);
+    const row = await screen.findByTestId(`device-row-${backend.spareId}`);
+    await user.click(within(row).getByRole("button", { name: /撤掉/u }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: /确认撤掉/u }));
+    await waitFor(() => { expect(backend.deleteCalls).toEqual([backend.spareId]); });
+    backend.releaseDelete(new Response(
+      JSON.stringify({ defined: false, status: 500, code: "INTERNAL_SERVER_ERROR", message: "Internal server error" }),
+      { status: 500, headers: { "content-type": "application/json" } },
+    ));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(t("zh-CN", "errors.step.devices_revoke"));
+    expect(alert.textContent).not.toContain(t("zh-CN", "errors.step.devices_list"));
+    expect(screen.getByTestId("devices-list")).toBeTruthy();
+  });
+
   it("disables other device rows revoke buttons and dialog controls while a revocation is in flight", async () => {
     const user = userEvent.setup();
     const backend = createMutableDevicesBackend({ holdDelete: true });
