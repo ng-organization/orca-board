@@ -286,11 +286,20 @@ it("ignores stale 401 and 426 responses that settle after switching target or un
   const { rerender, unmount } = render(
     <IssueDetailView {...sharedProps} target={{ projectId: ALPHA_ID, number: 111 }} />,
   );
+  await waitFor(() => {
+    expect(resolveFirst).toBeDefined();
+  });
   rerender(
     <IssueDetailView {...sharedProps} target={{ projectId: ALPHA_ID, number: 101 }} />,
   );
+  await waitFor(() => {
+    expect(resolveSecond).toBeDefined();
+  });
 
-  resolveFirst?.(
+  if (resolveFirst === undefined) {
+    throw new Error("Expected first fetch resolver to be assigned");
+  }
+  resolveFirst(
     jsonResponse(
       {
         defined: true,
@@ -310,7 +319,10 @@ it("ignores stale 401 and 426 responses that settle after switching target or un
   expect(onUnauthorized).toHaveBeenCalledTimes(0);
 
   unmount();
-  resolveSecond?.(
+  if (resolveSecond === undefined) {
+    throw new Error("Expected second fetch resolver to be assigned");
+  }
+  resolveSecond(
     jsonResponse(
       {
         defined: true,
