@@ -2,6 +2,11 @@
 import { posix } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
+export interface MissingFixtureExport {
+  readonly fixture: string;
+  readonly exportName: string;
+}
+
 export interface ReplayContext {
   /** 旧代码临时工作树的绝对路径（含解开符号链接后的写法）。 */
   readonly roots: readonly string[];
@@ -13,10 +18,12 @@ export interface ReplayContext {
   readonly newPackages: ReadonlySet<string>;
   /** 仓内包（给包名或目录）的这个出口在 PR 版本里是否指向产品代码。 */
   readonly isProductExport: (nameOrDir: string, subpath: string) => boolean;
+  /** 仅在「旧夹具留旧版」回放模式下提供：定位整份加载失败是不是因为旧夹具缺导出。 */
+  readonly findMissingOldFixtureExport?: (file: string, message: string) => readonly MissingFixtureExport[];
 }
 
 export interface UncountedFailure {
-  readonly kind: "missing_file" | "missing_module" | "syntax_error" | "no_detail";
+  readonly kind: "missing_file" | "missing_module" | "syntax_error" | "missing_fixture_export" | "no_detail";
   readonly what: string;
 }
 
@@ -35,10 +42,10 @@ const JSON_IMPORT_ERROR =
   /^(?:Error: )?(?:expected .+|key must be a string|trailing (?:comma|characters)|EOF while parsing .+|invalid .+|control character .+) at line \d+ column \d+$/u;
 const TRANSFORM_LOCATION = /\[\s*([^\]\s]+):\d+:\d+\s*\]/u;
 
-function toRepoPath(context: ReplayContext, path: string): string | null {
+export function toRepoPath(roots: readonly string[], path: string): string | null {
   const bare = path.startsWith("file://") ? path.slice("file://".length) : path;
   if (!posix.isAbsolute(bare)) return posix.normalize(bare);
-  const root = context.roots.find((dir) => bare.startsWith(`${dir}/`));
+  const root = roots.find((dir) => bare.startsWith(`${dir}/`));
   return root === undefined ? null : bare.slice(root.length + 1);
 }
 
@@ -52,12 +59,12 @@ function syntaxError(message: string): UncountedFailure | null {
 
 function missingFiles(context: ReplayContext, message: string): readonly UncountedFailure[] {
   return [...message.matchAll(ENOENT)].flatMap((match) => {
-    const path = toRepoPath(context, match[1] ?? "");
+    const path = toRepoPath(context.roots, match[1] ?? "");
     return path !== null && context.isMissingRepoPath(path) ? [{ kind: "missing_file" as const, what: path }] : [];
   });
 }
 
-function moduleCandidates(path: string): readonly string[] {
+export function moduleCandidates(path: string): readonly string[] {
   const suffixes = ["", ".ts", ".tsx", ".js", ".mjs", "/index.ts", "/index.tsx"];
   return [...suffixes.map((suffix) => `${path}${suffix}`), path.replace(/\.js$/u, ".ts")];
 }
@@ -71,7 +78,7 @@ function isNewPackageExport(context: ReplayContext, specifier: string): boolean 
 
 /** 解析不到的引入算不算数：指向本 PR 新增的产品模块（含新仓内包）才算。 */
 function unresolvedImport(context: ReplayContext, specifier: string, importer: string | undefined): UncountedFailure | null {
-  const from = importer === undefined ? null : toRepoPath(context, importer.trim());
+  const from = importer === undefined ? null : toRepoPath(context.roots, importer.trim());
   // 引入方在工作树外（临时目录里的演示工程之类）：与仓库缺什么无关。
   if (importer !== undefined && from === null) return null;
   const missing: UncountedFailure = { kind: "missing_module", what: specifier };
@@ -82,7 +89,7 @@ function unresolvedImport(context: ReplayContext, specifier: string, importer: s
   let target: string | null;
   if (relative) target = from === null ? null : posix.join(posix.dirname(from), specifier);
   // 构建工具会把仓库内模块写成以仓库根开头的 `/packages/…`。
-  else target = toRepoPath(context, specifier) ?? (from === null ? null : specifier.slice(1));
+  else target = toRepoPath(context.roots, specifier) ?? (from === null ? null : specifier.slice(1));
   if (target === null) return null;
   return moduleCandidates(target).some((path) => context.isNewProductModule(path)) ? null : missing;
 }
@@ -96,7 +103,7 @@ function missingModules(context: ReplayContext, message: string): readonly Uncou
   }
   // 已有的包缺子路径：仓内包新开的、指向产品代码的出口才算（同新增产品模块）。
   for (const [, specifier = "", dir = ""] of message.matchAll(NOT_EXPORTED)) {
-    const path = toRepoPath(context, dir);
+    const path = toRepoPath(context.roots, dir);
     const inRepo = path !== null && !path.includes("node_modules");
     if (!inRepo || !context.isProductExport(path, specifier)) {
       found.push({ kind: "missing_module", what: `${path ?? dir} 的 ${specifier}` });
@@ -108,19 +115,42 @@ function missingModules(context: ReplayContext, message: string): readonly Uncou
   return found.filter((item) => item !== null);
 }
 
+export interface UncountedCheckOptions {
+  readonly file?: string;
+  /** 是否为整份测试套件加载阶段的失败（`hookFailures` 且 `scope === ""`）。 */
+  readonly suiteLoad?: boolean;
+}
+
 /** 返回这条错误不算复现的原因；空数组表示算复现。被包住的原因（Caused by）一起看。 */
-export function findUncountedReasons(context: ReplayContext, rawMessage: string): readonly UncountedFailure[] {
+export function findUncountedReasons(
+  context: ReplayContext,
+  rawMessage: string,
+  options?: UncountedCheckOptions,
+): readonly UncountedFailure[] {
   const message = stripVTControlCharacters(rawMessage).trim();
   if (message === "") return [{ kind: "no_detail", what: "错误没有任何说明" }];
   const syntax = message.split("\nCaused by: ").map(syntaxError).find((found) => found !== null);
   if (syntax !== undefined) return [syntax];
-  return [...missingFiles(context, message), ...missingModules(context, message)];
+  const missingFixtureExports =
+    options?.suiteLoad === true && context.findMissingOldFixtureExport !== undefined
+      ? context.findMissingOldFixtureExport(options.file ?? "", message).map((item) => ({
+          kind: "missing_fixture_export" as const,
+          what: `${item.fixture} 缺 ${item.exportName}`,
+        }))
+      : [];
+  return [...missingFiles(context, message), ...missingModules(context, message), ...missingFixtureExports];
 }
 
-const TITLES = { missing_file: "缺仓库文件", missing_module: "装不上模块", syntax_error: "语法错", no_detail: "报不出原因" } as const;
+const TITLES = {
+  missing_file: "缺仓库文件",
+  missing_module: "装不上模块",
+  syntax_error: "语法错",
+  missing_fixture_export: "旧夹具缺导出",
+  no_detail: "报不出原因",
+} as const;
 
 export function describeUncounted(failures: readonly UncountedFailure[]): string {
-  return (["missing_file", "missing_module", "syntax_error", "no_detail"] as const)
+  return (["missing_file", "missing_module", "syntax_error", "missing_fixture_export", "no_detail"] as const)
     .flatMap((kind) => {
       const names = [...new Set(failures.filter((item) => item.kind === kind).map((item) => item.what))];
       return names.length === 0 ? [] : [`${TITLES[kind]}：${names.join("、")}`];

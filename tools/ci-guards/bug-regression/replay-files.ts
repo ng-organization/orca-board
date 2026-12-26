@@ -104,6 +104,134 @@ function namesDirectoryOf(references: readonly Reference[], path: string, codeDi
   );
 }
 
+export interface ExportSurface {
+  readonly names: ReadonlySet<string>;
+  /** 含 `export * from ...` 时无法仅凭本文件断定全部导出名。 */
+  readonly hasStarExport: boolean;
+}
+
+export interface ImportedBinding {
+  readonly specifier: string;
+  readonly importedName: string;
+  readonly localName: string;
+  readonly isNamespace: boolean;
+}
+
+function hasModifier(node: ts.HasModifiers, kind: ts.SyntaxKind): boolean {
+  return (node.modifiers ?? []).some((modifier) => modifier.kind === kind);
+}
+
+function collectBindingNames(name: ts.BindingName, out: Set<string>): void {
+  if (ts.isIdentifier(name)) {
+    out.add(name.text);
+    return;
+  }
+  for (const element of name.elements) {
+    if (ts.isBindingElement(element)) collectBindingNames(element.name, out);
+  }
+}
+
+function collectExportDeclarationNames(stmt: ts.ExportDeclaration, names: Set<string>): boolean {
+  if (stmt.isTypeOnly) return false;
+  if (stmt.exportClause === undefined) return true;
+  if (ts.isNamespaceExport(stmt.exportClause)) {
+    names.add(stmt.exportClause.name.text);
+    return false;
+  }
+  for (const el of stmt.exportClause.elements) {
+    if (!el.isTypeOnly) names.add(el.name.text);
+  }
+  return false;
+}
+
+function collectExportedStatementNames(stmt: ts.Statement, names: Set<string>): boolean {
+  if (ts.isExportAssignment(stmt)) {
+    if (stmt.isExportEquals !== true) names.add("default");
+    return false;
+  }
+  if (ts.isExportDeclaration(stmt)) return collectExportDeclarationNames(stmt, names);
+  if (!ts.canHaveModifiers(stmt) || !hasModifier(stmt, ts.SyntaxKind.ExportKeyword)) return false;
+  if (ts.isVariableStatement(stmt)) {
+    for (const decl of stmt.declarationList.declarations) collectBindingNames(decl.name, names);
+    return false;
+  }
+  if (ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) {
+    names.add(hasModifier(stmt, ts.SyntaxKind.DefaultKeyword) ? "default" : (stmt.name?.text ?? "default"));
+    return false;
+  }
+  if (ts.isEnumDeclaration(stmt)) names.add(stmt.name.text);
+  return false;
+}
+
+/** 提取模块的值导出名（跳过纯类型导出），用于判断旧夹具是否缺某个导出。 */
+export function extractExportedNames(source: SourceText): ExportSurface {
+  const names = new Set<string>();
+  let hasStarExport = false;
+  const ast = ts.createSourceFile(source.path, source.text, ts.ScriptTarget.Latest, false);
+  for (const stmt of ast.statements) {
+    if (collectExportedStatementNames(stmt, names)) hasStarExport = true;
+  }
+  return { names, hasStarExport };
+}
+
+function collectNamedImportBindings(
+  named: ts.NamedImportBindings,
+  specifier: string,
+): readonly ImportedBinding[] {
+  if (ts.isNamespaceImport(named)) {
+    return [{ specifier, importedName: "*", localName: named.name.text, isNamespace: true }];
+  }
+  const result: ImportedBinding[] = [];
+  for (const el of named.elements) {
+    if (el.isTypeOnly) continue;
+    result.push({
+      specifier,
+      importedName: el.propertyName?.text ?? el.name.text,
+      localName: el.name.text,
+      isNamespace: false,
+    });
+  }
+  return result;
+}
+
+/** 提取模块的值导入绑定（跳过纯类型导入），用于把 SSR 缺导出报错对应回旧夹具。 */
+export function extractImportedBindings(source: SourceText): readonly ImportedBinding[] {
+  const bindings: ImportedBinding[] = [];
+  const ast = ts.createSourceFile(source.path, source.text, ts.ScriptTarget.Latest, false);
+  for (const stmt of ast.statements) {
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
+    const clause = stmt.importClause;
+    if (clause === undefined || clause.phaseModifier === ts.SyntaxKind.TypeKeyword) continue;
+    const specifier = stmt.moduleSpecifier.text;
+    if (clause.name !== undefined) {
+      bindings.push({ specifier, importedName: "default", localName: clause.name.text, isNamespace: false });
+    }
+    if (clause.namedBindings !== undefined) {
+      bindings.push(...collectNamedImportBindings(clause.namedBindings, specifier));
+    }
+  }
+  return bindings;
+}
+
+/** 改动里是否全是测试代码或认出的测试夹具（没有任何产品代码或配置改动）。 */
+export function isTestOnlyChange(
+  changedFiles: readonly ChangedFileEntry[],
+  carriedNonCodeFixtures: readonly string[],
+): boolean {
+  if (changedFiles.length === 0) return false;
+  const fixtureSet = new Set(carriedNonCodeFixtures);
+  return changedFiles.every((entry) => isTestCode(entry.path) || fixtureSet.has(entry.path));
+}
+
+/** 从带过去的助手与夹具中挑出 merge-base 旧代码里原本就有的（留旧版重跑用）。 */
+export function findKeptOldFixtures(
+  changedFiles: readonly ChangedFileEntry[],
+  carriedFiles: readonly string[],
+): readonly string[] {
+  const modified = new Set(changedFiles.filter((entry) => entry.status === "modified").map((entry) => entry.path));
+  return [...new Set(carriedFiles.filter((path) => modified.has(path)))].sort(compareCodeUnitOrder);
+}
+
 /** 改动里要拿去找「谁在读」的非代码文件。 */
 export function findFixtureCandidates(changedFiles: readonly ChangedFileEntry[]): readonly string[] {
   return changedFiles

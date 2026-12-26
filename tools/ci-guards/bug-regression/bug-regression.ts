@@ -18,9 +18,10 @@ import {
   type BugRegressionRunResult,
   type ReplayReport,
 } from "./bug-regression-eval.ts";
+import { findKeptOldFixtures, isTestOnlyChange } from "./replay-files.ts";
 import { REPLAY_REPORT_ENV, REPLAY_REPORTER_PATH } from "./replay-reporter.ts";
 import {
-  checkoutHeadFiles,
+  checkoutCommitFiles,
   findChangedFixtureFiles,
   buildReplayContext,
   readHeadTree,
@@ -215,7 +216,7 @@ async function executeOldWorktreeVitest(params: {
     changedFiles: params.changedFiles,
   });
   const carriedFiles = [...params.helperFiles, ...fixtures.carried];
-  await checkoutHeadFiles(params.worktreeDir, params.headSha, [...params.testedFiles, ...carriedFiles]);
+  await checkoutCommitFiles(params.worktreeDir, params.headSha, [...params.testedFiles, ...carriedFiles]);
   const runResult = await runWorktreeVitest({
     worktreeDir: params.worktreeDir,
     reportPath: params.reportPath,
@@ -231,16 +232,66 @@ async function executeOldWorktreeVitest(params: {
     report,
     context: await buildReplayContext({ ...params, tree }),
   });
+
+  const keptOldFixtures = findKeptOldFixtures(params.changedFiles, carriedFiles);
+  const shouldReplayWithOldFixtures =
+    !evaluation.ok &&
+    evaluation.failureKind === "passed_on_old_code" &&
+    isTestOnlyChange(params.changedFiles, fixtures.carried) &&
+    keptOldFixtures.length > 0;
+
+  if (!shouldReplayWithOldFixtures) {
+    return {
+      ok: evaluation.ok,
+      mergeBaseSha: params.mergeBaseSha,
+      headSha: params.headSha,
+      testedFiles: params.testedFiles,
+      carriedFiles,
+      leftBehindFiles: fixtures.leftBehind,
+      replayMode: "standard",
+      keptOldFixtures: [],
+      evaluation,
+      rawStdout: runResult.stdout,
+      rawStderr: runResult.stderr,
+    };
+  }
+
+  const keptOldSet = new Set(keptOldFixtures);
+  const remainingCarried = carriedFiles.filter((path) => !keptOldSet.has(path));
+  await checkoutCommitFiles(params.worktreeDir, params.mergeBaseSha, keptOldFixtures);
+  const oldFixtureReportPath = params.reportPath.replace(/\.json$/u, "-old-fixtures.json");
+  const oldFixtureRun = await runWorktreeVitest({
+    worktreeDir: params.worktreeDir,
+    reportPath: oldFixtureReportPath,
+    testedFiles: params.testedFiles,
+    ciEnv,
+  });
+  const oldFixtureReport = await readOptionalReport(oldFixtureReportPath);
+  const oldFixtureEvaluation = evaluateOldCodeTestRun({
+    testedFiles: params.testedFiles,
+    exitCode: oldFixtureRun.code,
+    stdout: oldFixtureRun.stdout,
+    stderr: oldFixtureRun.stderr,
+    report: oldFixtureReport,
+    context: await buildReplayContext({
+      ...params,
+      tree,
+      keptOldFixtures,
+      importerFiles: [...params.testedFiles, ...remainingCarried],
+    }),
+  });
   return {
-    ok: evaluation.ok,
+    ok: oldFixtureEvaluation.ok,
     mergeBaseSha: params.mergeBaseSha,
     headSha: params.headSha,
     testedFiles: params.testedFiles,
-    carriedFiles,
+    carriedFiles: remainingCarried,
     leftBehindFiles: fixtures.leftBehind,
-    evaluation,
-    rawStdout: runResult.stdout,
-    rawStderr: runResult.stderr,
+    replayMode: "old_fixtures",
+    keptOldFixtures,
+    evaluation: oldFixtureEvaluation,
+    rawStdout: oldFixtureRun.stdout,
+    rawStderr: oldFixtureRun.stderr,
   };
 }
 
