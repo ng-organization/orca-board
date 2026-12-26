@@ -90,6 +90,7 @@ it("pre-push 拦密钥和私人词，放行注释和 .gitleaksignore 不管用�
   expect(blockedBy("扫描失败", await fx.runPrePush(`refs/heads/main ${privateSha}\n`)), "引用清单残缺").toEqual(BLOCKED);
 
   await pushedElsewhere(privateSha);
+  await rm(join(fx.repoDir, ".gitleaksignore"));
   const cleanSha = await fx.commitFile("ok.txt", "干净提交\n", "clean");
   expect(await fx.runPrePush(pushLine(cleanSha, privateSha))).toMatchObject(PASSED);
 });
