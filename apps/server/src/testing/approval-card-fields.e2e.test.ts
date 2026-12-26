@@ -64,7 +64,7 @@ async function withHookFieldCardPage(
     const card = await pullUntil(board, "m1:t2");
     await withApprovalBoardPage(
       board.server,
-      { preset, locale: "zh-CN", agentId: "m1:t2", agentName: ai.name, questionId: card.id },
+      { boardToken: board.boardToken, preset, locale: "zh-CN", agentId: "m1:t2", agentName: ai.name, questionId: card.id },
       async (session) => {
         await run({ questionId: card.id, waitOutcome: hook.outcome, session });
       },
@@ -204,7 +204,7 @@ it("电脑 1280×800 与终端认出来的批准卡样子不变，点允许仍�
     const card = await pullUntil(board, "m1:t1");
     await withApprovalBoardPage(
       board.server,
-      { preset: DESKTOP_NORMAL, locale: "zh-CN", agentId: "m1:t1", agentName: ai.name, questionId: card.id },
+      { boardToken: board.boardToken, preset: DESKTOP_NORMAL, locale: "zh-CN", agentId: "m1:t1", agentName: ai.name, questionId: card.id },
       async (session) => {
         const metrics = await inspectApprovalDock(session.page, card.id);
         expect(metrics.boxKind).toBe("screen_box");
