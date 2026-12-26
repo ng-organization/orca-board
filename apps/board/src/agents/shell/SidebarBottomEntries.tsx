@@ -15,6 +15,11 @@ export interface SidebarBottomEntriesProps extends BottomNavHandlers {
   readonly className?: string;
 }
 
+/** 图标右边最窄处只放得下两个字符（320 宽英文抽屉），再长的件数就得抬到图标上面。 */
+function isLongBadge(badge: OverviewWaitingBadge): boolean {
+  return badge.text.length > 2;
+}
+
 function BottomNavButton(props: {
   readonly entry: "conversations" | "overview" | "issues";
   readonly layout: BottomNavLayout;
@@ -25,24 +30,22 @@ function BottomNavButton(props: {
 }): ReactElement {
   const active = props.activeEntry === props.entry;
   const badge = props.badge ?? null;
-  const isPhoneBadge = props.layout === "phone" && badge !== null;
   return (
     <button
       type="button" data-testid={`${props.entry}-open-button`} aria-pressed={active} onClick={props.onClick}
-      className={bottomNavButtonClass(props.layout, active, isPhoneBadge)}
+      className={bottomNavButtonClass(props.layout, active)}
     >
-      <BottomNavIcon name={props.entry} className={mergeClassNames(bottomNavIconClass(props.layout), isPhoneBadge ? "col-start-1 row-start-1" : undefined)} />
-      <span className={isPhoneBadge ? "col-start-1 row-start-2" : undefined}>{props.label}</span>
+      <BottomNavIcon name={props.entry} className={bottomNavIconClass(props.layout)} />
+      <span>{props.label}</span>
       {badge !== null ? (
         <span
           data-testid={`${props.entry}-waiting-badge`}
           className={mergeClassNames(
-            "pointer-events-none inline-flex items-center justify-center rounded-full px-1 py-0.5 text-micro leading-none font-medium whitespace-nowrap tabular-nums",
-            // Keep label first in DOM order; on phone the badge sits beside the icon so bar height stays at 53px.
-            // When the bar container is too narrow (e.g. 320px drawer), lift it into the nav's top strip.
-            isPhoneBadge
-              ? "col-start-2 row-start-1 justify-self-start @max-[310px]:absolute @max-[310px]:top-1 @max-[310px]:left-1/2 @max-[310px]:-translate-x-1/2"
-              : "ml-0.5",
+            "pointer-events-none inline-flex items-center justify-center rounded-full text-micro leading-none font-medium whitespace-nowrap tabular-nums",
+            // 手机上件数不占位置：短的叠在图标右上角，长的抬到图标上面。
+            props.layout === "desktop" ? "ml-0.5 px-1 py-0.5" : "absolute top-0 left-1/2",
+            props.layout === "phone" && isLongBadge(badge) ? "h-2.75 -translate-x-1/2 px-1" : undefined,
+            props.layout === "phone" && !isLongBadge(badge) ? "h-4 min-w-4 translate-x-2.5 px-0.5" : undefined,
             badge.isLit ? "bg-status-waiting-bg text-status-waiting-fg" : "bg-bg-subtle text-text-muted",
           )}
         >
@@ -58,23 +61,26 @@ const BAR_INNER_LAYOUT_CLASS: Readonly<Record<BottomNavLayout, string>> = {
   desktop: "items-center gap-1 px-1.5 py-1",
 };
 
+// 四个按钮一起加高、内容靠下，件数落在图标上面那条空里；底栏仍是 53px，图标只往下挪。
+const LIFTED_BAR_CLASS = "py-0 *:h-13 *:justify-end *:pb-0.5";
+
 export function SidebarBottomEntries(props: SidebarBottomEntriesProps): ReactElement {
   const { locale, layout, activeEntry } = props;
   const overviewWaitingBadge = useOverviewWaitingCount();
-  const hasPhoneBadge = layout === "phone" && props.onOpenOverview !== undefined && overviewWaitingBadge !== null;
+  const isLifted = layout === "phone" && props.onOpenOverview !== undefined && overviewWaitingBadge !== null && isLongBadge(overviewWaitingBadge);
   const shared = { layout, activeEntry };
   return (
     <nav
       data-testid="sidebar-bottom-entries"
       aria-label={t(locale, "board.sidebar_bottom_nav_aria")}
       className={mergeClassNames(
-        "@container shrink-0 border-t border-border-subtle",
+        "shrink-0 border-t border-border-subtle",
         // 高度就是左栏滚动时给底栏留的那一截，两处用同一个数，选中的行不会被压住。
         layout === "desktop" ? "h-(--size-sidebar-sticky-bottom)" : undefined,
         props.className,
       )}
     >
-      <div className={mergeClassNames("relative flex h-full w-full", BAR_INNER_LAYOUT_CLASS[layout], hasPhoneBadge ? "@max-[310px]:pt-6" : undefined)}>
+      <div className={mergeClassNames("relative flex h-full w-full", BAR_INNER_LAYOUT_CLASS[layout], isLifted ? LIFTED_BAR_CLASS : undefined)}>
         {layout === "phone" ? (
           <BottomNavButton {...shared} entry="conversations" label={t(locale, "board.conversations_title")} onClick={props.onOpenConversations} />
         ) : null}

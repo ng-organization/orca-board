@@ -17,6 +17,8 @@ export const AlertMobileDrawerContext = createContext<MobileDrawerAlertOpener | 
 export interface OverviewWaitingBadge {
   readonly text: LocalizedText;
   readonly isLit: boolean;
+  /** 件数查不到：这时别的 AI 在等你只能靠三条杠上的点看出来。 */
+  readonly isUnknown: boolean;
 }
 
 export const OverviewWaitingCountContext = createContext<OverviewWaitingBadge | null>(null);

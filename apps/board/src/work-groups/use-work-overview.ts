@@ -12,8 +12,8 @@ import { formatBlockCount } from "./work-overview-text.ts";
 
 const { WorkOverviewSchema } = contractParts["work-groups/overview"].values;
 const DEFAULT_GITHUB_REFRESH_SECONDS = 60;
-const REFRESH_DEBOUNCE_MS = 250;
-const REFRESH_MAX_WAIT_MS = 1_000;
+// 固定窗口：第一个变化起算，期间来的新变化不重置；不小于 500ms，一秒内的变化最多查两次。
+const REFRESH_WINDOW_MS = 500;
 
 type OverviewState = WorkOverviewPageProps["state"];
 
@@ -56,8 +56,7 @@ function nextStateAfterFailure(prev: OverviewState): OverviewState {
 }
 
 function useOverviewTimers(onFlush: () => void, onPoll: () => void) {
-  const debounceTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
-  const maxWaitTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
+  const coalesceTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
   const onFlushRef = useRef(onFlush);
   const onPollRef = useRef(onPoll);
@@ -68,13 +67,9 @@ function useOverviewTimers(onFlush: () => void, onPoll: () => void) {
   });
 
   const clearCoalesce = useCallback((): void => {
-    if (debounceTimerRef.current !== null) {
-      globalThis.clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
-    if (maxWaitTimerRef.current !== null) {
-      globalThis.clearTimeout(maxWaitTimerRef.current);
-      maxWaitTimerRef.current = null;
+    if (coalesceTimerRef.current !== null) {
+      globalThis.clearTimeout(coalesceTimerRef.current);
+      coalesceTimerRef.current = null;
     }
   }, []);
 
@@ -86,16 +81,11 @@ function useOverviewTimers(onFlush: () => void, onPoll: () => void) {
   }, []);
 
   const scheduleCoalesced = useCallback((): void => {
-    if (debounceTimerRef.current !== null) globalThis.clearTimeout(debounceTimerRef.current);
-    debounceTimerRef.current = globalThis.setTimeout(() => {
-      clearCoalesce();
+    coalesceTimerRef.current ??= globalThis.setTimeout(() => {
+      coalesceTimerRef.current = null;
       onFlushRef.current();
-    }, REFRESH_DEBOUNCE_MS);
-    maxWaitTimerRef.current ??= globalThis.setTimeout(() => {
-      clearCoalesce();
-      onFlushRef.current();
-    }, REFRESH_MAX_WAIT_MS);
-  }, [clearCoalesce]);
+    }, REFRESH_WINDOW_MS);
+  }, []);
 
   const schedulePoll = useCallback((delayMs: number): void => {
     clearPoll();
@@ -287,11 +277,12 @@ export function useWorkOverview(params: UseWorkOverviewParams): WorkOverviewCont
   const waitingBadge = useMemo<OverviewWaitingBadge | null>(() => {
     if (!enabled || state.status === "loading") return null;
     if (state.status !== "ready") {
-      return { text: t(locale, "quota.account_unavailable"), isLit: false };
+      return { text: t(locale, "quota.account_unavailable"), isLit: false, isUnknown: true };
     }
     return {
       text: formatBlockCount(locale, state.data.waiting),
       isLit: isWaitingLit("waiting", state.data.waiting),
+      isUnknown: state.data.waiting.status === "unavailable",
     };
   }, [enabled, locale, state]);
 
