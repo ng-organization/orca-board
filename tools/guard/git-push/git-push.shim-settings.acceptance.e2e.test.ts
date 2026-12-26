@@ -66,15 +66,12 @@ function unsetFastPathVars(): Record<string, undefined> {
   return unset;
 }
 
-async function writeFlaggedEchoGit(path: string, activeFlagPath: string): Promise<void> {
+async function writeFlaggedEchoGit(path: string, activeFlagPath: string, realGitPath: string): Promise<void> {
   await writeExecutableScript(
     path,
     [
       "#!/usr/bin/env bash",
-      `if [ ! -f "${activeFlagPath}" ] && [ "\${1:-}" = "--version" ]; then`,
-      '  echo "git version 2.50.0"',
-      "  exit 0",
-      "fi",
+      `if [ ! -f "${activeFlagPath}" ]; then exec "${realGitPath}" "$@"; fi`,
       'case "$*" in *--path-format=*) exit 1 ;; esac',
       'printf \'ARG:%s\\n\' "$@"',
       "env",
@@ -119,7 +116,7 @@ describe("情形 1：快速通道的六个环境变量", () => {
       await writeFakeGitConfig(homeDir, "[user]\n  name = Test\n  email = test@example.invalid\n");
       const activeFlag = join(installer.tempDir, "echo-active");
       const echoGit = join(installer.tempDir, "echo-git");
-      await writeFlaggedEchoGit(echoGit, activeFlag);
+      await writeFlaggedEchoGit(echoGit, activeFlag, installer.realGitPath);
 
       const installed = await installShims({
         binDir: installer.binDir,
@@ -171,7 +168,7 @@ describe("情形 1：快速通道的六个环境变量", () => {
       const activeFlag = join(fx.tempDir, "echo-active");
       await writeFile(activeFlag, "1\n", "utf8");
       const echoGit = join(fx.tempDir, "echo-git");
-      await writeFlaggedEchoGit(echoGit, activeFlag);
+      await writeFlaggedEchoGit(echoGit, activeFlag, fx.realGitPath);
       const nodeTrap = join(fx.tempDir, "node-trap");
       await writeExecutableScript(nodeTrap, "#!/usr/bin/env bash\necho NODE_CALLED\nexit 9\n");
 
