@@ -105,10 +105,11 @@ async function emitAlert(
   ai: ReturnAi,
   kind: AskKind,
   payload: unknown,
+  expectedAlertCount = 1,
 ): Promise<{ readonly questionId: string; readonly alertText: string }> {
   const questionId = await backend.registerQuestion(ai, payload);
   await backend.block(ai, kind);
-  const alertText = await backend.waitForAlert(1);
+  const alertText = await backend.waitForAlert(expectedAlertCount);
   return { questionId, alertText };
 }
 
@@ -350,26 +351,30 @@ it("手机 390×844 触屏：提醒冒出来但没点的时候，抽屉、额度
     await board.openConversation(ASSISTANT_A);
 
     await openMobileDrawer(IPHONE, board.page);
-    await emitAlert(backend, ASSISTANT_B, "permission", APPROVAL_PAYLOAD);
+    const firstAlert = await emitAlert(backend, ASSISTANT_B, "permission", APPROVAL_PAYLOAD, 1);
+    expect(firstAlert.alertText).toContain(ASSISTANT_B.name);
     expect(
       await staysVisibleFor(board.page.getByTestId("mobile-drawer-content"), 500),
       "提醒冒出来未点时左侧抽屉保持打开",
     ).toBe(true);
     await board.page.keyboard.press("Escape");
     await expect.poll(() => board.page.getByTestId("mobile-drawer-content").filter({ visible: true }).count()).toBe(0);
+    await backend.resume(ASSISTANT_B);
 
     await openQuotaDetails(IPHONE, board.page);
-    await emitAlert(backend, ASSISTANT_A, "question", ASK_PAYLOAD);
+    const secondAlert = await emitAlert(backend, ASSISTANT_A, "question", ASK_PAYLOAD, 2);
+    expect(secondAlert.alertText).toContain(ASSISTANT_A.name);
     expect(
       await staysVisibleFor(board.page.getByText("模型与用量", { exact: true }), 500),
       "提醒冒出来未点时额度详情保持打开",
     ).toBe(true);
     await press(IPHONE, board.page.getByRole("button", { name: "关闭" }).filter({ visible: true }).first());
     await expect.poll(() => board.page.getByText("模型与用量", { exact: true }).filter({ visible: true }).count()).toBe(0);
+    await backend.resume(ASSISTANT_A);
 
     const renameInput = await openRenameDialogWithDraft(IPHONE, board.page, RENAME_HALF_DRAFT);
-    await backend.registerQuestion(ASSISTANT_A, ASK_PAYLOAD);
-    await backend.block(ASSISTANT_A, "question");
+    const thirdAlert = await emitAlert(backend, ASSISTANT_B, "permission", APPROVAL_PAYLOAD, 3);
+    expect(thirdAlert.alertText).toContain(ASSISTANT_B.name);
     expect(
       await staysVisibleFor(board.page.getByTestId("conversation-rename-dialog"), 500),
       "提醒冒出来未点时改名弹窗保持打开",
@@ -377,10 +382,11 @@ it("手机 390×844 触屏：提醒冒出来但没点的时候，抽屉、额度
     expect(await renameInput.inputValue()).toBe(RENAME_HALF_DRAFT);
     await press(IPHONE, board.page.getByTestId("conversation-rename-cancel"));
     await expect.poll(() => board.page.getByTestId("conversation-rename-dialog").filter({ visible: true }).count()).toBe(0);
+    await backend.resume(ASSISTANT_B);
 
     await openMoreMenu(IPHONE, board.page);
-    await backend.registerQuestion(ASSISTANT_B, APPROVAL_PAYLOAD);
-    await backend.block(ASSISTANT_B, "permission");
+    const fourthAlert = await emitAlert(backend, ASSISTANT_A, "question", ASK_PAYLOAD, 4);
+    expect(fourthAlert.alertText).toContain(ASSISTANT_A.name);
     expect(
       await staysVisibleFor(board.page.getByTestId("conversation-menu-popup"), 500),
       "提醒冒出来未点时更多菜单保持打开",

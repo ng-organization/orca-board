@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { AgentSummarySchema, type AgentSummary } from "@orca-board/contract";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { questionFocus } from "../../alerts/question-focus.ts";
 import { ConversationHeaderBar } from "./ConversationHeaderBar.tsx";
 
 function buildRenameTestAgent(customName: string): AgentSummary {
@@ -151,6 +152,75 @@ it("releases saving lock without unhandled rejection when onRenameAgent rejects 
     await user.click(saveButton);
     await waitFor(() => { expect(screen.queryByTestId("conversation-rename-dialog")).toBeNull(); });
     expect(onRenameAgent).toHaveBeenCalledTimes(2);
+    expect(unhandled).toEqual([]);
+  } finally {
+    window.removeEventListener("unhandledrejection", handleUnhandled);
+  }
+});
+
+it("ignores stale in-flight rename settlement after alert closes the dialog and owner reopens it", async () => {
+  const user = userEvent.setup();
+  const unhandled: unknown[] = [];
+  const handleUnhandled = (event: PromiseRejectionEvent): void => { unhandled.push(event.reason); };
+  window.addEventListener("unhandledrejection", handleUnhandled);
+
+  try {
+    const pending: { readonly resolve: () => void; readonly reject: (reason?: unknown) => void }[] = [];
+    const onRenameAgent = vi.fn<(agent: AgentSummary, name: string) => Promise<void>>(
+      () => new Promise<void>((resolve, reject) => { pending.push({ resolve, reject }); }),
+    );
+    const agent = buildRenameTestAgent("初版");
+    renderRenameBar(agent, onRenameAgent);
+
+    const firstInput = await openRenameFromMenu(user);
+    fireEvent.change(firstInput, { target: { value: "第一次保存" } });
+    await user.click(screen.getByTestId("conversation-rename-save"));
+    expect(onRenameAgent).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      questionFocus.followAlert({ agentId: agent.id, focus: "waiting", questionId: null });
+    });
+    await waitFor(() => { expect(screen.queryByTestId("conversation-rename-dialog")).toBeNull(); });
+
+    const secondInput = await openRenameFromMenu(user);
+    expect(secondInput.value).toBe("初版");
+    fireEvent.change(secondInput, { target: { value: "重开未提交" } });
+
+    await act(async () => {
+      pending[0]?.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId("conversation-rename-dialog")).not.toBeNull();
+    expect(screen.getByTestId<HTMLInputElement>("conversation-rename-input").value).toBe("重开未提交");
+
+    await user.click(screen.getByTestId("conversation-rename-save"));
+    expect(onRenameAgent).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      questionFocus.followAlert({ agentId: agent.id, focus: "waiting", questionId: null });
+    });
+    await waitFor(() => { expect(screen.queryByTestId("conversation-rename-dialog")).toBeNull(); });
+
+    const thirdInput = await openRenameFromMenu(user);
+    fireEvent.change(thirdInput, { target: { value: "第三次提交" } });
+    await user.click(screen.getByTestId("conversation-rename-save"));
+    expect(onRenameAgent).toHaveBeenCalledTimes(3);
+
+    await act(async () => {
+      pending[1]?.reject(new Error("stale failure"));
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId("conversation-rename-dialog")).not.toBeNull();
+    expect(screen.getByTestId<HTMLButtonElement>("conversation-rename-save").disabled).toBe(true);
+    expect(screen.getByTestId<HTMLInputElement>("conversation-rename-input").readOnly).toBe(true);
+    fireEvent.keyDown(screen.getByTestId("conversation-rename-input"), { key: "Enter" });
+    expect(onRenameAgent).toHaveBeenCalledTimes(3);
+
+    await act(async () => {
+      pending[2]?.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => { expect(screen.queryByTestId("conversation-rename-dialog")).toBeNull(); });
     expect(unhandled).toEqual([]);
   } finally {
     window.removeEventListener("unhandledrejection", handleUnhandled);
