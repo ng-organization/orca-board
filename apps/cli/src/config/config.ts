@@ -1,5 +1,5 @@
 import { dirname, join } from "node:path";
-import { API_PREFIX, QUOTA_PROVIDERS, type QuotaProvider, type QuotaToolsSection } from "@orca-board/contract";
+import { API_PREFIX, QUOTA_PROVIDERS, type AiProgramsSectionConfig, type QuotaProvider, type QuotaToolsSection } from "@orca-board/contract";
 import {
   DEFAULT_TAILSCALE_BIN, DEFAULTS_TOML_PATH, ORCA_PORT_ENV, ORCA_TAILSCALE_BIN_ENV,
   ORCHESTRATION_OVERRIDE_FILE_NAME, resolveEffectiveOrchestrationRoleIds,
@@ -32,7 +32,9 @@ export interface ResolvedCliConfig {
   readonly apiPrefix: string;
   readonly baseUrl: string;
   readonly apiBaseUrl: string;
+  readonly herdrBin: string;
   readonly tailscaleBin: string;
+  readonly aiPrograms: AiProgramsSectionConfig;
   readonly paths: CliPaths;
   readonly quotaTools: QuotaToolsSection;
   readonly localQuotaCommands: LocalProviderQuotaCommands;
@@ -166,7 +168,9 @@ async function loadLayeredTomlConfig(
       readonly ok: true;
       readonly filePort: number | null;
       readonly defaultPort: number;
+      readonly herdrBin: string;
       readonly tailscaleBin: string;
+      readonly aiPrograms: AiProgramsSectionConfig;
       readonly overrideText: string | null;
       readonly quotaTools: QuotaToolsSection;
       readonly localQuotaCommands: LocalProviderQuotaCommands;
@@ -210,7 +214,9 @@ async function loadLayeredTomlConfig(
     ok: true,
     filePort: override.filePort,
     defaultPort: validatedMerged.data.server.port,
+    herdrBin: validatedMerged.data.herdr.bin,
     tailscaleBin: validatedMerged.data.tailscale.bin,
+    aiPrograms: validatedMerged.data.ai_programs ?? {},
     overrideText: override.text,
     quotaTools: validatedMerged.data.quota_tools ?? {},
     localQuotaCommands: extractLocalQuotaCommands(override.data),
@@ -220,6 +226,8 @@ async function loadLayeredTomlConfig(
 interface QuotaConfigSlice {
   readonly quotaTools: QuotaToolsSection;
   readonly localQuotaCommands: LocalProviderQuotaCommands;
+  readonly herdrBin: string;
+  readonly aiPrograms: AiProgramsSectionConfig;
 }
 
 function buildUrlConfig(
@@ -301,7 +309,12 @@ export async function resolveCliConfig(options: ResolveCliConfigOptions): Promis
   const layered = await loadLayeredTomlConfig(options, paths, readFileOutcome);
   if (!layered.ok) return layered;
   const tailscaleBin = readNonEmptyEnv(options.env, ORCA_TAILSCALE_BIN_ENV) ?? layered.tailscaleBin;
-  const quota: QuotaConfigSlice = { quotaTools: layered.quotaTools, localQuotaCommands: layered.localQuotaCommands };
+  const quota: QuotaConfigSlice = {
+    quotaTools: layered.quotaTools,
+    localQuotaCommands: layered.localQuotaCommands,
+    herdrBin: layered.herdrBin,
+    aiPrograms: layered.aiPrograms,
+  };
 
   if (options.portOverride !== undefined) {
     const explicitPort = resolveConfiguredPort(options, paths, layered);

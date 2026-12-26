@@ -1,8 +1,8 @@
 import { parseArgs } from "node:util";
-import type { DiagnosticCheckItem, SetupCommandReport } from "@orca-board/contract";
+import { AI_PROGRAM_BIN_KEYS, type DiagnosticCheckItem, type SetupCommandReport } from "@orca-board/contract";
 import {
   CONFIG_FILE_NAME, DEFAULT_SERVER_PORT, patchConfigTomlPaths, refreshClaudeStatuslineIfManaged,
-  resolveInstallPaths, resolveRuntimePaths, type ConfigPathEntry,
+  resolveExecutablePath, resolveInstallPaths, resolveRuntimePaths, type ConfigPathEntry,
 } from "@orca-board/host-runtime";
 import { formatBuiltinCommandHelp, invalidOptionFailure, type GlobalCliFlags } from "../api-definition/arg-router.ts";
 import { runClaudeStatuslineSetupCheck } from "../claude-statusline/claude-statusline-checks.ts";
@@ -15,9 +15,9 @@ import { DEFAULT_SERVICE_READY_TIMEOUT_MS } from "../system-service/service-comm
 import type { ServicePlatformAdapter } from "../system-service/service-platform.ts";
 import { buildReleaseServiceOpContext } from "./extract.ts";
 import { executeSetupAdopt } from "./setup-adopt.ts";
-import { findExecutableOnPath, runHcCheckStep, runInstallShimsStep, runServiceStep, runTailscaleCheckStep } from "../config/setup-checks.ts";
+import { runHcCheckStep, runInstallShimsStep, runServiceStep, runTailscaleCheckStep } from "../config/setup-checks.ts";
 
-const AI_CANDIDATE_BINS: readonly string[] = ["agy", "claude", "codex"];
+const AI_CANDIDATE_BINS: readonly string[] = [...AI_PROGRAM_BIN_KEYS].sort();
 
 interface ParsedSetupArgs {
   readonly help: false; readonly nonInteractive: boolean; readonly json: boolean; readonly adopt: boolean;
@@ -136,11 +136,25 @@ export function formatUninstallHelp(contractVersion: string, tr: CliTranslator =
   );
 }
 
+function findSetupExecutable(
+  bin: string,
+  env: Readonly<Record<string, string | undefined>>,
+  homeDir: string,
+): string | null {
+  return resolveExecutablePath(bin, {
+    pathText: env["PATH"],
+    env,
+    homeDir,
+    includeWellKnownDirs: true,
+  });
+}
+
 function runAiProgramsCheckStep(
   env: Readonly<Record<string, string | undefined>>,
+  homeDir: string,
   translator: CliTranslator,
 ): DiagnosticCheckItem {
-  const found = AI_CANDIDATE_BINS.filter((bin) => findExecutableOnPath(bin, env["PATH"]) !== null);
+  const found = AI_CANDIDATE_BINS.filter((bin) => findSetupExecutable(bin, env, homeDir) !== null);
   if (found.length === 0) {
     return {
       id: "ai_programs", status: "fail",
@@ -167,14 +181,19 @@ function runAiProgramsCheckStep(
 
 function runConfigPathsStep(
   env: Readonly<Record<string, string | undefined>>,
+  homeDir: string,
   configFile: string,
   translator: CliTranslator,
 ): DiagnosticCheckItem {
   const entries: ConfigPathEntry[] = [];
-  const hcPath = findExecutableOnPath("hc", env["PATH"]);
+  const hcPath = findSetupExecutable("hc", env, homeDir);
   if (hcPath !== null) entries.push({ section: "herdr", key: "bin", value: hcPath });
-  const tsPath = findExecutableOnPath("tailscale", env["PATH"]);
+  const tsPath = findSetupExecutable("tailscale", env, homeDir);
   if (tsPath !== null) entries.push({ section: "tailscale", key: "bin", value: tsPath });
+  for (const bin of AI_PROGRAM_BIN_KEYS) {
+    const binPath = findSetupExecutable(bin, env, homeDir);
+    if (binPath !== null) entries.push({ section: "ai_programs", key: bin, value: binPath });
+  }
   const patched = patchConfigTomlPaths(configFile, entries);
   const summary = patched.changed
     ? translator(CLI_DETAIL_I18N_KEYS.SETUP_CONFIG_UPDATED, { file: CONFIG_FILE_NAME, keys: patched.updatedKeys.join(", ") })
@@ -212,9 +231,9 @@ async function executeSetupCommand(options: ExecuteSetupCommandOptions): Promise
   }
   const installPaths = resolveInstallPaths({ env, homeDir, ...optHome });
   const hcCheck = await runHcCheckStep(adapter, env, translator);
-  const aiCheck = runAiProgramsCheckStep(env, translator);
+  const aiCheck = runAiProgramsCheckStep(env, homeDir, translator);
   const shimCheck = await runInstallShimsStep({ env, homeDir, adapter, translator, ...optHome });
-  const configCheck = runConfigPathsStep(env, config.paths.configFilePath, translator);
+  const configCheck = runConfigPathsStep(env, homeDir, config.paths.configFilePath, translator);
   const quotaChecks = runQuotaToolsSetupStep({ config, env, translator });
   const serviceStep = await runServiceStep({
     env, homeDir, config, adapter, translator, ...optHome,

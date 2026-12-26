@@ -214,6 +214,30 @@ export function resolveLayeredProjectsAliases(
   return mergeAndResolveRemoteAliases(aliasLayers);
 }
 
+export const AI_PROGRAM_BIN_KEYS = ["claude", "agy", "codex"] as const;
+export type AiProgramBinKey = (typeof AI_PROGRAM_BIN_KEYS)[number];
+
+export const AiProgramBinPathSchema = z
+  .string()
+  .trim()
+  .min(1, "ai_programs path must be a non-empty absolute path")
+  .max(512)
+  .refine(
+    (value) => !/[\r\n\0]/u.test(value),
+    "ai_programs path must not contain control characters or newlines",
+  )
+  .refine(
+    (value) => value.startsWith("/") || /^[A-Za-z]:[\\/]/u.test(value),
+    "ai_programs path must be an absolute path",
+  );
+
+export const AiProgramsSectionSchema = z.strictObject({
+  claude: AiProgramBinPathSchema.optional(),
+  agy: AiProgramBinPathSchema.optional(),
+  codex: AiProgramBinPathSchema.optional(),
+});
+export type AiProgramsSectionConfig = z.infer<typeof AiProgramsSectionSchema>;
+
 export const SharedMergedConfigSchema = z
   .looseObject({
     server: ServerSectionSchema,
@@ -225,6 +249,7 @@ export const SharedMergedConfigSchema = z
     projects: ProjectsSectionSchema.optional(),
     models: z.array(ModelAssignmentSchema).optional(),
     quota_tools: QuotaToolsSectionSchema.optional(),
+    ai_programs: AiProgramsSectionSchema.optional(),
     agents: AgentsSectionSchema.optional(),
     artifacts: ArtifactsSectionSchema.optional(),
     ...REMOVED_CONFIG_SECTION_SCHEMAS,
@@ -243,6 +268,7 @@ export const SharedOverrideConfigSchema = z.looseObject({
   projects: ProjectsSectionSchema.optional(),
   models: z.array(ModelAssignmentSchema).optional(),
   quota_tools: QuotaToolsSectionSchema.optional(),
+  ai_programs: AiProgramsSectionSchema.optional(),
   agents: AgentsSectionSchema.partial().optional(),
   artifacts: PartialArtifactsSectionSchema.optional(),
   ...REMOVED_CONFIG_SECTION_SCHEMAS,

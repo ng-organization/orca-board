@@ -3,12 +3,12 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { RELEASE_METADATA_FILENAME, UPGRADE_STATE_FILENAME, type DiagnosticCheckItem, type DoctorCommandReport, type InstallReceipt } from "@orca-board/contract";
+import { AI_PROGRAM_BIN_KEYS, RELEASE_METADATA_FILENAME, UPGRADE_STATE_FILENAME, type AiProgramsSectionConfig, type DiagnosticCheckItem, type DoctorCommandReport, type InstallReceipt } from "@orca-board/contract";
 import {
   DEFAULT_SERVER_PORT, LOOPBACK_HOST, MIN_HC_VERSION_TEXT, ORCHESTRATION_OVERRIDE_FILE_NAME,
   PINNED_GITLEAKS_VERSION, SHIM_BINS, checkGitleaksVersionOutput, computeSnapshotDigest,
   detectExternalPackageManager, evaluateHcVersionOutput, isExecutableRegularFile, loadOrchestrationConfig,
-  readInstallReceipt, resolveInstallPaths, resolveRuntimePaths, safeRealpath,
+  readInstallReceipt, resolveExecutablePath, resolveInstallPaths, resolveRuntimePaths, safeRealpath,
   validateShimLauncherContent, verifyShimManifestJson,
 } from "@orca-board/host-runtime";
 import { z } from "zod";
@@ -25,7 +25,6 @@ import { executeServiceCommand } from "../system-service/service-command.ts";
 import { inspectDarwinServiceSchedulingCheck } from "../system-service/service-parsers.ts";
 import { probeServerHealth, type ServicePlatformAdapter } from "../system-service/service-platform.ts";
 import { buildReleaseServiceOpContext } from "./extract.ts";
-import { findExecutableOnPath } from "../config/setup-checks.ts";
 import type { ReleaseBuiltinContext } from "./setup-command.ts";
 
 const UserVersionSchema = z.object({ user_version: z.number().int().nonnegative() });
@@ -146,12 +145,14 @@ async function inspectSingleShim(
 async function checkShimsAndDeps(params: {
   readonly adapter: ServicePlatformAdapter;
   readonly env: Readonly<Record<string, string | undefined>>;
+  readonly configuredHcBin?: string;
   readonly binDir: string;
   readonly installRoot: string;
   readonly translator: CliTranslator;
 }): Promise<readonly DiagnosticCheckItem[]> {
   const { translator } = params;
-  const hcRes = await params.adapter.runCommand(findExecutableOnPath("hc", params.env["PATH"]) ?? "hc", ["--version"], 3_000);
+  const hcBin = resolveExecutablePath("hc", { configuredPath: params.configuredHcBin, pathText: params.env["PATH"] }) ?? "hc";
+  const hcRes = await params.adapter.runCommand(hcBin, ["--version"], 3_000);
   const hcEval = hcRes.exitCode === 0 ? evaluateHcVersionOutput(hcRes.stdout) : null;
   const hcCheck: DiagnosticCheckItem = hcEval?.ok === true
     ? { id: "hc_version", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_HC_OK, { version: hcEval.version, minVersion: MIN_HC_VERSION_TEXT }) }
@@ -168,7 +169,7 @@ async function checkShimsAndDeps(params: {
   const shimCheck: DiagnosticCheckItem = shimProblems.length === 0
     ? { id: "leak_guard_shims", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_SHIMS_OK) }
     : { id: "leak_guard_shims", status: "warn", summary: shimProblems.join("; "), detail: shimProblems.join("; ") };
-  const glRes = await params.adapter.runCommand(gitleaksBin ?? findExecutableOnPath("gitleaks", params.env["PATH"]) ?? "gitleaks", ["version"], 3_000);
+  const glRes = await params.adapter.runCommand(gitleaksBin ?? resolveExecutablePath("gitleaks", { pathText: params.env["PATH"] }) ?? "gitleaks", ["version"], 3_000);
   const glCheck = glRes.exitCode === 0 ? checkGitleaksVersionOutput(glRes.stdout, PINNED_GITLEAKS_VERSION) : null;
   return [
     hcCheck, shimCheck,
@@ -179,6 +180,48 @@ async function checkShimsAndDeps(params: {
       ? { id: "private_words", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_PRIVATE_WORDS_OK) }
       : { id: "private_words", status: "warn", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_PRIVATE_WORDS_MISSING) },
   ];
+}
+
+function checkAiPrograms(params: {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly aiPrograms: AiProgramsSectionConfig;
+  readonly translator: CliTranslator;
+}): DiagnosticCheckItem {
+  const candidates = [...AI_PROGRAM_BIN_KEYS].sort();
+  const found: string[] = [];
+  const paths: Record<string, string> = {};
+  for (const bin of candidates) {
+    const resolved = resolveExecutablePath(bin, {
+      configuredPath: params.aiPrograms[bin],
+      pathText: params.env["PATH"],
+    });
+    if (resolved !== null) {
+      found.push(bin);
+      paths[bin] = resolved;
+    }
+  }
+  if (found.length === 0) {
+    return {
+      id: "ai_programs", status: "fail",
+      summary: params.translator(CLI_DETAIL_I18N_KEYS.SETUP_AI_NONE),
+      hint: params.translator(CLI_DETAIL_I18N_KEYS.SETUP_AI_NONE_HINT, { candidates: candidates.join(", ") }),
+      data: { found, paths },
+    };
+  }
+  if (found.length === 1) {
+    const name = found[0] ?? "";
+    return {
+      id: "ai_programs", status: "warn",
+      summary: params.translator(CLI_DETAIL_I18N_KEYS.SETUP_AI_SINGLE, { name }),
+      hint: params.translator(CLI_DETAIL_I18N_KEYS.SETUP_AI_SINGLE_HINT, { name }),
+      data: { found, paths },
+    };
+  }
+  return {
+    id: "ai_programs", status: "pass",
+    summary: params.translator(CLI_DETAIL_I18N_KEYS.SETUP_AI_OK, { count: found.length, names: found.join(", ") }),
+    data: { found, paths },
+  };
 }
 
 function readSqliteUserVersionNoWrite(dbFile: string): number {
@@ -278,7 +321,19 @@ export async function executeDoctorCommand(options: ExecuteDoctorCommandOptions)
     stateDir: options.config?.paths.stateDir ?? runtimePaths.stateDir, translator: options.translator,
   });
   const configChecks = await checkConfigAndOrchestration(options, options.config?.paths.configDir ?? runtimePaths.configDir);
-  const depChecks = await checkShimsAndDeps({ adapter: options.adapter, env: options.env, binDir: installPaths.binDir, installRoot: installPaths.installRoot, translator: options.translator });
+  const depChecks = await checkShimsAndDeps({
+    adapter: options.adapter,
+    env: options.env,
+    ...(options.config !== null ? { configuredHcBin: options.config.herdrBin } : {}),
+    binDir: installPaths.binDir,
+    installRoot: installPaths.installRoot,
+    translator: options.translator,
+  });
+  const aiCheck = checkAiPrograms({
+    env: options.env,
+    aiPrograms: options.config?.aiPrograms ?? {},
+    translator: options.translator,
+  });
   const svcCtxRes = await buildReleaseServiceOpContext({
     env: options.env, homeDir: options.homeDir, installRoot: installPaths.installRoot, ...optHome,
     fallbackPort: options.config?.port ?? runtimePaths.defaultPort,
@@ -289,7 +344,7 @@ export async function executeDoctorCommand(options: ExecuteDoctorCommandOptions)
   const schedulingChecks = svcCtxRes.ok ? await inspectDarwinServiceSchedulingCheck(svcCtxRes.opCtx, options.translator) : [];
   const dbChecks = checkDatabaseAndBackups(runtimePaths.dbFile, runtimePaths.backupsDir, options.translator);
   const liveChecks = options.config !== null ? await checkServiceHealthAndTailscale(options, options.config, installInfo.receipt?.buildId ?? null) : [];
-  const checks: readonly DiagnosticCheckItem[] = [...installInfo.checks, ...configChecks, ...depChecks, ...quotaChecks, ...statuslineChecks, ...liveChecks, ...schedulingChecks, ...dbChecks];
+  const checks: readonly DiagnosticCheckItem[] = [...installInfo.checks, ...configChecks, ...depChecks, aiCheck, ...quotaChecks, ...statuslineChecks, ...liveChecks, ...schedulingChecks, ...dbChecks];
   return { ok: checks.every((c) => c.status !== "fail"), readOnly: true, installRoot: installPaths.installRoot, externalPackageManager: installInfo.external.external, externalPackageManagerKind: installInfo.external.kind, receipt: installInfo.receipt, checks };
 }
 
