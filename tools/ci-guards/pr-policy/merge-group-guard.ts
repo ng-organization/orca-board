@@ -1,4 +1,4 @@
-import { fetchApiFieldDiffs } from "../github/github-actions-api.ts";
+import { fetchApiFieldDiffs, listWorkflowRunJobs } from "../github/github-actions-api.ts";
 import {
   fetchIssueDetails,
   fetchPullRequestDetails,
@@ -9,6 +9,7 @@ import {
   fetchBranchRules,
   type BranchRule,
 } from "../github/github-merge-group-api.ts";
+import { listLatestCheckRuns } from "../github/rerun-after-label-change.ts";
 import {
   evaluatePrPolicy,
   extractClosingIssueNumbers,
@@ -18,10 +19,13 @@ import {
 const REFS_HEADS_PREFIX = "refs/heads/";
 const QUEUE_HEAD_REF_RE = /^(?:refs\/heads\/)?gh-readonly-queue\/(.+)\/pr-([1-9]\d*)-([0-9a-f]+)$/u;
 const ANY_PR_TOKEN_RE = /\bpr-\d+\b/giu;
+const CI_WORKFLOW_PATH = ".github/workflows/ci.yml";
+const BUG_REGRESSION_JOB_NAME = "bug-regression";
 
 export interface ApiPullRequestEvaluationResult {
   readonly prNumber: number;
   readonly baseSha: string;
+  readonly headSha: string;
   readonly evaluation: PrPolicyEvaluation;
 }
 
@@ -147,13 +151,42 @@ export async function evaluatePullRequestViaApi(
     pnpmWorkspaceDiff,
     prMerged: pr.merged,
   });
-  return { prNumber, baseSha: pr.baseSha, evaluation };
+  return { prNumber, baseSha: pr.baseSha, headSha: pr.headSha, evaluation };
+}
+
+/**
+ * 核实头提交最新一遍 ci.yml 的 bug-regression 任务已经完成且结果为 success；
+ * 没跑过、还没跑完、查不到一律返回 ok: false 并附原因代号（fail-closed）。
+ */
+async function checkBugRegressionPassed(
+  client: GitHubApiClientOptions,
+  headSha: string,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
+  try {
+    const ciRun = (await listLatestCheckRuns(client, headSha)).find(
+      (run) => run.path === CI_WORKFLOW_PATH,
+    );
+    if (ciRun === undefined) {
+      return { ok: false, reason: "bug_regression_missing_ci_run" };
+    }
+    const jobs = await listWorkflowRunJobs(client, ciRun.id);
+    const passed = jobs.some(
+      (job) =>
+        job.name === BUG_REGRESSION_JOB_NAME &&
+        job.status === "completed" &&
+        job.conclusion === "success",
+    );
+    return passed ? { ok: true } : { ok: false, reason: "bug_regression_not_success" };
+  } catch {
+    return { ok: false, reason: "bug_regression_check_unavailable" };
+  }
 }
 
 /**
  * 核对当前合并队列临时分支对应的单个 PR：
  * 先精确解析 head_ref 并校验其目标分支与 base_ref 一致，
  * 再调用只读分支规则接口确认 merge_queue 启用了 ALLGREEN，最后按 evaluatePrPolicy 复核该 PR。
+ * 若该 PR 当前关联 bug 单，还必须核实头提交最新一遍 ci.yml 的 bug-regression 已 success。
  */
 export async function evaluateMergeGroupViaApi(
   input: EvaluateMergeGroupInput,
@@ -162,8 +195,12 @@ export async function evaluateMergeGroupViaApi(
   const rules = await fetchBranchRules(input.client, branch);
   assertMergeQueueAllGreen(rules, branch);
   const result = await evaluatePullRequestViaApi(input.client, prNumber);
+  const bugRegressionCheck =
+    !result.evaluation.ok || !result.evaluation.isBug
+      ? { ok: true as const }
+      : await checkBugRegressionPassed(input.client, result.headSha);
   return {
-    ok: result.evaluation.ok,
+    ok: result.evaluation.ok && bugRegressionCheck.ok,
     branch,
     prNumbers: [prNumber],
     results: [result],

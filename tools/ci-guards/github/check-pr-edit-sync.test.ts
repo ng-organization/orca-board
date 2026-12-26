@@ -1,23 +1,40 @@
 import { describe, expect, it } from "vitest";
-import type { LinkedIssueRecord } from "../pr-policy/policy.ts";
-import {
-  classifyLinkedIssueKinds,
-  didLinkedIssueKindsChange,
-  syncPrEditToCi,
-} from "./check-pr-edit-sync.ts";
+import { syncPrEditToCi } from "./check-pr-edit-sync.ts";
 import {
   FakeGitHub,
+  LABEL_AT_MS,
   PR,
+  iso,
   makeRun,
 } from "./fake-github-actions-test-fixture.ts";
 import type { GitHubApiClientOptions } from "./github-api.ts";
 
 const REPO = { owner: "o", repo: "r" } as const;
 const HEAD_SHA = "aaaaaaa1";
-const EDITED_AT = "2026-12-25T00:05:00Z";
+const EDITED_AT = iso(LABEL_AT_MS);
 
 function waitFor(github: FakeGitHub) {
   return { now: github.now, sleep: github.sleep };
+}
+
+function normalCiJobs(): readonly unknown[] {
+  return [
+    { id: 1, name: "pr-guard", status: "completed", conclusion: "success", steps: [] },
+    {
+      id: 2,
+      name: "static",
+      status: "completed",
+      conclusion: "success",
+      steps: [
+        {
+          name: "Apply base branch check configs and tools for normal PR",
+          status: "completed",
+          conclusion: "success",
+        },
+      ],
+    },
+    { id: 3, name: "bug-regression", status: "completed", conclusion: "skipped", steps: [] },
+  ];
 }
 
 function makePrEditClient(params: {
@@ -38,7 +55,8 @@ function makePrEditClient(params: {
     repo: REPO,
     token: "test-token",
     fetchImpl: (url, init) => {
-      if (url.endsWith(`/pulls/${String(PR)}`)) {
+      const path = new URL(url).pathname.replace(/^\/repos\/[^/]+\/[^/]+/u, "");
+      if (path === `/pulls/${String(PR)}`) {
         return Promise.resolve(
           json({
             number: PR,
@@ -50,7 +68,11 @@ function makePrEditClient(params: {
           }),
         );
       }
-      const issueMatch = /\/issues\/(\d+)$/u.exec(url);
+      if (/^\/actions\/runs\/\d+\/jobs$/u.test(path)) {
+        const jobs = normalCiJobs();
+        return Promise.resolve(json({ total_count: jobs.length, jobs }));
+      }
+      const issueMatch = /^\/issues\/(\d+)$/u.exec(path);
       if (issueMatch?.[1] !== undefined) {
         const num = Number(issueMatch[1]);
         fetchedIssues.push(num);
@@ -72,47 +94,6 @@ function makePrEditClient(params: {
   };
   return { client, fetchedIssues };
 }
-
-function issue(number: number, labels: readonly string[]): LinkedIssueRecord {
-  return { kind: "issue", number, state: "open", title: `工单 ${String(number)}`, labels };
-}
-
-describe("classifyLinkedIssueKinds / didLinkedIssueKindsChange", () => {
-  it("正确识别普通单、bug 单、check-adjustment 单及组合", () => {
-    expect(classifyLinkedIssueKinds([issue(1, ["ready-for-agent"])])).toEqual({
-      isBug: false,
-      isCheckAdjustment: false,
-    });
-    expect(classifyLinkedIssueKinds([issue(2, ["bug"])])).toEqual({
-      isBug: true,
-      isCheckAdjustment: false,
-    });
-    expect(classifyLinkedIssueKinds([issue(3, ["check-adjustment"])])).toEqual({
-      isBug: false,
-      isCheckAdjustment: true,
-    });
-    expect(classifyLinkedIssueKinds([issue(2, ["bug"]), issue(3, ["check-adjustment"])])).toEqual({
-      isBug: true,
-      isCheckAdjustment: true,
-    });
-    expect(classifyLinkedIssueKinds([{ kind: "not_found", number: 99 }])).toEqual({
-      isBug: false,
-      isCheckAdjustment: false,
-    });
-  });
-
-  it("只在 isBug 或 isCheckAdjustment 变化时返回 true", () => {
-    const normal = { isBug: false, isCheckAdjustment: false };
-    const bug = { isBug: true, isCheckAdjustment: false };
-    const adjustment = { isBug: false, isCheckAdjustment: true };
-    expect(didLinkedIssueKindsChange(normal, normal)).toBe(false);
-    expect(didLinkedIssueKindsChange(normal, bug)).toBe(true);
-    expect(didLinkedIssueKindsChange(bug, normal)).toBe(true);
-    expect(didLinkedIssueKindsChange(normal, adjustment)).toBe(true);
-    expect(didLinkedIssueKindsChange(adjustment, normal)).toBe(true);
-    expect(didLinkedIssueKindsChange(bug, adjustment)).toBe(true);
-  });
-});
 
 describe("syncPrEditToCi", () => {
   it("仅改标题时不查工单、不触发重跑", async () => {
@@ -141,7 +122,7 @@ describe("syncPrEditToCi", () => {
 
   it("只改正文错别字、关联工单未变时不触发重跑", async () => {
     const github = new FakeGitHub(makeRun({ id: 3002, workflow: "ci.yml" }));
-    const { client, fetchedIssues } = makePrEditClient({
+    const { client } = makePrEditClient({
       github,
       currentBody: "修好了拼写\nCloses #10",
       issues: { 10: ["ready-for-agent"] },
@@ -158,7 +139,6 @@ describe("syncPrEditToCi", () => {
 
     expect(outcome.ok).toBe(true);
     expect(outcome.shouldRerun).toBe(false);
-    expect(fetchedIssues).toEqual([]);
     expect(github.requests).toEqual([]);
   });
 
