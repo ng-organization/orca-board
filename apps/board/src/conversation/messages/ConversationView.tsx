@@ -18,6 +18,7 @@ import { selectEarliestPendingDockQuestion, selectEarliestPendingLoginQuestion, 
 import type { QuestionsController } from "../../questions/use-questions.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { useForegroundNetworkErrorQuiet } from "../../shared/api/foreground-wake.ts";
+import { discardHeldTerminalComposition } from "../../terminals/input/TerminalInputProxy.tsx";
 import type { TerminalScreenStreamAdapter } from "../../terminals/screen/terminal-screen-stream.ts";
 import { TerminalScreenView } from "../../terminals/screen/TerminalScreenView.tsx";
 import { formatQuotedMessage, type ComposerQuote, type QuoteDraftsController } from "../composer/composer-quote-format.ts";
@@ -278,13 +279,15 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   }, [agentId, conv.snapshot.blocks, conv.snapshot.mode, conv.snapshot.queuedMessages, conv.snapshot.refreshingCached, conv.viewingSessionId, props.quotesController.unsent, onQuotesSent]);
 
   const { closeSessions, sessionsOpen, viewingSessionId } = conv;
+  const isConversationReadable = conv.snapshot.mode === "conversation";
   useEffect(() => questionFocus.subscribeShowLatest((targetAgentId) => {
     if (targetAgentId !== agentId) return;
+    if (viewingSessionId !== null || isConversationReadable) discardHeldTerminalComposition();
     setManualTerminalMode(false);
     if (viewingSessionId !== null) selectSession(null);
     else if (sessionsOpen) closeSessions();
     setScrollNonce((n) => n + 1);
-  }), [agentId, closeSessions, selectSession, sessionsOpen, viewingSessionId]);
+  }), [agentId, closeSessions, isConversationReadable, selectSession, sessionsOpen, viewingSessionId]);
   const openTerminal = (): void => { conv.closeSessions(); setManualTerminalMode(true); };
   const closeSessionsToChat = (): void => {
     if (conv.viewingSessionId !== null) selectSession(null);
