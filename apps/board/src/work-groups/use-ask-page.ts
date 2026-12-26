@@ -67,12 +67,59 @@ interface LocalUnsentRecord {
   readonly unsent: NonNullable<AskItemView["unsent"]>;
 }
 
+interface PersistedPendingRecord {
+  readonly groupId: string;
+  readonly entryId: string;
+  readonly sendAtMs: number;
+}
+
 interface DeliveredRecord {
   readonly item: AskItemView;
   readonly index: number;
 }
 
 const PENDING_DEADLINE_BUFFER_MS = 250;
+const PENDING_STORAGE_KEY = "orca_board_ask_pending_v1";
+
+const PersistedPendingRecordSchema = z.object({
+  groupId: z.string().min(1),
+  entryId: z.string().min(1),
+  sendAtMs: z.number().finite(),
+});
+
+const PersistedPendingMapSchema = z.record(z.string(), PersistedPendingRecordSchema);
+
+function readPersistedPending(): Map<string, PersistedPendingRecord> {
+  const map = new Map<string, PersistedPendingRecord>();
+  try {
+    const raw = globalThis.localStorage.getItem(PENDING_STORAGE_KEY);
+    if (raw === null) return map;
+    const parsed = PersistedPendingMapSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) return map;
+    for (const [key, record] of Object.entries(parsed.data)) {
+      map.set(key, record);
+    }
+  } catch {
+    return map;
+  }
+  return map;
+}
+
+function writePersistedPending(records: ReadonlyMap<string, PersistedPendingRecord>): void {
+  try {
+    if (records.size === 0) {
+      globalThis.localStorage.removeItem(PENDING_STORAGE_KEY);
+      return;
+    }
+    const payload: Record<string, PersistedPendingRecord> = {};
+    for (const [key, record] of records.entries()) {
+      payload[key] = record;
+    }
+    globalThis.localStorage.setItem(PENDING_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    return;
+  }
+}
 
 const UnavailableReasonParamsSchema = z.object({
   params: z.object({
@@ -118,6 +165,7 @@ function mapEntryToAskItemView(
         notFoundText: entry.check.notFoundText,
       }
     : undefined;
+  const delivered = entry.answer !== undefined ? { text: entry.answer.text } : undefined;
   return {
     groupId,
     entryId: entry.id,
@@ -132,7 +180,8 @@ function mapEntryToAskItemView(
     ...(ask?.device !== undefined ? { device: ask.device } : {}),
     ...(ask?.optionEffects !== undefined ? { optionEffects: ask.optionEffects } : {}),
     since: ask?.since ?? entry.time,
-    ...(pending !== undefined ? { pending } : {}),
+    ...(pending !== undefined && delivered === undefined ? { pending } : {}),
+    ...(delivered !== undefined ? { delivered } : {}),
     ...(unsent !== undefined ? { unsent } : {}),
     ...(check !== undefined ? { check } : {}),
   };
@@ -211,7 +260,7 @@ function removeItemView(items: readonly AskItemView[], groupId: string, entryId:
   return items.filter((item) => !(item.groupId === groupId && item.entryId === entryId));
 }
 
-function toDeliveredItem(item: AskItemView, text: string): AskItemView {
+function toDeliveredItem(item: AskItemView, text: string | null): AskItemView {
   return {
     groupId: item.groupId,
     entryId: item.entryId,
@@ -230,11 +279,26 @@ function toDeliveredItem(item: AskItemView, text: string): AskItemView {
   };
 }
 
+function toUnknownDeliveredItem(record: PersistedPendingRecord): AskItemView {
+  return {
+    groupId: record.groupId,
+    entryId: record.entryId,
+    version: 1,
+    from: "",
+    question: "",
+    options: [],
+    recommendation: "",
+    needs: "decide",
+    since: "",
+    delivered: { text: null },
+  };
+}
+
 function markItemDelivered(
   items: readonly AskItemView[],
   groupId: string,
   entryId: string,
-  text: string,
+  text: string | null,
 ): { readonly items: readonly AskItemView[]; readonly deliveredItem: AskItemView | null; readonly index: number } {
   const index = items.findIndex((item) => item.groupId === groupId && item.entryId === entryId);
   if (index === -1) return { items, deliveredItem: null, index: 0 };
@@ -328,38 +392,89 @@ function handleAuthOrVersionError(
   return false;
 }
 
+function reconcilePersistedPendingAfterRefresh(
+  mappedByKey: ReadonlyMap<string, AskItemView>,
+  mappedLength: number,
+  serverNowMs: number,
+  persistedPending: Map<string, PersistedPendingRecord>,
+  deliveredByKey: Map<string, DeliveredRecord>,
+  lastIndexByKey: ReadonlyMap<string, number>,
+): boolean {
+  let changed = false;
+  for (const [key, persisted] of [...persistedPending.entries()]) {
+    const current = mappedByKey.get(key);
+    if (current !== undefined) {
+      if (current.pending === undefined) {
+        persistedPending.delete(key);
+        changed = true;
+      }
+      continue;
+    }
+    const isDeliveredHere = Number.isFinite(serverNowMs) && Number.isFinite(persisted.sendAtMs) && serverNowMs >= persisted.sendAtMs;
+    persistedPending.delete(key);
+    changed = true;
+    if (isDeliveredHere) {
+      deliveredByKey.set(key, {
+        item: toUnknownDeliveredItem(persisted),
+        index: lastIndexByKey.get(key) ?? mappedLength,
+      });
+    }
+  }
+  return changed;
+}
+
 function reconcileLocalPendingAfterRefresh(
   mappedItems: readonly AskItemView[],
   serverNow: string,
   localPending: Map<string, LocalPendingRecord>,
+  persistedPending: Map<string, PersistedPendingRecord>,
   deliveredByKey: Map<string, DeliveredRecord>,
   lastIndexByKey: ReadonlyMap<string, number>,
 ): readonly AskItemView[] {
   const serverNowMs = Date.parse(serverNow);
   const mappedByKey = new Map(mappedItems.map((item) => [askItemKey(item), item]));
+  let persistedChanged = false;
   for (const [key, tracked] of [...localPending.entries()]) {
     const current = mappedByKey.get(key);
     if (current !== undefined) {
       if (current.pending === undefined) {
         localPending.delete(key);
+        persistedChanged = persistedPending.delete(key) || persistedChanged;
       } else {
         localPending.set(key, {
           item: current,
           text: current.pending.text,
           sendAt: current.pending.sendAt,
         });
+        const nextSendAtMs = Date.parse(current.pending.sendAt);
+        if (Number.isFinite(nextSendAtMs)) {
+          persistedPending.set(key, { groupId: current.groupId, entryId: current.entryId, sendAtMs: nextSendAtMs });
+          persistedChanged = true;
+        }
       }
       continue;
     }
     const sendAtMs = Date.parse(tracked.sendAt);
     const isDeliveredHere = Number.isFinite(serverNowMs) && Number.isFinite(sendAtMs) && serverNowMs >= sendAtMs;
     localPending.delete(key);
+    persistedChanged = persistedPending.delete(key) || persistedChanged;
     if (isDeliveredHere) {
       deliveredByKey.set(key, {
         item: toDeliveredItem(tracked.item, tracked.text),
         index: lastIndexByKey.get(key) ?? mappedItems.length,
       });
     }
+  }
+  const staleChanged = reconcilePersistedPendingAfterRefresh(
+    mappedByKey,
+    mappedItems.length,
+    serverNowMs,
+    persistedPending,
+    deliveredByKey,
+    lastIndexByKey,
+  );
+  if (persistedChanged || staleChanged) {
+    writePersistedPending(persistedPending);
   }
   for (const key of [...deliveredByKey.keys()]) {
     if (mappedByKey.has(key)) deliveredByKey.delete(key);
@@ -377,6 +492,10 @@ export function useAskPage(params: UseAskPageParams): AskPageController {
   const refreshQueuedRef = useRef(false);
   const actionInFlightRef = useRef<Set<string>>(new Set());
   const localPendingRef = useRef<Map<string, LocalPendingRecord>>(new Map());
+  const persistedPendingRef = useRef<Map<string, PersistedPendingRecord> | null>(null);
+  if (persistedPendingRef.current === null) {
+    persistedPendingRef.current = readPersistedPending();
+  }
   const localUnsentRef = useRef<Map<string, LocalUnsentRecord>>(new Map());
   const deliveredByKeyRef = useRef<Map<string, DeliveredRecord>>(new Map());
   const lastIndexByKeyRef = useRef<Map<string, number>>(new Map());
@@ -423,6 +542,7 @@ export function useAskPage(params: UseAskPageParams): AskPageController {
         mapped.items,
         mapped.serverNow,
         localPendingRef.current,
+        persistedPendingRef.current ?? new Map<string, PersistedPendingRecord>(),
         deliveredByKeyRef.current,
         lastIndexByKeyRef.current,
       );
@@ -579,6 +699,15 @@ export function useAskPage(params: UseAskPageParams): AskPageController {
                 text: mapped.pending.text,
                 sendAt: mapped.pending.sendAt,
               });
+              const sendAtMs = Date.parse(mapped.pending.sendAt);
+              if (Number.isFinite(sendAtMs) && persistedPendingRef.current !== null) {
+                persistedPendingRef.current.set(key, {
+                  groupId: input.groupId,
+                  entryId: input.entryId,
+                  sendAtMs,
+                });
+                writePersistedPending(persistedPendingRef.current);
+              }
             }
             const acceptedAt = result.entry.pending?.acceptedAt;
             setState((prev) => {
@@ -600,6 +729,11 @@ export function useAskPage(params: UseAskPageParams): AskPageController {
             localPendingRef.current.delete(key);
             const nextKey = askItemKey({ groupId: input.groupId, entryId: result.entry.id });
             localPendingRef.current.delete(nextKey);
+            if (persistedPendingRef.current !== null) {
+              const removedCurrent = persistedPendingRef.current.delete(key);
+              const removedNext = persistedPendingRef.current.delete(nextKey);
+              if (removedCurrent || removedNext) writePersistedPending(persistedPendingRef.current);
+            }
             const unsentOverride: NonNullable<AskItemView["unsent"]> = result.entry.unsent !== undefined
               ? { text: result.entry.unsent.text, reason: result.entry.unsent.reason, acceptedAt: result.entry.unsent.acceptedAt }
               : { text: input.text, reason: "question_changed", acceptedAt: new Date(Date.now()).toISOString() };
@@ -614,6 +748,9 @@ export function useAskPage(params: UseAskPageParams): AskPageController {
           }
           const wasLocalPending = localPendingRef.current.has(key);
           localPendingRef.current.delete(key);
+          if (persistedPendingRef.current !== null && persistedPendingRef.current.delete(key)) {
+            writePersistedPending(persistedPendingRef.current);
+          }
           if (result.status === "answered" || wasLocalPending) {
             setState((prev) => {
               const marked = markItemDelivered(prev.items, input.groupId, input.entryId, input.text);
@@ -658,12 +795,18 @@ export function useAskPage(params: UseAskPageParams): AskPageController {
         requestSeqRef.current += 1;
         if (result.status === "undone") {
           localPendingRef.current.delete(key);
+          if (persistedPendingRef.current !== null && persistedPendingRef.current.delete(key)) {
+            writePersistedPending(persistedPendingRef.current);
+          }
           localUnsentRef.current.delete(key);
           setState((prev) => ({ ...prev, items: upsertItemView(prev.items, input.groupId, result.entry) }));
           return;
         }
         const wasLocalPending = localPendingRef.current.has(key);
         localPendingRef.current.delete(key);
+        if (persistedPendingRef.current !== null && persistedPendingRef.current.delete(key)) {
+          writePersistedPending(persistedPendingRef.current);
+        }
         if (result.status === "already_answered" && wasLocalPending) {
           setState((prev) => {
             const text = result.entry.answer?.text ?? result.entry.pending?.text ?? "";

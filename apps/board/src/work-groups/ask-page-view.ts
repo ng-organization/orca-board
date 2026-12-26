@@ -31,7 +31,7 @@ export interface AskItemView {
   readonly optionEffects?: readonly (OptionEffect | null)[];
   readonly since: string;
   readonly pending?: { readonly text: string; readonly sendAt: string; readonly version: number };
-  readonly delivered?: { readonly text: string };
+  readonly delivered?: { readonly text: string | null };
   readonly unsent?: {
     readonly text: string;
     readonly reason: AskUnsentReason;
