@@ -89,19 +89,20 @@ export function AskPage(props: AskPageProps): ReactElement {
   const { locale, serverNow, items, unreadable, approvalsCount, onAnswer, onUndo, onCheck, onOpenApprovals } = props;
   const serverNowMs = useServerNowMs(serverNow);
   const guardRef = useRef<{ until: number; key: string | null }>({ until: 0, key: null });
-  const prevPendingKeysRef = useRef<Set<string>>(new Set());
+  const prevPendingKeysRef = useRef<Set<string> | null>(null);
   const inFlightRef = useRef<Set<string>>(new Set());
   const [inFlightKeys, setInFlightKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [actionFailed, setActionFailed] = useState(false);
 
   useEffect(() => {
+    const prevPendingKeys = prevPendingKeysRef.current;
     const nextPendingKeys = new Set<string>();
     let newlyPendingKey: string | null = null;
     for (const item of items) {
       if (item.pending !== undefined) {
         const key = askItemKey(item);
         nextPendingKeys.add(key);
-        if (!prevPendingKeysRef.current.has(key)) {
+        if (prevPendingKeys !== null && !prevPendingKeys.has(key)) {
           newlyPendingKey = key;
         }
       }
