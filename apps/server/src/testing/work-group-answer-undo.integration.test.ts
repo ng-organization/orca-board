@@ -157,44 +157,46 @@ it("#2093 甲答 A 撤回窗内被乙撤回改答 B 送出后，listAsks 返回�
   const h = await createHarness();
   const { server } = await boot(h, "[limits]\nanswer_undo_seconds = 1\n");
   const { groupId } = await startGroup(server);
-  await addMember(h, "m1:t5", groupId);
   h.core.writeDocDirect(workGroupInboxDocName(groupId), {
     groupId,
-    entries: [makeAsk("t5#1", "m1:t5", false, "2026-12-25T08:00:00.000Z")],
+    entries: [makeAsk("t1#1", "m1:t1", true, "2026-12-25T08:00:00.000Z")],
   });
 
+  const listedBefore = ListAsksSchema.parse(okJson(await call(server, "GET", "/work-groups/asks"), "workGroups.listAsks"));
+  expect(listedBefore.items.map((item) => item.entry.id)).toEqual(["t1#1"]);
+
   const acceptedA = AnswerResultSchema.parse(
-    okJson(await call(server, "POST", "/work-groups/answer", { groupId, entryId: "t5#1", text: "方案 A", undoable: true }), "workGroups.answer"),
+    okJson(await call(server, "POST", "/work-groups/answer", { groupId, entryId: "t1#1", text: "方案 A", undoable: true }), "workGroups.answer"),
   );
   expect(acceptedA.status).toBe("pending");
 
   const undone = AnswerResultSchema.parse(
-    okJson(await call(server, "POST", "/work-groups/answer/undo", { groupId, entryId: "t5#1" }), "workGroups.undoAnswer"),
+    okJson(await call(server, "POST", "/work-groups/answer/undo", { groupId, entryId: "t1#1" }), "workGroups.undoAnswer"),
   );
   expect(undone.status).toBe("undone");
 
   const acceptedB = AnswerResultSchema.parse(
-    okJson(await call(server, "POST", "/work-groups/answer", { groupId, entryId: "t5#1", text: "方案 B", undoable: true }), "workGroups.answer"),
+    okJson(await call(server, "POST", "/work-groups/answer", { groupId, entryId: "t1#1", text: "方案 B", undoable: true }), "workGroups.answer"),
   );
   expect(acceptedB.status).toBe("pending");
 
   await vi.waitFor(() => {
-    expect(h.core.sendsTo("m1:t5").some((send) => send.text.includes("方案 B"))).toBe(true);
+    expect(h.core.sendsTo("m1:t1").some((send) => send.text.includes("方案 B"))).toBe(true);
   }, { timeout: 3_000, interval: 50 });
-  expect(h.core.sendsTo("m1:t5").some((send) => send.text.includes("方案 A"))).toBe(false);
+  expect(h.core.sendsTo("m1:t1").some((send) => send.text.includes("方案 A"))).toBe(false);
 
   const listed = ListAsksSchema.parse(okJson(await call(server, "GET", "/work-groups/asks"), "workGroups.listAsks"));
   expect(listed.items).toEqual([]);
 
   const answeredAgain = AnswerResultSchema.parse(
-    okJson(await call(server, "POST", "/work-groups/answer", { groupId, entryId: "t5#1", text: "方案 A", undoable: true }), "workGroups.answer"),
+    okJson(await call(server, "POST", "/work-groups/answer", { groupId, entryId: "t1#1", text: "方案 A", undoable: true }), "workGroups.answer"),
   );
   expect(answeredAgain.status).toBe("already_answered");
   expect(answeredAgain.entry.answer?.text).toBe("方案 B");
   expect(JSON.stringify(answeredAgain)).not.toContain("方案 A");
 
   const undoneAgain = AnswerResultSchema.parse(
-    okJson(await call(server, "POST", "/work-groups/answer/undo", { groupId, entryId: "t5#1" }), "workGroups.undoAnswer"),
+    okJson(await call(server, "POST", "/work-groups/answer/undo", { groupId, entryId: "t1#1" }), "workGroups.undoAnswer"),
   );
   expect(undoneAgain.status).toBe("already_answered");
   expect(undoneAgain.entry.answer?.text).toBe("方案 B");
