@@ -115,9 +115,6 @@ async function swapDirectoryAtomically(
   await rm(backupDir, { recursive: true, force: true });
 }
 
-/**
- * 为真 git 生成独立的程序目录：四个入口写入里层脚本，其余项链接到真 git 对应文件，先在旁路目录搭完再原子替换。
- */
 export async function buildNestedGitDir(params: {
   realGit: string;
   shim: string;
