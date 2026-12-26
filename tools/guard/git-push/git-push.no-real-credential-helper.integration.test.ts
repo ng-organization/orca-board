@@ -53,6 +53,7 @@ it("AskAgainRepos 夹具：清理环境变量后，credential.helper 含空值�
   onTestFinished(() => {
     repos.cleanup();
   });
+  repos.setUp("main");
   const gitBin = resolveNonShimGitBinary("git", process.env);
   const values = await readCredentialHelpers(gitBin, repos.local, {
     PATH: process.env["PATH"],
