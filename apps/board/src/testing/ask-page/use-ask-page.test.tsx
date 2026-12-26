@@ -262,7 +262,14 @@ describe("#1844 useAskPage / AskPageConnected 数据层测试", () => {
 
   it("收下时返回 BACKEND_UNAVAILABLE（503），卡片内显示未送出原因和转交对接", async () => {
     const mocks = makeFakeMocks({
-      answer: () => Promise.reject(new ORPCError("BACKEND_UNAVAILABLE", { status: 503, message: "nobody left" })),
+      answer: () =>
+        Promise.reject(
+          new ORPCError("BACKEND_UNAVAILABLE", {
+            status: 503,
+            message: "nobody left",
+            data: { params: { reason: "nobody_left" }, retryable: true, aiHint: "retry_with_backoff" },
+          }),
+        ),
     });
 
     render(
