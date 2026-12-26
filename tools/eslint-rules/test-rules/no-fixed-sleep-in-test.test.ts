@@ -9,6 +9,7 @@ runOrcaRuleTest({
     noFixedSleep: [
       { inMessage: "等待具体事件或 Promise 条件就绪", inValid: "await waitForEvent(emitter, 'ready');" },
       { inMessage: "vi.useFakeTimers() 配合 vi.advanceTimersByTime()", inValid: "vi.useFakeTimers(); vi.advanceTimersByTime(100);" },
+      { inMessage: "// test-guard-reason:", inValid: "// test-guard-reason: " },
     ],
   },
   valid: [
@@ -63,6 +64,14 @@ runOrcaRuleTest({
     },
     {
       code: "// test-guard-reason:   \nawait page.waitForTimeout(300);",
+      errors: [{ messageId: "noFixedSleep" }],
+    },
+    {
+      code: "// test-guard-reason: 理由只放行页面对象上的等待\nawait sleep(100);",
+      errors: [{ messageId: "noFixedSleep" }],
+    },
+    {
+      code: "// test-guard-reason: 理由只放行页面对象上的等待\nsetTimeout(() => done(), 100);",
       errors: [{ messageId: "noFixedSleep" }],
     },
     {

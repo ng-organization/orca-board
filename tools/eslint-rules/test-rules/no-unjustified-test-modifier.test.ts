@@ -24,6 +24,9 @@ runOrcaRuleTest({
     '// test-guard-reason: 已知上游问题复现用例\nit.fails("known issue", () => {});',
     '// test-guard-reason: 仅 Linux 并发测试适用\nit.concurrent.skipIf(isMac)("chained allowed", () => {});',
     '// test-guard-reason: 已知上游问题复现用例\nit("options with reason", { fails: true }, () => {});',
+    'it("reason above the option", {\n  // test-guard-reason: 已知上游问题复现用例\n  fails: true,\n}, () => {});',
+    '// test-guard-reason: 仅在 macOS 上能跑\nit("conditional option with reason", { skip: !isMac }, () => {});',
+    'it("option turned off", { fails: false }, () => {});',
   ],
   invalid: [
     {
@@ -121,6 +124,18 @@ runOrcaRuleTest({
     {
       code: 'it("options fails", { fails: true }, () => {});',
       errors: [{ messageId: "noUnjustifiedTestModifier", data: { modifier: "fails" } }],
+    },
+    {
+      code: 'it("conditional skip option", { skip: !isMac }, () => {});',
+      errors: [{ messageId: "noUnjustifiedTestModifier", data: { modifier: "skip" } }],
+    },
+    {
+      code: 'it("conditional fails option", { fails: isMac }, () => {});',
+      errors: [{ messageId: "noUnjustifiedTestModifier", data: { modifier: "fails" } }],
+    },
+    {
+      code: 'describe("conditional todo option", { todo: isMac }, () => {});',
+      errors: [{ messageId: "noUnjustifiedTestModifier", data: { modifier: "todo" } }],
     },
   ],
 });

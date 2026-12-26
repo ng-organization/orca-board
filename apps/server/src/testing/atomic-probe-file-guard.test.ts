@@ -205,6 +205,46 @@ const EXEC_SCRIPT_BAD: Readonly<Record<string, Lines>> = {
     "  spawn(script, []);",
     "}",
   ],
+  "写完再补可执行位，执行时没写出路径": [
+    "export function runFake(script: string, source: string): void {",
+    '  writeFileSync(script, source, "utf8");',
+    "  chmodSync(script, 0o755);",
+    '  spawnSync("sh", ["-c", "./fake"], { cwd: dirname(script) });',
+    "}",
+  ],
+  "整条命令就是写出来的那个文件": [
+    "export function runFake(script: string, source: string): void {",
+    '  writeFileSync(script, source, "utf8");',
+    "  execFileSync(script);",
+    "}",
+  ],
+  "路径是对象上的字段": [
+    "export function runFake(files: { script: string }, source: string): void {",
+    '  writeFileSync(files.script, source, "utf8");',
+    '  execFileSync(process.execPath, [files.script, "status"]);',
+    "}",
+  ],
+  "写和执行两处都现拼路径": [
+    "export function runFake(dir: string, source: string): void {",
+    '  writeFileSync(join(dir, "fake.mjs"), source, "utf8");',
+    '  execFileSync(process.execPath, [join(dir, "fake.mjs")]);',
+    "}",
+  ],
+  "路径拼在整条命令的模板里": [
+    "export function runFake(script: string, source: string): void {",
+    '  writeFileSync(script, source, "utf8");',
+    "  execSync(`node ${script} status`);",
+    "}",
+  ],
+  "里层回调里先拼好参数再执行": [
+    "export function runFake(script: string, source: string): Promise<unknown> {",
+    '  writeFileSync(script, source, "utf8");',
+    "  return new Promise((done) => {",
+    '    const args = [script, "status"];',
+    '    spawn(process.execPath, args).once("close", done);',
+    "  });",
+    "}",
+  ],
 };
 
 const EXEC_SCRIPT_OK: Readonly<Record<string, Lines>> = {
@@ -229,6 +269,18 @@ const EXEC_SCRIPT_OK: Readonly<Record<string, Lines>> = {
     '  writeFileSync(tmp, "#!/bin/sh\\nexit 0\\n", { mode: 0o755 });',
     "  renameSync(tmp, script);",
     "  execFileSync(script, []);",
+    "}",
+  ],
+  "同一个对象上写的是数据，执行的是别的字段": [
+    "export function runFake(files: { script: string; note: string }, text: string): void {",
+    '  writeFileSync(files.note, text, "utf8");',
+    '  execFileSync(process.execPath, [files.script, "status"]);',
+    "}",
+  ],
+  "写的变量跟执行参数里的字段只是同名": [
+    "export function runFake(files: { script: string }, script: string, text: string): void {",
+    '  writeFileSync(script, text, "utf8");',
+    '  execFileSync(process.execPath, [files.script, "status"]);',
     "}",
   ],
 };
