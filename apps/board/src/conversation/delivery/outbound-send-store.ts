@@ -297,10 +297,10 @@ export class OutboundSendStore {
   private readonly readAgent: (agentId: AgentId) => AgentSummary | null;
   private readonly isAgentMissing: (agentId: AgentId) => boolean;
   private readonly isRosterLoaded: () => boolean;
-  private readonly isRosterFresh: () => boolean;
   private readonly outboxes = new Map<AgentId, AgentOutbox>();
   private readonly controllers = new Map<AgentId, OutboundSendRetryController>();
   private readonly leftAgents = new Set<AgentId>();
+  private readonly replacedAgents = new Set<AgentId>();
   private readonly listeners = new Set<() => void>();
   private openAgentId: AgentId | null = null;
   private defaultLink: OutboundSendLink | null = null;
@@ -310,12 +310,10 @@ export class OutboundSendStore {
     readAgent: (agentId: AgentId) => AgentSummary | null,
     isAgentMissing: (agentId: AgentId) => boolean = () => false,
     isRosterLoaded: () => boolean = () => true,
-    isRosterFresh: () => boolean = () => true,
   ) {
     this.readAgent = readAgent;
     this.isAgentMissing = isAgentMissing;
     this.isRosterLoaded = isRosterLoaded;
-    this.isRosterFresh = isRosterFresh;
   }
 
   subscribe(listener: () => void): () => void {
@@ -344,7 +342,9 @@ export class OutboundSendStore {
     this.openAgentId = agentId;
     return () => {
       if (this.openAgentId === agentId) this.openAgentId = null;
-      if (this.leftAgents.has(agentId)) this.outboxOf(agentId).clear();
+      if (this.leftAgents.has(agentId) || this.replacedAgents.delete(agentId)) {
+        this.outboxOf(agentId).clear();
+      }
     };
   }
 
@@ -380,8 +380,8 @@ export class OutboundSendStore {
     if (outbox === undefined) return;
     this.controllers.get(agentId)?.dispose();
     this.controllers.delete(agentId);
-    if (this.openAgentId === agentId) outbox.markAllRetryingOutboundMessagesFailed("AGENT_NOT_FOUND");
-    else outbox.clear();
+    this.replacedAgents.add(agentId);
+    outbox.markAllRetryingOutboundMessagesFailed("AGENT_NOT_FOUND");
   }
 
   /** Stops retries for any agent whose `instanceKey` changed from the one recorded at send time. */
@@ -460,7 +460,7 @@ export class OutboundSendStore {
     let changed = false;
     for (const entry of items) {
       const replaced = currentKey !== undefined && entry.instanceKey !== undefined && entry.instanceKey !== currentKey;
-      if (replaced && this.openAgentId !== agentId) continue;
+      if (replaced) this.replacedAgents.add(agentId);
       if (outbox.addRestored(entry, replaced)) changed = true;
     }
     return changed;
@@ -491,6 +491,7 @@ export class OutboundSendStore {
   clearAll(): void {
     this.dispose();
     this.leftAgents.clear();
+    this.replacedAgents.clear();
     for (const outbox of this.outboxes.values()) outbox.clear();
     this.mutationSeq = 0;
   }
@@ -506,7 +507,6 @@ export class OutboundSendStore {
       for (const record of outbox.retryingRecords()) {
         const controller = this.controllerOf(agentId, link);
         if (controller.getStartedAtMs(record.message.messageId) !== null) {
-          controller.pumpIfReady();
           continue;
         }
         controller.enqueue(toPendingRetryInput(agentId, record));
@@ -522,7 +522,6 @@ export class OutboundSendStore {
         agentId,
         store: this.outboxOf(agentId),
         getAgent: () => this.readAgent(agentId),
-        isRosterFresh: () => this.isRosterFresh(),
         onAgentReplaced: () => { this.markAgentReplaced(agentId); },
       });
       this.controllers.set(agentId, controller);

@@ -103,6 +103,7 @@ async function sendAttemptSafe(
         expectedStatus,
         text: input.text,
         messageId: input.messageId,
+        ...(input.instanceKey !== undefined ? { expectedInstanceKey: input.instanceKey } : {}),
         ...(input.imageIds.length > 0 ? { imageIds: [...input.imageIds] } : {}),
       },
       { signal },
@@ -126,7 +127,6 @@ export interface RetryControllerDeps {
   readonly apiBundle: BoardApiClientBundle;
   readonly store: RetryMessageSink;
   readonly getAgent: () => AgentSummary | null;
-  readonly isRosterFresh?: () => boolean;
   readonly onAgentReplaced?: () => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
@@ -171,11 +171,6 @@ export class OutboundSendRetryController {
       this.tasks.delete(messageId);
     }
     this.deps.store.removeRetryingOutboundMessage(messageId);
-    this.pumpHead();
-  }
-
-  /** Resumes the head task if it was parked waiting for a fresh post-reconnect roster. */
-  pumpIfReady(): void {
     this.pumpHead();
   }
 
@@ -250,10 +245,6 @@ export class OutboundSendRetryController {
 
   private async runAttempt(task: ActiveRetryTask, attemptIndex: number): Promise<void> {
     if (!this.isTaskActive(task) || this.headTask() !== task) return;
-    if (task.input.instanceKey !== undefined && this.deps.isRosterFresh !== undefined && !this.deps.isRosterFresh()) {
-      task.readyAfterWait = true;
-      return;
-    }
     const currentAgent = this.deps.getAgent();
     if (task.input.instanceKey !== undefined && currentAgent?.instanceKey !== undefined && task.input.instanceKey !== currentAgent.instanceKey) {
       this.deps.onAgentReplaced?.();

@@ -316,6 +316,7 @@ export function withAgentMachineReachability(
       : {}),
     ...(summary.waitingOn !== undefined ? { waitingOn: summary.waitingOn } : {}),
     ...(summary.anomaly !== undefined ? { anomaly: summary.anomaly } : {}),
+    ...(summary.instanceKey !== undefined ? { instanceKey: summary.instanceKey } : {}),
     ...reachability,
   };
   return summary.status === "waiting"

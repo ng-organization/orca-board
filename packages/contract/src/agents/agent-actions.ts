@@ -88,6 +88,7 @@ export const SendAgentMessageInputSchema = z
   .strictObject({
     agentId: AgentIdSchema,
     expectedStatus: SendableAgentStatusSchema,
+    expectedInstanceKey: z.string().min(1).max(128).optional(),
     text: z.string().max(MAX_MESSAGE_TEXT_LENGTH),
     imageIds: z
       .array(ImageAttachmentIdSchema)

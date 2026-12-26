@@ -242,6 +242,7 @@ export function projectAgentTerminal(params: {
       terminalId: params.terminalId,
       parentLabels: params.parentLabels,
       provider: params.provider,
+      ...(params.prevSummary !== undefined ? { prevSummary: params.prevSummary } : {}),
       nowDate: params.nowDate,
       crashedAgentRetentionHours: params.crashedAgentRetentionHours,
       project: params.project,

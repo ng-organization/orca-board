@@ -85,6 +85,18 @@ function isSafeToClearTypedPrefix(
   return isHerdrStateWaitingForInput(after.terminal?.status?.state) && checkSendableRuntime(after, expectedStatus) === null;
 }
 
+function checkExpectedInstanceKey(
+  runtime: AgentRuntimeTarget,
+  expectedInstanceKey: string | undefined,
+): AgentActionError | null {
+  if (expectedInstanceKey === undefined) return null;
+  const currentKey = runtime.summary.instanceKey;
+  if (currentKey === undefined) return null;
+  return currentKey !== expectedInstanceKey
+    ? { ok: false, code: "AGENT_NOT_FOUND", agentId: runtime.summary.id }
+    : null;
+}
+
 export interface OwnerSendServiceOptions {
   readonly boardService: BoardService;
   readonly conversationService: ConversationService;
@@ -240,6 +252,8 @@ class OwnerSendServiceImpl implements OwnerSendService {
     const watermark = await this.options.conversationService.capturePreSendWatermark(input.agentId);
     const fresh = this.options.boardService.getAgentRuntime(input.agentId);
     if (fresh === null) return { ok: false, code: "AGENT_NOT_FOUND", agentId: input.agentId };
+    const freshInstanceBlocked = checkExpectedInstanceKey(fresh, input.expectedInstanceKey);
+    if (freshInstanceBlocked !== null) return freshInstanceBlocked;
     const rechecked = checkSendableRuntime(fresh, input.expectedStatus);
     if (rechecked !== null) return rechecked;
     const liveBlocked = await verifyLiveAgentProcessBeforeSend({
@@ -250,6 +264,8 @@ class OwnerSendServiceImpl implements OwnerSendService {
     if (liveBlocked !== null) return liveBlocked;
     const latest = this.options.boardService.getAgentRuntime(input.agentId);
     if (latest === null) return { ok: false, code: "AGENT_NOT_FOUND", agentId: input.agentId };
+    const latestInstanceBlocked = checkExpectedInstanceKey(latest, input.expectedInstanceKey);
+    if (latestInstanceBlocked !== null) return latestInstanceBlocked;
     const latestBlocked = checkSendableRuntime(latest, input.expectedStatus);
     if (latestBlocked !== null) return latestBlocked;
     if (latest.hcAddress === null) {
@@ -279,6 +295,8 @@ class OwnerSendServiceImpl implements OwnerSendService {
   private async executeSend(input: SendAgentMessageInput, messageId: OutboundMessageId): Promise<OwnerSendResult> {
     const runtime = this.options.boardService.getAgentRuntime(input.agentId);
     if (runtime === null) return { ok: false, code: "AGENT_NOT_FOUND", agentId: input.agentId };
+    const instanceBlocked = checkExpectedInstanceKey(runtime, input.expectedInstanceKey);
+    if (instanceBlocked !== null) return instanceBlocked;
     const blocked = checkSendableRuntime(runtime, input.expectedStatus);
     if (blocked !== null) return blocked;
     const imageIds = input.imageIds ?? [];

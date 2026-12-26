@@ -34,11 +34,7 @@ function listAgents(snapshot: BoardStoreSnapshot) {
   return snapshot.projects.flatMap((project) => project.agents);
 }
 
-interface RosterFreshnessState {
-  needsFreshRoster: boolean;
-}
-
-function createUnsentDrafts(boardStore: BoardStore, freshness: RosterFreshnessState): UnsentDrafts {
+function createUnsentDrafts(boardStore: BoardStore): UnsentDrafts {
   const composer = new ComposerDraftStore();
   const ask = new AskDraftStore();
   const outbound = new OutboundSendStore(
@@ -48,10 +44,6 @@ function createUnsentDrafts(boardStore: BoardStore, freshness: RosterFreshnessSt
       return board.hasSnapshot && !listAgents(board).some((agent) => agent.id === agentId);
     },
     () => boardStore.getSnapshot().hasSnapshot,
-    () => {
-      const board = boardStore.getSnapshot();
-      return board.hasSnapshot && !freshness.needsFreshRoster && board.connectionState === "connected";
-    },
   );
   return {
     composer, ask, outbound,
@@ -68,16 +60,12 @@ function createUnsentDrafts(boardStore: BoardStore, freshness: RosterFreshnessSt
  * An agent has left once a loaded board no longer lists it. An unreachable machine keeps its agents
  * listed, so a dropped connection touches nothing here.
  */
-function watchAgentsLeaving(boardStore: BoardStore, drafts: UnsentDrafts, freshness: RosterFreshnessState): () => void {
+function watchAgentsLeaving(boardStore: BoardStore, drafts: UnsentDrafts): () => void {
   let projects: BoardStoreSnapshot["projects"] | null = null;
   let listed: ReadonlySet<AgentId> = new Set();
   const sync = (): void => {
     const board = boardStore.getSnapshot();
-    if (board.connectionState !== "connected") {
-      freshness.needsFreshRoster = true;
-    }
     if (!board.hasSnapshot || board.projects === projects) return;
-    freshness.needsFreshRoster = false;
     projects = board.projects;
     const previous = listed;
     const currentAgents = listAgents(board);
@@ -100,9 +88,8 @@ function watchAgentsLeaving(boardStore: BoardStore, drafts: UnsentDrafts, freshn
 
 export function useUnsentDrafts(session: { readonly boardStore: BoardStore; readonly questionStore: QuestionStore }): UnsentDrafts {
   const { boardStore, questionStore } = session;
-  const [freshness] = useState<RosterFreshnessState>(() => ({ needsFreshRoster: false }));
-  const [drafts] = useState<UnsentDrafts>(() => createUnsentDrafts(boardStore, freshness));
-  useEffect(() => watchAgentsLeaving(boardStore, drafts, freshness), [boardStore, drafts, freshness]);
+  const [drafts] = useState<UnsentDrafts>(() => createUnsentDrafts(boardStore));
+  useEffect(() => watchAgentsLeaving(boardStore, drafts), [boardStore, drafts]);
   useEffect(
     () =>
       questionStore.subscribe(() => {
