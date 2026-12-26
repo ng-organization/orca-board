@@ -80,12 +80,14 @@ function docTestProblems(run: JobRun, project: string, expectedShard: string | n
     ...args.filter((a) => (expectedShard === null ? /^--(?:shard|passWithNoTests)?(?:=|$)/u : /^--passWithNoTests(?:=|$)/u).test(a)),
   ]);
   const shards = vitestCalls.map(({ args }) => flagValue(args, "--shard"));
+  const bash4Only = run.steps.filter((s) => s.active && /\b(?:mapfile|readarray)\b/u.test(s.runText)).map((s) => s.name);
   const facts = {
     failed: run.steps.filter((s) => s.active && s.exitCode !== 0).map((s) => `${s.name}：${s.stderr.slice(-200)}`),
     files: vitestCalls.flatMap(({ args }) => filesOf(args)).sort(),
     projects: [...new Set(vitestCalls.map(({ args }) => flagValue(args, "--project")))],
     shards,
     banned,
+    bash4Only,
     installedFirst: install >= 0 && vitestCalls.every(({ at }) => at > install),
     ranWithoutFiles: vitestCalls.some(({ args }) => filesOf(args).length === 0),
   };
@@ -95,6 +97,7 @@ function docTestProblems(run: JobRun, project: string, expectedShard: string | n
     projects: [project],
     shards: [expectedShard],
     banned: [],
+    bash4Only: [],
     installedFirst: true,
     ranWithoutFiles: false,
   };
