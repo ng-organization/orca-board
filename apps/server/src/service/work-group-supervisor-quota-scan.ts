@@ -24,7 +24,7 @@ import {
   type QuotaRelaunchThrottle,
 } from "./work-group-supervisor-relaunch.ts";
 import type { ResolvedSpawnTargetMachine } from "./work-group-spawn-checks.ts";
-import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
+import { resolveTerminalRef, sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 export interface QuotaScanDeps extends LeadRelaunchWiring {
   readonly herdrClient: HerdrClientPort;
@@ -166,7 +166,11 @@ export async function checkAndRelaunchQuotaLead(params: {
   readonly nowIso: string;
 }): Promise<LeadQuotaCheckOutcome> {
   const { deps, roster, terminals, nowMs, nowIso } = params;
-  const lead = findLeadTerminal(terminals, roster.leadTerminalId, params.machineCtx);
+  const lead = findLeadTerminal(
+    terminals,
+    roster.leadTerminalId,
+    (address, ref) => sameTerminalRef(address, ref, params.machineCtx),
+  );
   const state = lead?.status?.state;
   if (lead === undefined || lead.state !== "live" || (state !== "error" && state !== "done" && state !== "blocked")) {
     return NO_QUOTA_ACTION;

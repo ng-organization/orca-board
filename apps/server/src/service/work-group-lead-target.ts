@@ -87,9 +87,13 @@ export function resolveDirectLeadTarget(params: {
   if (found.kind !== "device") return invalidInput("machine", `Unknown target machine "${effectiveRawMachine}".`);
   const { hcMachineName, hcMachineId, machineCode, state } = found.device;
   if (state !== "connected") {
+    const label =
+      effectiveRawMachine === machineCode
+        ? `"${effectiveRawMachine}"`
+        : `"${effectiveRawMachine}" (${machineCode})`;
     return invalidInput(
       "machine",
-      `Target device "${hcMachineName}" is disconnected (state: ${state}); cannot start lead. Reconnect "${hcMachineName}" before starting (will not fall back to ${LOCAL_MACHINE_CODE}).`,
+      `Target device ${label} is disconnected (state: ${state}); cannot start lead. Reconnect "${effectiveRawMachine}" before starting (will not fall back to ${LOCAL_MACHINE_CODE}).`,
     );
   }
   return { ok: true, target: { isLocal: false, machineCode, hcMachineName, hcMachineId } };
