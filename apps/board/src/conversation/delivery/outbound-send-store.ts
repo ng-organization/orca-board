@@ -188,6 +188,19 @@ class AgentOutbox implements RetryMessageSink {
     return false;
   }
 
+  clearReplacedFailed(currentInstanceKey: string | undefined): void {
+    for (const [messageId, record] of [...this.records.entries()]) {
+      if (record.message.status !== "failed") continue;
+      const keyMismatch =
+        currentInstanceKey !== undefined &&
+        record.instanceKey !== undefined &&
+        record.instanceKey !== currentInstanceKey;
+      if (keyMismatch || record.message.failureCode === "AGENT_NOT_FOUND") {
+        this.removeRetryingOutboundMessage(messageId);
+      }
+    }
+  }
+
   removeRetryingOutboundMessage(messageId: OutboundMessageId): void {
     const deleted = this.records.delete(messageId);
     this.view?.removeRetryingOutboundMessage(messageId);
@@ -300,7 +313,6 @@ export class OutboundSendStore {
   private readonly outboxes = new Map<AgentId, AgentOutbox>();
   private readonly controllers = new Map<AgentId, OutboundSendRetryController>();
   private readonly leftAgents = new Set<AgentId>();
-  private readonly replacedAgents = new Set<AgentId>();
   private readonly listeners = new Set<() => void>();
   private openAgentId: AgentId | null = null;
   private defaultLink: OutboundSendLink | null = null;
@@ -342,9 +354,11 @@ export class OutboundSendStore {
     this.openAgentId = agentId;
     return () => {
       if (this.openAgentId === agentId) this.openAgentId = null;
-      if (this.leftAgents.has(agentId) || this.replacedAgents.delete(agentId)) {
+      if (this.leftAgents.has(agentId)) {
         this.outboxOf(agentId).clear();
+        return;
       }
+      this.outboxes.get(agentId)?.clearReplacedFailed(this.readAgent(agentId)?.instanceKey);
     };
   }
 
@@ -380,7 +394,6 @@ export class OutboundSendStore {
     if (outbox === undefined) return;
     this.controllers.get(agentId)?.dispose();
     this.controllers.delete(agentId);
-    this.replacedAgents.add(agentId);
     outbox.markAllRetryingOutboundMessagesFailed("AGENT_NOT_FOUND");
   }
 
@@ -460,7 +473,6 @@ export class OutboundSendStore {
     let changed = false;
     for (const entry of items) {
       const replaced = currentKey !== undefined && entry.instanceKey !== undefined && entry.instanceKey !== currentKey;
-      if (replaced) this.replacedAgents.add(agentId);
       if (outbox.addRestored(entry, replaced)) changed = true;
     }
     return changed;
@@ -491,7 +503,6 @@ export class OutboundSendStore {
   clearAll(): void {
     this.dispose();
     this.leftAgents.clear();
-    this.replacedAgents.clear();
     for (const outbox of this.outboxes.values()) outbox.clear();
     this.mutationSeq = 0;
   }

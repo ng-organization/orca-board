@@ -13,6 +13,7 @@ import {
   type RemoteRepoProjectId,
   type TerminalId,
 } from "@orca-board/contract";
+import type { KnownCommandRule } from "../adapters/config-schema.ts";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { sanitizeExecutableName, sanitizeTerminalTitle } from "../adapters/path-scrubber.ts";
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
@@ -188,6 +189,7 @@ export function projectFinishedTerminal(params: {
   readonly project: ProjectSummary;
   readonly store: StoragePort;
   readonly homeDir?: string;
+  readonly extraKnownCommands?: readonly KnownCommandRule[];
 }): ReconcileOutcome {
   const exit = classifyTerminalExit(params.terminal);
   if (exit === "normal") {
@@ -219,7 +221,7 @@ export function projectFinishedTerminal(params: {
     lastName: persistedDisplayName(displayParts), updatedAt: nowIso,
     ...(labelSeenTurn !== null ? { readUpToTurn: labelSeenTurn } : {}),
   });
-  const instanceKey = computeAgentInstanceKey(params.terminal, params.prevSummary?.instanceKey);
+  const instanceKey = computeAgentInstanceKey(params.terminal, params.prevSummary?.instanceKey, params.extraKnownCommands);
   const summary: AgentSummary = {
     id: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
     machineLabel: resolveMachineTargetLabel(params.machineInfo), projectId: project.id,
@@ -268,6 +270,7 @@ export function projectLiveTerminal(params: {
   readonly store: StoragePort;
   readonly homeDir?: string;
   readonly waitingForBackground?: boolean;
+  readonly extraKnownCommands?: readonly KnownCommandRule[];
 }): ReconcileOutcome {
   const { project } = params;
   const displayParts = resolveAgentDisplayParts(params.terminal, params.homeDir, project.name);
@@ -294,7 +297,7 @@ export function projectLiveTerminal(params: {
     nextWaitingKind: computed.waitingKind, prev: params.prevSummary,
   });
   const activity = describeAgentActivity(params.terminal, params.provider, params.prevSummary);
-  const instanceKey = computeAgentInstanceKey(params.terminal, params.prevSummary?.instanceKey);
+  const instanceKey = computeAgentInstanceKey(params.terminal, params.prevSummary?.instanceKey, params.extraKnownCommands);
   const summary = buildLiveSummary({
     agentId: params.agentId, terminalId: params.terminalId, labels: params.terminal.labels,
     parentLabels: params.parentLabels, machineInfo: params.machineInfo,

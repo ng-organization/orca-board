@@ -8,6 +8,7 @@ import { inspectLocalProcess, type LocalProcessStatus } from "../adapters/proces
 import { PerMachineSerialQueue } from "../adapters/remote-file-slice-reader.ts";
 import { createRemoteProcessInspector, type RemoteProcessInspector } from "../adapters/remote-process-check.ts";
 import { checkSendableRuntime, composeMessagePayload, mapPutOrSendRpcError, verifyLiveAgentProcessBeforeSend, type AgentActionError } from "./agent-action-guards.ts";
+import { computeAgentInstanceRoot } from "./agent-instance-key.ts";
 import type { AgentSlashCommandsService } from "./agent-slash-commands-service.ts";
 import type { AgentRuntimeTarget, BoardService } from "./board-service.ts";
 import type { ConversationService, PreSendWatermark } from "./conversation-service.ts";
@@ -91,10 +92,15 @@ function checkExpectedInstanceKey(
 ): AgentActionError | null {
   if (expectedInstanceKey === undefined) return null;
   const currentKey = runtime.summary.instanceKey;
-  if (currentKey === undefined) return null;
-  return currentKey !== expectedInstanceKey
-    ? { ok: false, code: "AGENT_NOT_FOUND", agentId: runtime.summary.id }
-    : null;
+  if (currentKey !== undefined) {
+    return currentKey !== expectedInstanceKey
+      ? { ok: false, code: "AGENT_NOT_FOUND", agentId: runtime.summary.id }
+      : null;
+  }
+  if (runtime.terminal !== null && !expectedInstanceKey.startsWith(computeAgentInstanceRoot(runtime.terminal))) {
+    return { ok: false, code: "AGENT_NOT_FOUND", agentId: runtime.summary.id };
+  }
+  return null;
 }
 
 export interface OwnerSendServiceOptions {
