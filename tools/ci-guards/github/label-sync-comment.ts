@@ -67,6 +67,7 @@ export async function commentOnFailedReruns(params: {
   readonly issueNumber: number;
   readonly labelName: string;
   readonly notices: readonly RerunFailureNotice[];
+  readonly heading?: string;
 }): Promise<CommentReport> {
   if (params.notices.length === 0) return { notes: [], errors: [] };
   const { pending, notes } = await dropAlreadyPosted(
@@ -75,8 +76,11 @@ export async function commentOnFailedReruns(params: {
     params.notices,
   );
   if (pending.length === 0) return { notes, errors: [] };
+  const heading =
+    params.heading ??
+    `工单 #${String(params.issueNumber)} 的 \`${params.labelName}\` 标签变了，这个 PR 的检查要按新标签重跑，但自动重跑没有成功，需要有人手动补一下：`;
   const body = [
-    `工单 #${String(params.issueNumber)} 的 \`${params.labelName}\` 标签变了，这个 PR 的检查要按新标签重跑，但自动重跑没有成功，需要有人手动补一下：`,
+    heading,
     "",
     ...pending.map((notice) => `- ${notice.text}`),
     "",

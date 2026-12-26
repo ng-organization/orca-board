@@ -19,7 +19,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, edited, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
 
 permissions:
@@ -653,7 +653,7 @@ jobs:
           if (isPr && process.env.IS_DRAFT === "true") {
             expected["test-e2e"] = "skipped";
             expected["bug-regression"] = "skipped";
-            problems.push("这个 PR 是草稿，没跑浏览器测试（test-e2e），check 一律判红，不能进合并队列。转成正式（Ready for review）会自动跑全套。不要重跑这一遍：重跑沿用旧事件，永远按草稿算。已经转了正式还看到这条，就改一下标题，或关掉再打开。");
+            problems.push("这个 PR 是草稿，没跑浏览器测试（test-e2e），check 一律判红，不能进合并队列。转成正式（Ready for review）会自动跑全套。不要重跑这一遍：重跑沿用旧事件，永远按草稿算。已经转了正式还看到这条，就关掉再打开。");
           }
           for (const [job, want] of Object.entries(expected)) {
             const got = needs[job]?.result;
