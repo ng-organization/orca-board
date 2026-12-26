@@ -24,10 +24,17 @@ interface PendingHeredoc {
   readonly stripTabs: boolean;
 }
 
+type ShellContext =
+  | { readonly kind: "double-quote" }
+  | { readonly kind: "single-quote" }
+  | { readonly kind: "ansi-c-quote" }
+  | { readonly kind: "cmd-sub"; parenDepth: number }
+  | { readonly kind: "arith"; parenDepth: number }
+  | { readonly kind: "param-exp"; braceDepth: number }
+  | { readonly kind: "double-bracket"; bracketDepth: number };
+
 interface ShellLineState {
-  inSingleQuote: boolean;
-  inDoubleQuote: boolean;
-  inAnsiCQuote: boolean;
+  readonly contexts: ShellContext[];
   inBacktick: boolean;
   lineContinued: boolean;
   readonly pendingHeredocs: PendingHeredoc[];
@@ -43,12 +50,14 @@ interface PrefixScanState {
   bracketDepth: number;
   braceDepth: number;
   inDoubleBracket: boolean;
+  inComment: boolean;
   escaped: boolean;
+  lastCharEscaped: boolean;
 }
 
 const WHOLE_LINE_COMMENT_RE = /^[ \t]*#/u;
 const LEADING_WS_RE = /^[ \t]*/u;
-const DOUBLE_BRACKET_TEST_OP_RE = /\s(?:=~|==|!=)\s/u;
+const DOUBLE_BRACKET_TEST_OP_RE = /\s(?:=~|==|!=|=)\s/u;
 const WORD_BOUNDARY_BEFORE_HASH = new Set([" ", "\t", ";", "&", "|", "("]);
 
 export function isShellFile(filePath: string): boolean {
@@ -57,9 +66,7 @@ export function isShellFile(filePath: string): boolean {
 
 function createInitialShellState(): ShellLineState {
   return {
-    inSingleQuote: false,
-    inDoubleQuote: false,
-    inAnsiCQuote: false,
+    contexts: [],
     inBacktick: false,
     lineContinued: false,
     pendingHeredocs: [],
@@ -67,8 +74,78 @@ function createInitialShellState(): ShellLineState {
   };
 }
 
+function topContext(state: ShellLineState): ShellContext | undefined {
+  return state.contexts[state.contexts.length - 1];
+}
+
+function hasQuoteContext(state: ShellLineState): boolean {
+  return (
+    state.inBacktick ||
+    state.contexts.some(
+      (ctx) =>
+        ctx.kind === "single-quote" ||
+        ctx.kind === "double-quote" ||
+        ctx.kind === "ansi-c-quote",
+    )
+  );
+}
+
+function hasNonCommentCompoundContext(state: ShellLineState): boolean {
+  return state.contexts.some(
+    (ctx) =>
+      ctx.kind === "double-bracket" ||
+      ctx.kind === "arith" ||
+      ctx.kind === "param-exp",
+  );
+}
+
+function hasOpenCompoundContext(state: ShellLineState): boolean {
+  return (
+    hasNonCommentCompoundContext(state) ||
+    state.contexts.some((ctx) => ctx.kind === "cmd-sub")
+  );
+}
+
 function splitScriptLines(content: string): readonly string[] {
   return content.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
+}
+
+function isPrecedingCharEscaped(line: string, index: number): boolean {
+  let backslashes = 0;
+  for (let i = index - 1; i >= 0 && line[i] === "\\"; i -= 1) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 1;
+}
+
+function isCommentStartAt(line: string, pos: number): boolean {
+  if (pos === 0) {
+    return true;
+  }
+  const prev = line[pos - 1];
+  if (prev === undefined || !WORD_BOUNDARY_BEFORE_HASH.has(prev)) {
+    return false;
+  }
+  return !isPrecedingCharEscaped(line, pos - 1);
+}
+
+function isDoubleBracketOpen(line: string, pos: number): boolean {
+  if (line[pos] !== "[" || line[pos + 1] !== "[") {
+    return false;
+  }
+  const prev = pos === 0 ? undefined : line[pos - 1];
+  const prevOk = prev === undefined || /[\s;&|({]/u.test(prev);
+  const next = line[pos + 2];
+  const nextOk = next === undefined || /[\s\r]/u.test(next);
+  return prevOk && nextOk;
+}
+
+function isStandaloneArithOpen(line: string, pos: number): boolean {
+  if (line[pos] !== "(" || line[pos + 1] !== "(") {
+    return false;
+  }
+  const prev = pos === 0 ? undefined : line[pos - 1];
+  return prev === undefined || /[\s;&|{]/u.test(prev);
 }
 
 function readQuotedHeredocDelimiter(
@@ -143,75 +220,219 @@ function tryReadHeredocOperator(
   return parsed.nextPos;
 }
 
-function advanceQuotedChar(state: ShellLineState, line: string, pos: number): number {
-  const ch = line[pos];
-  if (state.inSingleQuote) {
-    if (ch === "'") {
-      state.inSingleQuote = false;
-    }
-    return pos + 1;
+function tryOpenDollarConstruct(state: ShellLineState, line: string, pos: number): number | null {
+  if (line[pos] !== "$") {
+    return null;
   }
-  if (state.inAnsiCQuote) {
-    if (ch === "\\") {
-      return pos + 2;
-    }
-    if (ch === "'") {
-      state.inAnsiCQuote = false;
-    }
-    return pos + 1;
+  const next = line[pos + 1];
+  if (next === "(" && line[pos + 2] === "(") {
+    state.contexts.push({ kind: "arith", parenDepth: 0 });
+    return pos + 3;
   }
-  if (ch === "\\") {
-    if (pos + 1 >= line.length) {
-      state.lineContinued = true;
-    }
+  if (next === "(") {
+    state.contexts.push({ kind: "cmd-sub", parenDepth: 1 });
     return pos + 2;
   }
+  if (next === "{") {
+    state.contexts.push({ kind: "param-exp", braceDepth: 1 });
+    return pos + 2;
+  }
+  return null;
+}
+
+function advanceSingleOrAnsiQuote(
+  state: ShellLineState,
+  ctx: { readonly kind: "single-quote" | "ansi-c-quote" },
+  line: string,
+  pos: number,
+): number {
+  const ch = line[pos];
+  if (ctx.kind === "single-quote") {
+    if (ch === "'") state.contexts.pop();
+    return pos + 1;
+  }
+  if (ch === "\\") return pos + 2;
+  if (ch === "'") state.contexts.pop();
+  return pos + 1;
+}
+
+function advanceDoubleQuoteChar(state: ShellLineState, line: string, pos: number): number {
+  const ch = line[pos];
+  if (ch === "\\") return pos + 2;
+  const dollarNext = tryOpenDollarConstruct(state, line, pos);
+  if (dollarNext !== null) return dollarNext;
+  if (ch === '"') state.contexts.pop();
+  return pos + 1;
+}
+
+function tryAdvanceCommonShellAtom(
+  state: ShellLineState,
+  line: string,
+  pos: number,
+  options: { readonly allowDollar: boolean; readonly allowBacktick: boolean },
+): number | null {
+  const ch = line[pos];
+  if (ch === "\\") return pos + 2;
+  if (ch === "$" && line[pos + 1] === "'") {
+    state.contexts.push({ kind: "ansi-c-quote" });
+    return pos + 2;
+  }
+  if (options.allowDollar) {
+    const dollarNext = tryOpenDollarConstruct(state, line, pos);
+    if (dollarNext !== null) return dollarNext;
+  }
+  if (ch === "'") {
+    state.contexts.push({ kind: "single-quote" });
+    return pos + 1;
+  }
   if (ch === '"') {
-    state.inDoubleQuote = false;
+    state.contexts.push({ kind: "double-quote" });
+    return pos + 1;
+  }
+  if (options.allowBacktick && ch === "`") {
+    state.inBacktick = !state.inBacktick;
+    return pos + 1;
+  }
+  return null;
+}
+
+function advanceArithChar(
+  state: ShellLineState,
+  ctx: { readonly kind: "arith"; parenDepth: number },
+  line: string,
+  pos: number,
+): number {
+  const commonNext = tryAdvanceCommonShellAtom(state, line, pos, {
+    allowDollar: false,
+    allowBacktick: false,
+  });
+  if (commonNext !== null) return commonNext;
+  const ch = line[pos];
+  if (ch === "(") {
+    ctx.parenDepth += 1;
+    return pos + 1;
+  }
+  if (ch === ")") {
+    if (ctx.parenDepth === 0 && line[pos + 1] === ")") {
+      state.contexts.pop();
+      return pos + 2;
+    }
+    ctx.parenDepth = Math.max(0, ctx.parenDepth - 1);
   }
   return pos + 1;
 }
 
-function isCommentStartAt(line: string, pos: number): boolean {
-  if (pos === 0) {
-    return true;
+function advanceDoubleBracketChar(
+  state: ShellLineState,
+  ctx: { readonly kind: "double-bracket"; bracketDepth: number },
+  line: string,
+  pos: number,
+): number {
+  const ch = line[pos];
+  if (ch === "[") {
+    ctx.bracketDepth += 1;
+    return pos + 1;
   }
-  const prev = line[pos - 1];
-  return prev !== undefined && WORD_BOUNDARY_BEFORE_HASH.has(prev);
+  if (ch === "]") {
+    if (ctx.bracketDepth > 0) {
+      ctx.bracketDepth -= 1;
+      return pos + 1;
+    }
+    if (line[pos + 1] === "]") {
+      state.contexts.pop();
+      return pos + 2;
+    }
+  }
+  return pos + 1;
 }
 
-function advanceTopLevelChar(state: ShellLineState, line: string, pos: number): number {
+function advanceParamExpChar(
+  state: ShellLineState,
+  ctx: { readonly kind: "param-exp"; braceDepth: number },
+  line: string,
+  pos: number,
+): number {
   const ch = line[pos];
-  if (ch === "\\") {
-    if (pos + 1 >= line.length) {
-      state.lineContinued = true;
+  if (ch === "{") {
+    ctx.braceDepth += 1;
+  } else if (ch === "}") {
+    ctx.braceDepth -= 1;
+    if (ctx.braceDepth === 0) {
+      state.contexts.pop();
     }
+  }
+  return pos + 1;
+}
+
+function advanceCmdSubParen(
+  state: ShellLineState,
+  ctx: { readonly kind: "cmd-sub"; parenDepth: number },
+  ch: string | undefined,
+): boolean {
+  if (ch === "(") {
+    ctx.parenDepth += 1;
+    return true;
+  }
+  if (ch === ")") {
+    ctx.parenDepth -= 1;
+    if (ctx.parenDepth === 0) state.contexts.pop();
+    return true;
+  }
+  return false;
+}
+
+function advanceTopOrCmdSubChar(
+  state: ShellLineState,
+  ctx: { readonly kind: "cmd-sub"; parenDepth: number } | undefined,
+  line: string,
+  pos: number,
+): number {
+  const commonNext = tryAdvanceCommonShellAtom(state, line, pos, {
+    allowDollar: true,
+    allowBacktick: true,
+  });
+  if (commonNext !== null) return commonNext;
+  const ch = line[pos];
+  if (isStandaloneArithOpen(line, pos)) {
+    state.contexts.push({ kind: "arith", parenDepth: 0 });
     return pos + 2;
   }
-  if (ch === "$" && line[pos + 1] === "'") {
-    state.inAnsiCQuote = true;
+  if (ctx?.kind === "cmd-sub" && advanceCmdSubParen(state, ctx, ch)) {
+    return pos + 1;
+  }
+  if (isDoubleBracketOpen(line, pos)) {
+    state.contexts.push({ kind: "double-bracket", bracketDepth: 0 });
     return pos + 2;
-  }
-  if (ch === "'") {
-    state.inSingleQuote = true;
-    return pos + 1;
-  }
-  if (ch === '"') {
-    state.inDoubleQuote = true;
-    return pos + 1;
-  }
-  if (ch === "`") {
-    state.inBacktick = !state.inBacktick;
-    return pos + 1;
   }
   if (ch === "#" && isCommentStartAt(line, pos)) {
     return line.length;
   }
   const heredocNext = tryReadHeredocOperator(line, pos, state.pendingHeredocs);
-  if (heredocNext !== null) {
-    return heredocNext;
+  return heredocNext ?? pos + 1;
+}
+
+function advanceShellChar(state: ShellLineState, line: string, pos: number): number {
+  const ctx = topContext(state);
+  if (ctx?.kind === "single-quote" || ctx?.kind === "ansi-c-quote") {
+    return advanceSingleOrAnsiQuote(state, ctx, line, pos);
   }
-  return pos + 1;
+  if (ctx?.kind === "double-quote") {
+    return advanceDoubleQuoteChar(state, line, pos);
+  }
+  if (ctx?.kind === "arith") {
+    return advanceArithChar(state, ctx, line, pos);
+  }
+  if (ctx?.kind === "double-bracket" || ctx?.kind === "param-exp") {
+    const commonNext = tryAdvanceCommonShellAtom(state, line, pos, {
+      allowDollar: true,
+      allowBacktick: true,
+    });
+    if (commonNext !== null) return commonNext;
+    return ctx.kind === "double-bracket"
+      ? advanceDoubleBracketChar(state, ctx, line, pos)
+      : advanceParamExpChar(state, ctx, line, pos);
+  }
+  return advanceTopOrCmdSubChar(state, ctx, line, pos);
 }
 
 function advanceShellLineState(state: ShellLineState, line: string): void {
@@ -226,12 +447,11 @@ function advanceShellLineState(state: ShellLineState, line: string): void {
   let continued = false;
   let pos = 0;
   while (pos < line.length) {
-    const inQuoted = state.inSingleQuote || state.inDoubleQuote || state.inAnsiCQuote;
-    const nextPos = inQuoted ? advanceQuotedChar(state, line, pos) : advanceTopLevelChar(state, line, pos);
-    if (line[pos] === "\\" && pos + 1 >= line.length) {
+    const ctx = topContext(state);
+    if (ctx?.kind !== "single-quote" && line[pos] === "\\" && pos + 1 >= line.length) {
       continued = true;
     }
-    pos = nextPos;
+    pos = advanceShellChar(state, line, pos);
   }
   state.lineContinued = continued;
   if (!continued && state.pendingHeredocs.length > 0) {
@@ -253,11 +473,18 @@ function validateWholeLineDeletion(
       message: "shell 严格核对失败：不能删除 here-doc 正文内的整行。",
     };
   }
-  if (state.inSingleQuote || state.inDoubleQuote || state.inAnsiCQuote) {
+  if (hasQuoteContext(state)) {
     return {
       file: filePath,
       line: lineNumber,
       message: "shell 严格核对失败：不能删除跨行引号内的整行。",
+    };
+  }
+  if (hasNonCommentCompoundContext(state)) {
+    return {
+      file: filePath,
+      line: lineNumber,
+      message: "shell 严格核对失败：不能删除跨行 [[...]]、((...)) 或 ${...} 内的整行。",
     };
   }
   if (state.lineContinued) {
@@ -322,14 +549,18 @@ function stepQuotedPrefixChar(scan: PrefixScanState, ch: string): void {
 
 function updatePrefixDepth(scan: PrefixScanState, ch: string): void {
   if (ch === "(") scan.parenDepth += 1;
-  else if (ch === ")") scan.parenDepth -= 1;
+  else if (ch === ")") scan.parenDepth = Math.max(0, scan.parenDepth - 1);
   else if (ch === "[") scan.bracketDepth += 1;
-  else if (ch === "]") scan.bracketDepth -= 1;
+  else if (ch === "]") scan.bracketDepth = Math.max(0, scan.bracketDepth - 1);
   else if (ch === "{") scan.braceDepth += 1;
-  else if (ch === "}") scan.braceDepth -= 1;
+  else if (ch === "}") scan.braceDepth = Math.max(0, scan.braceDepth - 1);
 }
 
-function stepTopLevelPrefixChar(scan: PrefixScanState, prefix: string, pos: number): number {
+function tryStepPrefixQuoteOrEscape(
+  scan: PrefixScanState,
+  prefix: string,
+  pos: number,
+): number | null {
   const ch = prefix[pos] ?? "";
   if (ch === "\\") {
     scan.escaped = true;
@@ -351,15 +582,67 @@ function stepTopLevelPrefixChar(scan: PrefixScanState, prefix: string, pos: numb
     scan.inBacktick = !scan.inBacktick;
     return pos + 1;
   }
-  if (ch === "[" && prefix[pos + 1] === "[") {
+  return null;
+}
+
+function stepDoubleBracketPrefixChar(
+  scan: PrefixScanState,
+  prefix: string,
+  pos: number,
+): number {
+  const ch = prefix[pos] ?? "";
+  if (ch === "[") {
+    scan.bracketDepth += 1;
+    return pos + 1;
+  }
+  if (ch === "]") {
+    if (scan.bracketDepth > 0) {
+      scan.bracketDepth -= 1;
+      return pos + 1;
+    }
+    if (prefix[pos + 1] === "]") {
+      scan.inDoubleBracket = false;
+      return pos + 2;
+    }
+  }
+  return pos + 1;
+}
+
+function isPrefixTopLevelComment(
+  scan: PrefixScanState,
+  prefix: string,
+  pos: number,
+  charEscaped: boolean,
+): boolean {
+  return (
+    prefix[pos] === "#" &&
+    !charEscaped &&
+    !scan.inBacktick &&
+    scan.parenDepth === 0 &&
+    scan.bracketDepth === 0 &&
+    scan.braceDepth === 0 &&
+    isCommentStartAt(prefix, pos)
+  );
+}
+
+function stepTopLevelPrefixChar(
+  scan: PrefixScanState,
+  prefix: string,
+  pos: number,
+  charEscaped: boolean,
+): number {
+  const quoteNext = tryStepPrefixQuoteOrEscape(scan, prefix, pos);
+  if (quoteNext !== null) return quoteNext;
+  if (scan.inDoubleBracket) return stepDoubleBracketPrefixChar(scan, prefix, pos);
+  if (isDoubleBracketOpen(prefix, pos)) {
     scan.inDoubleBracket = true;
     return pos + 2;
   }
-  if (ch === "]" && prefix[pos + 1] === "]") {
-    scan.inDoubleBracket = false;
-    return pos + 2;
+  if (isPrefixTopLevelComment(scan, prefix, pos, charEscaped)) {
+    scan.inComment = true;
+    return prefix.length;
   }
-  updatePrefixDepth(scan, ch);
+  updatePrefixDepth(scan, prefix[pos] ?? "");
   return pos + 1;
 }
 
@@ -374,7 +657,7 @@ function checkPrefixAmbiguity(prefix: string): string | null {
     return "shell 严格核对失败：反引号命令替换边界存在歧义，拒绝删除行尾 # 内容。";
   }
   if (prefix.includes("[[") && DOUBLE_BRACKET_TEST_OP_RE.test(prefix)) {
-    return "shell 严格核对失败：[[ ... =~ / == / != ... ]] 边界存在歧义，拒绝删除行尾 # 内容。";
+    return "shell 严格核对失败：[[ ... =~ / == / != / = ... ]] 边界存在歧义，拒绝删除行尾 # 内容。";
   }
   return null;
 }
@@ -382,6 +665,8 @@ function checkPrefixAmbiguity(prefix: string): string | null {
 function isPrefixBoundaryClosed(scan: PrefixScanState): boolean {
   return (
     !scan.escaped &&
+    !scan.lastCharEscaped &&
+    !scan.inComment &&
     !scan.inSingleQuote &&
     !scan.inDoubleQuote &&
     !scan.inAnsiCQuote &&
@@ -403,10 +688,14 @@ function scanTrailingHashPrefix(prefix: string): PrefixScanState {
     bracketDepth: 0,
     braceDepth: 0,
     inDoubleBracket: false,
+    inComment: false,
     escaped: false,
+    lastCharEscaped: false,
   };
   let pos = 0;
   while (pos < prefix.length) {
+    const charEscaped = scan.escaped;
+    scan.lastCharEscaped = charEscaped;
     if (scan.escaped) {
       scan.escaped = false;
       pos += 1;
@@ -418,7 +707,7 @@ function scanTrailingHashPrefix(prefix: string): PrefixScanState {
       pos += 1;
       continue;
     }
-    pos = stepTopLevelPrefixChar(scan, prefix, pos);
+    pos = stepTopLevelPrefixChar(scan, prefix, pos, charEscaped);
   }
   return scan;
 }
@@ -433,16 +722,14 @@ function validateTrailingCommentDeletion(
 ): ShellCleanupIssue | null {
   if (
     state.activeHeredoc !== null ||
-    state.inSingleQuote ||
-    state.inDoubleQuote ||
-    state.inAnsiCQuote ||
-    state.inBacktick ||
+    hasQuoteContext(state) ||
+    hasOpenCompoundContext(state) ||
     state.lineContinued
   ) {
     return {
       file: filePath,
       line: lineNumber,
-      message: "shell 严格核对失败：不能在 here-doc、跨行引号或续行中删除行尾 # 内容。",
+      message: "shell 严格核对失败：不能在 here-doc、跨行引号、复合表达式或续行中删除行尾 # 内容。",
     };
   }
   const prefix = oldLine.slice(0, hashCol);
@@ -458,6 +745,20 @@ function validateTrailingCommentDeletion(
     };
   }
   const scan = scanTrailingHashPrefix(prefix);
+  if (scan.inComment) {
+    return {
+      file: filePath,
+      line: lineNumber,
+      message: "shell 严格核对失败：不能截断或改写已处于 # 注释内的保留文本。",
+    };
+  }
+  if (scan.escaped || scan.lastCharEscaped) {
+    return {
+      file: filePath,
+      line: lineNumber,
+      message: "shell 严格核对失败：行尾 # 前的分隔空白或字符被反斜杠转义，# 不是注释起点。",
+    };
+  }
   if (!isPrefixBoundaryClosed(scan)) {
     return {
       file: filePath,

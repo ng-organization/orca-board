@@ -167,6 +167,7 @@ export {
   type ResolvedTailscaleCommand,
   type TailscaleCommandSource,
 } from "./paths/tailscale-bin.ts";
+export * from "./paths/python-bin.ts";
 export {
   resolveExecutablePath,
   resolveHcExecutablePath,
