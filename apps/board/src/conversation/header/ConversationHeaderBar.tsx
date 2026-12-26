@@ -276,9 +276,10 @@ function useRenameDialogController(
     const seq = submitSeqRef.current;
     submittingRef.current = true; setSaving(true);
     const trimmed = draft.trim().slice(0, MAX_AGENT_NAME_LENGTH);
+    const onRejected = (): void => { if (submitSeqRef.current === seq) finishSubmit(); };
     onRenameAgent(agent, trimmed).then(
       () => { if (submitSeqRef.current === seq) { finishSubmit(); setOpen(false); } },
-      () => { if (submitSeqRef.current === seq) finishSubmit(); },
+      onRejected,
     );
   };
   return { open, draft, saving, canRename, openForAgent, setOpen, setDraft, submit };
