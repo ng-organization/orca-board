@@ -43,8 +43,8 @@ const CURRENT_BADGE_RE: Readonly<Record<U5Locale, RegExp>> = {
 };
 
 const OLD_HEADER_SUB_RE: Readonly<Record<U5Locale, RegExp>> = {
-  "zh-CN": /第\s*1\s*次对话\s*·\s*只读/u,
-  en: /(?:Conversation|Session)\s*#?1\s*·\s*Read-only/iu,
+  "zh-CN": /第\s*1\s*次对话\s*·\s*3月\s*4日\s*0?9:15\s*·\s*只读$/u,
+  en: /(?:Conversation|Session)\s*#?1\s*·\s*Mar\s*4,\s*0?9:15\s*AM\s*·\s*Read-only$/iu,
 };
 
 interface SessionRowExpectation {
@@ -196,7 +196,7 @@ it("#649 验收 2（之前的对话列表）：从「⋯」进入后页头含返
   });
 });
 
-it("#649 验收 2（点开旧的一次对话）：页头显示 AI 名与「第 N 次对话 · 只读」及开始时间 startedAt（非 lastActivityAt），不卡 U18 底部条样式", async () => {
+it("#649 验收 2（点开旧的一次对话）：页头显示 AI 名与「第 N 次对话 · 开始时间 · 只读」，时间用 startedAt（非 lastActivityAt），不卡 U18 底部条样式", async () => {
   await withU12Board(async ({ openPage }) => {
     for (const locale of ["zh-CN", "en"] as const) {
       const page = await openPage({ viewport: U12_MOBILE, locale, mockSessions: true });
@@ -214,7 +214,7 @@ it("#649 验收 2（点开旧的一次对话）：页头显示 AI 名与「第 N
       const header = await readStageHeader(page);
       const topText = await readTopAreaText(page);
       expect.soft(header.titleText, `${locale} 旧对话页头大字为 AI 名字`).toBe(U12_AGENT_NAME);
-      expect.soft(`${header.titleText} ${header.metaText}`, `${locale} 旧对话页头写「第 1 次对话 · 只读」`).toMatch(OLD_HEADER_SUB_RE[locale]);
+      expect.soft(`${header.titleText} ${header.metaText}`, `${locale} 旧对话页头写「第 1 次对话 · 开始时间 · 只读」`).toMatch(OLD_HEADER_SUB_RE[locale]);
       expect.soft(topText, `${locale} 旧对话页头/顶部条应显示 startedAt 开始时间`).toMatch(SESSION_EXPECTATIONS[0]?.startedAtRe[locale] ?? /09:15/u);
       expect.soft(topText, `${locale} 旧对话页头/顶部条不应显示 lastActivityAt`).not.toMatch(SESSION_EXPECTATIONS[0]?.forbiddenLastActivityRe ?? /14:40/u);
       await page.context().close();

@@ -72,7 +72,7 @@ const SUB_SURFACES: readonly { readonly label: string; readonly surface: SubSurf
 function expectReturnedToCurrentConversation(): HTMLElement {
   expect(screen.queryByTestId("terminal-screen-view"), "退出了终端画面").toBeNull();
   expect(screen.queryByTestId("sessions-drawer"), "退出了会话列表").toBeNull();
-  expect(screen.queryByTestId("previous-session-banner"), "退出了旧会话").toBeNull();
+  expect(screen.queryByTestId("back-to-current-session-button"), "退出了旧会话").toBeNull();
   const view = screen.getByTestId("conversation-view");
   expect(view.textContent, "当前对话最新消息可见").toContain(CURRENT_LATEST_TEXT);
   return view;
