@@ -27,7 +27,7 @@ it.each(["question", "permission"])("%s 卡没读到画面：正文还是 AI 问
   );
   const panel = screen.getByTestId("approval-dock-q:obs_unread_01");
   const paragraphs = Array.from(panel.querySelectorAll("p"), (el) => el.textContent.trim()).filter((s) => s.length > 0);
-  expect(paragraphs).toEqual([SAID, "这个 AI 不是用 orca run 起的，请回终端答"]);
+  expect(paragraphs).toEqual([SAID, toolName === "question" ? "请在终端回答" : "请在终端批准或拒绝"]);
   expect(panel.querySelector("pre")).toBeNull();
 });
 

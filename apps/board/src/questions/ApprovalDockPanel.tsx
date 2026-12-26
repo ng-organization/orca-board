@@ -289,7 +289,12 @@ function ApprovalManualControls(props: {
   readonly onOpenTerminal: () => void;
 }): ReactElement {
   const { locale, question, detail, readOnlyReason, onOpenTerminal } = props;
-  const noticeText = resolveApprovalManualNoticeText(locale, detail, readOnlyReason);
+  const isQuestionCard = detail.toolName.trim().toLowerCase() === "question";
+  const resolvedNoticeText = resolveApprovalManualNoticeText(locale, detail, readOnlyReason);
+  const manualNotice = t(locale, "questions.approval_manual_notice");
+  const noticeText = isQuestionCard && (resolvedNoticeText === undefined || resolvedNoticeText === manualNotice)
+    ? t(locale, "questions.ask_manual_notice")
+    : resolvedNoticeText;
   return (
     <div className="flex w-full min-w-0 shrink-0 flex-col gap-2">
       {detail.suggestions.length > 0 ? (
