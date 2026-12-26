@@ -216,11 +216,25 @@ export {
 } from "./release/install-receipt.ts";
 export * from "./release/dependency-checks.ts";
 export {
+  DEFAULT_MAX_SHIM_INSTALL_RECORD_BYTES,
+  SHIM_INSTALL_RECORD_FILE_NAME,
+  computeLauncherSha256,
+  isValidShimReleaseVersion,
+  readShimInstallRecord,
+  resolveShimInstallRecordPath,
+  shimInstallRecordsEqual,
+  writeShimInstallRecordAtomic,
+  type ReadShimInstallRecordResult,
+  type ShimInstallRecord,
+  type ShimInstallRecordEntry,
+} from "./release/shim-install-record.ts";
+export {
   REQUIRED_SNAPSHOT_FILES,
   computeSnapshotDigest,
   lockSnapshotReadonly,
   unlockTreeWritable,
   verifySnapshotReadonlyPermissions,
+  type SnapshotDigestLimits,
   type SnapshotDigestResult,
   type SnapshotIntegrityMessages,
 } from "./release/shim-snapshot-integrity.ts";
