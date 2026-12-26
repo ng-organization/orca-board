@@ -15,6 +15,7 @@ const NARROW_WIDTH = 320;
 const DRAWER_NORMAL_WIDTHS = [375, 390] as const;
 const MIN_TAP_PX = 44;
 const EXPECTED_BAR_HEIGHT_PX = 53;
+const EXPECTED_NARROW_BADGE_BAR_HEIGHT_PX = 73;
 const BAR_BUTTON_IDS = [
   "conversations-open-button",
   "overview-open-button",
@@ -264,9 +265,8 @@ it.each(["en", "zh-CN"] as const)(
         await drawerBar(page).waitFor({ state: "visible" });
         const drawer320 = await measureBarWithBadge(page, "drawer", expectedText !== null);
         expectWholeRowFits(drawer320, expectedText, `${locale} 320 抽屉（${badgeCase.name}）`);
-        if (expectedText === null) {
-          expect.soft(drawer320.box.height, `${locale} 320 抽屉无角标高 53px`).toBe(EXPECTED_BAR_HEIGHT_PX);
-        }
+        const expectedDrawer320Height = expectedText === null ? EXPECTED_BAR_HEIGHT_PX : EXPECTED_NARROW_BADGE_BAR_HEIGHT_PX;
+        expect.soft(drawer320.box.height, `${locale} 320 抽屉高 ${String(expectedDrawer320Height)}px（${badgeCase.name}）`).toBe(expectedDrawer320Height);
 
         for (const width of DRAWER_NORMAL_WIDTHS) {
           await page.setViewportSize({ width, height: PHONE_HEIGHT });
