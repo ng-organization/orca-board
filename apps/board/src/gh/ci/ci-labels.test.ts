@@ -148,6 +148,31 @@ it("deduplicates runners by name across projects", () => {
   expect(aggregated.unavailableReasons).toEqual(["no_access"]);
 });
 
+it("keeps higher-priority online/busy runner state when later projects report lower-priority duplicates", () => {
+  const projects: readonly CiProject[] = [
+    sampleProject("project-alpha", {
+      status: "available",
+      items: [
+        { name: "busy-runner", online: true, busy: true, labels: ["self-hosted"] },
+        { name: "idle-runner", online: true, busy: false, labels: ["self-hosted"] },
+      ],
+    }),
+    sampleProject("project-beta", {
+      status: "available",
+      items: [
+        { name: "busy-runner", online: true, busy: false, labels: ["self-hosted"] },
+        { name: "idle-runner", online: false, busy: false, labels: ["self-hosted"] },
+      ],
+    }),
+  ];
+
+  const aggregated = aggregateCiRunners(projects);
+  expect(aggregated.items).toEqual([
+    { name: "busy-runner", online: true, busy: true, labels: ["self-hosted"] },
+    { name: "idle-runner", online: true, busy: false, labels: ["self-hosted"] },
+  ]);
+});
+
 it("partitions queued runs strictly over 24h without started jobs into stuck while preserving order", () => {
   const hourMs = 60 * 60 * 1000;
   const isoBefore = (deltaMs: number): string => new Date(NOW_MS - deltaMs).toISOString();
