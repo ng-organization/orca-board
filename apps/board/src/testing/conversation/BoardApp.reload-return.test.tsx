@@ -1079,3 +1079,34 @@ it("点「对话」回到列表以后刷新，仍停在列表并清掉上次记�
   await flushAsync();
   expect(screen.queryByTestId("conversation-view")).toBeNull();
 });
+
+it("一直换不过来、后台版本又时查得到时查不到时，也不许反复刷新——连着重开六次，自动刷新总共不超过两次", async () => {
+  enterView(DESKTOP_VIEW);
+  const scene = mountReloadableScene({ view: DESKTOP_VIEW });
+  await scene.openAgent(HELPER_ID);
+  scene.triggerStreamVersionMismatch("contract-v2", "b2");
+  await flushAsync();
+  for (let round = 0; round < 6; round += 1) {
+    scene.health.reply = round % 2 === 0 ? { kind: "status", status: 503 } : versionHealthReply("contract-v2", "b2");
+    scene.reloadPage({ streamMismatchOnConnect: true, mismatchServerVersion: "contract-v2" });
+    await flushAsync();
+  }
+  expect(scene.reloadSpy.mock.calls.length).toBeLessThanOrEqual(2);
+});
+
+it("页面在后台时自动刷新，不把没人看过的新回复标成已读；切回来仍在原来的对话", async () => {
+  enterView(DESKTOP_VIEW);
+  const scene = mountReloadableScene({ view: DESKTOP_VIEW });
+  await scene.openAgent(CODER_ID);
+  const markReadBefore = scene.backend.cedarMarkReadCalls;
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  scene.triggerStreamVersionMismatch("contract-v2", "b2");
+  await waitFor(() => { expect(scene.reloadSpy).toHaveBeenCalledTimes(1); });
+  scene.reloadPage({ roster: { cedarStatus: "new_reply" } });
+  await flushAsync();
+  expect(scene.backend.cedarMarkReadCalls, "页面还在后台，没人看过").toBe(markReadBefore);
+
+  visibility.mockReturnValue("visible");
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  await waitFor(() => { expect(openConversationText()).toContain(CEDAR_NAME); });
+});
