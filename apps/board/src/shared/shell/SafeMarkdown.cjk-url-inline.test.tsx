@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { t } from "@orca-board/i18n";
 import { cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import remarkGfm from "remark-gfm";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { splitPlainTextHttpUrls } from "../markdown/plain-text-http-urls.ts";
 import { SafeMarkdown } from "./SafeMarkdown.tsx";
 
@@ -186,5 +187,63 @@ describe("裸网址停下以后，后面的字照平常排版", () => {
   it("网址在折行处断开、整条不认时，不把里面嵌着的网址切出来", () => {
     const text = `${HTTPS}${HOST_A}/p/?u=${HTTPS}${HOST_A}/中文`;
     expect(splitPlainTextHttpUrls(text, [text.length])).toEqual([{ kind: "text", value: text }]);
+  });
+});
+
+describe("方括号里的邮箱照旧是链接", () => {
+  const MAIL = ["me", "a.example.invalid"].join("@");
+
+  it.each([
+    { name: "配上了但不是链接的方括号", input: `[联系 ${MAIL}]` },
+    { name: "没配上的方括号", input: `[联系 ${MAIL}，后文` },
+    { name: "同一个方括号里还有网址", input: `[见 ${URL_X}，或 ${MAIL}]` },
+  ])("$name", ({ input }) => {
+    const root = renderSafeMarkdown(input);
+    expect(readLinks(root)).toContainEqual([MAIL, `mailto:${MAIL}`]);
+    expect(root.textContent).toBe(input);
+  });
+});
+
+function collectFunctions(value: unknown, found: Set<object>): void {
+  if (typeof value === "function") found.add(value);
+  else if (Array.isArray(value)) for (const item of value) collectFunctions(item, found);
+  else if (typeof value === "object" && value !== null) collectFunctions(Object.values(value), found);
+}
+
+// 正式打包会把依赖里的函数名压成一两个字母。这里把同一批函数改名，画出来的必须跟没压缩时一样。
+describe("函数名被打包压短以后，方括号里的网址照样停", () => {
+  const originalNames = new Map<object, string>();
+
+  beforeAll(() => {
+    const data = {};
+    Reflect.apply(remarkGfm, { data: () => data }, []);
+    const found = new Set<object>();
+    collectFunctions(data, found);
+    for (const fn of found) {
+      originalNames.set(fn, String(Reflect.get(fn, "name")));
+      Object.defineProperty(fn, "name", { value: "e", configurable: true });
+    }
+  });
+
+  afterAll(() => {
+    for (const [fn, name] of originalNames) Object.defineProperty(fn, "name", { value: name, configurable: true });
+  });
+
+  it.each([
+    { name: "配上了但不是链接的方括号", input: `[见 ${URL_X}，再点]`, links: [[URL_X, URL_X]] },
+    { name: "没配上的方括号", input: `[见 ${URL_X}。然后点`, links: [[URL_X, URL_X]] },
+    { name: "图片记号没写完", input: `![图 ${URL_X}，再点`, links: [[URL_X, URL_X]] },
+    {
+      name: "路径里带汉字的网址，地址保留原样",
+      input: `[见 ${HTTPS}${HOST_A}/wiki/中文，再点]`,
+      links: [[`${HTTPS}${HOST_A}/wiki/中文`, `${HTTPS}${HOST_A}/wiki/中文`]],
+    },
+    { name: "带账号密码的网址", input: `[见 ${HTTPS}user:pass@${HOST_A}/?next=${URL_Y} 好`, links: [] },
+    { name: "带隐藏字符的网址", input: `[见 ${HTTPS}${HOST_A}/\u200b/x]`, links: [] },
+  ])("$name", ({ input, links }) => {
+    expect(originalNames.size).toBeGreaterThan(0);
+    const root = renderSafeMarkdown(input);
+    expect(readLinks(root)).toEqual(links);
+    expect(root.textContent).toBe(input);
   });
 });
