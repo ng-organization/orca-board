@@ -26,6 +26,7 @@ import {
   buildReplayContext,
   readHeadTree,
   stubMissingOldFixtureExports,
+  supplyMissingOldFixtureExports,
 } from "./replay-git.ts";
 import {
   tryPrepareReusableWorktreeDeps,
@@ -274,7 +275,7 @@ async function executeOldWorktreeVitest(params: {
     ciEnv,
   });
   const oldFixtureReport = await readOptionalReport(oldFixtureReportPath);
-  const oldFixtureEvaluation = evaluateOldCodeTestRun({
+  let oldFixtureEvaluation = evaluateOldCodeTestRun({
     testedFiles: params.testedFiles,
     exitCode: oldFixtureRun.code,
     stdout: oldFixtureRun.stdout,
@@ -286,6 +287,25 @@ async function executeOldWorktreeVitest(params: {
       checkMissingOldFixtureExport: true,
     }),
   });
+  if (oldFixtureEvaluation.ok) {
+    const missing = await supplyMissingOldFixtureExports({ ...params, keptOldFixtures });
+    if (missing.length > 0) {
+      const control = await runWorktreeVitest({
+        worktreeDir: params.worktreeDir,
+        reportPath: params.reportPath.replace(/\.json$/u, "-control.json"),
+        testedFiles: params.testedFiles,
+        ciEnv,
+      });
+      if (control.code === 0) {
+        oldFixtureEvaluation = {
+          ...oldFixtureEvaluation,
+          ok: false,
+          failureKind: "load_or_compile_failure",
+          reason: `测试只因旧夹具缺导出而失败，不算复现——旧夹具缺导出：${missing.join("、")}。请改成只测旧夹具已有导出的行为，或把新增导出拆到新夹具里。`,
+        };
+      }
+    }
+  }
   return {
     ok: oldFixtureEvaluation.ok,
     mergeBaseSha: params.mergeBaseSha,

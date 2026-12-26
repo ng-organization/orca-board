@@ -1,7 +1,7 @@
 // 从 PR 版本读出认夹具要看的东西，并把要带的文件按原样放进旧代码工作树。
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { appendFile, readFile, realpath, stat } from "node:fs/promises";
+import { appendFile, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
@@ -230,6 +230,77 @@ export async function stubMissingOldFixtureExports(params: {
     });
   }
   await Promise.all(planned.map((item) => appendFile(join(params.worktreeDir, item.path), item.stub, "utf8")));
+}
+
+function pickUnusedCopyPath(worktreeDir: string, fixturePath: string): string {
+  let index = 0;
+  for (;;) {
+    const suffix = index === 0 ? ".orca-new-version" : `.orca-new-version-${String(index)}`;
+    const candidate = fixturePath.replace(/(\.[^./]+)$/u, `${suffix}$1`);
+    if (candidate !== fixturePath && !existsSync(join(worktreeDir, candidate))) return candidate;
+    index += 1;
+  }
+}
+
+/**
+ * 对照回放：旧夹具退回干净基准版本，只把缺的导出（含新增的 `export *`）从新版夹具补进来。
+ * 补齐后旧夹具自身的直接导出仍优先于 `export *`；若旧夹具经 `export *` 转出的旧实现
+ * 与新版新增的同名直接导出冲突，在 ESM 里会变成歧义导出导致对照跑不过，不会误判成假失败。
+ * 补齐就全绿的，说明红只因缺导出。
+ */
+export async function supplyMissingOldFixtureExports(params: {
+  readonly cwd: string;
+  readonly mergeBaseSha: string;
+  readonly headSha: string;
+  readonly worktreeDir: string;
+  readonly keptOldFixtures: readonly string[];
+}): Promise<readonly string[]> {
+  const codeFixtures = params.keptOldFixtures.filter(isCodeFile);
+  if (codeFixtures.length === 0) return [];
+  await checkoutCommitFiles(params.worktreeDir, params.mergeBaseSha, codeFixtures);
+  const heads = await readBlobs(params.cwd, params.headSha, codeFixtures);
+  const missing: string[] = [];
+  const planned: {
+    readonly headPath: string;
+    readonly headText: string;
+    readonly copyPath: string;
+    readonly appendText: string;
+  }[] = [];
+  for (const head of heads) {
+    const oldText = await readFile(join(params.worktreeDir, head.path), "utf8");
+    const oldDirect = extractExportedNames({ path: head.path, text: oldText });
+    const oldResolved = await collectResolvedExportNames(params.worktreeDir, head.path, new Set());
+    const knownOldNames = oldResolved.hasUnresolvedStar ? oldDirect.names : oldResolved.names;
+    const next = extractExportedNames(head);
+    const missingNames = [...next.names]
+      .filter((name) => !knownOldNames.has(name))
+      .sort(compareCodeUnitOrder);
+    const missingStars = next.starSpecifiers.filter((item) => !oldDirect.starSpecifiers.includes(item));
+    if (missingNames.length === 0 && missingStars.length === 0) continue;
+    missing.push(
+      ...missingNames.map((name) => `${head.path} 缺 ${name}`),
+      ...missingStars.map((item) => `${head.path} 缺 ${item} 的整份转出口`),
+    );
+    const copyPath = pickUnusedCopyPath(params.worktreeDir, head.path);
+    const from = JSON.stringify(`./${posix.basename(copyPath)}`);
+    const lines = [
+      `export * from ${from};`,
+      ...(missingNames.includes("default") ? [`export { default } from ${from};`] : []),
+    ];
+    planned.push({
+      headPath: head.path,
+      headText: head.text,
+      copyPath,
+      appendText: `\n\n${lines.join("\n")}\n`,
+    });
+  }
+  await Promise.all(
+    planned.map(async (item) => {
+      await writeFile(join(params.worktreeDir, item.copyPath), item.headText, "utf8");
+      await appendFile(join(params.worktreeDir, item.headPath), item.appendText, "utf8");
+    }),
+  );
+  return missing;
 }
 
 /** `exports` 里这个子路径指向的文件（条件导出的各个分支都算上）。 */
