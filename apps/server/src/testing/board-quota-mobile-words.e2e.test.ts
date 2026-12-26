@@ -1,9 +1,3 @@
-// #1620 手机触屏（390 和 320 两个宽度）验收测试：
-// 额度页塞长账号名、长电脑名、「1 小时 57 分钟」重置剩余时间、冷却倒计时（134 秒）、旧数据横幅与登录已过期账号：
-// 1. 按钮可点范围到 44×44（含额度页刷新按钮）。
-// 2. 字不许被切断又没有省略号；若用省略号截断，至少剩三个字。
-// 3. 页面不横向滚动。
-// 4. 旧数据提示在对应供应商卡片内，冷却按钮带刷新图标且读屏名字完整。
 import { ListQuotaOutputSchema, type ListQuotaOutput, type QuotaAccount } from "@orca-board/contract";
 import type { Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, it } from "vitest";

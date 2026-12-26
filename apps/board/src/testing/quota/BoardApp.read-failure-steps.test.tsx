@@ -12,9 +12,6 @@ import { QuotaProviderCard } from "../../quota/QuotaProviderCard.tsx";
 import { formatLocalClock } from "../../quota/quota-labels.ts";
 import { createBoardApiClient, type BoardApiClientBundle } from "../../shared/api/api-client.ts";
 
-// #1620 第 13 行：后台回的 500 不带编号和步骤时，设备页和工单详情也要说清是哪一步，不退回笼统旧句。
-// #1620「每张都一样的要求」：旧数据提示写短以后，读屏念的那句要完整（哪一家、什么原因、几点的数据）。
-
 const LOCALES: readonly Locale[] = ["zh-CN", "en"];
 const NOW_MS = Date.parse("2026-12-25T08:00:00.000Z");
 const STALE_AT_ISO = "2026-12-25T06:15:00.000Z";
@@ -23,7 +20,6 @@ afterEach(() => {
   cleanup();
 });
 
-/** 每个接口都回 500，不带编号、步骤。 */
 function failingBundle(): BoardApiClientBundle {
   const body = JSON.stringify({ defined: false, status: 500, code: "INTERNAL_SERVER_ERROR", message: "Internal server error" });
   return createBoardApiClient({

@@ -1,7 +1,7 @@
-// #1620 手机：设备、对话、问题三处报错条上的按钮，390 和 320 两个宽度下能点的地方都到 44×44。
-// 报错由浏览器拦下接口回 500 造出来（不带编号、步骤）；假 AI 停在「待查看」，点开对话会去标已查看。
 import type { Locator, Page } from "playwright-core";
 import { expect, it } from "vitest";
+import { startCollapseBoard, type ProjectSpec } from "../board-issues-collapse-test-fixture.ts";
+import { toggleOf } from "../board-issues-collapse-measure-test-fixture.ts";
 import { U5_MOBILE, openAgentConversation, withU5Board } from "../board-conversation-u5-test-fixture.ts";
 import { openBoardPage } from "./board-open-page-test-fixture.ts";
 
@@ -15,7 +15,6 @@ async function failRequests(page: Page, path: RegExp): Promise<void> {
     route.fulfill({ status: 500, contentType: "application/json", body: FAILURE }));
 }
 
-/** 报错条里短边不到 44 的按钮，写成「宽度 按钮 宽×高」。 */
 async function smallButtons(page: Page, notice: Locator): Promise<string[]> {
   await notice.waitFor({ state: "visible", timeout: 8_000 });
   const small: string[] = [];
@@ -34,7 +33,7 @@ async function smallButtons(page: Page, notice: Locator): Promise<string[]> {
   return small;
 }
 
-it("手机 390 和 320 宽：设备、对话、问题三处报错条上的按钮都到 44×44", async () => {
+it("手机 390 和 320 宽：设备、额度、对话、问题四处报错条上的按钮都到 44×44", async () => {
   await withU5Board({ terminals: [{ address: "t1", name: "alpha-agent", project: "alpha", state: "done" }] }, async ({ openPage }) => {
     const open = (): Promise<Page> => openPage({ viewport: U5_MOBILE, locale: "zh-CN" });
 
@@ -43,6 +42,12 @@ it("手机 390 和 320 宽：设备、对话、问题三处报错条上的按钮
     await openBoardPage(devices, "devices");
     const devicesNotice = devices.getByTestId("devices-view").getByRole("alert").filter({ visible: true }).first();
     expect.soft(await smallButtons(devices, devicesNotice), "设备列表读取失败").toEqual([]);
+
+    const quota = await open();
+    await failRequests(quota, /^\/api\/quota$/u);
+    await openBoardPage(quota, "quota");
+    const quotaNotice = quota.getByTestId("quota-page").getByRole("alert").filter({ visible: true }).first();
+    expect.soft(await smallButtons(quota, quotaNotice), "额度列表读取失败").toEqual([]);
 
     const conversation = await open();
     await failRequests(conversation, /^\/api\/agents\/[^/]+\/read$/u);
@@ -58,4 +63,20 @@ it("手机 390 和 320 宽：设备、对话、问题三处报错条上的按钮
     const questionsNotice = questions.getByTestId("questions-error-banner").filter({ visible: true }).first();
     expect.soft(await smallButtons(questions, questionsNotice), "问题列表读取失败").toEqual([]);
   });
+});
+
+const PROJECT: ProjectSpec = { name: "atlas-board", groups: [[{ number: 1_001, title: "工单详情读取失败的样例" }]] };
+
+it("手机 390 和 320 宽：工单详情报错条上的「重试」到 44×44", async () => {
+  const board = await startCollapseBoard([PROJECT]);
+  try {
+    const { page, issues, press } = await board.open({ label: "手机", ...U5_MOBILE, touch: true });
+    await failRequests(page, /^\/api\/projects\/[^/]+\/issues\/\d+$/u);
+    await press(toggleOf(issues.getByTestId(`issues-project-${board.idOf(PROJECT)}`)));
+    await press(issues.getByText("工单详情读取失败的样例").filter({ visible: true }).first());
+    const notice = page.getByTestId("issue-detail-view").getByRole("alert").filter({ visible: true }).first();
+    expect(await smallButtons(page, notice)).toEqual([]);
+  } finally {
+    await board.close();
+  }
 });

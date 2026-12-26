@@ -7,9 +7,6 @@ import { RecentErrorsPage } from "../../agents/alerts/RecentErrorsPage.tsx";
 import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
 import { RecentErrorsNavigationContext } from "../../shared/errors/recent-errors-context.ts";
 
-// #1620 验收测试（预写，先红后绿）：出错记录页与对话报错条的短文案、英文原文默认收起与读屏完整性。
-// 标记为「[守住]」的用例当前就绿，改完后必须继续保持绿灯。
-
 const ERROR_ID = RecentErrorIdSchema.parse("E-2C5D8F");
 const RAW_SUMMARY = "mock-worker-snapshot failed after upstream timeout";
 

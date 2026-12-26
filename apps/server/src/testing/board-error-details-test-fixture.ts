@@ -260,7 +260,6 @@ export async function tapRecentErrorsShortcut(page: Page, name: RegExp, title: R
   return view;
 }
 
-/** `region` 里含 `errorId` 的那一条记录中的展开钮（看原因）。 */
 export function rowToggle(region: Locator, errorId: string): Locator {
   return region.locator("*").filter({ visible: true }).filter({ hasText: errorId }).filter({ has: region.page().locator(TOGGLE_SELECTOR) })
     .last().locator(TOGGLE_SELECTOR).filter({ visible: true }).first();
