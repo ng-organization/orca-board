@@ -311,14 +311,18 @@ it("落到 push 的一层别名、两层别名及子模块别名被拦下；普�
   const superAllowed = await spawnCommand({ bin: nestedGit, args: ["-C", repo.localRepo, "same", "--short"], cwd: workDir, env: baseEnv });
   expect(superAllowed.code, superAllowed.stderr).toBe(0);
   expect(await readNulCalls(shimLogPath)).toEqual([]);
-  expect(await readNulCalls(realGitLogPath)).toEqual([["-C", repo.localRepo, "same", "--short"]]);
+  expect((await readNulCalls(realGitLogPath)).filter((call) => !isAliasConfigLookupCall(call))).toEqual([
+    ["-C", repo.localRepo, "same", "--short"],
+  ]);
 
   // 别的别名照放
   await resetLogs();
   const otherAlias = await spawnCommand({ bin: nestedGit, args: ["st", "--short"], cwd: repo.localRepo, env: baseEnv });
   expect(otherAlias.code, otherAlias.stderr).toBe(0);
   expect(await readNulCalls(shimLogPath)).toEqual([]);
-  expect(await readNulCalls(realGitLogPath)).toEqual([["st", "--short"]]);
+  expect((await readNulCalls(realGitLogPath)).filter((call) => !isAliasConfigLookupCall(call))).toEqual([
+    ["st", "--short"],
+  ]);
 
   // 外部子命令照放
   const extDir = join(workDir, "ext-bin");
