@@ -306,6 +306,41 @@ describe("远端 AI 答完话挂后台等候：基础判定与推送", () => {
     expect(h.starterCalls[0]?.stdoutBytes ?? 0).toBeLessThan(100_000);
   });
 
+  it("带大图且文本含孤立 UTF-16 代理项的人话与排队附件：远端摘图不崩整批，均判为新回复", async () => {
+    const h = await startRemoteHarness({ agentCount: 3 });
+    const loneHigh = String.fromCharCode(0xd83d);
+    const loneLow = String.fromCharCode(0xdc00);
+    h.user([
+      { type: "text", text: `截图说明 ${loneHigh}` },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: "a".repeat(1_100_000) } },
+    ], 0);
+    h.write({
+      type: "attachment",
+      attachment: {
+        type: "queued_command",
+        origin: { kind: "human" },
+        prompt: [
+          { type: "text", text: `排队截图 ${loneLow}` },
+          { type: "image", source: { type: "base64", media_type: "image/png", data: "b".repeat(1_100_000) } },
+        ],
+      },
+    }, 1);
+    h.user("同批正常问话", 2);
+    for (let i = 0; i < 3; i += 1) {
+      await h.report("working", {}, i);
+      h.reply("看过了。", i);
+      await h.report("done", { wait1: WAIT_REC }, i);
+    }
+    await h.waitStarterCalls(1);
+    for (let i = 0; i < 3; i += 1) {
+      await vi.waitFor(() => { expect(h.status(i)).toBe("new_reply"); }, { timeout: 1_000, interval: 2 });
+    }
+    expect(h.starterCalls[0]?.stdoutBytes ?? 0).toBeLessThan(100_000);
+    const settled = h.starterCalls.length;
+    await h.pollAndSettle();
+    expect(h.starterCalls.length).toBe(settled);
+  });
+
   it("最新一条候选行（非图片）超过 64KB：直接算认不出保持处理中，不跳过它认更早人话", async () => {
     const h = await startRemoteHarness();
     h.user("更早的人话");
