@@ -507,6 +507,8 @@ it("待取去处取走即作废：页面整个重开（页面里记过的点按�
   });
   await expectConversationOf(AGY_REVIEWER);
 
+  // 模拟整个重开的新页面，避免同一标签页的 sessionStorage 恢复上次打开的对话。
+  window.sessionStorage.clear();
   scene.reopenAtUrl("/");
   await expectOverviewWithoutOpenConversation();
   await act(async () => { await flushCrossThreadMessages(); await flushCrossThreadMessages(); });
