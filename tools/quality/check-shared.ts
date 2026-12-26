@@ -62,6 +62,7 @@ function findMatchingBackticks(line: string, fromIndex: number, tickCount: numbe
   return -1;
 }
 
+// https://spec.commonmark.org/0.31.2/#code-spans
 export function findBacktickCodeSpans(line: string): readonly CodeSpanRange[] {
   const spans: CodeSpanRange[] = [];
   let i = 0;
