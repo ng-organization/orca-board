@@ -3,7 +3,7 @@
 import type { WorkGroupDocGroupId, WorkGroupMergesDoc } from "@orca-board/contract";
 import type { LostPullRequest, MergeMoveLog, MergeQueueMember } from "../adapters/github-merge-rules.ts";
 import { deliverMoveStuck, type WorkGroupMergeWatcherDeps } from "./work-group-merge-doc.ts";
-import { changeMergeMoves, readMergesDoc, updateMergeTask, type MergeMove } from "./work-group-merge-ledger.ts";
+import { changeMergeMoves, readMergesDoc, recordMoveLost, type MergeMove } from "./work-group-merge-ledger.ts";
 
 type MoveEntry = MergeMove["entries"][number];
 
@@ -199,33 +199,18 @@ export class MergeMoveBook {
   }
 
   /**
-   * Tells whoever waits for one of them why it left, before the move stops holding it. Only once: a later
-   * send takes the note away again, and a retry must not put it back.
-   */
-  private async noteLost(move: MergeMove, lost: readonly LostPullRequest[]): Promise<void> {
-    const doc = await readMergesDoc(this.deps.herdrClient);
-    const noted = doc.moves?.find((item) => item.id === move.id)?.entries.filter((entry) => entry.state === "lost") ?? [];
-    for (const { prNumber, checked } of lost.filter((pr) => !noted.some((entry) => entry.prNumber === pr.prNumber))) {
-      for (const task of doc.tasks.filter((item) => item.prNumber === prNumber && sameRepo(item.repoSlug, move.repoSlug))) {
-        try {
-          await updateMergeTask(this.deps, task.id, { kind: "move_note", moveNote: lostText(move.targetPr, checked) });
-        } catch (err: unknown) {
-          this.warn("work_group_merge_move_note_failed", move.id, err);
-        }
-      }
-    }
-  }
-
-  /**
-   * From here on they have left the queue: whoever waits for one of them reports that with the reason,
-   * and the group that moved gets told at once.
+   * Marks them lost and records why on waiting tasks in one ledger write, so a failed write cannot leave
+   * a "send it again" note behind on a pull request that resume() later sends back. Already-lost entries
+   * keep whatever note their tasks have now.
    */
   private async reportLost(move: MergeMove, lost: readonly LostPullRequest[]): Promise<void> {
-    await this.noteLost(move, lost);
-    await changeMergeMoves(this.deps, (moves) =>
-      moves.map((item) => (item.id === move.id ? withEntryState(item, lost.map((pr) => pr.prNumber), "lost") : item)),
+    const confirmed = await recordMoveLost(
+      this.deps,
+      move.id,
+      lost.map(({ prNumber, checked }) => ({ prNumber, moveNote: lostText(move.targetPr, checked) })),
     );
     for (const { prNumber, checked } of lost) {
+      if (!confirmed.includes(prNumber)) continue;
       const prUrl = `https://github.com/${move.repoSlug}/pull/${String(prNumber)}`;
       await deliverMoveStuck(this.deps, {
         entryId: `move:${move.id}:${String(prNumber)}`,

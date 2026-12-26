@@ -171,3 +171,47 @@ export function changeMergeMoves(deps: MergeLedgerDeps, mutate: (moves: readonly
     return { next: moves === null ? null : { ...doc, moves, moveRevision: nextRevision(doc) }, result: undefined };
   });
 }
+
+export interface LostMoveNote {
+  readonly prNumber: number;
+  readonly moveNote: string;
+}
+
+/**
+ * Atomically marks removed move entries as lost and records their `moveNote` on matching waiting tasks.
+ * Entries already marked lost are left alone so a later resend's cleared note is never restored.
+ * Returns the pull request numbers whose state in the book is lost.
+ */
+export function recordMoveLost(
+  deps: MergeLedgerDeps,
+  moveId: string,
+  lost: readonly LostMoveNote[],
+): Promise<readonly number[]> {
+  return writeDoc<readonly number[]>(deps, (doc) => {
+    const current = (doc.moves ?? []).find((item) => item.id === moveId);
+    if (current === undefined) return { next: null, result: [] };
+    const fresh = lost.filter((entry) =>
+      current.entries.some((item) => item.prNumber === entry.prNumber && item.state === "removed"),
+    );
+    const confirmed = lost
+      .filter((entry) =>
+        current.entries.some((item) => item.prNumber === entry.prNumber && (item.state === "removed" || item.state === "lost")),
+      )
+      .map((entry) => entry.prNumber);
+    if (fresh.length === 0) return { next: null, result: confirmed };
+    const freshNumbers = new Set(fresh.map((entry) => entry.prNumber));
+    const notesByPr = new Map(fresh.map((entry) => [entry.prNumber, entry.moveNote.slice(0, MAX_NOTE_LENGTH)]));
+    const repo = current.repoSlug.toLowerCase();
+    const moves = (doc.moves ?? []).map((item) =>
+      item.id !== moveId
+        ? item
+        : { ...item, entries: item.entries.map((entry) => (freshNumbers.has(entry.prNumber) ? { ...entry, state: "lost" as const } : entry)) },
+    );
+    const tasks = doc.tasks.map((task) => {
+      if (task.status !== "waiting" || task.repoSlug.toLowerCase() !== repo) return task;
+      const moveNote = notesByPr.get(task.prNumber);
+      return moveNote === undefined ? task : { ...task, moveNote };
+    });
+    return { next: { ...doc, tasks, moves, moveRevision: nextRevision(doc) }, result: confirmed };
+  });
+}

@@ -1,7 +1,7 @@
 // 「等合入」那份账：每种写法只改自己名下的字段；任务不在了、状态变了、读完以后又送过，写的人会被告知。
 import { WORK_GROUPS_MERGES_DOC_NAME, type WorkGroupMergeTaskRecord } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
-import { readMergesDoc, recordSentMerge, removeMergeTasks, updateMergeTask } from "./work-group-merge-ledger.ts";
+import { readMergesDoc, recordMoveLost, recordSentMerge, removeMergeTasks, updateMergeTask, type MergeMove } from "./work-group-merge-ledger.ts";
 import { GROUP_ID, NOW, queuedGroup } from "./work-group-report-test-fixture.ts";
 
 afterEach(() => { vi.useRealTimers(); });
@@ -60,4 +60,35 @@ it("送完接着等原来那条时，之前的备注和离队轮数清掉；换�
   expect((await read()).tasks.map((task) => task.id)).toEqual(["merge:other"]);
   expect(await removeMergeTasks(deps, GROUP_ID, 42)).toEqual(["merge:other"]);
   expect((await read()).tasks).toEqual([]);
+});
+
+it("标没送回和写备注是一笔账；已标过的不把清掉的备注写回来，已送回的和找不到的不动", async () => {
+  const move: MergeMove = {
+    id: "acme/widgets#99:now", groupId: GROUP_ID, remote: TASK.remote, repoSlug: TASK.repoSlug,
+    targetPr: 99, startedAt: NOW,
+    entries: [
+      { prNumber: 42, prId: "PR_42", state: "removed" },
+      { prNumber: 43, prId: "PR_43", state: "lost" },
+      { prNumber: 44, prId: "PR_44", state: "returned" },
+    ],
+  };
+  const otherRepo: WorkGroupMergeTaskRecord = { ...TASK, id: "merge:other-repo", repoSlug: "other/repo" };
+  const waiting43: WorkGroupMergeTaskRecord = { ...TASK, id: "merge:43", prNumber: 43, status: "waiting" };
+  const rig = await queuedGroup();
+  rig.core.writeDocDirect(WORK_GROUPS_MERGES_DOC_NAME, { tasks: [TASK, otherRepo, waiting43], moves: [move] });
+  const deps = { herdrClient: rig.client, herdrDispatch: rig.dispatch };
+  const read = () => readMergesDoc(rig.client);
+
+  expect(await recordMoveLost(deps, "missing", [{ prNumber: 42, moveNote: "note" }])).toEqual([]);
+  const confirmed = await recordMoveLost(deps, move.id, [
+    { prNumber: 42, moveNote: "lost 42" },
+    { prNumber: 43, moveNote: "do not restore 43" },
+    { prNumber: 44, moveNote: "already returned 44" },
+  ]);
+  expect(confirmed).toEqual([42, 43]);
+  const doc = await read();
+  expect(doc.moves?.[0]?.entries.map((entry) => entry.state)).toEqual(["lost", "lost", "returned"]);
+  expect(doc.tasks.find((task) => task.id === TASK.id)?.moveNote).toBe("lost 42");
+  expect(doc.tasks.find((task) => task.id === otherRepo.id)?.moveNote).toBeUndefined();
+  expect(doc.tasks.find((task) => task.id === waiting43.id)?.moveNote).toBeUndefined();
 });
