@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { captureReadOnlyGitBuffer } from "./git-command.ts";
 import {
   createOwnerQuoteMatcher,
   extractGitRangeContent,
@@ -331,4 +332,59 @@ it("说明里贴着「commit <提交号>」、说明是空的：两条路都是�
   expect(added.ok ? added.commits.map((c) => [c.sha, c.message]) : added.message).toEqual(bodies);
   const res = await extractGitRangeContent({ revArgs: [`${base}..${last}`], gitBin, cwd, env });
   expect(res.ok ? res.commits.map((c) => c.sha) : res.message).toEqual([pasted, empty, last]);
+});
+
+it("仅设 i18n.commitEncoding=ISO_5428：回退逐提交读取并检出转码内容，不静默漏扫", async () => {
+  const iso = NARROW_ENCODINGS.find((entry) => entry.encoding === "ISO_5428");
+  if (iso === undefined) throw new Error("missing ISO_5428 fixture");
+  git(["config", "i18n.commitEncoding", "ISO_5428"]);
+  const person = `${iso.source} <${iso.source.slice(0, 3)}>`;
+  const root = writeCommit({ message: iso.source, author: person, committer: person });
+  const { quotes, leaks } = await readBothPaths(root);
+  expect(quotes).toContain(iso.shown);
+  expect(leaks).toContain(iso.shown);
+});
+
+it("仅设 i18n.commitEncoding=UTF-16LE：自动回退逐提交读取且不报错", async () => {
+  const calls = join(cwd, "commit-enc-calls.txt");
+  const countingGit = join(cwd, "commit-enc-counting-git");
+  writeFileSync(countingGit, `#!/bin/sh\necho " $* " >> "${calls}"\nexec "${gitBin}" "$@"\n`, { mode: 0o755 });
+  git(["config", "i18n.commitEncoding", "UTF-16LE"]);
+  const first = writeCommit({ parent: base, message: "clean" });
+  const second = writeCommit({ parent: first, message: convertsTo(`x\n=\ncommit ${first}\n${TEXT}\n`) });
+  const res = await extractGitRangeContent({ revArgs: [`${base}..${second}`], gitBin: countingGit, cwd, env });
+  expect(res.ok ? res.commits.map((c) => c.sha) : res.message).toEqual([first, second]);
+  const leaks = res.ok ? res.virtualFiles.flatMap((f) => f.lines.map((l) => l.text)).join("\n") : "";
+  expect(leaks).toContain(TEXT);
+  const logCalls = readFileSync(calls, "utf8").split("\n").filter((line) => line.includes(" log "));
+  expect(logCalls).toHaveLength(2);
+});
+
+it("显式将 i18n.logOutputEncoding 设为空串时回退逐提交读取", async () => {
+  const calls = join(cwd, "empty-enc-calls.txt");
+  const countingGit = join(cwd, "empty-enc-counting-git");
+  writeFileSync(countingGit, `#!/bin/sh\necho " $* " >> "${calls}"\nexec "${gitBin}" "$@"\n`, { mode: 0o755 });
+  git(["config", "i18n.logOutputEncoding", ""]);
+  const first = writeCommit({ parent: base, message: "one" });
+  const second = writeCommit({ parent: first, message: "two" });
+  const res = await extractGitRangeContent({ revArgs: [`${base}..${second}`], gitBin: countingGit, cwd, env });
+  expect(res.ok ? res.commits.map((c) => c.sha) : res.message).toEqual([first, second]);
+  const logCalls = readFileSync(calls, "utf8").split("\n").filter((line) => line.includes(" log "));
+  expect(logCalls).toHaveLength(2);
+});
+
+it("大 stdin 且子进程提前关闭 stdin 仍 exit 0 时返回非 0 并报告 stdin 未写完", async () => {
+  const earlyCloseGit = join(cwd, "early-close-git");
+  writeFileSync(earlyCloseGit, "#!/bin/sh\nexec 0<&-\nexit 0\n", { mode: 0o755 });
+  const payload = Buffer.alloc(512 * 1024, "a");
+  const res = await captureReadOnlyGitBuffer(
+    earlyCloseGit,
+    ["diff-tree", "-r", "--root", "-m", "-M", "-z", "--no-abbrev", "--stdin"],
+    cwd,
+    env,
+    { stdin: payload },
+  );
+  expect(res.exitCode).not.toBe(0);
+  expect(res.stderr).toMatch(/stdin/i);
+  expect(res.stderr).toMatch(/incomplete|failed to write/i);
 });

@@ -86,27 +86,30 @@ function parseParentsField(parentsRaw: string): readonly string[] {
   return trimmed.length > 0 ? trimmed.split(/\s+/) : [];
 }
 
+const LOG_OUTPUT_ENCODING_KEYS = ["i18n.logOutputEncoding", "i18n.commitEncoding"] as const;
+
 async function readLogOutputEncoding(
   ctx: GitRangeCtx,
 ): Promise<{ readonly ok: true; readonly encoding: string | undefined } | GitRangeExtractFailure> {
-  const res = await captureReadOnlyGitText(
-    ctx.gitBin,
-    ["config", "--get", "i18n.logOutputEncoding"],
-    ctx.cwd,
-    ctx.env,
-  );
-  if (res.exitCode === 0) {
-    const value = res.stdout.trim();
-    return { ok: true, encoding: value.length > 0 ? value : undefined };
+  for (const key of LOG_OUTPUT_ENCODING_KEYS) {
+    const res = await captureReadOnlyGitText(
+      ctx.gitBin,
+      ["config", "--get", key],
+      ctx.cwd,
+      ctx.env,
+    );
+    if (res.exitCode === 0) {
+      return { ok: true, encoding: res.stdout.trim() };
+    }
+    if (res.exitCode !== 1) {
+      return {
+        ok: false,
+        code: "git_error",
+        message: formatGitFailure(`git config --get ${key}`, res.exitCode, res.stderr),
+      };
+    }
   }
-  if (res.exitCode === 1) {
-    return { ok: true, encoding: undefined };
-  }
-  return {
-    ok: false,
-    code: "git_error",
-    message: formatGitFailure("git config --get i18n.logOutputEncoding", res.exitCode, res.stderr),
-  };
+  return { ok: true, encoding: undefined };
 }
 
 async function readSingleCommitMetadata(
