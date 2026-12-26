@@ -15,6 +15,7 @@ import type { AuthService } from "./service/auth-service.ts";
 import { createBoardService, type BoardService } from "./service/board-service.ts";
 import { createBoardEventBus, type BoardEventBus } from "./service/event-bus.ts";
 import type { QuotaService } from "./service/quota-service.ts";
+import type { WatchdogNotificationLedger } from "./service/watchdog-notification-ledger.ts";
 import { homeDesktopRegistryPath, type DesktopRegistryPath } from "./service/work-group-desktop-registry.ts";
 import { createRuntimeWorkGroupQuoteSync } from "./service/work-group-quote-runtime.ts";
 import { wrapHerdrClientWithObserver, type HerdrActivityObserver } from "./service/work-group-report-labels.ts";
@@ -43,6 +44,7 @@ export function createCoreBoardAndWorkGroups(params: {
   readonly allowInsecureRemoteSpawnUrl: boolean; readonly githubMergeAdapter?: GithubMergeAdapter;
   readonly mergePollIntervalMs?: number; readonly reportLabelWakeDelayMs?: number; readonly desktopRegistryPath?: DesktopRegistryPath; readonly env?: Readonly<Record<string, string | undefined>>;
   readonly sessionLocator?: SessionLocatorPort; readonly localFileReader?: FileSliceReaderPort; readonly remoteQueue?: PerMachineSerialQueue;
+  readonly notificationLedger?: WatchdogNotificationLedger;
   readonly logger: ServerLogger; readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date };
 }): { readonly boardService: BoardService; readonly workGroupService: WorkGroupService; readonly eventBus: BoardEventBus } {
   let observer: HerdrActivityObserver | null = null;
@@ -70,6 +72,7 @@ export function createCoreBoardAndWorkGroups(params: {
   });
   const workGroupService = createWorkGroupService({
     herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, boardService, store: params.store, eventBus,
+    ...(params.notificationLedger !== undefined ? { notificationLedger: params.notificationLedger } : {}),
     configVersion: params.orchestration.version, roles: params.orchestration.roles, aiPrograms: params.orchestration.aiPrograms,
     workflow: params.orchestration.workflow, accountBindings: params.orchestration.accountBindings, getOrchestration: params.getOrchestration,
     projectResolver: params.projectResolver, mergeConfig: params.orchestration.merge,

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   ALLOWED_PUSH_ENDPOINT_HOSTS, isAllowedPushEndpointUrl,
-  type BoardLocale, type ContractInputs, type ContractOutputs, type DeviceId, type DevicePushStatus,
+  type AgentId, type BoardLocale, type ContractInputs, type ContractOutputs, type DeviceId, type DevicePushStatus,
   type GetPushConfigOutput, type PushClientKind, type ReportPresenceInput, type ReportPresenceOutput,
   type RotateVapidOutput, type SendTestPushInput, type SendTestPushOutput, type SubscribePushInput,
   type SubscribePushOutput, type UnsubscribePushOutput,
@@ -32,6 +32,11 @@ import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
 import type { BoardEventBus } from "./event-bus.ts";
 import type { QuestionService } from "./question-service.ts";
+import {
+  createWatchdogNotificationLedger,
+  type NotificationCategory,
+  type WatchdogNotificationLedger,
+} from "./watchdog-notification-ledger.ts";
 
 export { AlertsServiceError };
 
@@ -52,6 +57,7 @@ export interface AlertsServiceOptions {
   readonly boardService: BoardService;
   readonly questionService?: QuestionService;
   readonly eventBus: BoardEventBus;
+  readonly notificationLedger?: WatchdogNotificationLedger;
   readonly logger: ServerLogger;
   readonly now?: () => Date;
   readonly alerts?: StartServerAlertsOptions;
@@ -65,6 +71,9 @@ interface WatchdogPushRequest {
   readonly agentName?: string;
   readonly parentName?: string;
   readonly reasonKind?: string;
+  readonly statusMs?: number | null;
+  readonly statusState?: string | null;
+  readonly lastOutputMs?: number | null;
   readonly formatBody?: (filteredAgentName: string, locale: Locale, filteredParentName?: string) => string;
 }
 
@@ -103,6 +112,35 @@ function toWebPushTopic(tag: string): string {
   return createHash("sha256").update(tag).digest("base64url").slice(0, 32);
 }
 
+function parseIsoMs(raw: string | undefined): number | null {
+  if (raw === undefined) return null;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function readAgentNotificationTiming(boardService: BoardService, agentId: AgentId): {
+  readonly terminalId: string;
+  readonly statusMs: number | null;
+  readonly statusState: string | null;
+  readonly lastOutputMs: number | null;
+} {
+  const runtime = boardService.getAgentRuntime(agentId);
+  const terminalId = runtime?.summary.terminalId ?? agentId;
+  const terminal = runtime?.terminal;
+  if (terminal?.state === "finished") {
+    const finishedMs = terminal.finished_ms ?? null;
+    return { terminalId, statusMs: finishedMs, statusState: "finished", lastOutputMs: finishedMs };
+  }
+  const statusState = terminal?.status?.state ?? runtime?.summary.status ?? null;
+  const lastActivityMs = parseIsoMs(runtime?.summary.lastActivityAt);
+  const lastOutputMs = lastActivityMs ?? terminal?.status_ms ?? null;
+  if (statusState === "working" || statusState === null) {
+    return { terminalId, statusMs: null, statusState, lastOutputMs };
+  }
+  const statusMs = terminal?.status_ms ?? parseIsoMs(runtime?.summary.statusSince) ?? null;
+  return { terminalId, statusMs, statusState, lastOutputMs };
+}
+
 class AlertsServiceImpl implements AlertsService {
   private readonly options: AlertsServiceOptions;
   private readonly now: () => Date;
@@ -117,7 +155,7 @@ class AlertsServiceImpl implements AlertsService {
   private readonly ruleEngine: AlertRuleEngine;
   private readonly unsubscribeBoard: () => void;
   private readonly unsubscribeRevoke: () => void;
-  private readonly recentlyPushedByAgent = new Map<string, string>();
+  private readonly notificationLedger: WatchdogNotificationLedger;
   private shouldSuppressPushFn: ((agentId: string, waitingKind: string | null) => boolean) | undefined;
   private currentVapid: VapidKeys;
   private sender: WebPushSender;
@@ -127,6 +165,7 @@ class AlertsServiceImpl implements AlertsService {
     this.options = options;
     this.now = options.now ?? (() => new Date());
     this.locale = options.defaultLocale === "en" ? "en" : "zh-CN";
+    this.notificationLedger = options.notificationLedger ?? createWatchdogNotificationLedger();
     this.vapidKeyStore = createVapidKeyStore({
       dataDir: options.dataDir,
       ...(options.env !== undefined ? { env: options.env } : {}),
@@ -163,11 +202,30 @@ class AlertsServiceImpl implements AlertsService {
         if (item.status === "waiting" && this.shouldSuppressPushFn?.(item.agentId, item.waitingKind) === true) {
           return true;
         }
-        return this.recentlyPushedByAgent.get(item.agentId) === item.status;
+        const timing = readAgentNotificationTiming(options.boardService, item.agentId);
+        return this.notificationLedger.hasReported({
+          terminalId: timing.terminalId,
+          statusMs: timing.statusMs,
+          audience: "owner",
+          category: "specific",
+          statusState: timing.statusState,
+          currentLastOutputMs: timing.lastOutputMs,
+        });
       },
       onAlertPushed: (items) => {
+        const nowMs = this.now().getTime();
         for (const item of items) {
-          this.recentlyPushedByAgent.set(item.agentId, item.status);
+          const timing = readAgentNotificationTiming(options.boardService, item.agentId);
+          this.notificationLedger.markReported({
+            terminalId: timing.terminalId,
+            statusMs: timing.statusMs,
+            audience: "owner",
+            category: "specific",
+            statusState: timing.statusState,
+            reasonKind: item.status,
+            reportedAtMs: nowMs,
+            lastOutputMsAtReport: timing.lastOutputMs,
+          });
         }
       },
       emitSseAlert: (draft) => { this.emitSseAlert(draft); },
@@ -179,12 +237,10 @@ class AlertsServiceImpl implements AlertsService {
       logger: options.logger, isClosed: () => this.isClosed(),
     });
     this.unsubscribeBoard = options.boardService.onAgentLifecycleChange((ev) => {
-      if (ev.kind === "removed" || ev.kind === "terminal_finished" || ev.kind === "marked_read") {
-        this.recentlyPushedByAgent.delete(ev.agentId);
-      } else if (ev.kind === "updated") {
+      if (ev.kind === "updated") {
         const runtime = options.boardService.getAgentRuntime(ev.agentId);
         if (runtime?.summary.status === "working") {
-          this.recentlyPushedByAgent.delete(ev.agentId);
+          this.notificationLedger.observeWorking(runtime.summary.terminalId, runtime.terminal?.status_ms ?? null);
         }
       }
       bridge(ev);
@@ -334,14 +390,19 @@ class AlertsServiceImpl implements AlertsService {
     if (this.closed) return false;
     const nowMs = this.now().getTime();
     if (this.presenceTracker.getSuppressionState(nowMs).pushSuppressed) return false;
-    const dedupeStatus =
-      notice.reasonKind === "terminal_error"
-        ? "error"
-        : notice.reasonKind === "approval_prompt" || notice.reasonKind === "trust_prompt"
-          ? "waiting"
-          : null;
-    if (notice.agentId !== undefined && dedupeStatus !== null) {
-      if (this.recentlyPushedByAgent.get(notice.agentId) === dedupeStatus) return true;
+    const category: NotificationCategory = notice.reasonKind === "silent_timeout" ? "stalled" : "specific";
+    const statusMs = notice.statusMs ?? null;
+    const statusState = notice.statusState ?? null;
+    const lastOutputMs = notice.lastOutputMs ?? null;
+    if (notice.agentId !== undefined && this.notificationLedger.hasReported({
+      terminalId: notice.agentId,
+      statusMs,
+      audience: "owner",
+      category,
+      statusState,
+      currentLastOutputMs: lastOutputMs,
+    })) {
+      return true;
     }
     const targets = selectEligibleMobileSubscriptions(this.options.store, this.currentVapid.publicKey);
     if (targets.length === 0) return false;
@@ -379,8 +440,17 @@ class AlertsServiceImpl implements AlertsService {
       ),
     );
     const ok = results.some((result) => result.status === "fulfilled" && result.value.status === "ok");
-    if (ok && notice.agentId !== undefined && dedupeStatus !== null) {
-      this.recentlyPushedByAgent.set(notice.agentId, dedupeStatus);
+    if (ok && notice.agentId !== undefined) {
+      this.notificationLedger.markReported({
+        terminalId: notice.agentId,
+        statusMs,
+        audience: "owner",
+        category,
+        statusState,
+        reasonKind: notice.reasonKind ?? "unknown",
+        reportedAtMs: nowMs,
+        lastOutputMsAtReport: lastOutputMs,
+      });
     }
     return ok;
   }

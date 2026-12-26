@@ -43,6 +43,7 @@ import type { QuestionService } from "./service/question-service.ts";
 import type { QuotaService } from "./service/quota-service.ts";
 import { createSessionQuotaStore, type SessionQuotaStore } from "./service/quota-session-store.ts";
 import { createQuotaServiceForRuntime } from "./service/quota-wiring.ts";
+import { createWatchdogNotificationLedger } from "./service/watchdog-notification-ledger.ts";
 import type { WorkGroupService } from "./service/work-group-service.ts";
 
 export { LOAD_PROBE_CACHE_TTL_MS, LOAD_PROBE_TIMEOUT_SECONDS, MachineLoadService, REMOTE_LOAD_PROBE_SCRIPT, parseLinuxLoadProbeOutput, parseMacOsLoadProbeOutput, type LocalLoadProbeDeps, type LocalMemoryProbeResult, type MachineLoadProbeMetrics, type MachineLoadProbeOptions, type MachineLoadProbeTarget, type MachineLoadServiceDeps } from "./service/machine-load-service.ts";
@@ -132,16 +133,17 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     ...(options?.claudeHomeDir !== undefined ? { claudeHomeDir: options.claudeHomeDir } : {}),
   });
   const projectResolver = createBoardProjectResolver(resolveProjectResolver(config, herdrClient, logger, options?.projectResolver, options?.now), { stateDir: config.paths.stateDir, logger, ...nowOpt });
+  const notificationLedger = createWatchdogNotificationLedger();
   const { boardService, workGroupService, eventBus } = createCoreBoardAndWorkGroups({
     config, orchestration, getOrchestration, herdrClient, herdrDispatch, projectResolver, store, authService, quotaService,
-    getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl, sessionLocator, remoteQueue, logger, homeOpt, nowOpt,
+    getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl, sessionLocator, remoteQueue, notificationLedger, logger, homeOpt, nowOpt,
     ...(options?.localFileReader !== undefined ? { localFileReader: options.localFileReader } : {}),
     ...(options?.githubMergeAdapter !== undefined ? { githubMergeAdapter: options.githubMergeAdapter } : {}),
     ...(options?.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {}), ...(options?.reportLabelWakeDelayMs !== undefined ? { reportLabelWakeDelayMs: options.reportLabelWakeDelayMs } : {}), ...(options?.desktopRegistryPath !== undefined ? { desktopRegistryPath: options.desktopRegistryPath } : {}),
     ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
   });
   boardRef.current = boardService;
-  const agentServices = createRuntimeAgentAndAlertsServices({ config, orchestration, getOrchestration, herdrClient, herdrDispatch, remoteQueue, sessionLocator, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, ...(options !== undefined ? { options } : {}) });
+  const agentServices = createRuntimeAgentAndAlertsServices({ config, orchestration, getOrchestration, herdrClient, herdrDispatch, remoteQueue, sessionLocator, store, authService, boardService, eventBus, notificationLedger, logger, boundPortRef, homeOpt, nowOpt, ...(options !== undefined ? { options } : {}) });
   workGroupService.setOwnerPush?.((notice) => agentServices.alertsService.sendWatchdogPush?.(notice) ?? Promise.resolve(false));
   agentServices.alertsService.setShouldSuppressPush?.((agentId, waitingKind) => workGroupService.shouldSuppressHelperDialogPush?.(agentId, waitingKind) ?? false);
   const { githubCliAdapter, ciService, issuesService } = createGithubCiRuntime({
