@@ -55,7 +55,12 @@ interface MicromarkExtension {
 
 interface MdastNode {
   type?: string;
+  title?: string | null;
+  url?: string;
   value?: string;
+  data?: {
+    readonly hProperties?: Readonly<Record<string, unknown>>;
+  };
   children?: MdastNode[];
 }
 
@@ -79,6 +84,7 @@ const HTTP_SCHEME_PREFIX_RE = /^https?:\/\//iu;
 const WWW_PREFIX_RE = /^www\./iu;
 
 const REJECTED_URL_TOKEN = "plainTextRejectedUrl";
+const HTTP_URL_TOKEN = "plainTextHttpUrl";
 const SCAN_TOKEN = "plainTextUrlScan";
 
 const CODE_UPPER_H = 72;
@@ -249,11 +255,17 @@ const tokenizePlainTextUrl: MicromarkTokenizer = function tokenizePlainTextUrl(e
         return ok(nextCode);
       })(code);
     }
-    const tokenType = result.kind === "www" ? "literalAutolinkWww" : "literalAutolinkHttp";
+    if (result.kind === "http") {
+      effects.enter(HTTP_URL_TOKEN);
+      return consumeExactUtf16Length(effects, result.trimmedLength, (nextCode) => {
+        effects.exit(HTTP_URL_TOKEN);
+        return ok(nextCode);
+      })(code);
+    }
     effects.enter("literalAutolink");
-    effects.enter(tokenType);
+    effects.enter("literalAutolinkWww");
     return consumeExactUtf16Length(effects, result.trimmedLength, (nextCode) => {
-      effects.exit(tokenType);
+      effects.exit("literalAutolinkWww");
       effects.exit("literalAutolink");
       return ok(nextCode);
     })(code);
@@ -285,11 +297,14 @@ function createPlainTextUrlMicromarkExtension(): MicromarkExtension {
   };
 }
 
-function createRejectedUrlFromMarkdownExtension(): FromMarkdownExtension {
+function createPlainTextUrlFromMarkdownExtension(): FromMarkdownExtension {
   return {
     enter: {
       [REJECTED_URL_TOKEN](token) {
         this.enter({ type: REJECTED_URL_TOKEN, value: "" }, token);
+      },
+      [HTTP_URL_TOKEN](token) {
+        this.enter({ type: "link", title: null, url: "", children: [] }, token);
       },
     },
     exit: {
@@ -297,6 +312,16 @@ function createRejectedUrlFromMarkdownExtension(): FromMarkdownExtension {
         const node = this.stack.at(-1);
         if (node !== undefined) {
           node.value = this.sliceSerialize(token);
+        }
+        this.exit(token);
+      },
+      [HTTP_URL_TOKEN](token) {
+        const raw = this.sliceSerialize(token);
+        const node = this.stack.at(-1);
+        if (node !== undefined) {
+          node.url = raw;
+          node.data = { hProperties: { href: raw } };
+          node.children = [{ type: "text", value: raw }];
         }
         this.exit(token);
       },
@@ -334,6 +359,6 @@ function pushDataExtension(data: object, key: string, extension: unknown): void 
 export function remarkPlainTextUrls(this: ProcessorLike): (tree: MdastNode) => void {
   const data = this.data();
   pushDataExtension(data, "micromarkExtensions", createPlainTextUrlMicromarkExtension());
-  pushDataExtension(data, "fromMarkdownExtensions", createRejectedUrlFromMarkdownExtension());
+  pushDataExtension(data, "fromMarkdownExtensions", createPlainTextUrlFromMarkdownExtension());
   return unwrapRejectedUrlNodes;
 }
