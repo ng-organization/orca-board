@@ -8,7 +8,7 @@ export const DEFAULT_FETCH_HEADERS_TIMEOUT_MS = 300_000;
 export const MAX_MERGE_POLL_INTERVAL_MS = 600_000;
 export const DEFAULT_LONG_WAIT_GRACE_MS = 60_000;
 export const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
-export const DEFAULT_BODY_TIMEOUT_MS = 30_000;
+const DEFAULT_BODY_TIMEOUT_MS = 30_000;
 export const MAX_MERGE_WAIT_MINUTES = 1_440;
 const DEFAULT_WAIT_ALL_TIMEOUT_SECONDS = 30;
 const MAX_WAIT_ALL_TIMEOUT_SECONDS = 3_600;
@@ -166,9 +166,8 @@ function isBodylessStatus(status: number, method: string): boolean {
   return method === "HEAD" || status === 204 || status === 205 || status === 304;
 }
 
-function clearTimer(timer: ReturnType<typeof setTimeout> | undefined): undefined {
+function clearTimer(timer: ReturnType<typeof setTimeout> | undefined): void {
   if (timer !== undefined) clearTimeout(timer);
-  return undefined;
 }
 
 interface ResponseReadHandlers {
@@ -190,11 +189,12 @@ function readResponse(handlers: ResponseReadHandlers): void {
   let bodyTimer: ReturnType<typeof setTimeout> | undefined;
 
   const stopBodyTimer = (): void => {
-    bodyTimer = clearTimer(bodyTimer);
+    clearTimer(bodyTimer);
+    bodyTimer = undefined;
     setBodyTimer(undefined);
   };
   const armBodyTimer = (): void => {
-    bodyTimer = clearTimer(bodyTimer);
+    clearTimer(bodyTimer);
     bodyTimer = setTimeout(() => {
       const err = makeBodyTimeoutError();
       res.destroy(err);
@@ -250,15 +250,19 @@ function sendNodeRequest(params: {
     const reqHolder: { current?: ClientRequest } = {};
 
     const cleanup = (): void => {
-      connectTimer = clearTimer(connectTimer);
-      headersTimer = clearTimer(headersTimer);
-      bodyTimer = clearTimer(bodyTimer);
+      clearTimer(connectTimer);
+      connectTimer = undefined;
+      clearTimer(headersTimer);
+      headersTimer = undefined;
+      clearTimer(bodyTimer);
+      bodyTimer = undefined;
       params.signal.removeEventListener("abort", onAbort);
     };
     const markConnected = (): void => {
       if (connected) return;
       connected = true;
-      connectTimer = clearTimer(connectTimer);
+      clearTimer(connectTimer);
+      connectTimer = undefined;
     };
     const rejectOnce = (err: Error): void => {
       if (settled) return;
@@ -290,7 +294,8 @@ function sendNodeRequest(params: {
     // while clearing the agent socket idle timeout and sending Connection: close per request.
     const req = requestFn(params.url, { method: params.method, headers: params.headers }, (res) => {
       markConnected();
-      headersTimer = clearTimer(headersTimer);
+      clearTimer(headersTimer);
+      headersTimer = undefined;
       activeRes = res;
       readResponse({
         res,
@@ -352,7 +357,9 @@ export async function fetchWithHeadersTimeout(
   const method = effective.method.toUpperCase();
   const body = await readRequestBody(effective, method);
   const headers = toNodeHeaders(effective.headers);
-  headers.connection ??= "close";
+  if (headers["connection"] === undefined) {
+    headers["connection"] = "close";
+  }
   headers["accept-encoding"] = "identity";
   if (body !== null && headers["content-length"] === undefined) {
     headers["content-length"] = String(body.byteLength);
