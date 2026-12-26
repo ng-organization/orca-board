@@ -21,6 +21,7 @@ interface ShellScanState {
   readonly lineStarts: readonly number[];
   readonly comments: ExtractedComment[];
   readonly pendingHeredocs: PendingHeredoc[];
+  operatorEnd: number;
   pos: number;
 }
 
@@ -225,7 +226,10 @@ function skipEmbeddedConstruct(state: ShellScanState, inDoubleQuotes: boolean): 
 }
 
 function tryConsumeShellComment(state: ShellScanState, stopAtBacktick: boolean): boolean {
-  if (state.content[state.pos] !== "#" || !isWordBoundaryBeforeHash(state.content[state.pos - 1])) {
+  if (
+    state.content[state.pos] !== "#" ||
+    !(state.operatorEnd === state.pos || isWordBoundaryBeforeHash(state.content[state.pos - 1]))
+  ) {
     return false;
   }
   const end = scanCommentEnd(state.content, state.pos, stopAtBacktick);
@@ -264,14 +268,20 @@ function skipBacktickSubstitution(state: ShellScanState): void {
   }
 }
 
+function isPatternParameterExpansion(content: string, pos: number): boolean {
+  const snippet = content.slice(pos, pos + 200);
+  return /^\$\{!?(?:[A-Za-z0-9_]+|[@*#?$!-])(?:\[[^\]]*\])?[#%/^,]/u.test(snippet);
+}
+
 function skipParameterExpansion(state: ShellScanState, inDoubleQuotes: boolean): void {
+  const singleQuotes = !inDoubleQuotes || isPatternParameterExpansion(state.content, state.pos);
   state.pos += 2;
   while (state.pos < state.content.length) {
     if (skipEmbeddedConstruct(state, inDoubleQuotes)) {
       continue;
     }
     const ch = state.content[state.pos];
-    if (!inDoubleQuotes && ch === "'") {
+    if (singleQuotes && ch === "'") {
       skipSingleQuotedInState(state);
       continue;
     }
@@ -383,6 +393,9 @@ function skipDoubleBracket(state: ShellScanState): void {
     if (skipEmbeddedConstruct(state, false) || skipQuotedToken(state)) {
       continue;
     }
+    if (/\s/u.test(state.content[state.pos - 1] ?? "") && tryConsumeShellComment(state, false)) {
+      continue;
+    }
     if (
       state.content[state.pos] === "]" &&
       state.content[state.pos + 1] === "]" &&
@@ -440,6 +453,7 @@ function handleParen(state: ShellScanState, seq: SequenceState, ch: "(" | ")"): 
     return false;
   }
   state.pos += 1;
+  state.operatorEnd = state.pos;
   if (inCasePattern) {
     top.phase = "body";
     seq.atCommandPosition = true;
@@ -449,6 +463,7 @@ function handleParen(state: ShellScanState, seq: SequenceState, ch: "(" | ")"): 
     return false;
   }
   seq.parenDepth -= 1;
+  if (seq.parenDepth === 0) state.operatorEnd = -1;
   return seq.parenDepth === 0;
 }
 
@@ -571,6 +586,7 @@ export function extractShellComments(content: string): readonly ExtractedComment
     lineStarts,
     comments: [],
     pendingHeredocs: [],
+    operatorEnd: -1,
     pos: 0,
   };
   const shebang = extractLeadingShebang(content, lineStarts);

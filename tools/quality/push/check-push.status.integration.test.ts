@@ -1,4 +1,3 @@
-// #1836 预写测试（状态判定与埋错防护）：
 import { chmod, readFile, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";

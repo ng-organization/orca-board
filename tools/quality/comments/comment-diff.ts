@@ -4,38 +4,26 @@ function normalizeCommentLines(text: string): readonly string[] {
   return text.split(/\r?\n/u).map((line) => line.replace(/^[ \t]+/u, ""));
 }
 
-function addLineCounts(
-  target: Map<string, number>,
-  segments: readonly CommentSegment[],
-): void {
-  for (const segment of segments) {
-    for (const line of normalizeCommentLines(segment.text)) {
-      target.set(line, (target.get(line) ?? 0) + 1);
-    }
-  }
+function commentKey(segments: readonly CommentSegment[]): string {
+  return segments.flatMap((segment) => normalizeCommentLines(segment.text)).join("\n");
 }
 
-function countSegmentLines(segment: CommentSegment): ReadonlyMap<string, number> {
-  const needed = new Map<string, number>();
-  for (const line of normalizeCommentLines(segment.text)) {
-    needed.set(line, (needed.get(line) ?? 0) + 1);
-  }
-  return needed;
-}
-
-function tryConsumeLines(
-  available: Map<string, number>,
-  needed: ReadonlyMap<string, number>,
-): boolean {
-  for (const [line, count] of needed) {
-    if ((available.get(line) ?? 0) < count) {
-      return false;
+function consumeWholeMatch(pool: CommentSegment[], targetKey: string): boolean {
+  for (let start = 0; start < pool.length; start += 1) {
+    let candidate = "";
+    for (let end = start; end < pool.length; end += 1) {
+      const segment = pool[end];
+      if (segment === undefined) break;
+      const part = commentKey([segment]);
+      candidate = end === start ? part : `${candidate}\n${part}`;
+      if (candidate === targetKey) {
+        pool.splice(start, end - start + 1);
+        return true;
+      }
+      if (!targetKey.startsWith(`${candidate}\n`)) break;
     }
   }
-  for (const [line, count] of needed) {
-    available.set(line, (available.get(line) ?? 0) - count);
-  }
-  return true;
+  return false;
 }
 
 export function findTouchedSegments(
@@ -60,15 +48,21 @@ export function findTouchedSegments(
   if (newEnd === prefix) {
     return [];
   }
-  const available = new Map<string, number>();
-  addLineCounts(available, oldSegments.slice(prefix, oldEnd));
-  const touched: CommentSegment[] = [];
-  for (let i = prefix; i < newEnd; i += 1) {
-    const segment = newSegments[i];
-    if (segment === undefined) continue;
-    if (!tryConsumeLines(available, countSegmentLines(segment))) {
-      touched.push(segment);
+  const oldPool = oldSegments.slice(prefix, oldEnd);
+  const oldKeys = oldPool.map((segment) => commentKey([segment]));
+  const exactLeft = newSegments.slice(prefix, newEnd).filter((segment) => {
+    const key = commentKey([segment]);
+    const at = oldKeys.indexOf(key);
+    if (at >= 0) {
+      oldPool.splice(at, 1);
+      oldKeys.splice(at, 1);
+      return false;
     }
+    return true;
+  });
+  const newPool = exactLeft.filter((segment) => !consumeWholeMatch(oldPool, commentKey([segment])));
+  for (const old of oldPool) {
+    consumeWholeMatch(newPool, commentKey([old]));
   }
-  return touched;
+  return newPool;
 }
