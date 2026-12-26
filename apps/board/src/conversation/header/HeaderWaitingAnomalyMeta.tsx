@@ -106,37 +106,74 @@ export function HeaderStatusGroup(props: {
   );
 }
 
-export function HeaderWaitingOrAnomalyMeta(props: {
-  readonly locale: Locale;
-  readonly agent: AgentSummary;
-  readonly anomaly: AgentAnomaly | null;
-  readonly isDisconnected: boolean;
-  readonly referenceNowMs: number | undefined;
-}): ReactElement | null {
-  const { locale, agent, anomaly, isDisconnected, referenceNowMs } = props;
+export interface ResolvedHeaderReplacementMeta {
+  readonly visibleLabel: LocalizedText;
+  readonly fullLabel: LocalizedText;
+  readonly anomalyKind: AgentAnomaly["kind"] | undefined;
+  readonly colorClass: string;
+}
+
+export function resolveHeaderWaitingOrAnomaly(
+  locale: Locale,
+  agent: AgentSummary,
+  anomaly: AgentAnomaly | null,
+  isDisconnected: boolean,
+  referenceNowMs: number | undefined,
+): ResolvedHeaderReplacementMeta | null {
   if (agent.status === "waiting") return null;
   const nowMs = referenceNowMs ?? 0;
-  const label =
-    anomaly !== null
-      ? formatAnomalyLabel(locale, agent, anomaly, nowMs)
-      : resolveRowWaitingText(locale, agent, null, nowMs);
-  if (label === null) return null;
   const colorClass = isDisconnected
     ? "bg-bg-subtle text-text-muted"
     : anomaly !== null
       ? mergeClassNames("font-semibold", resolveAnomalyBadgeColorClass(anomaly))
       : "bg-bg-raised text-text-secondary";
+  if (anomaly !== null) {
+    const label = formatAnomalyLabel(locale, agent, anomaly, nowMs);
+    return {
+      visibleLabel: label,
+      fullLabel: label,
+      anomalyKind: anomaly.kind,
+      colorClass,
+    };
+  }
+  const waitingOn = agent.waitingOn ?? null;
+  if (waitingOn !== null && waitingOn.kind === "children") {
+    const shortLabel = t(locale, "board.waiting_children", { count: waitingOn.count });
+    const fullLabel = resolveRowWaitingText(locale, agent, null, nowMs) ?? shortLabel;
+    return {
+      visibleLabel: shortLabel,
+      fullLabel,
+      anomalyKind: undefined,
+      colorClass,
+    };
+  }
+  const waitingLabel = resolveRowWaitingText(locale, agent, null, nowMs);
+  if (waitingLabel === null) return null;
+  return {
+    visibleLabel: waitingLabel,
+    fullLabel: waitingLabel,
+    anomalyKind: undefined,
+    colorClass,
+  };
+}
+
+export function HeaderWaitingOrAnomalyMeta(props: {
+  readonly meta: ResolvedHeaderReplacementMeta;
+}): ReactElement {
+  const { meta } = props;
   return (
     <span
+      role="group"
+      aria-label={meta.fullLabel}
       data-testid="conversation-header-waiting-or-anomaly"
-      data-agent-anomaly={anomaly?.kind}
-      title={label}
+      data-agent-anomaly={meta.anomalyKind}
+      title={meta.fullLabel}
       className={mergeClassNames(
-        "inline-flex min-w-0 shrink items-center truncate rounded-sm px-1.5 py-0 text-compact leading-tight whitespace-nowrap",
-        colorClass,
+        "inline-flex max-w-full shrink-0 items-center rounded-sm px-1.5 py-0 text-compact leading-tight whitespace-nowrap",
+        meta.colorClass,
       )}
     >
-      {label}
+      {meta.visibleLabel}
     </span>
   );
 }
