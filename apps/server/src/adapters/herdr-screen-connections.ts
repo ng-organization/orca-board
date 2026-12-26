@@ -26,7 +26,7 @@ function readLinesKey(lines: number | undefined): string {
 }
 
 function readSlotKey(params: HerdrReadParams): string {
-  return params.background === true ? `${params.terminal}\0bg` : params.terminal;
+  return `${params.terminal}\0${params.lane ?? ""}`;
 }
 
 class HerdrScreenConnections {
@@ -109,10 +109,9 @@ class HerdrScreenConnections {
   }
 
   /**
-   * Different terminals run in parallel on separate connections; a single terminal lane has at most
-   * one active read and one queued follow-up per `lines` value so repeated polls of a stalled
-   * terminal do not pile up subprocesses while keeping subsequent reads fresh. Background polls use
-   * a separate lane so a single lost poll read never holds back interactive screen checks.
+   * A terminal has one queue per purpose, each on a connection of its own. A queue holds at most one
+   * running read and one follow-up per `lines` value, so a stalled terminal never piles up
+   * connections and a later read is still a fresh one.
    */
   read(params: HerdrReadParams): Promise<HerdrReadResult> {
     const slotKey = readSlotKey(params);

@@ -1,6 +1,7 @@
 // #1588 同一个终端的读屏连接：画面变了要拿到新画面，关连接慢时不卡住读屏，终端不答时不越堆越多连接。
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { startSlowScreenTerminal } from "./herdr-slow-screen-test-fixture.ts";
+import type { ScreenReadLane } from "./herdr-types.ts";
 
 const RPC_TIMEOUT_MS = 10_000;
 
@@ -43,4 +44,31 @@ it("终端一直不答时，反复读屏不会越堆越多连接", async () => {
   expect(new Set(outcomes)).toEqual(new Set(["rejected"]));
   expect(mostOpen).toBe(1);
   expect(terminal.openNow()).toBe(0);
+});
+
+const LANES: readonly ScreenReadLane[] = ["view", "pull", "lookup", "recheck", "press"];
+
+it.each(LANES)("终端一直不答时，%s 这一种用途反复读也只占一条连接", async (lane) => {
+  const terminal = startSlowScreenTerminal(null);
+  const reads: Promise<PromiseSettledResult<string>[]>[] = [];
+  let mostOpen = 0;
+  for (let round = 0; round < 20; round += 1) {
+    reads.push(Promise.allSettled([terminal.read({ lane })]));
+    await vi.advanceTimersByTimeAsync(100);
+    mostOpen = Math.max(mostOpen, terminal.openNow());
+  }
+  await vi.advanceTimersByTimeAsync(60_000);
+  await Promise.all(reads);
+  expect(mostOpen).toBe(1);
+  expect(terminal.openNow()).toBe(0);
+});
+
+it("各种用途各排各的队：同时读不互相等，连接最多一种用途一条", async () => {
+  const terminal = startSlowScreenTerminal(100);
+  const answered = vi.fn<() => void>();
+  const reads = LANES.map((lane) => terminal.read({ lane }).then(answered));
+  expect(terminal.openNow()).toBe(LANES.length);
+  await vi.advanceTimersByTimeAsync(150);
+  expect(answered).toHaveBeenCalledTimes(LANES.length);
+  await Promise.all(reads);
 });

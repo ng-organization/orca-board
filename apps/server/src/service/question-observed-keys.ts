@@ -43,6 +43,7 @@ interface TrackerAnswerParams {
   readonly ensureCollectedOnce: () => Promise<void>;
   readonly rereadAgent: (agentId: AgentId) => Promise<CollectedObservedQuestions>;
   readonly rereadRecord?: (agentId: AgentId) => Promise<ObservedAgentRecordReading>;
+  readonly onAnswered?: (agentId: AgentId) => void;
   readonly homeDir?: string;
   readonly sleep?: (ms: number) => Promise<void>;
 }
@@ -301,6 +302,7 @@ export class ObservedQuestionTracker {
     });
     if (res.ok) {
       this.answeredCards.set(agentId, card);
+      params.onAnswered?.(agentId);
       if (this.cards.get(agentId)?.question.id === questionId) this.cards.delete(agentId);
       params.boardService.notifyQuestionsChanged?.("answered", questionId, params.countPendingInMemory());
       params.logger.operation("observed_question_answered", { questionId, kind: question.kind, agentId });

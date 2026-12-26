@@ -220,7 +220,7 @@ async function buildFinishedTerminalStream(params: {
   const events: TerminalScreenStreamEvent[] = [{ kind: "init", cols, rows }];
   if (params.herdrClient.readTerminalScreen !== undefined) {
     try {
-      const readRes = await params.herdrClient.readTerminalScreen({ terminal: params.hcAddress, lines: 0 });
+      const readRes = await params.herdrClient.readTerminalScreen({ terminal: params.hcAddress, lines: 0, lane: "view" });
       if (readRes.text.length > 0) {
         const normalized = readRes.text.replace(/\r?\n/gu, "\r\n");
         events.push({ kind: "output", data: Buffer.from(normalized, "utf8").toString("base64") });

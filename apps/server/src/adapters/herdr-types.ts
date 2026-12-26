@@ -261,11 +261,18 @@ export interface HerdrKeysParams {
   readonly keys: readonly string[];
 }
 
+/**
+ * Who reads a terminal screen: a person looking at it, the board pulling questions, a push or a
+ * later reread finding a question number, the last look at a card before its keys, and the key
+ * presses themselves. Each queues on its own, so a read that gets no answer holds back nobody else.
+ */
+export type ScreenReadLane = "view" | "pull" | "lookup" | "recheck" | "press";
+
 export interface HerdrReadParams {
   readonly terminal: string;
   readonly lines?: number;
-  /** Internal queue lane hint so background question polls do not block interactive screen checks. */
-  readonly background?: boolean;
+  /** What the screen is read for; left out by the server's own patrols. */
+  readonly lane?: ScreenReadLane;
 }
 
 export interface HerdrPutParams {

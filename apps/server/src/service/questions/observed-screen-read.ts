@@ -5,6 +5,7 @@ import {
   type AskUserQuestionDetail,
   type QuestionId,
 } from "@orca-board/contract";
+import type { ScreenReadLane } from "../../adapters/herdr-types.ts";
 import { scrubHomePaths } from "../../adapters/path-scrubber.ts";
 import type { BoardService, ReadTerminalScreenResult } from "../board-service.ts";
 import { findOfferableCard, makeScreenCardId, type ScreenAskCardSource } from "./ask-card-answer.ts";
@@ -37,14 +38,24 @@ export interface ObservedSlowScreenReadContext {
   readonly onLateError?: (agentId: AgentId, err: unknown) => void;
 }
 
-export interface ObservedScreenReadContext extends ObservedSlowScreenReadContext {
+interface PullScreenReadContext extends ObservedSlowScreenReadContext {
   readonly slowReads: ObservedSlowScreenReads;
 }
 
+/** Either a board pull, which leaves a slow terminal behind, or a read that waits and only names its queue. */
+export type ObservedScreenReadContext = PullScreenReadContext | { readonly lane: ScreenReadLane };
+
+function showsSameScreen(
+  stored: Extract<ReadTerminalScreenResult, { readonly ok: true }> | null,
+  late: Extract<ReadTerminalScreenResult, { readonly ok: true }>,
+): boolean {
+  return stored !== null && stored.output.content === late.output.content && stored.output.incomplete === late.output.incomplete;
+}
+
 /**
- * Tracks slow screen reads initiated during question collection so a soft 500ms timeout
- * lets other agents return immediately while the underlying 10s RPC completes and triggers
- * a single `questions_changed` refresh using the arrived screen result (avoiding timeout loops).
+ * The screen reads of board pulls. Every pull reads the terminal and leaves after 500ms; the read
+ * runs on to its 10s RPC timeout. Whoever left is owed a `questions_changed` once a screen arrives,
+ * and that late screen stands in only for a pull the terminal keeps waiting again.
  */
 export class ObservedSlowScreenReads {
   private readonly nowMs: () => number;
@@ -59,22 +70,22 @@ export class ObservedSlowScreenReads {
     this.timeoutMs = options.timeoutMs ?? OBSERVED_SCREEN_READ_TIMEOUT_MS;
   }
 
+  /** The stored screens no longer show what the AI shows now; pulls that left are still owed a notice. */
   dropReady(agentId: AgentId): void {
     const prefix = `${agentId}\0`;
     for (const key of [...this.ready.keys()]) {
       if (key.startsWith(prefix)) this.ready.delete(key);
     }
-    for (const key of [...this.owed.keys()]) {
-      if (key.startsWith(prefix)) this.owed.delete(key);
-    }
   }
 
+  /** What was being waited for is over: the AI went on, ended, or the card was answered. */
   forgetAgent(agentId: AgentId): void {
     const prefix = `${agentId}\0`;
-    for (const key of [...this.inFlight.keys()]) {
-      if (key.startsWith(prefix)) this.inFlight.delete(key);
+    for (const entries of [this.inFlight, this.ready, this.owed]) {
+      for (const key of [...entries.keys()]) {
+        if (key.startsWith(prefix)) entries.delete(key);
+      }
     }
-    this.dropReady(agentId);
   }
 
   close(): void {
@@ -85,23 +96,20 @@ export class ObservedSlowScreenReads {
   }
 
   read(params: {
-    readonly boardService: BoardService;
+    readonly boardService: Pick<BoardService, "readTerminalScreen">;
     readonly terminalId: AgentSummary["terminalId"];
     readonly lines: number | undefined;
     readonly ctx: ObservedSlowScreenReadContext;
   }): Promise<ReadTerminalScreenResult | null> {
     const key = `${params.ctx.agentId}\0${params.lines === undefined ? "full" : String(params.lines)}`;
-    const cached = this.takeFreshReady(key, params.ctx.stopToken);
-    if (cached !== null) return Promise.resolve(cached);
-
     const existing = this.inFlight.get(key);
     // Only short-circuit when an in-flight read for this stop has already soft-timed-out;
     // a fresh overlapping read must still run so newer list() calls never block on older ones.
     if (existing !== undefined && existing.stopToken === params.ctx.stopToken && existing.timedOut) {
-      return Promise.resolve(null);
+      return Promise.resolve(this.storedScreen(key, params.ctx.stopToken));
     }
 
-    const promise = params.boardService.readTerminalScreen(params.terminalId, params.lines, { background: true });
+    const promise = params.boardService.readTerminalScreen(params.terminalId, params.lines, { lane: "pull" });
     const entry: InFlightSlowRead = { stopToken: params.ctx.stopToken, promise, timedOut: false };
     this.inFlight.set(key, entry);
     promise.then(
@@ -116,7 +124,7 @@ export class ObservedSlowScreenReads {
     return this.raceSoftDeadline(key, entry);
   }
 
-  private takeFreshReady(
+  private storedScreen(
     key: string,
     stopToken: string,
   ): Extract<ReadTerminalScreenResult, { readonly ok: true }> | null {
@@ -137,12 +145,18 @@ export class ObservedSlowScreenReads {
   ): void {
     if (this.inFlight.get(key) !== entry) return;
     this.inFlight.delete(key);
-    if (this.closed || this.owed.get(key) !== entry.stopToken) return;
+    if (this.closed) return;
+    // Nobody left without a screen, so whoever asked has a newer one than the stored.
+    if (this.owed.get(key) !== entry.stopToken) {
+      this.ready.delete(key);
+      return;
+    }
     this.owed.delete(key);
-    if (!result.ok) return;
-    if (!ctx.isCurrentStop()) return;
+    if (!result.ok || !ctx.isCurrentStop()) return;
+    const stored = this.storedScreen(key, entry.stopToken);
     this.ready.set(key, { stopToken: entry.stopToken, result, arrivedAtMs: this.nowMs() });
-    ctx.onLateReady(ctx.agentId);
+    // A terminal that is always slow would otherwise have the board pull for ever.
+    if (!showsSameScreen(stored, result)) ctx.onLateReady(ctx.agentId);
   }
 
   private raceSoftDeadline(key: string, entry: InFlightSlowRead): Promise<ReadTerminalScreenResult | null> {
@@ -153,7 +167,7 @@ export class ObservedSlowScreenReads {
         done = true;
         entry.timedOut = true;
         if (this.inFlight.has(key)) this.owed.set(key, entry.stopToken);
-        resolve(null);
+        resolve(this.storedScreen(key, entry.stopToken));
       }, this.timeoutMs);
       timer.unref();
       entry.promise.then(
@@ -182,8 +196,8 @@ export function readTerminalScreenForObserved(
   lines: number | undefined,
   readContext: ObservedScreenReadContext | undefined,
 ): Promise<ReadTerminalScreenResult | null> {
-  if (readContext === undefined) {
-    return boardService.readTerminalScreen(terminalId, lines);
+  if (readContext === undefined || "lane" in readContext) {
+    return boardService.readTerminalScreen(terminalId, lines, { lane: readContext?.lane ?? "lookup" });
   }
   return readContext.slowReads.read({
     boardService,

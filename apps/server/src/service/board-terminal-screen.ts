@@ -12,7 +12,7 @@ import {
 import type { SessionLocatorPort } from "../adapters/conversation-types.ts";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { KnownCommandRule } from "../adapters/config-schema.ts";
-import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort, HerdrTerminal, ScreenReadLane } from "../adapters/herdr-types.ts";
 import type { FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
@@ -77,7 +77,7 @@ export type PinTerminalResult =
   | { readonly ok: false; readonly code: "BACKEND_UNAVAILABLE" };
 
 export interface ReadTerminalScreenOptions {
-  readonly background?: boolean;
+  readonly lane?: ScreenReadLane;
 }
 
 export interface BoardService {
@@ -275,7 +275,7 @@ export async function executeReadTerminalScreen(params: {
   readonly target: TerminalRuntimeTarget | null;
   readonly terminalId: TerminalId;
   readonly lines: number | undefined;
-  readonly background?: boolean;
+  readonly lane?: ScreenReadLane;
   readonly herdrClient: HerdrClientPort;
   readonly now: () => Date;
 }): Promise<ReadTerminalScreenResult> {
@@ -294,7 +294,7 @@ export async function executeReadTerminalScreen(params: {
     res = await params.herdrClient.readTerminalScreen({
       terminal: target.hcAddress,
       ...(params.lines !== undefined ? { lines: params.lines } : {}),
-      ...(params.background === true ? { background: true } : {}),
+      ...(params.lane !== undefined ? { lane: params.lane } : {}),
     });
   } catch (err: unknown) {
     if (extractHerdrRpcErrorKind(err) === "not_found") {

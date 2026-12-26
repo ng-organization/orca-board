@@ -1,0 +1,95 @@
+// #1588 看板拉题的读屏：到点先走的要记着补通知，存着的晚到画面只在又到点时顶上。
+import { AgentIdSchema, TerminalIdSchema } from "@orca-board/contract";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ReadTerminalScreenResult } from "../board-service.ts";
+import { ObservedSlowScreenReads } from "./observed-screen-read.ts";
+
+const LEFT_AFTER_MS = 500;
+const AGENT = AgentIdSchema.parse("m1:t2");
+const TERMINAL = TerminalIdSchema.parse("m1:t2");
+
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { vi.useRealTimers(); });
+
+function screen(content: string): ReadTerminalScreenResult {
+  return {
+    ok: true,
+    output: { terminalId: TERMINAL, serverTime: "2026-12-18T08:00:00.000Z", cols: 80, rows: 24, content, incomplete: false, incompleteReason: null },
+  };
+}
+
+/** 每次拉题起的读屏都停在手里，`answer(n, …)` 让第 n 次（从 0 数）读到画面。 */
+function pulls() {
+  const waiting: ((result: ReadTerminalScreenResult) => void)[] = [];
+  const reads = new ObservedSlowScreenReads();
+  const noticed = vi.fn<() => void>();
+  const boardService = {
+    readTerminalScreen: () => new Promise<ReadTerminalScreenResult>((resolve) => { waiting.push(resolve); }),
+  };
+  return {
+    reads,
+    noticed,
+    pull: (): Promise<string | null> => reads
+      .read({ boardService, terminalId: TERMINAL, lines: undefined, ctx: { agentId: AGENT, stopToken: "stop", isCurrentStop: () => true, onLateReady: noticed } })
+      .then((result) => (result?.ok === true ? result.output.content : null)),
+    answer: async (nth: number, content: string): Promise<void> => {
+      waiting[nth]?.(screen(content));
+      await vi.advanceTimersByTimeAsync(0);
+    },
+  };
+}
+
+it("两次拉题重叠，先走的那次没等到、后来的按时读到了：照样要补通知", async () => {
+  const board = pulls();
+  const first = board.pull();
+  await vi.advanceTimersByTimeAsync(300);
+  const second = board.pull();
+  await vi.advanceTimersByTimeAsync(LEFT_AFTER_MS - 300);
+  expect(await first).toBeNull();
+
+  await board.answer(0, "half");
+  await board.answer(1, "whole");
+  expect(await second).toBe("whole");
+  expect(board.noticed).toHaveBeenCalledTimes(1);
+});
+
+it("晚到的画面只顶一次又到点的拉题；之后按时读到过，再到点就不能拿它出来", async () => {
+  const board = pulls();
+  const first = board.pull();
+  await vi.advanceTimersByTimeAsync(LEFT_AFTER_MS);
+  expect(await first).toBeNull();
+  await board.answer(0, "old");
+
+  const second = board.pull();
+  await vi.advanceTimersByTimeAsync(LEFT_AFTER_MS);
+  expect(await second).toBe("old");
+  await board.answer(1, "old");
+  expect(board.noticed).toHaveBeenCalledTimes(1);
+
+  const third = board.pull();
+  await board.answer(2, "new");
+  expect(await third).toBe("new");
+  const fourth = board.pull();
+  await vi.advanceTimersByTimeAsync(LEFT_AFTER_MS);
+  expect(await fourth).toBeNull();
+});
+
+it("存着的画面作废了，欠着的通知还在：慢的那次读到了照样通知", async () => {
+  const board = pulls();
+  const first = board.pull();
+  await vi.advanceTimersByTimeAsync(LEFT_AFTER_MS);
+  expect(await first).toBeNull();
+  board.reads.dropReady(AGENT);
+  await board.answer(0, "whole");
+  expect(board.noticed).toHaveBeenCalledTimes(1);
+});
+
+it("这一题了结以后：存着的画面不再拿出来，还在读的那次读到了也不通知", async () => {
+  const board = pulls();
+  const first = board.pull();
+  await vi.advanceTimersByTimeAsync(LEFT_AFTER_MS);
+  expect(await first).toBeNull();
+  board.reads.forgetAgent(AGENT);
+  await board.answer(0, "answered");
+  expect(board.noticed).not.toHaveBeenCalled();
+});
