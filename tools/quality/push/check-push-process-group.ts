@@ -1,8 +1,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { formatUnknownError } from "../check-shared.ts";
 
-const TERM_WAIT_MS = 1_500;
-const KILL_WAIT_MS = 1_000;
+export const TERM_WAIT_MS = 1_500;
+export const KILL_WAIT_MS = 1_000;
 const POLL_INTERVAL_MS = 15;
 const STOP_SIGNALS: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 

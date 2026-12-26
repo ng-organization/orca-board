@@ -59,7 +59,7 @@ async function mapLocalPackages(checkoutDir: string, packageDirs: readonly strin
 async function resolveLinkTarget(from: string, localPackageDir: string | undefined): Promise<string> {
   if (localPackageDir === undefined) return from;
   const real = await ignoreMissing(realpath(from));
-  return real === null || real.split(sep).includes("node_modules") ? from : localPackageDir;
+  return real !== null && real.split(sep).includes("node_modules") ? from : localPackageDir;
 }
 
 async function mirrorModules(
