@@ -42,10 +42,14 @@ const IDS = {
   errorLead: "m1:t7",
   midRemote: "m4:t1",
   remoteQuota: "m2:t3",
+  narrowRemote: "m5:t1",
 } as const;
 const SHORT_MACHINE = "nas";
 /** 五个字母的短电脑名：比三个字母的长一点，照样整个放得下。 */
 const MID_MACHINE = "mini1";
+/** 字母多、笔画窄：按字数算长名，画出来却很窄。 */
+const NARROW_MACHINE = "mail-filter";
+const NARROW_ROLE = "facilitator";
 
 const PHONE_390 = { width: 390, height: 844 } as const;
 const PHONE_320 = { width: 320, height: 568 } as const;
@@ -137,6 +141,13 @@ function buildTerminals(): readonly HerdrTerminal[] {
       status_ms: NOW - 2 * MIN,
       pid: null,
     }),
+    terminal(`${NARROW_MACHINE}/t1`, {
+      name: "narrow-remote-kappa",
+      labels: { role: NARROW_ROLE },
+      status: working("Building"),
+      status_ms: NOW - 2 * MIN,
+      pid: null,
+    }),
     terminal("t7", {
       name: "error-lead-eta",
       labels: { role: "lead" },
@@ -209,7 +220,10 @@ async function bootMobileHeaderScene(distDir: string): Promise<MobileHeaderScene
   const midMachine: HerdrMachineView = {
     ...remoteMachine, name: MID_MACHINE, target: MID_MACHINE, id: "mid-1611-id", host: MID_MACHINE, session: "mid-1611-session",
   };
-  const machines = [remoteMachine, shortMachine, midMachine];
+  const narrowMachine: HerdrMachineView = {
+    ...remoteMachine, name: NARROW_MACHINE, target: NARROW_MACHINE, id: "narrow-1611-id", host: NARROW_MACHINE, session: "narrow-1611-session",
+  };
+  const machines = [remoteMachine, shortMachine, midMachine, narrowMachine];
   const rig = await bootStalledScene({
     boardDistDir: distDir,
     terminals,
@@ -663,12 +677,12 @@ it.each([
   [430, true],
   [900, true],
   [1280, false],
-] as const)("#1611 打回二 %d 宽：任意长度的电脑名分隔点两边一样宽，行里还空着时不省略电脑名", async (width, touch) => {
+] as const)("#1611 打回二 %d 宽：任意长短、宽窄的电脑名和角色名分隔点两边一样宽，行里还空着时不省略电脑名", async (width, touch) => {
   await withScene(async ({ open }) => {
     const page = await open({ width, height: 800 }, "zh-CN", touch);
     await showModelEverywhere(page);
     const found: string[] = [];
-    for (const id of [IDS.shortRemote, IDS.midRemote, IDS.remote]) {
+    for (const id of [IDS.shortRemote, IDS.midRemote, IDS.narrowRemote, IDS.remote]) {
       await openConversation(page, id, touch);
       await expect.poll(async () => (await readSubtitleLayout(page)).lines.join(" "), WAIT).toContain("Opus 5.6");
       found.push(...(await readSubtitleLayout(page)).problems.map((p) => `${id}：${p}`));
