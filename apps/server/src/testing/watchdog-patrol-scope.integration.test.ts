@@ -1,6 +1,3 @@
-// 后台巡检第一步：按设计定稿「哪些 AI 归谁」表逐行验证 + 全局不变式。
-// 第一步只做：查、叫醒上级、推手机；不做自动换号重起和自动确认信任框。
-// 脚本起的终端（非现任对接）产品一律不动。
 import { afterEach, expect, it } from "vitest";
 import {
   MIN, NOW, agyAt, bootPatrolRig, claudeAt, hasForbiddenStepOneAction, herdrStatus, liaisonAt,
@@ -17,24 +14,17 @@ it("全局不变式：混合终端组合下，第一步绝不换号重起、不�
   const rig = await bootPatrolRig({
     toml: FAST_TOML,
     terminals: [
-      // 产品登记组长停在额度框
       agyAt("t-prod-quota", { status_ms: STALLED_AT, labels: { group: "wg-1169-inv001", "orca.role": "lead", "orca.name": "prod-lead" } }),
-      // 产品登记组员停在信任框
       claudeAt("t-prod-trust", { parent: "t-prod-quota", created_ms: NOW - 30_000, status_ms: STALLED_AT, labels: { group: "wg-1169-inv001", "orca.role": "worker" } }),
-      // 产品登记组员停在确认框
       claudeAt("t-prod-approval", {
         parent: "t-prod-quota",
         status: herdrStatus("blocked", "claude-code", { kind: "permission", msg: "Allow Bash(pnpm test)?" }),
         status_ms: STALLED_AT,
         labels: { group: "wg-1169-inv001", "orca.role": "worker" },
       }),
-      // 脚本起的普通终端卡住
       scriptedAt("t-script-stalled", { status_ms: STALLED_AT, labels: { "orca.name": "script-worker" } }),
-      // 脚本起的终端的帮手卡住
       claudeAt("t-script-helper", { parent: "t-script-stalled", status_ms: STALLED_AT, labels: { "orca.name": "script-helper" } }),
-      // 自己开的 AI 停在额度框
       agyAt("t-owner-quota", { status_ms: STALLED_AT, labels: { "orca.name": "my-agy" } }),
-      // 自己开的 AI 停在信任框
       claudeAt("t-owner-trust", { created_ms: NOW - 30_000, status_ms: STALLED_AT, labels: { "orca.name": "my-claude" } }),
     ],
     screens: {
@@ -198,13 +188,10 @@ it("上级全没了（三行）：产品登记的叫对接（找不到对接才�
   const rig = await bootPatrolRig({
     toml: FAST_TOML,
     terminals: [
-      // 原上级已退出但记录还在（产品登记）
       claudeAt("t-dead-prod-parent", { state: "finished", exit_code: 0, reason: "exited", finished_ms: NOW - 10 * MIN, labels: { group: "wg-1169-orph01", "orca.role": "lead" } }),
       claudeAt("t-orphan-prod", { parent: "t-dead-prod-parent", status_ms: STALLED_AT, labels: { "orca.name": "orphan-prod" } }),
-      // 原上级已退出但记录还在（带脚本记号）
       scriptedAt("t-dead-script-parent", { state: "finished", exit_code: 0, reason: "exited", finished_ms: NOW - 10 * MIN, labels: { "orca.name": "dead-script" } }),
       claudeAt("t-orphan-script", { parent: "t-dead-script-parent", status_ms: STALLED_AT, labels: { "orca.name": "orphan-script" } }),
-      // 原上级记录已被删掉（查不到）
       claudeAt("t-orphan-unknown", { parent: "t-deleted-parent", status_ms: STALLED_AT, labels: { "orca.name": "orphan-unknown" } }),
     ],
     screens: { "t-orphan-prod": AGY_WORKING, "t-orphan-script": AGY_WORKING, "t-orphan-unknown": AGY_WORKING },

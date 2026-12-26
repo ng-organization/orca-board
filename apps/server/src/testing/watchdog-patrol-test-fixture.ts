@@ -1,18 +1,3 @@
-// 后台巡检第一步的验收夹具：复用 watchdog-1168-test-fixture 的真后台与假 herdr-core，
-// 额外接上假手机推送收件箱（alerts.pushFetch）和终端消息拦截，用来核对：
-// 1. 哪些 AI 归谁管、该叫醒上级还是推手机还是不动；
-// 2. 第一步不做自动换号重起、不自动确认信任框；
-// 3. 父链只认 AI、跳过只跑 bash 的底座；
-// 4. 现任对接识别（含 project / orca.project、orca.replaces 换人过渡、认不出与分不清）；
-// 5. SessionEnd 收尾事件区分自己关掉和意外退出；
-// 6. 同一件事只叫/推一次，后台重启后不漏推。
-//
-// ── 本轮在测试里暂定的新约定（实现时可沿用或调整，见报告）────────────────────────────────
-// - 脚本起的终端记号：labels["orca.scripted"] = "1"
-// - 对接后台命令满一小时再等时间：[limits] liaison_wait_minutes（默认 20）
-// - 收尾钩子入口：POST /api/watchdog/session-end，body: { terminalId, reason }
-//   reason: "prompt_input_exit" | "logout" | "clear" | "resume" | "other"
-// ─────────────────────────────────────────────────────────────────────────────────────────────
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -36,7 +21,6 @@ import {
 
 export { MIN, NOW, agyAt, claudeAt, herdrStatus, stopWatchdogScenes };
 
-/** 假脚本记号标签：主干尚未定义，先在此暂定。 */
 const SCRIPTED_LABEL = "orca.scripted";
 export const PROJECT_ID = ProjectIdSchema.parse("repo:0123456789abcdef");
 const FAST_ALERT_RULES = {
@@ -47,7 +31,6 @@ const FAST_ALERT_RULES = {
 const PATROL_SETTLE = { timeout: 2_500, interval: 20 } as const;
 const RosterIndexSchema = z.object({ groups: z.array(z.string()).default([]) });
 
-/** 只跑 bash 的底座终端（不是 AI，父链往上找时必须跳过）。 */
 export function baseShellAt(address: string, patch: Partial<HerdrTerminal> = {}): HerdrTerminal {
   return terminal(address, {
     argv: ["bash"],
@@ -59,7 +42,6 @@ export function baseShellAt(address: string, patch: Partial<HerdrTerminal> = {})
   });
 }
 
-/** 带脚本记号的终端。 */
 export function scriptedAt(address: string, patch: Partial<HerdrTerminal> = {}): HerdrTerminal {
   return claudeAt(address, {
     ...patch,
@@ -67,7 +49,6 @@ export function scriptedAt(address: string, patch: Partial<HerdrTerminal> = {}):
   });
 }
 
-/** 现任对接终端。projectKey 支持 "project"（脚本起的）或 "orca.project"（产品起的）。 */
 export function liaisonAt(
   address: string,
   options: {
@@ -97,7 +78,6 @@ export function liaisonAt(
   });
 }
 
-/** 在假 herdr-core 的共享文档里写入工作组花名册，代表「产品登记」。 */
 export function writeProductRoster(
   scene: WatchdogScene,
   groupId: string,
@@ -214,7 +194,6 @@ export interface PatrolRig extends WatchdogRig {
 
 const rigScenes = new WeakMap<RunningServer, WatchdogScene>();
 
-/** 启动带假推送收件箱和消息记录的巡检测试后台，并自动配对一台手机订阅推送。 */
 export async function bootPatrolRig(options: BootPatrolRigOptions): Promise<PatrolRig> {
   const inbox = createPushInbox();
   const sent: SentMessage[] = [];
@@ -268,12 +247,10 @@ export async function bootPatrolRig(options: BootPatrolRigOptions): Promise<Patr
   };
 }
 
-/** 是否有自动点击/按键/重起/关停等「第一步禁止动手」的动作。 */
 export function hasForbiddenStepOneAction(actions: readonly string[]): boolean {
   return actions.some((kind) => kind === "keys" || kind === "slash" || kind === "kill" || kind === "run");
 }
 
-/** 等待满足某个条件（用于异步巡检和合并窗口）。 */
 export async function waitUntil(fn: () => void, what: string): Promise<void> {
   await vi.waitFor(() => {
     try {
@@ -290,7 +267,6 @@ export async function readPatrolStatus(server: RunningServer): Promise<GetWatchd
   return parseJson(res.text, GetWatchdogStatusOutputSchema);
 }
 
-/** 等至少再跑完一轮后台巡检（按 lastScanAt 变化判断，不用固定 sleep）。 */
 export async function waitNextPatrolRound(server: RunningServer): Promise<void> {
   const before = (await readPatrolStatus(server)).lastScanAt;
   const scene = rigScenes.get(server);
@@ -305,7 +281,6 @@ export async function waitNextPatrolRound(server: RunningServer): Promise<void> 
   }, PATROL_SETTLE);
 }
 
-/** 暂定的 SessionEnd 收尾钩子入口。 */
 export async function postSessionEnd(
   server: RunningServer,
   terminalId: string,
@@ -324,7 +299,6 @@ export async function postSessionEnd(
   return res.status;
 }
 
-/** 把推送载荷拼成可搜索的文本，方便断言原因和角色线索。 */
 export function pushTexts(pushes: readonly PushPayload[]): string {
   return pushes.map((p) => `${p.title}\n${p.body}`).join("\n---\n");
 }

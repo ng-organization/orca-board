@@ -1,5 +1,3 @@
-// 后台巡检第一步：现任对接卡住推手机（含换人过渡、认不出与分不清、第 141 条后台命令 20 分钟）、
-// 开机无工作组也巡检、父链跳过 bash 底座、去重与恢复后重叫、重启不漏推、SessionEnd 区分退出原因。
 import { afterEach, expect, it } from "vitest";
 import {
   MIN, NOW, PROJECT_ID, agyAt, baseShellAt, bootPatrolRig, claudeAt, hasForbiddenStepOneAction,
@@ -65,7 +63,6 @@ it("换人那一刻认谁：新对接带 orca.replaces 指向仍活着的旧对�
   expect(beforeSwap).toContain("liaison-t-old");
   expect(beforeSwap, "新对接尚未接手前不得被当成现任").not.toContain("liaison-t-new");
 
-  // 接手：旧的改成 liaison-old
   await rig.scene.core.setLabels("t-old", { "orca.role": "liaison-old" });
   await waitUntil(() => {
     expect(pushTexts(rig.readPushes())).toContain("liaison-t-new");
