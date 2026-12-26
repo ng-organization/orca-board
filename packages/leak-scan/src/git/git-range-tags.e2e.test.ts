@@ -238,7 +238,9 @@ it.each(UNCONVERTIBLE_NARROW_ENCODINGS)("设成 $encoding：本机转不出时�
   const added = await extractForQuotes(plain);
   expect(added.ok ? added.commits[0]?.otherMessages?.[0] : added.message).toContain(source);
   const range = await extractGitRangeContent({ revArgs: [`${base}..${plain}`], gitBin, cwd, env });
-  expect(range.ok ? range.virtualFiles[0]?.lines.map((l) => l.text) : range.message).toContain(source);
+  // git log 那份和对象那份都要在：git log 读空了不会建那一份，只看第一份会看成对象的。
+  const messages = range.ok ? range.virtualFiles.map((f) => f.lines.filter((l) => l.location.includes("message")).map((l) => l.text)) : range.message;
+  expect(messages).toEqual([[source], [source]]);
   const person = `${source} <${source.slice(0, 3)}>`;
   const root = writeCommit({ message: source, author: person, committer: person });
   expect(await findInBothPaths(root, source)).toEqual(SHOWN);
