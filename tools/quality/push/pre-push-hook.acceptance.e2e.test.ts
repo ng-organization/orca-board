@@ -63,7 +63,7 @@ it("#1670 改过的文件类型不过时推不出去，屏幕写清哪一步、�
   expect(res.combined).toMatch(/怎么修|修/u);
 });
 
-it("#1670 查的是要推的提交内容，不是工作目录里没提交的样子：两边不一样时说明白", async () => {
+it("#1670 查的是要推的提交内容，不是工作目录里没提交的样子：提交坏、工作目录好时拦下并说明白", async () => {
   await seedDependencies(fx);
   const baseSha = await fx.remoteRefSha("refs/heads/main");
   const badSha = await fx.commitFiles({ "packages/sample/src/changed.ts": 'export const changed: number = "bad-in-commit";\n' }, "bad commit");
@@ -73,7 +73,10 @@ it("#1670 查的是要推的提交内容，不是工作目录里没提交的样�
   expect(badCommitRes.code, badCommitRes.combined).not.toBe(0);
   expect(await fx.remoteRefSha("refs/heads/main")).toBe(baseSha);
   expect(badCommitRes.combined).toContain(`工作目录与要推送的提交（${badSha.slice(0, 8)}）不一致`);
+});
 
+it("#1670 查的是要推的提交内容，不是工作目录里没提交的样子：提交好、工作目录坏时放行并说明白", async () => {
+  await seedDependencies(fx);
   await fx.commitFiles({ "packages/sample/src/changed.ts": "export const changed = 42;\n" }, "clean commit");
   const cleanSha = await fx.git(["rev-parse", "HEAD"]);
   await writeFile(join(fx.repoDir, "packages/sample/src/changed.ts"), 'export const changed: number = "bad-in-worktree";\n', "utf8");
@@ -83,6 +86,52 @@ it("#1670 查的是要推的提交内容，不是工作目录里没提交的样�
   expect(await fx.remoteRefSha("refs/heads/main")).toBe(cleanSha);
   expectAllStepsPassed(cleanCommitRes.combined);
   expect(cleanCommitRes.combined).toContain(`工作目录与要推送的提交（${cleanSha.slice(0, 8)}）不一致`);
+});
+
+it("#1670 坏的被拦下以后，改好了再推就能推上去", async () => {
+  const callsFile = join(fx.tempDir, "retry-calls.log");
+  await writeFile(callsFile, "", "utf8");
+  const { pathEnv } = await writeShimBinDir(
+    fx,
+    "retry-bin",
+    [
+      'if [[ "$1" == *tools/guard-shared.ts ]]; then',
+      "  cat >/dev/null",
+      "  exit 0",
+      "fi",
+      `if [[ "$1" == *${PUSH_CHECK_ENTRY_REL} ]]; then`,
+      `  if [[ ! -s ${JSON.stringify(callsFile)} ]]; then`,
+      `    echo "check-push 1" >> ${JSON.stringify(callsFile)}`,
+      '    verdict=""',
+      '    prev=""',
+      '    for arg in "$@"; do',
+      '      if [[ "$prev" == "--verdict-file" ]]; then verdict="$arg"; fi',
+      '      prev="$arg"',
+      "    done",
+      '    if [[ -n "$verdict" ]]; then echo "failed" > "$verdict"; fi',
+      '    echo "✗ tsc（根类型检查）" >&2',
+      "    exit 1",
+      "  fi",
+      `  echo "check-push 2" >> ${JSON.stringify(callsFile)}`,
+      "  exit 0",
+      "fi",
+      `exec ${JSON.stringify(process.execPath)} "$@"`,
+    ].join("\n"),
+  );
+  const baseSha = await fx.remoteRefSha("refs/heads/main");
+  await fx.commitFiles({ "packages/sample/src/changed.ts": 'export const changed: number = "bad";\n' }, "bad commit");
+
+  const badRes = await fx.runGitPush(["origin", "HEAD:refs/heads/main"], { PATH: pathEnv });
+  expect(badRes.code, badRes.combined).not.toBe(0);
+  expect(badRes.combined).toContain("✗ tsc（根类型检查）");
+  expect(badRes.combined).not.toContain("先放行");
+  expect(await fx.remoteRefSha("refs/heads/main")).toBe(baseSha);
+
+  const fixedSha = await fx.commitFiles({ "packages/sample/src/changed.ts": "export const changed = 42;\n" }, "fixed commit");
+  const goodRes = await fx.runGitPush(["origin", "HEAD:refs/heads/main"], { PATH: pathEnv });
+  expect(goodRes.code, goodRes.combined).toBe(0);
+  expect(await fx.remoteRefSha("refs/heads/main")).toBe(fixedSha);
+  expect((await readFile(callsFile, "utf8")).trim().split("\n")).toHaveLength(2);
 });
 
 it("#1670 没装依赖时有一句说明，照样推得上去（埋错：跑不起来当成拦下）", async () => {

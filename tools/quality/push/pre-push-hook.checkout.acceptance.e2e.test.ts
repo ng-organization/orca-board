@@ -43,7 +43,7 @@ it("#1670 各包自己的依赖目录认得到：干净改动推得上去，原�
   expect((await fx.git(["worktree", "list", "--porcelain"])).match(/^worktree /gmu)).toHaveLength(1);
 });
 
-it("#1670 跨包引用查的是要推的提交里的内容，不是工作目录里那份", async () => {
+it("#1670 跨包引用查的是要推的提交里的内容，不是工作目录里那份：提交坏、工作目录好时拦下", async () => {
   const baseSha = await fx.remoteRefSha("refs/heads/main");
   const changedFile = join(fx.repoDir, "packages/sample/src/changed.ts");
   await fx.commitFiles({ "packages/sample/src/changed.ts": 'export const changed: string = "x";\n' }, "breaks app");
@@ -54,17 +54,20 @@ it("#1670 跨包引用查的是要推的提交里的内容，不是工作目录�
   expect(await fx.remoteRefSha("refs/heads/main")).toBe(baseSha);
   expect(bad.combined).toContain("packages/app/src/use.ts");
   expect(bad.combined).not.toContain("Cannot find module");
+});
 
+it("#1670 跨包引用查的是要推的提交里的内容，不是工作目录里那份：提交好、工作目录坏时放行", async () => {
+  const changedFile = join(fx.repoDir, "packages/sample/src/changed.ts");
   const goodSha = await fx.commitFiles({ "packages/sample/src/changed.ts": "export const changed = 3;\n" }, "fixed");
   await writeFile(changedFile, 'export const changed: string = "only in worktree";\n', "utf8");
+
   const good = await fx.runGitPush(["origin", "HEAD:refs/heads/main"]);
   expect(good.code, good.combined).toBe(0);
   expect(await fx.remoteRefSha("refs/heads/main")).toBe(goodSha);
   expectAllStepsPassed(good.combined);
 });
 
-it("#1670 从附属工作目录推另一条分支：查的是那条分支里的文件", async () => {
-  const baseSha = await fx.remoteRefSha("refs/heads/main");
+async function setupLinkedWorktreeWithBadSideBranch(): Promise<string> {
   await fx.git(["checkout", "-q", "-b", "side"]);
   await fx.commitFiles({ "packages/sample/src/misplaced.ts": "export const added = 2;\n" }, "bad side");
   await fx.git(["checkout", "-q", "feat/hook-check"]);
@@ -72,6 +75,12 @@ it("#1670 从附属工作目录推另一条分支：查的是那条分支里的�
   await fx.git(["worktree", "add", "-q", linked, "main"]);
   await seedDependencies(fx, linked);
   await cp(join(fx.repoDir, ".gitleaks.toml"), join(linked, ".gitleaks.toml"));
+  return linked;
+}
+
+it("#1670 从附属工作目录推另一条分支：坏分支被拦下且远端没动", async () => {
+  const baseSha = await fx.remoteRefSha("refs/heads/main");
+  const linked = await setupLinkedWorktreeWithBadSideBranch();
 
   const bad = await fx.runGitPush(["origin", "side:refs/heads/main"], undefined, linked);
   expect(bad.code, bad.combined).not.toBe(0);
@@ -80,6 +89,10 @@ it("#1670 从附属工作目录推另一条分支：查的是那条分支里的�
   expect(bad.combined).toContain("packages/sample/src/misplaced.ts");
   // 临时工作区是干净的：带着原工作目录的暂存区去查才会说有改动。
   expect(bad.combined).not.toContain("有未提交改动");
+});
+
+it("#1670 从附属工作目录推另一条分支：好分支推得上去", async () => {
+  const linked = await setupLinkedWorktreeWithBadSideBranch();
 
   const good = await fx.runGitPush(["origin", "main:refs/heads/other"], undefined, linked);
   expect(good.code, good.combined).toBe(0);
