@@ -147,6 +147,37 @@ describe("有人问过：标新回复", () => {
     await vi.waitFor(() => { expect(ai.status()).toBe("new_reply"); });
   });
 
+  it("后台那轮读过 4MB 以上以后，人才插话", async () => {
+    const ai = await startWaitingLiaison();
+    ai.user(NOTIFICATION);
+    await ai.report("working", {});
+    for (let i = 0; i < 7; i += 1) ai.toolResult(800_000);
+    ai.write({
+      type: "attachment",
+      attachment: { type: "queued_command", commandMode: "prompt", origin: { kind: "human" }, prompt: "进度怎么样？" },
+    });
+    ai.reply("顺利。");
+    await ai.report("done", { wait1: WAIT_REC });
+    await ai.readTranscript();
+    await ai.readTranscript();
+    await vi.waitFor(() => { expect(ai.status()).toBe("new_reply"); });
+  });
+
+  // 记录形状照 Claude Code 实际写的：人打的技能命令带 `origin.kind: "human"`，内置的 /compact 这类不带。
+  it.each([
+    ["带参数", "<command-message>grilling</command-message>\n<command-name>/grilling</command-name>\n<command-args>这个方案行不行</command-args>"],
+    ["不带参数", "<command-message>askuserquestion</command-message>\n<command-name>/askuserquestion</command-name>"],
+  ])("人用技能命令发问（%s）", async (...[, content]) => {
+    const ai = await startWaitingLiaison();
+    ai.write({ type: "user", origin: { kind: "human" }, message: { role: "user", content } });
+    ai.write({ type: "user", isMeta: true, message: { role: "user", content: [{ type: "text", text: "Base directory for this skill: /srv/skills/demo" }] } });
+    await ai.report("working", {});
+    ai.reply("行，理由如下。");
+    await ai.report("done", { wait1: WAIT_REC });
+    await ai.readTranscript();
+    await vi.waitFor(() => { expect(ai.status()).toBe("new_reply"); });
+  });
+
   it("人停着时发话，AI 开工前这句话已经读到过", async () => {
     const ai = await startWaitingLiaison();
     ai.user("进度怎么样？");

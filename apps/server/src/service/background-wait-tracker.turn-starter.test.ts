@@ -19,125 +19,74 @@ const WAIT_ONLY: Readonly<Record<string, HerdrStatus>> = { wait: WAIT_REC };
 const NONE: Readonly<Record<string, HerdrStatus>> = {};
 
 function term(
-  state: "working" | "done" | "idle",
+  state: "working" | "done",
   records: Readonly<Record<string, HerdrStatus>>,
-): Pick<HerdrTerminal, "status" | "records"> {
-  return { status: { state, app: "claude-code" }, records };
+  statusMs: number,
+): Pick<HerdrTerminal, "status" | "records" | "status_ms"> {
+  return { status: { state, app: "claude-code" }, records, status_ms: statusMs };
 }
 
-function starter(
-  kind: ClaudeTurnStarterObservation["starter"],
-  byteOffset: number,
-  inode = "1:1",
-): ClaudeTurnStarterObservation {
-  return { starter: kind, inode, byteOffset };
+/** 一次扫到文件末尾的读取：里面有哪些时刻的人话。`readSeq` 是这次读取的先后号。 */
+function heard(readSeq: number, ...humanTimestampsMs: number[]): ClaudeTurnStarterObservation {
+  return { starter: "human", inode: "1:1", byteOffset: 0, humanTimestampsMs, scanComplete: true, readSeq };
 }
 
-describe("BackgroundWaitTracker 起头区分 (#1998)", () => {
+/** 上一次停下在 1000，这一轮在 2000 开工。 */
+function startTurn(): BackgroundWaitTracker {
+  const tracker = new BackgroundWaitTracker();
+  tracker.evaluate(AGENT, term("done", NONE, 1_000), heard(1), 1);
+  tracker.evaluate(AGENT, term("working", NONE, 2_000), heard(1), 1);
+  return tracker;
+}
+
+describe("BackgroundWaitTracker：只看上次停下以后有没有人问过 (#1998)", () => {
   it("首次停下即使看到人发话仍从严算在等（保留 #1378 启动语义）", () => {
     const tracker = new BackgroundWaitTracker();
-    expect(tracker.evaluate(AGENT, term("done", WAIT_ONLY), starter("human", 100))).toBe(true);
+    expect(tracker.evaluate(AGENT, term("done", WAIT_ONLY, 1_000), heard(1, 900), 1)).toBe(true);
     expect(tracker.hasPendingHumanCheck(AGENT)).toBe(false);
   });
 
-  it("人发话后新挂后台等候停下：起头已到则当场放行，晚到则在重判时放行", () => {
-    const immediate = new BackgroundWaitTracker();
-    immediate.evaluate(AGENT, term("idle", NONE), starter("human", 0));
-    immediate.evaluate(AGENT, term("working", NONE), starter("human", 0));
-    expect(immediate.evaluate(AGENT, term("done", WAIT_ONLY), starter("human", 200))).toBe(false);
-    expect(immediate.hasPendingHumanCheck(AGENT)).toBe(false);
+  it("人话已经读到就当场放行，停下以后才读到就在重读时放行", () => {
+    expect(startTurn().evaluate(AGENT, term("done", WAIT_ONLY, 3_000), heard(2, 1_500), 2)).toBe(false);
 
-    const delayed = new BackgroundWaitTracker();
-    delayed.evaluate(AGENT, term("idle", NONE), starter("human", 0));
-    delayed.evaluate(AGENT, term("working", NONE), starter("human", 0));
-    expect(delayed.evaluate(AGENT, term("done", WAIT_ONLY), starter("human", 0))).toBe(true);
+    const delayed = startTurn();
+    expect(delayed.evaluate(AGENT, term("done", WAIT_ONLY, 3_000), heard(1), 1)).toBe(true);
     expect(delayed.hasPendingHumanCheck(AGENT)).toBe(true);
-    expect(delayed.evaluate(AGENT, term("done", WAIT_ONLY), starter("human", 200))).toBe(false);
+    expect(delayed.evaluate(AGENT, term("done", WAIT_ONLY, 3_000), heard(2, 1_500), 2)).toBe(false);
     expect(delayed.hasPendingHumanCheck(AGENT)).toBe(false);
   });
 
-  it("后台通知或 AI 转发消息起头保持在等，并清掉待重判，之后停着时新来人话也不误放行上一轮", () => {
-    for (const nonHuman of ["background", "relayed"] as const) {
-      const tracker = new BackgroundWaitTracker();
-      tracker.evaluate(AGENT, term("idle", NONE), starter("human", 0));
-      tracker.evaluate(AGENT, term("working", NONE), starter("human", 0));
-      expect(tracker.evaluate(AGENT, term("done", WAIT_ONLY), starter("human", 0))).toBe(true);
-      expect(tracker.hasPendingHumanCheck(AGENT)).toBe(true);
-      expect(tracker.evaluate(AGENT, term("done", WAIT_ONLY), starter(nonHuman, 200))).toBe(true);
-      expect(tracker.hasPendingHumanCheck(AGENT)).toBe(false);
-      expect(tracker.evaluate(AGENT, term("done", WAIT_ONLY), starter("human", 400))).toBe(true);
-    }
-  });
-
-  it("未传 turnStarter 或读不到起头时保持从严，不挂待重判标志", () => {
-    const omitted = new BackgroundWaitTracker();
-    omitted.evaluate(AGENT, term("idle", NONE));
-    omitted.evaluate(AGENT, term("working", NONE));
-    expect(omitted.evaluate(AGENT, term("done", WAIT_ONLY))).toBe(true);
-    expect(omitted.hasPendingHumanCheck(AGENT)).toBe(false);
-
-    const unread = new BackgroundWaitTracker();
-    unread.evaluate(AGENT, term("idle", NONE), null);
-    unread.evaluate(AGENT, term("working", NONE), null);
-    expect(unread.evaluate(AGENT, term("done", WAIT_ONLY), null)).toBe(true);
-  });
-
-  it("observeStarter 只在停着且没基线时种下基线，working 期间不吞掉新起头", () => {
-    const tracker = new BackgroundWaitTracker();
-    tracker.evaluate(AGENT, term("idle", NONE), null);
-    tracker.observeStarter(AGENT, starter("human", 10));
-    tracker.evaluate(AGENT, term("working", NONE), null);
-    tracker.observeStarter(AGENT, starter("human", 200));
-    expect(tracker.evaluate(AGENT, term("done", WAIT_ONLY), starter("human", 200))).toBe(false);
-  });
-
-  it("换了 inode（新会话文件）且是人发话时算新起头放行", () => {
-    const tracker = new BackgroundWaitTracker();
-    tracker.evaluate(AGENT, term("idle", NONE), starter("human", 500, "1:1"));
-    tracker.evaluate(AGENT, term("working", NONE), starter("human", 500, "1:1"));
-    expect(tracker.evaluate(AGENT, term("done", WAIT_ONLY), starter("human", 0, "1:2"))).toBe(false);
-  });
-
-  it("无基线恢复时先种下基线不死锁，确认新会话无文件时首轮直接放行", () => {
-    const recovered = new BackgroundWaitTracker();
-    recovered.evaluate(AGENT, term("idle", NONE), null);
-    recovered.evaluate(AGENT, term("working", NONE), null);
-    expect(recovered.evaluate(AGENT, term("done", WAIT_ONLY), starter("human", 100))).toBe(true);
-    expect(recovered.hasPendingHumanCheck(AGENT)).toBe(false);
-    recovered.evaluate(AGENT, term("working", WAIT_ONLY), starter("human", 100));
-    expect(recovered.evaluate(AGENT, term("done", { wait2: WAIT_REC }), starter("human", 260))).toBe(false);
-
-    const newSession = new BackgroundWaitTracker();
-    newSession.evaluate(AGENT, term("idle", NONE), null);
-    newSession.observeNoTranscript(AGENT);
-    newSession.evaluate(AGENT, term("working", NONE), null);
-    expect(newSession.evaluate(AGENT, term("done", WAIT_ONLY), starter("human", 0))).toBe(false);
-  });
-
-  it("待重判期间读到后台通知和未答复新人话时，只结算后台并保留新人话给下一轮", () => {
-    const tracker = new BackgroundWaitTracker();
-    tracker.evaluate(AGENT, term("idle", NONE), starter("human", 0));
-    tracker.evaluate(AGENT, term("working", NONE), starter("human", 0));
-    expect(tracker.evaluate(AGENT, term("done", WAIT_ONLY), null)).toBe(true);
-    expect(tracker.hasPendingHumanCheck(AGENT)).toBe(true);
-    const mixed: ClaudeTurnStarterObservation = {
-      starter: "human",
-      inode: "1:1",
-      byteOffset: 400,
-      hasAssistantAfter: false,
-      answeredHumanByteOffset: 0,
-      answeredNonHumanByteOffset: 200,
-      lastNonHumanByteOffset: 200,
-    };
-    expect(tracker.evaluate(AGENT, term("done", WAIT_ONLY), mixed)).toBe(true);
+  it.each([500, 3_500])("人话在 %i，不在上次停下到这次停下之间，不算问过这一轮", (at) => {
+    const tracker = startTurn();
+    expect(tracker.evaluate(AGENT, term("done", WAIT_ONLY, 3_000), heard(2, at), 1)).toBe(true);
     expect(tracker.hasPendingHumanCheck(AGENT)).toBe(false);
-    tracker.evaluate(AGENT, term("working", WAIT_ONLY), mixed);
-    const answered: ClaudeTurnStarterObservation = {
-      ...mixed,
-      hasAssistantAfter: true,
-      answeredHumanByteOffset: 400,
-    };
-    expect(tracker.evaluate(AGENT, term("done", { wait2: WAIT_REC }), answered)).toBe(false);
+  });
+
+  it("停下以前就发出的读取带不回「没人问过」的结论，要等停下以后的读取", () => {
+    const tracker = startTurn();
+    expect(tracker.evaluate(AGENT, term("done", WAIT_ONLY, 3_000), heard(1), 1)).toBe(true);
+    expect(tracker.hasPendingHumanCheck(AGENT)).toBe(true);
+    expect(tracker.evaluate(AGENT, term("done", WAIT_ONLY, 3_000), heard(2), 2)).toBe(true);
+    expect(tracker.hasPendingHumanCheck(AGENT)).toBe(false);
+  });
+
+  it("读不到对话记录时保持从严", () => {
+    expect(startTurn().evaluate(AGENT, term("done", WAIT_ONLY, 3_000))).toBe(true);
+    expect(startTurn().evaluate(AGENT, term("done", WAIT_ONLY, 3_000), null, 1)).toBe(true);
+  });
+
+  it("停下时还没读到任何记录，之后读到了照样放行", () => {
+    const tracker = startTurn();
+    expect(tracker.evaluate(AGENT, term("done", WAIT_ONLY, 3_000), null, 1)).toBe(true);
+    expect(tracker.evaluate(AGENT, term("done", WAIT_ONLY, 3_000), heard(2, 1_500), 2)).toBe(false);
+  });
+
+  it("停下以后才问的话不算上一轮的，留给下一轮", () => {
+    const tracker = startTurn();
+    expect(tracker.evaluate(AGENT, term("done", WAIT_ONLY, 3_000), null, 1)).toBe(true);
+    expect(tracker.evaluate(AGENT, term("done", WAIT_ONLY, 3_000), heard(2, 3_500), 2)).toBe(true);
+    tracker.evaluate(AGENT, term("working", WAIT_ONLY, 4_000), heard(2, 3_500), 2);
+    expect(tracker.evaluate(AGENT, term("done", { wait2: WAIT_REC }, 5_000), heard(3, 3_500), 3)).toBe(false);
   });
 });
 
@@ -166,7 +115,7 @@ describe("看板联动：读不到对话记录从严", () => {
     expect(currentAgent().status).toBe("working");
   });
 
-  it("statFile 与 readTail 之间文件变长时，按 readTail 原子返回的大小和偏移计算同一句话位置", async () => {
+  it("statFile 与 readTail 之间文件变长时，按 readTail 原子返回的大小和偏移接着扫，两次都认得出这句人话", async () => {
     const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
     const sessionId = ConversationSessionIdSchema.parse("550e8400-e29b-41d4-a716-446655442006");
     const line = `${JSON.stringify({ type: "user", timestamp: "2026-12-26T00:00:01.000Z", message: { role: "user", content: "同一句话" } })}\n`;
@@ -246,9 +195,9 @@ describe("看板联动：读不到对话记录从严", () => {
     try {
       const first = await probe.readLocal(target, () => Date.parse("2026-12-26T00:00:05.000Z"));
       const second = await probe.readLocal(target, () => Date.parse("2026-12-26T00:00:06.000Z"));
-      const expectedOffset = atomicOffset + 501;
-      expect(first.turnStarter?.byteOffset).toBe(expectedOffset);
-      expect(second.turnStarter?.byteOffset).toBe(expectedOffset);
+      const heardAt = [Date.parse("2026-12-26T00:00:01.000Z")];
+      expect(first.turnStarter?.humanTimestampsMs).toEqual(heardAt);
+      expect(second.turnStarter?.humanTimestampsMs).toEqual(heardAt);
     } finally {
       store.close();
     }
