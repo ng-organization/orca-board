@@ -19,7 +19,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import { createNoopLogger, type ServerLogger } from "../adapters/logger.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
-import { FakeWorkGroupCore } from "../testing/work-group-core-test-fixture.ts";
+import { FakeWorkGroupCore, toAddress } from "../testing/work-group-core-test-fixture.ts";
 import { createBoardService } from "./board-service.ts";
 import { createBoardEventBus } from "./event-bus.ts";
 import { createWorkGroupAnswerService, type WorkGroupAnswerService } from "./work-group-answer-service.ts";
@@ -340,7 +340,7 @@ describe("#1537 延迟发送与撤回（假时钟）", () => {
 
   it("抄送对接失败：照样算送到，copiedToLiaison 为 false", async () => {
     const rig = await createRig([askEntry("e1", WORKER, false)], {
-      send: (params) => (params.terminal === LIAISON ? Promise.reject(new Error("liaison offline")) : Promise.resolve({ turn: 1 })),
+      send: (params) => (toAddress(params.terminal) === toAddress(LIAISON) ? Promise.reject(new Error("liaison offline")) : Promise.resolve({ turn: 1 })),
     });
     const res = await rig.service.answer(OWNER, { entryId: "e1", text: SECRET });
     expect(res).toMatchObject({ ok: true, output: { status: "answered", entry: { answer: { deliveredTo: WORKER, viaLiaison: false, copiedToLiaison: false } } } });

@@ -34,6 +34,7 @@ const DEFAULT_LIMITS = {
   claimMaxFiles: 60,
   machineMaxLoadPerCore: 1.5,
   machineMinAvailableMemPct: 15,
+  answerUndoSeconds: 10,
 } as const;
 const COMMENT = "# local orchestration override";
 const DEMO_HEADER = "[main_ahead.demo]";
