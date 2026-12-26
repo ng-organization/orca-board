@@ -237,6 +237,7 @@ export {
   type SnapshotDigestLimits,
   type SnapshotDigestResult,
   type SnapshotIntegrityMessages,
+  type SnapshotLimitExceeded,
 } from "./release/shim-snapshot-integrity.ts";
 export {
   assertSafePathValue,

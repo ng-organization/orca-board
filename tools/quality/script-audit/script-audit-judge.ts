@@ -2,7 +2,11 @@ import { formatUnknownError } from "../check-shared.ts";
 import { scanLineForStopgaps } from "../check-stopgap.ts";
 import type { IssueLookupOutcome } from "../stopgap-github.ts";
 import type { ScriptAuditRecord, ScriptStamp } from "./script-audit-record.ts";
-import { createOwnShimVerifier, type OwnShimVerifierOptions } from "./script-audit-own-shim.ts";
+import {
+  createOwnShimVerifier,
+  type OwnShimVerifier,
+  type OwnShimVerifierOptions,
+} from "./script-audit-own-shim.ts";
 import type { ScannedScript } from "./script-audit-scan.ts";
 
 export const FINDING_KINDS = ["没有记号", "新增", "改过", "已关闭", "不存在", "是 PR", "没核到", "替身被改过"] as const;
@@ -97,9 +101,10 @@ export async function judgeScripts(
   lookupIssue: LookupIssue,
   shimOptions: OwnShimVerifierOptions,
   signal?: AbortSignal,
+  existingVerifier?: OwnShimVerifier,
 ): Promise<readonly Finding[]> {
-  const verifyOwnShim = createOwnShimVerifier(shimOptions);
-  const shimChecks = await Promise.all(scripts.map((script) => verifyOwnShim(script, signal)));
+  const shimVerifier = existingVerifier ?? createOwnShimVerifier(shimOptions);
+  const shimChecks = await Promise.all(scripts.map((script) => shimVerifier.verify(script, signal)));
   const entries = scripts.map((script, index) => {
     const shim = shimChecks[index] ?? { kind: "not_shim" as const };
     return { script, shim, marks: shim.kind === "not_shim" ? readHeadMarks(script) : null };
