@@ -269,7 +269,7 @@ class BoardServiceImpl implements BoardService {
   readTerminalScreen(terminalId: TerminalId, lines?: number, options?: ReadTerminalScreenOptions): Promise<ReadTerminalScreenResult> {
     return executeReadTerminalScreen({
       target: this.getTerminalRuntime(terminalId), terminalId, lines,
-      ...(options?.background === true ? { background: true } : {}),
+      lane: options?.lane ?? "view",
       herdrClient: this.state.options.herdrClient, now: this.state.now,
     });
   }

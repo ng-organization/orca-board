@@ -21,7 +21,7 @@ import {
   logObservedExtractFailure,
   type ObservedRecordExtraction,
 } from "./questions/observed-record-read.ts";
-import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { HerdrTerminal, ScreenReadLane } from "../adapters/herdr-types.ts";
 import {
   NO_OBSERVED_SCREEN,
   readObservedScreen,
@@ -58,6 +58,8 @@ export interface CollectObservedQuestionsParams {
   readonly startingQuestionNumber: number;
   readonly nowIso: string;
   readonly slowScreenReads?: SlowScreenReadsPort;
+  /** The queue of screen reads that wait; left out they queue with pushes and rereads. */
+  readonly screenLane?: ScreenReadLane;
 }
 
 export interface CollectedObservedQuestions {
@@ -156,8 +158,10 @@ function recordedQuestionId(agentId: AgentId, record: RecordedCalls | null, answ
 function unrecognizedApproval(agent: AgentSummary, screenUnavailable: boolean): ApprovalQuestionDetail {
   return {
     toolName: agent.waitingKind === "answer" ? "question" : "permission",
+    // The summary of an unread screen says why the card cannot be answered; what the AI said moves along.
     summary: screenUnavailable ? "screen-unavailable" : agent.activity,
-    command: null, inputPreview: null, suggestions: [],
+    inputPreview: screenUnavailable ? agent.activity : null,
+    command: null, suggestions: [],
   };
 }
 
@@ -181,9 +185,9 @@ function buildPendingQuestionShell(
 function makeScreenReadContext(
   agent: AgentSummary,
   terminal: HerdrTerminal | null,
-  slowScreenReads: SlowScreenReadsPort | undefined,
+  { slowScreenReads, screenLane }: CollectObservedQuestionsParams,
 ): ObservedScreenReadContext | undefined {
-  if (slowScreenReads === undefined) return undefined;
+  if (slowScreenReads === undefined) return screenLane === undefined ? undefined : { lane: screenLane };
   const stopToken = makeScreenApprovalStopToken(agent, terminal);
   return {
     agentId: agent.id,
@@ -244,7 +248,7 @@ async function buildObservedAgentQuestion(
   const rawRecorded = extraction.ok ? extraction.extracted : null;
   const canPressKeys = isObservedAgentReachableForKeys(agent, boardService);
   const terminal = boardService.getAgentRuntime(agent.id)?.terminal ?? null;
-  const readContext = makeScreenReadContext(agent, terminal, ctx.collect.slowScreenReads);
+  const readContext = makeScreenReadContext(agent, terminal, ctx.collect);
   if (shouldUseClaudeScreenApproval(agent, terminal, rawRecorded)) {
     return buildClaudeScreenApprovalQuestion(agent, projectName, questionNumber, canPressKeys, extraction, readContext, ctx);
   }

@@ -91,7 +91,7 @@ export function checkObservedFreeTextGuard(
 
 async function readScreenText(boardService: BoardService, terminalId: TerminalId): Promise<ScreenTextReadResult> {
   try {
-    const res = await boardService.readTerminalScreen(terminalId);
+    const res = await boardService.readTerminalScreen(terminalId, undefined, { lane: "press" });
     if (!res.ok || res.output.incomplete) return { ok: false, reason: "screen_read_failed" };
     return { ok: true, content: res.output.content };
   } catch (err: unknown) {
