@@ -311,3 +311,67 @@ it("strips nested bracketed paste escape sequences and raw ESC bytes during past
     expect(last.indexOf("\x1b[201~")).toBe(last.length - "\x1b[201~".length);
   });
 });
+
+type TypingStep = `${"ime" | "key" | "paste"}:${string}` | "tap:ctrl" | "tap:enter" | "press:ctrl" | "release:ctrl" | "blur";
+
+function pressBarKey(name: string): void {
+  const btn = screen.getByTestId(`terminal-key-${name}`);
+  fireEvent.pointerDown(btn);
+  fireEvent.mouseDown(btn);
+}
+
+function releaseBarKey(name: string): void {
+  const btn = screen.getByTestId(`terminal-key-${name}`);
+  fireEvent.pointerUp(btn);
+  fireEvent.mouseUp(btn);
+  fireEvent.click(btn);
+}
+
+function performTypingStep(proxy: HTMLTextAreaElement, step: TypingStep): void {
+  const [kind, value = ""] = step.split(":");
+  if (kind === "ime") {
+    fireEvent.compositionStart(proxy);
+    proxy.value = value;
+    fireEvent.input(proxy);
+    fireEvent.compositionEnd(proxy, { data: value });
+  } else if (kind === "key") {
+    if (!fireEvent.keyDown(proxy, { key: value })) return;
+    proxy.value = value;
+    fireEvent.input(proxy);
+  } else if (kind === "paste") {
+    fireEvent.paste(proxy, { clipboardData: { getData: (mime: string) => (mime === "text/plain" ? value : "") } });
+  } else if (kind === "blur") {
+    act(() => { proxy.blur(); });
+  } else {
+    if (kind !== "release") pressBarKey(value);
+    if (kind !== "press") releaseBarKey(value);
+  }
+}
+
+// 人没离开终端时，拼好的字晚一点送只是内部安排：不管后面紧跟什么操作，终端收到的都跟「上屏当场就送」一样，
+// 不丢、不重、次序不变，也不沾上屏以后才点亮的 Ctrl。事件次序照 Chromium 实录。
+it.each<{ readonly steps: readonly TypingStep[]; readonly expected: string }>([
+  { steps: ["ime:c", "tap:ctrl", "key:c"], expected: "c\x03" },
+  { steps: ["press:ctrl", "ime:c", "release:ctrl", "key:c"], expected: "c\x03" },
+  { steps: ["tap:ctrl", "ime:c", "key:c"], expected: "\x03c" },
+  { steps: ["tap:ctrl", "ime:c", "tap:ctrl", "key:d"], expected: "\x03\x04" },
+  { steps: ["ime:你好", "ime:你好", "key:b", "ime:b", "key:b", "tap:enter"], expected: "你好你好bbb\r" },
+  { steps: ["press:ctrl", "ime:b", "key:b", "release:ctrl", "key:c"], expected: "bb\x03" },
+  { steps: ["ime:c", "blur", "tap:ctrl", "key:c"], expected: "c\x03" },
+  { steps: ["ime:b", "blur", "tap:enter", "ime:b", "paste:b", "key:b"], expected: "b\rbbb" },
+])("keeps committed text identical to sending it on the spot: $steps", async ({ steps, expected }) => {
+  const h = createControlledTerminalHarness();
+  await act(async () => {
+    h.pushEvent({ kind: "init", cols: 80, rows: 24, streamId: "stream-order-1" });
+    await Promise.resolve();
+  });
+  fireEvent.click(screen.getByTestId("terminal-live-screen"));
+  const proxy = screen.getByTestId("terminal-input-proxy");
+  if (!(proxy instanceof HTMLTextAreaElement)) throw new Error("expected textarea proxy");
+
+  for (const step of steps) {
+    performTypingStep(proxy, step);
+    await Promise.resolve();
+  }
+  await waitFor(() => { expect(h.typedText()).toBe(expected); });
+});
