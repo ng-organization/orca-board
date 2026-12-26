@@ -38,6 +38,7 @@ interface OutboxRecord {
   readonly baselineOwnerBlockIds: readonly string[];
   readonly sameContentAhead: number;
   readonly restoredFromHandoff: boolean;
+  readonly instanceKey: string | undefined;
 }
 
 function toPendingRetryInput(agentId: AgentId, record: OutboxRecord): PendingRetryMessageInput {
@@ -53,6 +54,7 @@ function toPendingRetryInput(agentId: AgentId, record: OutboxRecord): PendingRet
       ? { baselineOwnerBlockIds: record.baselineOwnerBlockIds }
       : {}),
     sameContentAhead: record.sameContentAhead,
+    ...(record.instanceKey !== undefined ? { instanceKey: record.instanceKey } : {}),
   };
 }
 
@@ -77,6 +79,7 @@ function toHandoffOutboundEntry(
       ? { baselineOwnerBlockIds: [...record.baselineOwnerBlockIds] }
       : {}),
     ...(record.sameContentAhead > 0 ? { sameContentAhead: record.sameContentAhead } : {}),
+    ...(record.instanceKey !== undefined ? { instanceKey: record.instanceKey } : {}),
   };
 }
 
@@ -106,6 +109,7 @@ class AgentOutbox implements RetryMessageSink {
       baselineOwnerBlockIds: input.baselineOwnerBlockIds !== undefined ? [...input.baselineOwnerBlockIds] : [],
       sameContentAhead: input.sameContentAhead ?? 0,
       restoredFromHandoff: false,
+      instanceKey: input.instanceKey,
     };
   }
 
@@ -140,22 +144,25 @@ class AgentOutbox implements RetryMessageSink {
       baselineOwnerBlockIds: meta?.baselineOwnerBlockIds ?? [],
       sameContentAhead: meta?.sameContentAhead ?? 0,
       restoredFromHandoff: meta?.restoredFromHandoff ?? false,
+      instanceKey: meta?.instanceKey,
     });
     this.view?.addRetryingOutboundMessage(message);
     this.onChange(true);
   }
 
-  addRestored(entry: HandoffOutboundEntry): boolean {
+  addRestored(entry: HandoffOutboundEntry, replaced = false): boolean {
     if (this.records.has(entry.messageId)) return false;
-    const message: RetryingOutboundMessage = {
-      messageId: entry.messageId,
-      text: entry.text,
-      imageCount: entry.imageIds.length,
-      status: entry.status,
-      ...(entry.status === "failed" && entry.failureCode !== undefined
-        ? { failureCode: entry.failureCode }
-        : {}),
-    };
+    const message: RetryingOutboundMessage = replaced
+      ? { messageId: entry.messageId, text: entry.text, imageCount: entry.imageIds.length, status: "failed", failureCode: "AGENT_NOT_FOUND" }
+      : {
+          messageId: entry.messageId,
+          text: entry.text,
+          imageCount: entry.imageIds.length,
+          status: entry.status,
+          ...(entry.status === "failed" && entry.failureCode !== undefined
+            ? { failureCode: entry.failureCode }
+            : {}),
+        };
     this.records.set(entry.messageId, {
       message,
       expectedStatus: entry.expectedStatus,
@@ -165,9 +172,20 @@ class AgentOutbox implements RetryMessageSink {
       baselineOwnerBlockIds: entry.baselineOwnerBlockIds !== undefined ? [...entry.baselineOwnerBlockIds] : [],
       sameContentAhead: entry.sameContentAhead ?? 0,
       restoredFromHandoff: true,
+      instanceKey: entry.instanceKey,
     });
     this.view?.addRetryingOutboundMessage(message);
     return true;
+  }
+
+  hasInstanceMismatch(currentInstanceKey: string | undefined): boolean {
+    if (currentInstanceKey === undefined) return false;
+    for (const record of this.records.values()) {
+      if (record.message.status !== "failed" && record.instanceKey !== undefined && record.instanceKey !== currentInstanceKey) {
+        return true;
+      }
+    }
+    return false;
   }
 
   removeRetryingOutboundMessage(messageId: OutboundMessageId): void {
@@ -354,11 +372,25 @@ export class OutboundSendStore {
     if (this.leftAgents.delete(agentId)) this.outboxOf(agentId).clear();
   }
 
+  /** Stops retries for any agent whose `instanceKey` changed from the one recorded at send time. */
+  checkAgentInstances(agents: readonly AgentSummary[]): void {
+    for (const agent of agents) {
+      const outbox = this.outboxes.get(agent.id);
+      if (outbox === undefined || !outbox.hasInstanceMismatch(agent.instanceKey)) continue;
+      this.controllers.get(agent.id)?.dispose();
+      this.controllers.delete(agent.id);
+      if (this.openAgentId === agent.id) outbox.markAllRetryingOutboundMessagesFailed("AGENT_NOT_FOUND");
+      else outbox.clear();
+    }
+  }
+
   enqueue(input: PendingRetryMessageInput, link: OutboundSendLink): void {
-    const outbox = this.outboxOf(input.agentId);
-    outbox.prepareEnqueue(input);
+    const instanceKey = input.instanceKey ?? this.readAgent(input.agentId)?.instanceKey;
+    const enriched = instanceKey !== undefined ? { ...input, instanceKey } : input;
+    const outbox = this.outboxOf(enriched.agentId);
+    outbox.prepareEnqueue(enriched);
     try {
-      this.controllerOf(input.agentId, link).enqueue(input);
+      this.controllerOf(enriched.agentId, link).enqueue(enriched);
     } finally {
       outbox.clearPreparedEnqueue();
     }
@@ -404,17 +436,25 @@ export class OutboundSendStore {
   restoreFromHandoff(entries: Readonly<Record<string, readonly HandoffOutboundEntry[]>>): void {
     let changed = false;
     for (const [rawAgentId, items] of Object.entries(entries)) {
-      if (items.length === 0) continue;
-      if (this.leftAgents.has(rawAgentId) || this.isAgentMissing(rawAgentId)) continue;
-      const outbox = this.outboxOf(rawAgentId);
-      for (const entry of items) {
-        if (outbox.addRestored(entry)) changed = true;
-      }
+      if (this.restoreAgentEntries(rawAgentId, items)) changed = true;
     }
     if (changed) {
       this.notify();
       this.resumePendingRetries();
     }
+  }
+
+  private restoreAgentEntries(agentId: AgentId, items: readonly HandoffOutboundEntry[]): boolean {
+    if (items.length === 0 || this.leftAgents.has(agentId) || this.isAgentMissing(agentId)) return false;
+    const currentKey = this.readAgent(agentId)?.instanceKey;
+    const outbox = this.outboxOf(agentId);
+    let changed = false;
+    for (const entry of items) {
+      const replaced = currentKey !== undefined && entry.instanceKey !== undefined && entry.instanceKey !== currentKey;
+      if (replaced && this.openAgentId !== agentId) continue;
+      if (outbox.addRestored(entry, replaced)) changed = true;
+    }
+    return changed;
   }
 
   reconcileWithConversation(

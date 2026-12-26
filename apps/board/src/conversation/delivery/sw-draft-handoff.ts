@@ -74,6 +74,7 @@ const HandoffOutboundEntrySchema = z.object({
   sentAtMs: z.number().nonnegative().optional(),
   baselineOwnerBlockIds: z.array(z.string()).optional(),
   sameContentAhead: z.number().int().nonnegative().optional(),
+  instanceKey: z.string().min(1).max(128).optional(),
 });
 
 export type HandoffOutboundEntry = z.infer<typeof HandoffOutboundEntrySchema>;

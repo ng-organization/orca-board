@@ -18,6 +18,7 @@ import { sanitizeExecutableName, sanitizeTerminalTitle } from "../adapters/path-
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort, StoredAgentRecord } from "../adapters/sqlite-store.ts";
 import { displayNameFields, persistedDisplayName } from "./agent-display-name.ts";
+import { computeAgentInstanceKey } from "./agent-instance-key.ts";
 import { parseHerdrSeenLabel, type TerminalParentLabels } from "./board-helpers.ts";
 import { pinnedAtField, sameVendorReviewField } from "./pin-label.ts";
 import {
@@ -222,7 +223,7 @@ export function projectFinishedTerminal(params: {
     machineLabel: resolveMachineTargetLabel(params.machineInfo), projectId: project.id,
     ...displayNameFields(displayParts), ...pinnedAtField(params.terminal.labels), ...sameVendorReviewField(params.terminal.labels), ...params.parentLabels,
     provider: params.provider, status: retainedExitStatus({ crashedAt }), waitingKind: null, statusSince: finishedAtIso,
-    activity: null, turnSeq: params.terminal.turn,
+    activity: null, turnSeq: params.terminal.turn, instanceKey: computeAgentInstanceKey(params.terminal),
     ...machineReachabilityField(params.machineInfo),
   };
   return { action: "publish", summary, project, activity: null };
@@ -234,14 +235,14 @@ function buildLiveSummary(params: {
   readonly machineInfo: ResolvedMachineTarget; readonly project: ProjectSummary;
   readonly displayParts: AgentDisplayParts; readonly provider: AgentProvider;
   readonly computed: ReturnType<typeof computeLiveAgentStatus>;
-  readonly statusSince: string; readonly activity: string | null; readonly turnSeq: number;
+  readonly statusSince: string; readonly activity: string | null; readonly turnSeq: number; readonly instanceKey: string;
 }): AgentSummary {
   const base = {
     id: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
     machineLabel: resolveMachineTargetLabel(params.machineInfo), projectId: params.project.id,
     ...displayNameFields(params.displayParts), ...pinnedAtField(params.labels), ...sameVendorReviewField(params.labels), ...params.parentLabels,
     provider: params.provider, statusSince: params.statusSince, activity: params.activity,
-    turnSeq: params.turnSeq, ...machineReachabilityField(params.machineInfo),
+    turnSeq: params.turnSeq, instanceKey: params.instanceKey, ...machineReachabilityField(params.machineInfo),
   };
   return params.computed.status === "waiting"
     ? { ...base, status: "waiting", waitingKind: params.computed.waitingKind }
@@ -287,11 +288,12 @@ export function projectLiveTerminal(params: {
     nextWaitingKind: computed.waitingKind, prev: params.prevSummary,
   });
   const activity = describeAgentActivity(params.terminal, params.provider, params.prevSummary);
+  const instanceKey = computeAgentInstanceKey(params.terminal, params.prevSummary?.instanceKey);
   const summary = buildLiveSummary({
     agentId: params.agentId, terminalId: params.terminalId, labels: params.terminal.labels,
     parentLabels: params.parentLabels, machineInfo: params.machineInfo,
     project, displayParts, provider: params.provider, computed, statusSince, activity,
-    turnSeq: params.terminal.turn,
+    turnSeq: params.terminal.turn, instanceKey,
   });
   return { action: "publish", summary, project, activity };
 }

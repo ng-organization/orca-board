@@ -28,6 +28,7 @@ export interface PendingRetryMessageInput {
   readonly sentAtMs?: number | undefined;
   readonly baselineOwnerBlockIds?: readonly string[] | undefined;
   readonly sameContentAhead?: number | undefined;
+  readonly instanceKey?: string | undefined;
 }
 
 interface ActiveRetryTask {

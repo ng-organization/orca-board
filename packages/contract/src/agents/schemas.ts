@@ -68,6 +68,7 @@ const AgentBaseFields = {
   lastActivityAt: IsoTimestampSchema.optional(),
   waitingOn: AgentWaitingOnSchema.nullable().optional(),
   anomaly: AgentAnomalySchema.nullable().optional(),
+  instanceKey: z.string().min(1).max(128).optional(),
 } as const;
 
 const WaitingAgentSummarySchema = z.strictObject({
