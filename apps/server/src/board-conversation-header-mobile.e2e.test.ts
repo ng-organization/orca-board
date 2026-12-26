@@ -40,8 +40,12 @@ const IDS = {
   remoteStalled: "m2:t2",
   shortRemote: "m3:t1",
   errorLead: "m1:t7",
+  midRemote: "m4:t1",
+  remoteQuota: "m2:t3",
 } as const;
 const SHORT_MACHINE = "nas";
+/** 五个字母的短电脑名：比三个字母的长一点，照样整个放得下。 */
+const MID_MACHINE = "mini1";
 
 const PHONE_390 = { width: 390, height: 844 } as const;
 const PHONE_320 = { width: 320, height: 568 } as const;
@@ -112,8 +116,22 @@ function buildTerminals(): readonly HerdrTerminal[] {
       labels: { role: "worker" },
       created_ms: NOW - 180 * MIN,
     }),
+    terminal(`${REMOTE_MACHINE}/t3`, {
+      name: "remote-quota-iota",
+      labels: { role: "数据库迁移安全审查员" },
+      status_ms: NOW - 5 * MIN,
+      status: { state: "error", app: "claude-code", msg: "Claude usage limit reached. Your limit will reset at 5pm." },
+      pid: null,
+    }),
     terminal(`${SHORT_MACHINE}/t1`, {
       name: "short-remote-zeta",
+      labels: { role: "worker" },
+      status: working("Building"),
+      status_ms: NOW - 2 * MIN,
+      pid: null,
+    }),
+    terminal(`${MID_MACHINE}/t1`, {
+      name: "mid-remote-theta",
       labels: { role: "worker" },
       status: working("Building"),
       status_ms: NOW - 2 * MIN,
@@ -188,7 +206,10 @@ async function bootMobileHeaderScene(distDir: string): Promise<MobileHeaderScene
   const shortMachine: HerdrMachineView = {
     ...remoteMachine, name: SHORT_MACHINE, target: SHORT_MACHINE, id: "short-1611-id", host: SHORT_MACHINE, session: "short-1611-session",
   };
-  const machines = [remoteMachine, shortMachine];
+  const midMachine: HerdrMachineView = {
+    ...remoteMachine, name: MID_MACHINE, target: MID_MACHINE, id: "mid-1611-id", host: MID_MACHINE, session: "mid-1611-session",
+  };
+  const machines = [remoteMachine, shortMachine, midMachine];
   const rig = await bootStalledScene({
     boardDistDir: distDir,
     terminals,
@@ -588,5 +609,89 @@ it.each([1024, 1280] as const)("#1611 打回 电脑 %d 宽：分隔点两边一�
     const layout = await readSubtitleLayout(page);
     expect({ overflow: layout.overflow, lines: layout.lines.length }, "长等待文案").toEqual({ overflow: false, lines: 1 });
     expect(layout.problems, "长等待文案").toEqual([]);
+    expect(await readStatusCut(page), "长等待文案被切掉的地方要有省略号").toEqual({ cut: true, ellipsized: true });
+  });
+});
+
+const StatusCutSchema = z.object({ cut: z.boolean(), ellipsized: z.boolean() });
+
+/** 状态那段字有没有被切掉；切掉的话，省略号是不是画在看得见的地方（父层硬切掉的不算有省略号）。 */
+async function readStatusCut(page: Page): Promise<z.infer<typeof StatusCutSchema>> {
+  const raw: unknown = await page.evaluate(`(() => {
+    const el = document.querySelector('[data-testid="conversation-header-waiting-or-anomaly"]');
+    const box = el.getBoundingClientRect();
+    let visibleRight = box.right;
+    for (let up = el.parentElement; up !== null; up = up.parentElement) {
+      if (getComputedStyle(up).overflowX !== "visible") visibleRight = Math.min(visibleRight, up.getBoundingClientRect().right);
+    }
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const cs = getComputedStyle(el);
+    return {
+      cut: range.getBoundingClientRect().right > visibleRight + 1,
+      ellipsized: cs.textOverflow === "ellipsis" && cs.overflowX !== "visible" && box.right <= visibleRight + 1,
+    };
+  })()`);
+  return StatusCutSchema.parse(raw);
+}
+
+const MachineFitSchema = z.object({ shown: z.number(), full: z.number(), freeOnLine: z.number() });
+
+/** 电脑名看得见多宽、该有多宽、它所在那一行右边还空多少。 */
+async function readMachineFit(page: Page): Promise<z.infer<typeof MachineFitSchema>> {
+  const raw: unknown = await page.evaluate(`(() => {
+    const meta = document.querySelector('[data-testid="conversation-view"] header [data-testid="conversation-header-meta"]');
+    const name = meta.querySelector('[data-testid="conversation-header-machine"]');
+    const box = name.getBoundingClientRect();
+    let right = box.right;
+    for (const el of meta.querySelectorAll("span, svg")) {
+      const r = el.getBoundingClientRect();
+      if (el.children.length === 0 && r.width > 0 && Math.abs(r.top + r.height / 2 - (box.top + box.height / 2)) < 7) right = Math.max(right, r.right);
+    }
+    return { shown: name.clientWidth, full: name.scrollWidth, freeOnLine: meta.getBoundingClientRect().right - right };
+  })()`);
+  return MachineFitSchema.parse(raw);
+}
+
+/** 省略号只在真放不下时出现：名字被省略时，那一行右边不该还空着一截。 */
+const MAX_FREE_WHEN_CLIPPED_PX = 8;
+
+// 永远成立（决定第 180 条）：电脑名几个字、窗口多宽都一样——「·」两边一样宽；行里还有空就不省略电脑名。
+// 一个宽度一条：每条自己开后台，机器忙时也不超时。
+it.each([
+  [320, true],
+  [430, true],
+  [900, true],
+  [1280, false],
+] as const)("#1611 打回二 %d 宽：任意长度的电脑名分隔点两边一样宽，行里还空着时不省略电脑名", async (width, touch) => {
+  await withScene(async ({ open }) => {
+    const page = await open({ width, height: 800 }, "zh-CN", touch);
+    await showModelEverywhere(page);
+    const found: string[] = [];
+    for (const id of [IDS.shortRemote, IDS.midRemote, IDS.remote]) {
+      await openConversation(page, id, touch);
+      await expect.poll(async () => (await readSubtitleLayout(page)).lines.join(" "), WAIT).toContain("Opus 5.6");
+      found.push(...(await readSubtitleLayout(page)).problems.map((p) => `${id}：${p}`));
+      const fit = await readMachineFit(page);
+      if (fit.full > fit.shown + 1 && fit.freeOnLine > MAX_FREE_WHEN_CLIPPED_PX) {
+        found.push(`${id}：电脑名省略成 ${String(fit.shown)}/${String(fit.full)}px，同一行还空 ${fit.freeOnLine.toFixed(0)}px`);
+      }
+    }
+    expect(found).toEqual([]);
+  });
+});
+
+// 短状态是这一行里最要紧的字：长电脑名、长角色名先缩，不能把它切掉。
+it.each([
+  { scene: "停住", id: IDS.remoteStalled, text: t("zh-CN", "board.anomaly_stalled", { duration: "1 小时 57 分钟" }) },
+  { scene: "长角色名、额度已满", id: IDS.remoteQuota, text: t("zh-CN", "board.anomaly_quota_exhausted") },
+])("#1611 打回二 电脑 1024 宽 别的电脑$scene：长名字先缩短，状态整句看得见", async ({ id, text }) => {
+  await withScene(async ({ open }) => {
+    const page = await open({ width: 1024, height: 800 }, "zh-CN", false);
+    await showModelEverywhere(page);
+    await openConversation(page, id, false);
+    await expect.poll(async () => (await readSubtitleLayout(page)).lines.join(" "), WAIT).toContain("Opus 5.6");
+    expect(await page.getByTestId("conversation-header-waiting-or-anomaly").innerText()).toBe(text);
+    expect((await readStatusCut(page)).cut, "状态被切掉了").toBe(false);
   });
 });
