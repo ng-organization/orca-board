@@ -38,10 +38,26 @@ describe("主目录遮盖：不管前后接什么都成立", () => {
     `cat /home/../home/${ACCOUNT}/a.txt`,
     `cat ../home/../home/${ACCOUNT}/a.txt`,
     `cat /tmp/x/../../home/${ACCOUNT}/a.txt`,
+    `cat .../../home/${ACCOUNT}/a.txt`,
   ])("路径中间带 ./、../：%s", (text) => {
     expect(hasUnscrubbedHomePath(text)).toBe(true);
     expect(scrubHomePaths(text, LINUX_HOME)).not.toContain(ACCOUNT);
     expect(scrubHomePaths(text)).not.toContain(ACCOUNT);
+  });
+
+  it.each(OWN_HOMES)("自己的主目录 %s 前面带 ../、后面紧跟别的字", (homeDir) => {
+    const wrong = ["|wc", "&&ls", "*", "，里面", "。", "（旧）", ". ", "里"]
+      .map((tail) => scrubHomePaths(`cat ../..${homeDir}${tail}`, homeDir))
+      .filter((shown) => shown.includes(ACCOUNT));
+    expect(wrong).toEqual([]);
+  });
+
+  it.each([undefined, LINUX_HOME])("换过的结果不再被当成没遮住，标题不丢（主目录 %s）", (homeDir) => {
+    const text = "cat /home/../home/other9/a.txt";
+    const scrubbed = scrubHomePaths(text, homeDir);
+    expect(scrubbed).not.toContain("other9");
+    expect(hasUnscrubbedHomePath(scrubbed)).toBe(false);
+    expect(sanitizeTerminalTitle(text, homeDir)).toBe(scrubbed);
   });
 
   it("带颜色码的终端标题照旧显示成 ~", () => {
@@ -68,6 +84,10 @@ describe("主目录遮盖：拼成目录名的写法后面接标点", () => {
     const linux = scrubHomePaths(`/tmp/claude/-home-${ACCOUNT}${mark} x`, LINUX_HOME);
     const mac = scrubHomePaths(`/tmp/claude/-Users-${ACCOUNT}${mark} x`, MAC_HOME);
     expect([linux, mac]).toEqual([`/tmp/claude/~${mark} x`, `/tmp/claude/~${mark} x`]);
+  });
+
+  it.each(["*", "?", ".jsonl", "=1", "$X", "，里面", "。", "（旧）", "里"])("后面是别的字：%s", (tail) => {
+    expect(scrubHomePaths(`/tmp/claude/-home-${ACCOUNT}${tail}`, LINUX_HOME)).toBe(`/tmp/claude/~${tail}`);
   });
 
   it.each([`-home-${ACCOUNT}7-x`, `-home-${ACCOUNT}_x`, `my-home-${ACCOUNT}-tools`])(
