@@ -1,4 +1,5 @@
 import type { AgentId, ProjectGroup } from "@orca-board/contract";
+import type { LocalizedText } from "@orca-board/i18n";
 import { createContext, use } from "react";
 
 export interface MobileDrawerController {
@@ -13,12 +14,18 @@ type MobileDrawerAlertOpener = (trigger?: HTMLElement | null) => void;
 
 export const AlertMobileDrawerContext = createContext<MobileDrawerAlertOpener | null>(null);
 
+export const OverviewWaitingCountContext = createContext<LocalizedText | null>(null);
+
 export function useMobileDrawerController(): MobileDrawerController | null {
   return use(MobileDrawerContext);
 }
 
 export function useAlertMobileDrawerOpener(): MobileDrawerAlertOpener | null {
   return use(AlertMobileDrawerContext);
+}
+
+export function useOverviewWaitingCount(): LocalizedText | null {
+  return use(OverviewWaitingCountContext);
 }
 
 export function hasWaitingAgentOtherThan(
