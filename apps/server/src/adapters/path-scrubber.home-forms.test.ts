@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vitest";
+import { hasUnscrubbedHomePath } from "@orca-board/contract";
+import { sanitizeTerminalTitle, scrubHomePaths } from "./path-scrubber.ts";
+
+const ACCOUNT = "zed7";
+const LINUX_HOME = `/home/${ACCOUNT}`;
+const MAC_HOME = `/Users/${ACCOUNT}`;
+const OWN_HOMES = [LINUX_HOME, MAC_HOME, `/var/home/${ACCOUNT}`, `/data/people/${ACCOUNT}`];
+const ESC = String.fromCharCode(0x1b);
+const LEADS = [
+  "", "cat ", '"', "(", "=", ":", "中文", "-I", "-v", "x", "_", "-", "~", "...",
+  "\\n", "\\t", `${ESC}[32m`, "a/", "/mnt/disk", "/System/Volumes/Data", "/tmp/x/", "$D/",
+  "file://", "vscode://file", "http://127.0.0.1:80",
+];
+const DOTS = ["", "./", "../", ".././", "./../", "../../", "..//", "/"];
+const TAILS = ["", "/a.txt", '/a.txt"', " b", ":ro", ")", ",x", ";ls"];
+
+function composeTexts(homeDir: string): readonly string[] {
+  return LEADS.flatMap((lead) =>
+    DOTS.flatMap((dots) =>
+      TAILS.map((tail) => `${lead}${dots}${dots === "" ? homeDir : homeDir.slice(1)}${tail}`),
+    ),
+  );
+}
+
+describe("主目录遮盖：不管前后接什么都成立", () => {
+  it.each(OWN_HOMES)("自己的主目录 %s：结果里没有账号名，两处判断对得上", (homeDir) => {
+    const wrong = composeTexts(homeDir).filter((text) => {
+      const scrubbed = scrubHomePaths(text, homeDir);
+      return scrubbed.includes(ACCOUNT) || hasUnscrubbedHomePath(scrubbed);
+    });
+    expect(wrong).toEqual([]);
+  });
+
+  it.each([
+    `cat /tmp/x/../../home/${ACCOUNT}/a.txt`,
+  ])("路径中间带 ./、../：%s", (text) => {
+    expect(hasUnscrubbedHomePath(text)).toBe(true);
+    expect(scrubHomePaths(text, LINUX_HOME)).not.toContain(ACCOUNT);
+    expect(scrubHomePaths(text)).not.toContain(ACCOUNT);
+  });
+
+  it("带颜色码的终端标题照旧显示成 ~", () => {
+    expect(sanitizeTerminalTitle(`${ESC}[32m${LINUX_HOME}/a.txt${ESC}[0m`, LINUX_HOME)).toBe("~/a.txt");
+  });
+});
+
+describe("主目录遮盖：普通相对路径原样显示", () => {
+  it.each([
+    'import { Header } from "../home/Header";',
+    "../home/index.ts",
+    "./home/index.ts",
+    "../Users/List.tsx",
+    "../users/api/list.ts",
+  ])("%s", (text) => {
+    expect(hasUnscrubbedHomePath(text)).toBe(false);
+    expect(scrubHomePaths(text, LINUX_HOME)).toBe(text);
+    expect(scrubHomePaths(text)).toBe(text);
+  });
+});
+
+describe("主目录遮盖：拼成目录名的写法", () => {
+  it.each([`-home-${ACCOUNT}7-x`, `-home-${ACCOUNT}_x`, `my-home-${ACCOUNT}-tools`])(
+    "别的名字不动：%s",
+    (text) => {
+      expect(scrubHomePaths(text, LINUX_HOME)).toBe(text);
+    },
+  );
+
+  it("主目录只有一段时不当成拼出来的名字", () => {
+    expect(scrubHomePaths("ls /tmp/-my-dir/x", "/my-dir")).toBe("ls /tmp/-my-dir/x");
+  });
+});
+
+describe("主目录遮盖：长串 ./、../ 不变慢", () => {
+  it.each(["../", "./"])("四万段 %s", (step) => {
+    const text = `cat ${step.repeat(40_000)}x`;
+    const startedAt = performance.now();
+    expect(scrubHomePaths(text, LINUX_HOME)).toBe(text);
+    expect(performance.now() - startedAt).toBeLessThan(1000);
+  });
+});
