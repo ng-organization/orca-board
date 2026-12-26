@@ -35,6 +35,8 @@ export interface DoublePressAcrossSwapOutcome {
   readonly firstStatus: number;
   readonly point: ScreenPoint;
   readonly swappedAtMs: number;
+  readonly freshCardPaintedAtMs: number;
+  readonly secondPressedAtMs: number;
   readonly secondAnswerStatuses: readonly number[];
 }
 
@@ -205,8 +207,184 @@ interface DoublePressAcrossSwapParams {
   readonly freshButton: Locator;
 }
 
+export async function waitForFreshCardPainted(
+  page: Page,
+  freshCardMarker: Locator,
+  point: ScreenPoint,
+  freshButton: Locator,
+): Promise<number> {
+  await freshCardMarker.waitFor({ state: "visible" });
+  await assertPointHitsTarget(point, freshButton);
+  return page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            resolve(performance.now());
+          });
+        });
+      }),
+  );
+}
+
+export function formatSwapTiming(outcome: Pick<DoublePressAcrossSwapOutcome, "freshCardPaintedAtMs" | "secondPressedAtMs">): string {
+  const deltaMs = outcome.secondPressedAtMs - outcome.freshCardPaintedAtMs;
+  return `freshCardPaintedAtMs=${outcome.freshCardPaintedAtMs.toFixed(1)}, secondPressedAtMs=${outcome.secondPressedAtMs.toFixed(1)}, delta=${deltaMs.toFixed(1)}ms`;
+}
+
+export async function armPrePaintStallOnMarker(
+  page: Page,
+  dockTestId: "approval-dock" | "ask-user-dock",
+  markerText: string,
+  stallMs: number,
+): Promise<void> {
+  await page.evaluate(
+    ({ testId, text, durationMs }: { readonly testId: string; readonly text: string; readonly durationMs: number }) => {
+      const hasMarker = (): boolean => {
+        const dock = document.querySelector(`[data-testid="${testId}"]`);
+        return dock !== null && (dock.textContent ?? "").includes(text);
+      };
+      if (hasMarker()) {
+        return;
+      }
+      const observer = new MutationObserver(() => {
+        if (!hasMarker()) {
+          return;
+        }
+        observer.disconnect();
+        const startMs = performance.now();
+        while (performance.now() - startMs < durationMs) {
+          void 0;
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    },
+    { testId: dockTestId, text: markerText, durationMs: stallMs },
+  );
+}
+
+const QuestionsListFilterSchema = z.looseObject({
+  questions: z.array(z.looseObject({ id: z.string() })),
+});
+
+export async function isolateFirstCardThenDelaySecond(params: {
+  readonly page: Page;
+  readonly board: ObservedBoard;
+  readonly refreshAgentId: string;
+  readonly firstQuestionId: string;
+  readonly secondQuestionId: string;
+  readonly delayMs: number;
+}): Promise<void> {
+  const { page, board, refreshAgentId, firstQuestionId, secondQuestionId, delayMs } = params;
+  let firstAnswerSeen = false;
+  let secondHeld = false;
+  const onRequest = (request: Request): void => {
+    if (isAnswerHttpRequest(request)) {
+      firstAnswerSeen = true;
+      page.off("request", onRequest);
+    }
+  };
+  page.on("request", onRequest);
+
+  await page.route(
+    (url) => url.pathname === `${API_PREFIX}/questions`,
+    async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.continue();
+        return;
+      }
+      const response = await route.fetch();
+      const parsed = QuestionsListFilterSchema.parse(JSON.parse(await response.text()));
+      if (!firstAnswerSeen) {
+        const onlyFirst = parsed.questions.filter((q) => q.id === firstQuestionId);
+        await route.fulfill({
+          response,
+          body: JSON.stringify({ ...parsed, questions: onlyFirst, totalCount: onlyFirst.length }),
+        });
+        return;
+      }
+      if (!secondHeld) {
+        secondHeld = true;
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, delayMs);
+        });
+      }
+      const onlySecond = parsed.questions.filter((q) => q.id === secondQuestionId);
+      await route.fulfill({
+        response,
+        body: JSON.stringify({ ...parsed, questions: onlySecond, totalCount: onlySecond.length }),
+      });
+    },
+  );
+
+  const listRefreshed = page.waitForResponse(
+    (res) => res.request().method() === "GET" && new URL(res.url()).pathname === `${API_PREFIX}/questions`,
+  );
+  await registerQueuedHookCard(board, refreshAgentId, {
+    source: "hook",
+    kind: "approval",
+    approval: { toolName: "Bash", summary: "refresh", command: "true", inputPreview: null, suggestions: [] },
+  });
+  await listRefreshed;
+  await settleFrames(page);
+}
+
+export interface DetachedGapSwapOutcome extends DoublePressAcrossSwapOutcome {
+  readonly dockHiddenAtMs: number;
+  readonly detachedDurationMs: number;
+}
+
+export async function doublePressAcrossDetachedGap(params: {
+  readonly page: Page;
+  readonly device: BoardDevice;
+  readonly dock: Locator;
+  readonly firstButton: Locator;
+  readonly freshCardMarker: Locator;
+  readonly freshButton: Locator;
+  readonly onDetached?: (dockHiddenAtMs: number) => Promise<void>;
+}): Promise<DetachedGapSwapOutcome> {
+  const { page, device, dock, firstButton, freshCardMarker, freshButton, onDetached } = params;
+  const point = await readCenterPoint(firstButton);
+  const firstAnswer = page.waitForResponse(isAnswerPost);
+  await pressAtPoint(page, device, point, 1);
+  const firstStatus = (await firstAnswer).status();
+  await dock.waitFor({ state: "detached" });
+  const dockHiddenAtMs = await page.evaluate(() => performance.now());
+  if (onDetached !== undefined) {
+    await onDetached(dockHiddenAtMs);
+  }
+  const freshCardPaintedAtMs = await waitForFreshCardPainted(page, freshCardMarker, point, freshButton);
+  const detachedDurationMs = freshCardPaintedAtMs - dockHiddenAtMs;
+  const swappedAtMs = freshCardPaintedAtMs;
+
+  const secondPending: Promise<Response | null>[] = [];
+  const onRequest = (request: Request): void => {
+    if (isAnswerHttpRequest(request)) secondPending.push(request.response());
+  };
+  page.on("request", onRequest);
+  let secondPressedAtMs = 0;
+  try {
+    secondPressedAtMs = await page.evaluate(() => performance.now());
+    await pressAtPoint(page, device, point, 2);
+    await settleFrames(page);
+  } finally {
+    page.off("request", onRequest);
+  }
+  const secondAnswerStatuses = await collectStatuses(secondPending);
+  return {
+    firstStatus,
+    point,
+    swappedAtMs,
+    dockHiddenAtMs,
+    detachedDurationMs,
+    freshCardPaintedAtMs,
+    secondPressedAtMs,
+    secondAnswerStatuses,
+  };
+}
+
 /**
- * Presses `firstButton` at its screen center `(x, y)`, waits until the swapped-in card is visible under that exact
+ * Presses `firstButton` at its screen center `(x, y)`, waits until the swapped-in card is painted under that exact
  * `(x, y)` point, and immediately delivers the second tap / second click of a double-click at the same `(x, y)`.
  */
 export async function doublePressAcrossCardSwap(
@@ -217,23 +395,24 @@ export async function doublePressAcrossCardSwap(
   const firstAnswer = page.waitForResponse(isAnswerPost);
   await pressAtPoint(page, device, point, 1);
   const firstStatus = (await firstAnswer).status();
-  await freshCardMarker.waitFor({ state: "visible" });
-  await assertPointHitsTarget(point, freshButton);
-  const swappedAtMs = await page.evaluate(() => performance.now());
+  const freshCardPaintedAtMs = await waitForFreshCardPainted(page, freshCardMarker, point, freshButton);
+  const swappedAtMs = freshCardPaintedAtMs;
 
   const secondPending: Promise<Response | null>[] = [];
   const onRequest = (request: Request): void => {
     if (isAnswerHttpRequest(request)) secondPending.push(request.response());
   };
   page.on("request", onRequest);
+  let secondPressedAtMs = 0;
   try {
+    secondPressedAtMs = await page.evaluate(() => performance.now());
     await pressAtPoint(page, device, point, 2);
     await settleFrames(page);
   } finally {
     page.off("request", onRequest);
   }
   const secondAnswerStatuses = await collectStatuses(secondPending);
-  return { firstStatus, point, swappedAtMs, secondAnswerStatuses };
+  return { firstStatus, point, swappedAtMs, freshCardPaintedAtMs, secondPressedAtMs, secondAnswerStatuses };
 }
 
 /** Waits on the page's monotonic clock until at least `minElapsedMs` have passed since `sinceMs`. */
