@@ -106,7 +106,7 @@ async function runThinAnswer(args: readonly string[], responseBody: unknown): Pr
     parseIntFlag: (flags: ReadonlyMap<string, readonly string[]>, names: readonly string[]) => Number(flags.get(names[0] ?? "")?.[0] ?? "0"),
     parseBoolFlag: (flags: ReadonlyMap<string, readonly string[]>, name: string) => flags.get(name)?.[0] === "true",
     fail: (message: string) => { throw new Error(message); },
-    apiRequest: (_auth: unknown, method: string, path: string, body: unknown) => {
+    apiRequest: (...[, method, path, body]: readonly [unknown, string, string, unknown]) => {
       requests.push({ method, path, body });
       return Promise.resolve(JSON.stringify(responseBody));
     },
