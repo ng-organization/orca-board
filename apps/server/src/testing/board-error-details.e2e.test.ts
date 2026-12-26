@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import {
   DETAILED_PROMPT, countVisibleText, diagnosticLinesWith, failConversationReads, interceptConversationErrorIds,
   leakFragments, occurrences, openConversationIn, openRecentErrorsFromSidebar, promptToggle, readPromptFacts, rowTextOf,
-  waitForDetailedPrompt, waitForRecentError, withErrorBoard,
+  rowToggle, waitForDetailedPrompt, waitForRecentError, withErrorBoard,
 } from "./board-error-details-test-fixture.ts";
 
 // #1040 验收测试（桌面端，1280×800 鼠标，中文）：AC-1 详细出错提示与回查、AC-2 同因合并计数、AC-3 埋错守卫。
@@ -69,6 +69,9 @@ it("[AC-2] 读取对话同因连抛 10 次：看板「最近出错记录」页�
     const page = await open("desktop", "zh-CN");
     const view = await openRecentErrorsFromSidebar(page, ZH_ENTRY, ZH_TITLE);
     await expect.poll(async () => occurrences(await view.innerText(), entry.errorId), { message: `${entry.errorId} 在列表里只出现 1 次`, ...WAIT }).toBe(1);
+    expect(await countVisibleText(page, BURST_MARK), "英文原文默认收起，点开前看不见").toBe(0);
+    await rowToggle(view, entry.errorId).click({ timeout: 8_000 });
+    await expect.poll(() => countVisibleText(page, BURST_MARK), { message: "点开后看得见合并条目的原因原文", ...WAIT }).toBeGreaterThan(0);
     expect(occurrences(await view.innerText(), BURST_MARK), "同一原因只列 1 条").toBe(1);
     expect(await rowTextOf(view, entry.errorId, BURST_MARK), "这一条显示次数 10").toMatch(ZH_TEN_TIMES);
   });

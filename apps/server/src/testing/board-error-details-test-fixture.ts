@@ -260,6 +260,12 @@ export async function tapRecentErrorsShortcut(page: Page, name: RegExp, title: R
   return view;
 }
 
+/** `region` 里含 `errorId` 的那一条记录中的展开钮（看原因）。 */
+export function rowToggle(region: Locator, errorId: string): Locator {
+  return region.locator("*").filter({ visible: true }).filter({ hasText: errorId }).filter({ has: region.page().locator(TOGGLE_SELECTOR) })
+    .last().locator(TOGGLE_SELECTOR).filter({ visible: true }).first();
+}
+
 /** `region` 里同时含 `errorId` 与 `marker` 的最小可见元素（列表里那一条）的文字。 */
 export async function rowTextOf(region: Locator, errorId: string, marker: string): Promise<string> {
   const row = region.locator("*").filter({ visible: true }).filter({ hasText: errorId }).filter({ hasText: marker }).last();
