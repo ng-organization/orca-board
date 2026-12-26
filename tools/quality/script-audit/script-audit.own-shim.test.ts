@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -50,6 +50,15 @@ let env: Readonly<Record<string, string>>;
 async function writeText(filePath: string, content: string, mode = 0o644): Promise<void> {
   await mkdir(dirname(filePath), { recursive: true });
   await writeFile(filePath, content, { encoding: "utf8", mode });
+}
+
+async function writeSparse(filePath: string, bytes: number): Promise<void> {
+  const handle = await open(filePath, "w");
+  try {
+    await handle.truncate(bytes);
+  } finally {
+    await handle.close();
+  }
 }
 
 async function createSnapshot(dir: string, version: string): Promise<string> {
@@ -126,6 +135,7 @@ async function audit(options?: {
   readonly weekly?: boolean;
   readonly now?: Date;
   readonly env?: Readonly<Record<string, string>>;
+  readonly timeLimitMs?: number;
 }) {
   return runScriptAudit({
     weekly: options?.weekly ?? false,
@@ -133,6 +143,7 @@ async function audit(options?: {
     homeDir,
     now: options?.now ?? day(0),
     lookupIssue: (issueNumber) => Promise.resolve({ kind: "open", title: `#${String(issueNumber)}` }),
+    ...(options?.timeLimitMs !== undefined ? { timeLimitMs: options.timeLimitMs } : {}),
   });
 }
 
@@ -213,7 +224,7 @@ describe("script-audit-own-shim 边界", () => {
   });
 
   it("把真替身原样拷到别的文件名或别的目录，照列", async () => {
-    const { params, gitText } = await installSyntheticShims();
+    const { gitText } = await installSyntheticShims();
     await writeText(join(binDir, "git-copy.sh"), gitText, 0o755);
     const otherBin = join(homeDir, "other-bin");
     await writeText(join(otherBin, "git"), gitText, 0o755);
@@ -225,7 +236,6 @@ describe("script-audit-own-shim 边界", () => {
     expect(linesAbout(result.output, ".local/bin/git-copy.sh")).toEqual([expect.stringContaining("没有记号")]);
     expect(linesAbout(result.output, "other-bin/git")).toEqual([expect.stringContaining("替身被改过")]);
     expect(linesAbout(result.output, ".local/bin/git：")).toEqual([]);
-    expect(params.gitShimPath).toBe(join(binDir, "git"));
   });
 
   it("替换成 CRLF、末尾多空行、改环境变量名，或篡改安装记录的摘要/版本，都判「替身被改过」", async () => {
@@ -255,7 +265,7 @@ describe("script-audit-own-shim 边界", () => {
   });
 
   it("manifest 版本不一致或格式损坏时判「替身被改过」，且报错不带问号乱码", async () => {
-    const { params, gitText, ghText } = await installSyntheticShims("nogit-11112222");
+    const { gitText } = await installSyntheticShims("nogit-11112222");
     const tamperedDigest = await createSnapshot(releaseDir, "nogit-99998888");
     const mismatched = buildParams({ version: "nogit-11112222", digest: tamperedDigest });
     const nextGhText = renderGhLauncherScript(mismatched);
@@ -269,8 +279,6 @@ describe("script-audit-own-shim 边界", () => {
     const gitLines = linesAbout(brokenManifest.output, ".local/bin/git");
     expect(gitLines).toEqual([expect.stringContaining("替身被改过")]);
     expect(gitLines[0]).not.toContain("?");
-    expect(params.ghShimPath).toBe(join(binDir, "gh"));
-    expect(ghText.length).toBeGreaterThan(0);
   });
 
   it("快照路径被换成软链接，判「替身被改过」", async () => {
@@ -288,14 +296,13 @@ describe("script-audit-own-shim 边界", () => {
     expect(linesAbout(result.output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
   });
 
-  it("假 git 替身指向含 1 GB 稀疏文件的目录时直接拦下，不把大文件读进内存", async () => {
+  // 64 GB 稀疏文件几秒读不完：真去读了，时限内就查不完。
+  it("假 git 替身指向含 64 GB 稀疏文件的目录时直接拦下，不去读那个目录", async () => {
     await installSyntheticShims();
     const bigDir = join(root, "big-dir");
     await mkdir(bigDir, { recursive: true });
-    const sparsePath = join(bigDir, "huge.bin");
-    const handle = await open(sparsePath, "w");
-    await handle.truncate(1024 * 1024 * 1024);
-    await handle.close();
+    await createSnapshot(bigDir, "fake-big");
+    await writeSparse(join(bigDir, "huge.bin"), 64 * 1024 ** 3);
 
     const otherBin = join(homeDir, "other-bin");
     const forgedParams = buildParams({
@@ -309,8 +316,30 @@ describe("script-audit-own-shim 边界", () => {
       join(env["XDG_CONFIG_HOME"] ?? "", "orca-board", "script-audit.toml"),
       'directories = ["~/other-bin"]\n',
     );
+    const result = await audit({ weekly: true, timeLimitMs: 3_000 });
+    expect(result.timedOut).toBeUndefined();
+    expect(result.output).toContain("替身被改过 1 个");
+  });
+
+  it("自家快照目录里被塞进大文件，按上限拦下，照列", async () => {
+    await installSyntheticShims();
+    await writeSparse(join(releaseDir, "huge.bin"), 9 * 1024 * 1024);
+    expect(linesAbout((await audit()).output, ".local/bin/git")).toEqual([
+      expect.stringMatching(/替身被改过.*上限/u),
+    ]);
+  });
+
+  it("安装记录改成指向另一份完好的快照，跟启动文件里写的对不上，照列", async () => {
+    const { record } = await installSyntheticShims();
+    const version = "nogit-55556666";
+    const digest = await createSnapshot(join(shimsDir, "releases", version), version);
+    await writeShimInstallRecordAtomic(shimsDir, {
+      version: 1,
+      shims: { ...record.shims, git: { ...record.shims.git, version, digest } },
+    });
     const result = await audit();
-    expect(linesAbout(result.output, "other-bin/git")).toEqual([expect.stringContaining("替身被改过")]);
+    expect(linesAbout(result.output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
+    expect(linesAbout(result.output, ".local/bin/gh")).toEqual([]);
   });
 
   it("超过 64 KB 且带有效记号的假替身（无论有没有安装记录）照列「替身被改过」", async () => {
@@ -348,7 +377,6 @@ describe("script-audit-own-shim 边界", () => {
 
   it("每周摘要会把被改过的替身单列计数", async () => {
     const { params, ghText } = await installSyntheticShims();
-    await chmod(params.ghShimPath, 0o755);
     await writeText(params.ghShimPath, `${ghText}\n`, 0o755);
     const result = await audit({ weekly: true });
     expect(result.exitCode).toBe(0);

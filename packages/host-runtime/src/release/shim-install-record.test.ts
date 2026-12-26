@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -102,7 +102,6 @@ describe("shim-install-record", () => {
     const shimsDir = makeTempDir("orca-shim-rec-write-");
     await expect(writeShimInstallRecordAtomic(shimsDir, makeRecord({ path: "relative/git" }))).rejects.toThrow();
     await expect(writeShimInstallRecordAtomic(shimsDir, makeRecord({ sha256: "not-a-hash" }))).rejects.toThrow();
-    expect(readFileSync).toBeDefined();
   });
 
   it("enforces file count, per-file size, total size limits and AbortSignal in computeSnapshotDigest", async () => {
