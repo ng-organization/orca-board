@@ -42,6 +42,7 @@ const down = (gap: OverviewGap) => ({ ok: false as const, gaps: [gap] });
 class SourceLoader {
   private readonly deps: WorkOverviewSourcesDeps;
   private readonly projectIssues = new Map<ProjectId, ProjectIssues>();
+  private readonly pendingGithub = new Map<ProjectId, Promise<ProjectIssuesResult>>();
 
   constructor(deps: WorkOverviewSourcesDeps) {
     this.deps = deps;
@@ -253,7 +254,17 @@ class SourceLoader {
     };
   }
 
-  private async readProjectIssues(projectId: ProjectId, request: Omit<Parameters<ProjectIssues["load"]>[0], "remote">): Promise<ProjectIssuesResult> {
+  private readProjectIssues(projectId: ProjectId, request: Omit<Parameters<ProjectIssues["load"]>[0], "remote">): Promise<ProjectIssuesResult> {
+    const pending = this.pendingGithub.get(projectId);
+    if (pending !== undefined) return pending;
+    const next = this.fetchProjectIssues(projectId, request).finally(() => {
+      this.pendingGithub.delete(projectId);
+    });
+    this.pendingGithub.set(projectId, next);
+    return next;
+  }
+
+  private async fetchProjectIssues(projectId: ProjectId, request: Omit<Parameters<ProjectIssues["load"]>[0], "remote">): Promise<ProjectIssuesResult> {
     try {
       const remote = await this.lookupRemote(projectId);
       // Not on GitHub is not a failure: there is nothing to be asked for.
@@ -335,12 +346,10 @@ function opaqueReportId(groupId: string, entryId: string): string {
 
 export function createWorkOverviewSources(deps: WorkOverviewSourcesDeps): WorkOverviewSources {
   const loader = new SourceLoader(deps);
-  let loading: Promise<WorkOverviewInput> | null = null;
   return {
-    /** Pages that ask at the same time share one load. */
+    /** Local sources are always read fresh; only in-flight GitHub queries per project are shared. */
     load(): Promise<WorkOverviewInput> {
-      loading ??= loader.load().finally(() => { loading = null; });
-      return loading;
+      return loader.load();
     },
   };
 }

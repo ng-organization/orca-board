@@ -142,6 +142,7 @@ export async function startWorkGroupInDocs(ctx: RosterOpContext, input: StartWor
     issueNumber: roster.issueNumber,
     configVersion: roster.configVersion,
   });
+  notifyInboxChanged(ctx.herdrClient, { projectId: roster.projectId, groupId: roster.groupId });
   return { groupId: roster.groupId, configVersion: roster.configVersion, workGroup: roster };
 }
 
