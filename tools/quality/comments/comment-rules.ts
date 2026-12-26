@@ -28,6 +28,8 @@ const PINNED_ACTION_PREFIX_RE = /^\s*(?:-\s*)?uses:\s*['"]?[^'"\s]+@[0-9a-f]{40}
 const VERSION_COMMENT_RE = /^v\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?(?:\s|$)/u;
 const SHELLCHECK_RE = /^shellcheck\s+(?:disable|enable|source|source-path|external-sources|shell)=/u;
 const READS_REAL_DOCS_RE = /^\/\/[ \t]@reads-real-docs:[ \t]*\S/u;
+const TEST_FILE_RE = /\.test\.(?:ts|tsx)$/iu;
+const TEST_GUARD_REASON_RE = /^\/\/[ \t]*test-guard-reason:[ \t]*\S/u;
 const JSDOC_PUBLIC_RE = /(?:^|\n|\*)\s*@public(?=$|\s)/u;
 const JSDOC_TYPE_RE = /(?:^|\n|\*)\s*@type\s+\{[^}]+\}/u;
 const TRANSITIONAL_KEYWORD_RE = new RegExp(`(?<![A-Za-z])${["STOP", "GAP"].join("")}(?![A-Za-z])`, "iu");
@@ -52,6 +54,10 @@ function isJsDocComment(text: string): boolean {
 
 function isJsOrTsFile(filePath: string): boolean {
   return !isGitHookFile(filePath) && JS_OR_TS_EXTS.has(extname(filePath).toLowerCase());
+}
+
+function isTestFile(filePath: string): boolean {
+  return !isGitHookFile(filePath) && TEST_FILE_RE.test(filePath);
 }
 
 function isJsFile(filePath: string): boolean {
@@ -153,6 +159,13 @@ export const TOOL_COMMENT_MARKERS: readonly CommentMarkerRule[] = [
       isJsOrTsFile(ctx.filePath) &&
       ctx.linePrefix.trim().length === 0 &&
       READS_REAL_DOCS_RE.test(ctx.comment.text),
+  },
+  {
+    id: "test-guard-reason",
+    matches: (ctx) =>
+      isTestFile(ctx.filePath) &&
+      isFullLineComment(ctx.content, ctx.comment) &&
+      TEST_GUARD_REASON_RE.test(ctx.comment.text),
   },
   {
     id: "jsdoc-public",
