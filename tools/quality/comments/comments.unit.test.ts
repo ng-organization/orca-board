@@ -114,3 +114,30 @@ describe("注释段切分与增量比对", () => {
     expect(checkFileComments("src/bad.ts", code)).toHaveLength(1);
   });
 });
+
+describe("IPv4-mapped IPv6、边界地址与方括号截取", () => {
+  it.each([
+    "http://[::ffff:127.0.0.1]/api",
+    "http://[::ffff:192.168.1.10]/api",
+    "http://[::ffff:10.0.0.1]/api",
+    "http://[::ffff:172.16.0.1]/api",
+    "http://[::ffff:169.254.1.1]/api",
+    "http://[::ffff:0.0.0.0]/api",
+    "http://[febf::1]/",
+    "http://[fdff::1]/",
+  ])("判违规：%s", (url) => {
+    expect(checkFileComments("src/ip.ts", `// ${url}\nexport const x = 1;\n`)).toHaveLength(1);
+  });
+
+  it.each([
+    "http://[::ffff:8.8.8.8]/",
+    "http://[fec0::1]/",
+    "http://[fe7f::1]/",
+    "http://[fbff::1]/",
+    "http://[fe00::1]/",
+    "https://vitest.dev./guide/",
+    "[http://[2001:db8::1]/]",
+  ])("放行：%s", (text) => {
+    expect(checkFileComments("src/ip.ts", `// ${text}\nexport const x = 1;\n`)).toEqual([]);
+  });
+});

@@ -179,7 +179,7 @@ describe("外部网址、本仓库地址、单号与版权注释", () => {
   it.each([
     ["src/a.ts", "// https://nodejs.org/api/fs.html\nexport const a = 1;\n"],
     ["src/a.ts", "// 原因见 https://github.com/nodejs/node/issues/12345\nexport const a = 1;\n"],
-    ["src/a.ts", "// http://example.com/spec\nexport const a = 1;\n"],
+    ["src/a.ts", "// https://developer.mozilla.org/en-US/docs/Web/HTTP\nexport const a = 1;\n"],
     ["src/a.tsx", "export const A = () => <div>{/* https://react.dev/learn */}</div>;\n"],
     ["src/a.css", "/* https://drafts.csswg.org/css-color/ */\n.a { color: red; }\n"],
     ["tools/a.sh", "#!/usr/bin/env bash\n# https://www.gnu.org/software/bash/manual/\necho ok\n"],
