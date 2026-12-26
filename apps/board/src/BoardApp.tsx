@@ -19,6 +19,7 @@ import { useForegroundVersionUpdate } from "./pairing/shell/foreground-version-u
 import { detectInitialLocale, persistLocale, readStoredLocale, toggleLocale } from "./pairing/shell/locale.ts";
 import { useQuestionsController } from "./questions/use-questions.ts";
 import type { BoardApiErrorCode } from "./shared/api/api-client.ts";
+import { isDocumentHidden } from "./shared/api/foreground-wake.ts";
 import { OfflineNoticeTailscaleHintContext } from "./shared/shell/tailscale-hint-context.ts";
 import { formatBoardShellClassName, isViewportLockedDetailOpen, useDetailShellViewport } from "./shared/shell/visual-viewport.ts";
 import { useClockTickEffect, useCodeExchangeEffect, useCredentialHydrationEffect, useEventStreamEffect, useHashCodeListener, useOfflineClockEffect, useScrollbarActivity, useServerDefaultLocaleEffect } from "./use-board-effects.ts";
@@ -68,10 +69,6 @@ function useBoardEffectsBundle(params: {
   });
   useClockTickEffect({ active: params.token !== null, now: props.now, tickIntervalMs: props.tickIntervalMs, onTick: params.setNowMs });
   useOfflineClockEffect({ disconnectedSinceMs: params.disconnectedSinceMs, boardStore: props.session.boardStore, now: props.now, onTick: params.setNowMs });
-}
-
-function isDocumentHidden(): boolean {
-  return typeof document !== "undefined" && document.visibilityState === "hidden";
 }
 
 function createSelectionHandlers(params: {
