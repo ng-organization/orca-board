@@ -292,3 +292,22 @@ describe("验收 4：仓库合入方式推断", () => {
     expect(inferMerge([squashOnly, "merge"]).failed).toBe(true);
   });
 });
+
+it("fallback 未覆盖被检查字段时 roleCandidateIssuePath 返回 null", () => {
+  const fallback = { id: "alt", order: 1, effort: "high" as const };
+  const roleEntry = {
+    id: "worker",
+    layer: 2 as const,
+    displayName: "Worker",
+    summary: "Worker",
+    invocation: "cli" as const,
+    aiProgram: "agy",
+    model: "gemini-helium-high",
+    canSpawnChildren: false,
+    mustDifferVendorFrom: [],
+    escalateQuestionsToParent: false,
+    toolPolicy: "worker" as const,
+    fallbacks: [fallback],
+  };
+  expect(contract.roleCandidateIssuePath(roleEntry, { fallback, role: roleEntry }, ["machine"])).toBeNull();
+});

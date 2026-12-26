@@ -3,7 +3,7 @@
 // { contract, commonSchemas, parts }；modules 是 [{ file: "<功能>/<名字>.part.ts", module }]，parts 的键是 "<功能>/<名字>"。
 // 登记有错就抛，报错写明涉及的全部文件，旧的大文件写 contract.ts。
 // 新模块和新导出一律运行时读取：功能没写时测试跑不过，但能过类型检查与 lint。
-import { isContractProcedure, type AnyContractRouter } from "@orpc/contract";
+import { isContractProcedure, oc, type AnyContractRouter } from "@orpc/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import * as contractExports from "../index.ts";
@@ -161,4 +161,19 @@ it("第 4 条：同一个路径换一种方法不算重复", async () => {
   const part = { contract: { workGroups: { clear: procedure("POST", "/work-groups/probe"), probe: procedure("GET", "/work-groups/probe") } } };
   const result = await assembled([partModule(PROBE, part)]);
   expect(keyPaths(result.contract)).toEqual(["workGroups.clear", "workGroups.list", "workGroups.probe", "workGroups.start"]);
+});
+
+it("路径参数名不同也按同一条路由判重", async () => {
+  const modules = [
+    partModule(OTHER, { contract: { agents: { one: procedure("GET", "/items/{id}") } } }),
+    partModule(PROBE, { contract: { workGroups: { two: procedure("GET", "/items/{name}") } } }),
+  ];
+  const message = await assembleError(modules);
+  expect([OTHER, PROBE, "GET", "/items/{name}"].filter((text) => !message.includes(text))).toEqual([]);
+});
+
+it("缺少路由路径的接口在合并阶段跳过，留给 openapi 检查报", async () => {
+  const pathless = oc.output(z.strictObject({ ok: z.boolean() }));
+  const result = await assembled([partModule(PROBE, { contract: { workGroups: { pathless } } })]);
+  expect(keyPaths(result.contract)).toContain("workGroups.pathless");
 });

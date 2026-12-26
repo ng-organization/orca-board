@@ -39,6 +39,7 @@ const REJECTED_ENDPOINTS = [
   "https://evil.com/web.push.apple.com",
   "https://web.push.apple.com.evil.com/QGuYw2m0vB7xVqS1Lm9a",
   "https://web.push.apple.com:8443/QGuYw2m0vB7xVqS1Lm9a",
+  "https://web.push.apple.com:443/QGuYw2m0vB7xVqS1Lm9a",
   "https://user:pass@web.push.apple.com/QGuYw2m0vB7xVqS1Lm9a",
 ] as const;
 

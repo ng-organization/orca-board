@@ -80,3 +80,21 @@ it("看板事件多一种 journal_changed：只有项目和单号，解散时单
   expect([valid(event), valid({ ...event, issue: null })]).toEqual([true, true]);
   expect([valid({ ...event, note: "原文" }), valid({ ...event, projectId: undefined })]).toEqual([false, false]);
 });
+
+it("commit 和 projectId 入参的 JSON Schema 为单个 string，供命令行生成纯文本参数", () => {
+  const inputOf = (name: JournalProcedure): z.ZodType => {
+    const path = ["contractParts", PART_KEY, "contract", "journal", name, "~orpc", "inputSchema"];
+    const schema = path.reduce<unknown>((owner, key) => (key === "contractParts" ? Reflect.get(contractExports, key) : readRecordProperty(owner, key)), undefined);
+    if (!(schema instanceof z.ZodType)) throw new Error(`missing inputSchema for journal.${name}`);
+    return schema;
+  };
+  const noteProps = readRecordProperty(z.toJSONSchema(inputOf("note"), { unrepresentable: "any" }), "properties");
+  const commitProp = readRecordProperty(noteProps, "commit");
+  expect(readRecordProperty(commitProp, "type")).toBe("string");
+  expect(readRecordProperty(commitProp, "anyOf")).toBeUndefined();
+
+  const listProps = readRecordProperty(z.toJSONSchema(inputOf("listByIssue"), { unrepresentable: "any" }), "properties");
+  const projectIdProp = readRecordProperty(listProps, "projectId");
+  expect(readRecordProperty(projectIdProp, "type")).toBe("string");
+  expect(readRecordProperty(projectIdProp, "anyOf")).toBeUndefined();
+});

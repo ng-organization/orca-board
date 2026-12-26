@@ -189,3 +189,12 @@ it("#1124 AC-4 包含异常 AI 的项目分组排在无异常、无 waiting 的�
   expect(compareProjectGroups(hot, calm)).toBeLessThan(0);
   expect(compareProjectGroups(calm, hot)).toBeGreaterThan(0);
 });
+
+it("等待中的 AI 按最早开始等待排序，普通 AI 按名称而不是编号排序", () => {
+  const waitingLate = agentJson(1, "alpha", { ...WAITING, statusSince: T_STALL });
+  const waitingEarly = agentJson(2, "zulu", { ...WAITING, statusSince: T0 });
+  const normalHigherId = agentJson(4, "bravo", { lastActivityAt: T_ACTIVE });
+  const normalLowerId = agentJson(3, "charlie", { lastActivityAt: T_ACTIVE });
+  const agents = [waitingLate, normalLowerId, waitingEarly, normalHigherId].map(parsedAgent);
+  expect(sortedNames(agents)).toEqual(["zulu", "alpha", "bravo", "charlie"]);
+});

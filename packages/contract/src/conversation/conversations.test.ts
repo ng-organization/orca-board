@@ -150,7 +150,7 @@ describe("Segment 3 opaque identifiers and normalized conversation blocks", () =
       expect(ConversationBlockIdSchema.safeParse(bad).success).toBe(false);
       expect(OutputRefIdSchema.safeParse(bad).success).toBe(false);
     }
-    for (const bad of ["", "bad/cursor", "has space", "a=b"]) {
+    for (const bad of ["", "bad/cursor", "has space", "a=b", "cGxhaW4tYmFzZTY0LWN1cnNvci10b2tlbi0xMjM0NTY"]) {
       expect(ConversationCursorSchema.safeParse(bad).success).toBe(false);
     }
     expect(ImageAttachmentIdSchema.safeParse("/tmp/pic.png").success).toBe(false);

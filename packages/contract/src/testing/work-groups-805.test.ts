@@ -119,3 +119,17 @@ it("#805 标准1：契约定义放在 packages/contract/src/work-groups/，且�
   expect(offenders).toEqual([]);
 });
 
+it("旧花名册缺失可选字段并含未知 fallback 跳过原因码时仍可读取", () => {
+  const parsed = contractNamespace.WorkGroupMemberRecordSchema.safeParse({
+    terminalId: "m1:t1",
+    address: "m1:t1",
+    role: "worker",
+    deliveredReportSeq: 0,
+    fallbackSelection: {
+      selected: null,
+      skipped: [{ candidate: "alt", reason: "future_unknown_skip_reason" }],
+    },
+  });
+  expect(parsed.success).toBe(true);
+});
+

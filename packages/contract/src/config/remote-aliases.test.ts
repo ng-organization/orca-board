@@ -6,6 +6,7 @@ import {
   deriveRemoteProjectId,
   mergeAndResolveRemoteAliases,
   resolveRemoteAliases,
+  resolveRemoteOriginIdentity,
   resolveRemoteProjectAlias,
   sanitizeConfigKeySegment,
 } from "../index.ts";
@@ -154,4 +155,14 @@ it.each([
   for (const secret of secrets) {
     expect(targetMessage).not.toContain(secret);
   }
+});
+
+it("resolveRemoteOriginIdentity 未命中别名时 aliasName 为 null，命中时返回目标仓库名", () => {
+  const resolvedAliases = resolveRemoteAliases({
+    "https://github.com/org-a/old-repo.git": "https://github.com/org-b/new-repo.git",
+  });
+  expect(resolvedAliases.ok).toBe(true);
+  if (!resolvedAliases.ok) return;
+  expect(resolveRemoteOriginIdentity("https://github.com/org-c/DirectCase.git", resolvedAliases.aliases)?.aliasName).toBeNull();
+  expect(resolveRemoteOriginIdentity("https://github.com/org-a/old-repo.git", resolvedAliases.aliases)?.aliasName).toBe("new-repo");
 });
