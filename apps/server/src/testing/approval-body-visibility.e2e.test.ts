@@ -1523,3 +1523,118 @@ it("文件路径长到折成两行、框内高度只够露出路径和标签：�
     },
   );
 });
+
+const VISIBLE_FIELD_BODY_LINES_JS = String.raw`(() => {
+  const box = document.querySelector('[data-testid^="approval-dock-"] [data-fields-box="true"]');
+  if (!box) throw new Error("missing fields box");
+  const visual = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  const boxRect = box.getBoundingClientRect();
+  const boxSt = getComputedStyle(box);
+  let clipTop = Math.max(0, boxRect.top + Number.parseFloat(boxSt.borderTopWidth) + Number.parseFloat(boxSt.paddingTop));
+  let clipBottom = Math.min(visual, boxRect.bottom - Number.parseFloat(boxSt.borderBottomWidth) - Number.parseFloat(boxSt.paddingBottom));
+  for (let cur = box.parentElement; cur && cur !== document.body; cur = cur.parentElement) {
+    if (getComputedStyle(cur).overflowY === "visible") continue;
+    const r = cur.getBoundingClientRect();
+    clipTop = Math.max(clipTop, r.top);
+    clipBottom = Math.min(clipBottom, r.bottom);
+  }
+  return [...box.querySelectorAll(":scope > [data-field-key]")]
+    .filter((el) => el.getAttribute("data-field-key") !== "file_path")
+    .map((el) => el.querySelector('[data-field-value="true"]'))
+    .reduce((sum, el) => {
+      const r = el.getBoundingClientRect();
+      const visible = Math.max(0, Math.min(r.bottom, clipBottom) - Math.max(r.top, clipTop));
+      return sum + visible / Number.parseFloat(getComputedStyle(el).lineHeight);
+    }, 0);
+})()`;
+
+it.each([
+  {
+    label: "电脑拉矮窗口、旧内容一行",
+    preset: DESKTOP_NORMAL,
+    oldString: "const line_1 = 0;",
+    heights: [460, 448, 436, 424, 412, 400, 388],
+    shrink: async (page: Page, height: number) => resizeWindowHeight(page, DESKTOP_NORMAL.width, height),
+  },
+  {
+    label: "手机竖屏弹键盘、旧内容为空",
+    preset: PHONE_PORTRAIT,
+    oldString: "",
+    heights: [540, 520, 510, 500, 490, 480, 470],
+    shrink: async (page: Page, height: number) => setSoftKeyboard(page, height),
+  },
+])("改文件的卡（$label）：给点允许时，旧内容加新内容真露出来的正文至少 4 整行，段名和分隔线不算", async ({ preset, oldString, heights, shrink }) => {
+  await withHookApprovalPage(
+    preset,
+    {
+      toolName: "Edit",
+      summary: "/workspace/release/deploy.ts",
+      command: null,
+      inputPreview: JSON.stringify({
+        file_path: "/workspace/release/deploy.ts",
+        old_string: oldString,
+        new_string: SIXTY_LINE_WRITE_CONTENT,
+        replace_all: false,
+      }),
+      suggestionLabel: null,
+    },
+    async ({ questionId, session }) => {
+      const samples: { readonly height: number; readonly allowed: boolean; readonly bodyLines: number }[] = [];
+      for (const height of heights) {
+        await shrink(session.page, height);
+        const { enabledAllowCount } = await inspectApprovalDock(session.page, questionId);
+        const bodyLines = Number(await session.page.evaluate(VISIBLE_FIELD_BODY_LINES_JS));
+        samples.push({ height, allowed: enabledAllowCount > 0, bodyLines: Math.round(bodyLines * 100) / 100 });
+      }
+      expect(samples[0]?.allowed, "前提：最高的那一档给点").toBe(true);
+      expect(samples.at(-1)?.allowed, "前提：最矮的那一档不给点").toBe(false);
+      expect(samples.filter((s) => s.allowed && s.bodyLines < 3.95), "给点允许、正文却露不满 4 行的高度").toEqual([]);
+    },
+  );
+});
+
+it("命令和参数两个原文框：命令滚到底以后窗口矮了 1 像素，正在看的位置不往回跳", async () => {
+  const command = [...Array(12).keys()].map((idx) => `pnpm run step:${String(idx)}`).join("\n");
+  await withHookApprovalPage(
+    DESKTOP_NORMAL,
+    {
+      summary: "依次构建",
+      command,
+      inputPreview: JSON.stringify({ command, description: "依次构建".repeat(40) }),
+      suggestionLabel: SUGGESTION_LABEL,
+    },
+    async ({ questionId, session }) => {
+      const { page } = session;
+      await resizeWindowHeight(page, DESKTOP_NORMAL.width, 500);
+      const before = Number(
+        await page.evaluate(`(() => {
+          const el = document.querySelector('[data-testid="question-command-text"]');
+          el.scrollTop = el.scrollHeight;
+          return el.scrollTop;
+        })()`),
+      );
+      expect(before, "前提：命令框确实能往下滚").toBeGreaterThan(60);
+      await resizeWindowHeight(page, DESKTOP_NORMAL.width, 499);
+      expect((await inspectApprovalDock(page, questionId)).enabledAllowCount, "前提：矮 1 像素照旧给点").toBe(2);
+      const after = Number(await page.evaluate(`document.querySelector('[data-testid="question-command-text"]').scrollTop`));
+      expect(after, "滚动位置没有被重算吃掉").toBeGreaterThanOrEqual(before - 1);
+    },
+  );
+});
+
+it("一项都认不出的参数（手机竖屏 390×844）：退回显示原文，也自动折行、不用左右拖", async () => {
+  const inputPreview = JSON.stringify({
+    notebook_path: "/workspace/release/notes.ipynb",
+    new_source: "print('release manifest checksum verified for every bundle in the canary stage')".repeat(4),
+  });
+  await withHookApprovalPage(
+    PHONE_PORTRAIT,
+    { toolName: "NotebookEdit", summary: "改笔记本里的一格", command: null, inputPreview, suggestionLabel: null },
+    async ({ questionId, session }) => {
+      const block = (await inspectApprovalDock(session.page, questionId)).blocks[0];
+      expect(await session.card.getByTestId("question-command-text").textContent(), "原文一字不少").toBe(inputPreview);
+      expect(block?.totalBodyLines ?? 0, "长原文折成多行").toBeGreaterThan(4);
+      expect(block?.scrollWidth ?? Infinity, "不用左右拖").toBeLessThanOrEqual((block?.clientWidth ?? 0) + 1);
+    },
+  );
+});
