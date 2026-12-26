@@ -9,6 +9,7 @@ import { recognizeAgentProvider } from "./agent-recognition.ts";
 import { ORCA_NAME_LABEL, buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import type { BoardService } from "./board-service.ts";
 import { inspectTerminals, type WatchdogJudgement, type WatchdogTerminalSnapshot } from "./watchdog-engine.ts";
+import type { WatchdogSessionEndReason } from "./watchdog-session-end.ts";
 import { hasActiveBackgroundRecords } from "./watchdog-wait-commands.ts";
 
 interface InspectedTerminal extends Omit<WatchdogJudgement, "prompt" | "backgroundHold" | "hasOwnBackground"> {
@@ -63,6 +64,7 @@ export interface WatchdogInspectOptions {
   readonly cpuProbe: ProcessTreeCpuProbe;
   /** Read on every inspection so configuration changes apply at once. */
   readonly getOrchestration: () => Promise<{ readonly limits: Pick<OrchestrationLimits, "stallMinutes" | "backgroundWaitMinutes"> }>;
+  readonly getSessionEndReason?: (terminalId: string) => WatchdogSessionEndReason | null;
   readonly logger: Pick<ServerLogger, "warn">;
   readonly now: () => Date;
 }
@@ -156,6 +158,29 @@ export function resolveBoardWaitingForBackground(
   return agent.status === "working" && hasActiveBackgroundRecords(terminal.records);
 }
 
+export function buildAiTerminalSnapshot(params: {
+  readonly terminal: HerdrTerminal;
+  readonly provider: AgentProvider;
+  readonly machineCode: MachineCode | null;
+  readonly agent: AgentSummary | undefined;
+  readonly sessionEndReason?: WatchdogSessionEndReason | null;
+}): WatchdogTerminalSnapshot {
+  const waitingForBackground = resolveBoardWaitingForBackground(params.agent, params.terminal);
+  return {
+    terminal: params.terminal,
+    aiProgram: describeProgram(params.provider, params.terminal),
+    lastActivityAtMs: parseActivityMs(params.agent),
+    activityUnread: params.agent !== undefined && params.agent.lastActivityAt === undefined,
+    // The board's "waiting on own background" comes from these judgements and must not feed back into them.
+    waitingOn: params.agent?.waitingOn?.kind === "own_background" ? null : (params.agent?.waitingOn ?? null),
+    onThisMachine: params.machineCode === LOCAL_MACHINE_CODE,
+    ...(waitingForBackground !== undefined ? { waitingForBackground } : {}),
+    ...(params.sessionEndReason !== undefined && params.sessionEndReason !== null
+      ? { sessionEndReason: params.sessionEndReason }
+      : {}),
+  };
+}
+
 async function collectAiTerminals(options: WatchdogInspectOptions): Promise<CollectedTerminals> {
   const { terminals, machines } = await listAllTerminals(options);
   const machineCodes = await resolveMachineCodes(options, terminals);
@@ -173,18 +198,11 @@ async function collectAiTerminals(options: WatchdogInspectOptions): Promise<Coll
     });
     if (provider === null) return [];
     const agent = boardAgents.get(terminalId);
-    const waitingForBackground = resolveBoardWaitingForBackground(agent, terminal);
+    const sessionEndReason = options.getSessionEndReason?.(terminal.address) ?? null;
     return [{
       terminalId,
       name: agent?.name ?? terminal.labels[ORCA_NAME_LABEL] ?? terminal.name ?? terminal.address,
-      snapshot: {
-        terminal, aiProgram: describeProgram(provider, terminal), lastActivityAtMs: parseActivityMs(agent),
-        activityUnread: agent !== undefined && agent.lastActivityAt === undefined,
-        // The board's "waiting on own background" comes from these judgements and must not feed back into them.
-        waitingOn: agent?.waitingOn?.kind === "own_background" ? null : (agent?.waitingOn ?? null),
-        onThisMachine: machineCode === LOCAL_MACHINE_CODE,
-        ...(waitingForBackground !== undefined ? { waitingForBackground } : {}),
-      },
+      snapshot: buildAiTerminalSnapshot({ terminal, provider, machineCode, agent, sessionEndReason }),
     }];
   });
   return { aiTerminals, notInspected };

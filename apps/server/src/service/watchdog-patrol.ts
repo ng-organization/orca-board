@@ -1,22 +1,26 @@
-// Step 1 whole-machine patrol (#1965, design #1169):
-// classifies every AI terminal by the ownership table, routes wake-ups along the AI-only parent chain
-// (skipping shell base terminals), monitors current liaisons (project / orca.project, orca.replaces,
-// ambiguous detection, rule #141 background wait), and pushes owner mobile alerts with deduplication.
-// Step 1 NEVER sends keys, slash commands, kills, or launches terminals.
-import { LIAISON_ROLE_ID, type OrchestrationLimits, type WorkGroupRosterDoc } from "@orca-board/contract";
+import {
+  LIAISON_ROLE_ID, LOCAL_MACHINE_CODE, type AgentSummary, type MachineCode,
+  type OrchestrationLimits, type TerminalId, type WorkGroupRosterDoc,
+} from "@orca-board/contract";
+import type { KnownCommandRule } from "../adapters/config-schema.ts";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
+import { createProcessTreeCpuProbe, type ProcessTreeCpuProbe } from "../adapters/process-cpu-probe.ts";
+import type { StoragePort } from "../adapters/sqlite-store.ts";
 import { recognizeAgentProvider } from "./agent-recognition.ts";
-import { readParkedWait } from "./watchdog-parked.ts";
-import { matchTerminalPrompt, type WatchdogPromptKind } from "./watchdog-prompt-rules.ts";
-import { isSuppressedSessionEndReason, type WatchdogSessionEndStore } from "./watchdog-session-end.ts";
+import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
+import type { BoardService } from "./board-service.ts";
+import {
+  inspectTerminals, type WatchdogJudgement, type WatchdogReasonKind, type WatchdogTerminalSnapshot,
+} from "./watchdog-engine.ts";
+import { buildAiTerminalSnapshot } from "./watchdog-inspect.ts";
+import type { WatchdogSessionEndStore } from "./watchdog-session-end.ts";
 
 const SCRIPTED_TERMINAL_LABEL = "orca.scripted";
 const MS_PER_MINUTE = 60_000;
-const SCREEN_LINES = 60;
-const EVIDENCE_TAIL_LINES = 20;
+const SCREEN_READ_BUDGET_MS = 20_000;
 
 export interface WatchdogPushNotice {
   readonly title: string;
@@ -28,7 +32,7 @@ export interface WatchdogPatrolState {
   readonly wokenKeys: Set<string>;
   readonly pushedKeys: Set<string>;
   readonly liaisonWakeAtMs: Map<string, number>;
-  readonly unexpectedExitSeenAt: Map<string, number>;
+  readonly pendingConfirmByAddress: Map<string, string>;
 }
 
 export function createWatchdogPatrolState(): WatchdogPatrolState {
@@ -36,18 +40,22 @@ export function createWatchdogPatrolState(): WatchdogPatrolState {
     wokenKeys: new Set<string>(),
     pushedKeys: new Set<string>(),
     liaisonWakeAtMs: new Map<string, number>(),
-    unexpectedExitSeenAt: new Map<string, number>(),
+    pendingConfirmByAddress: new Map<string, string>(),
   };
 }
 
 export interface WatchdogPatrolDeps {
-  readonly herdrClient: HerdrClientPort;
-  readonly herdrDispatch: HerdrDispatchPort;
+  readonly herdrClient: Pick<HerdrClientPort, "readTerminalScreen">;
+  readonly herdrDispatch: Pick<HerdrDispatchPort, "sendToTerminal">;
+  readonly boardService?: Pick<BoardService, "listMachineStates"> & Partial<Pick<BoardService, "listAgents">>;
+  readonly store?: Partial<Pick<StoragePort, "getAgentRecord">>;
+  readonly knownCommands?: readonly KnownCommandRule[];
+  readonly cpuProbe?: ProcessTreeCpuProbe;
   readonly limits: Pick<OrchestrationLimits, "stallMinutes" | "backgroundWaitMinutes" | "liaisonWaitMinutes">;
   readonly state: WatchdogPatrolState;
   readonly sessionEndStore?: WatchdogSessionEndStore;
   readonly pushOwner?: (notice: WatchdogPushNotice) => Promise<boolean>;
-  readonly logger: ServerLogger;
+  readonly logger: Pick<ServerLogger, "warn">;
   readonly nowMs: number;
 }
 
@@ -61,15 +69,6 @@ type PatrolOwnership =
   | { readonly kind: "orphan_unknown" }
   | { readonly kind: "self_opened" };
 
-type PatrolReasonKind = WatchdogPromptKind | "silent_timeout" | "unexpected_exit";
-
-interface PatrolFinding {
-  readonly reasonKind: PatrolReasonKind;
-  readonly ownBackground: boolean;
-  readonly lastOutputMs: number;
-  readonly screenTail: readonly string[];
-}
-
 interface ActiveLiaisonInfo {
   readonly terminal: HerdrTerminal;
   readonly ambiguous: boolean;
@@ -77,14 +76,6 @@ interface ActiveLiaisonInfo {
 
 function bareAddress(ref: string): string {
   return ref.replace(/^m1:/u, "");
-}
-
-function isRemoteTerminalAddress(address: string): boolean {
-  const slashIdx = address.indexOf("/");
-  if (slashIdx > 0) return address.slice(0, slashIdx) !== "m1";
-  const colonIdx = address.indexOf(":");
-  if (colonIdx > 0) return address.slice(0, colonIdx) !== "m1";
-  return false;
 }
 
 function displayName(terminal: HerdrTerminal): string {
@@ -95,8 +86,12 @@ function isScriptedTerminal(terminal: HerdrTerminal): boolean {
   return terminal.labels[SCRIPTED_TERMINAL_LABEL] === "1";
 }
 
-function isAiTerminal(terminal: HerdrTerminal): boolean {
-  return recognizeAgentProvider({ terminal, persistedProvider: null }) !== null;
+function isAiTerminal(terminal: HerdrTerminal, deps: WatchdogPatrolDeps): boolean {
+  return recognizeAgentProvider({
+    terminal,
+    persistedProvider: null,
+    ...(deps.knownCommands !== undefined ? { extraCommands: deps.knownCommands } : {}),
+  }) !== null;
 }
 
 function liaisonProjectOf(terminal: HerdrTerminal): string | null {
@@ -118,11 +113,6 @@ function buildProductRegisteredRefs(rosters: readonly WorkGroupRosterDoc[]): Rea
   return refs;
 }
 
-/**
- * Resolves currently active liaisons from live terminals tagged `orca.role=liaison`.
- * A replacement terminal with `orca.replaces` pointing to a still-live `liaison` terminal
- * is excluded until the old liaison's role changes (e.g. to `liaison-old`).
- */
 function resolveActiveLiaisons(terminals: readonly HerdrTerminal[]): ReadonlyMap<string, ActiveLiaisonInfo> {
   const candidates = terminals.filter(
     (t) => t.state === "live" && t.labels["orca.role"] === LIAISON_ROLE_ID,
@@ -159,6 +149,7 @@ interface ParentChainInfo {
 function walkParentChain(
   terminal: HerdrTerminal,
   byAddress: ReadonlyMap<string, HerdrTerminal>,
+  deps: WatchdogPatrolDeps,
 ): ParentChainInfo {
   const visited = new Set<string>([bareAddress(terminal.address)]);
   const finishedAiAncestors: HerdrTerminal[] = [];
@@ -173,7 +164,7 @@ function walkParentChain(
       hasMissingLink = true;
       break;
     }
-    if (isAiTerminal(parent)) {
+    if (isAiTerminal(parent, deps)) {
       if (parent.state === "live") {
         return { nearestLiveAi: parent, finishedAiAncestors, hasMissingLink };
       }
@@ -189,6 +180,7 @@ function classifyTerminal(
   byAddress: ReadonlyMap<string, HerdrTerminal>,
   productRefs: ReadonlySet<string>,
   activeLiaisons: ReadonlyMap<string, ActiveLiaisonInfo>,
+  deps: WatchdogPatrolDeps,
 ): PatrolOwnership {
   const key = bareAddress(terminal.address);
   const liaisonInfo = activeLiaisons.get(key);
@@ -198,7 +190,7 @@ function classifyTerminal(
   if (isScriptedTerminal(terminal)) return { kind: "ignore" };
   if (productRefs.has(key)) return { kind: "product" };
 
-  const chain = walkParentChain(terminal, byAddress);
+  const chain = walkParentChain(terminal, byAddress, deps);
   if (chain.nearestLiveAi !== null) {
     const parent = chain.nearestLiveAi;
     if (isScriptedTerminal(parent)) return { kind: "ignore" };
@@ -215,108 +207,37 @@ function classifyTerminal(
   return { kind: "self_opened" };
 }
 
-async function readScreenLinesSafely(herdrClient: HerdrClientPort, address: string): Promise<readonly string[]> {
-  if (herdrClient.readTerminalScreen === undefined) return [];
-  try {
-    const text = (await herdrClient.readTerminalScreen({ terminal: address, lines: SCREEN_LINES })).text;
-    return text.split(/\r?\n/u);
-  } catch (err: unknown) {
-    if (extractHerdrRpcErrorKind(err) === "not_found") return [];
-    throw err;
-  }
+function readMachineCodes(deps: WatchdogPatrolDeps): ReadonlyMap<string, MachineCode> {
+  if (deps.boardService === undefined) return new Map();
+  return new Map(deps.boardService.listMachineStates().map((m) => [m.hcMachineName, m.machineCode]));
 }
 
-function aiProgramName(terminal: HerdrTerminal): string {
-  const provider = recognizeAgentProvider({ terminal, persistedProvider: null });
-  if (provider === "claude_code") return "claude";
-  if (provider === "agy") return "agy";
-  if (provider === "codex") return "codex";
-  return terminal.status?.app ?? terminal.argv[0] ?? "other";
+function readBoardAgents(deps: WatchdogPatrolDeps): ReadonlyMap<TerminalId, AgentSummary> {
+  if (deps.boardService?.listAgents === undefined) return new Map();
+  const { projects } = deps.boardService.listAgents({ kind: "owner" });
+  return new Map(projects.flatMap((project) => project.agents.map((agent) => [agent.terminalId, agent] as const)));
 }
 
-function tailNonEmptyLines(lines: readonly string[]): readonly string[] {
-  const last = lines.findLastIndex((line) => line.trim().length > 0);
-  return lines.slice(0, last + 1).slice(-EVIDENCE_TAIL_LINES);
-}
-
-function detectUnexpectedExit(
-  terminal: HerdrTerminal,
-  deps: WatchdogPatrolDeps,
-): PatrolFinding | null {
-  if (terminal.status !== null && terminal.status !== undefined) {
-    deps.state.unexpectedExitSeenAt.delete(bareAddress(terminal.address));
-    return null;
-  }
-  if (terminal.reported) return null;
-  if (deps.sessionEndStore === undefined) return null;
-  const reason = deps.sessionEndStore.get(terminal.address);
-  if (isSuppressedSessionEndReason(reason)) {
-    deps.state.unexpectedExitSeenAt.delete(bareAddress(terminal.address));
-    return null;
-  }
-  const key = bareAddress(terminal.address);
-  const firstSeen = deps.state.unexpectedExitSeenAt.get(key);
-  if (firstSeen === undefined) {
-    deps.state.unexpectedExitSeenAt.set(key, deps.nowMs);
-    return null;
-  }
-  return {
-    reasonKind: "unexpected_exit",
-    ownBackground: false,
-    lastOutputMs: firstSeen,
-    screenTail: [],
-  };
-}
-
-async function detectPatrolFinding(
-  terminal: HerdrTerminal,
-  deps: WatchdogPatrolDeps,
-): Promise<PatrolFinding | null> {
-  const unexpected = detectUnexpectedExit(terminal, deps);
-  if (unexpected !== null) return unexpected;
-
-  const lines = await readScreenLinesSafely(deps.herdrClient, terminal.address);
-  const aiProgram = aiProgramName(terminal);
-  const lastOutputMs = terminal.status_ms ?? terminal.created_ms;
-  const silentMs = Math.max(0, deps.nowMs - lastOutputMs);
-  const prompt = matchTerminalPrompt({
-    aiProgram,
-    status: terminal.status ?? null,
-    screenLines: lines,
-  });
-  if (prompt !== null) {
-    return { reasonKind: prompt.kind, ownBackground: false, lastOutputMs, screenTail: tailNonEmptyLines(lines) };
-  }
-  const parked = readParkedWait({ aiProgram, screenLines: lines, processes: [], rootPid: terminal.pid ?? null });
-  const state = terminal.status?.state;
-  if (parked !== null && (state === "done" || state === "working" || state === "idle")) {
-    if (isRemoteTerminalAddress(terminal.address)) return null;
-    if (silentMs >= deps.limits.backgroundWaitMinutes * MS_PER_MINUTE) {
-      return { reasonKind: "silent_timeout", ownBackground: true, lastOutputMs, screenTail: tailNonEmptyLines(lines) };
-    }
-    return null;
-  }
-  if (state === "working" && silentMs >= deps.limits.stallMinutes * MS_PER_MINUTE) {
-    if (isRemoteTerminalAddress(terminal.address)) return null;
-    return { reasonKind: "silent_timeout", ownBackground: false, lastOutputMs, screenTail: tailNonEmptyLines(lines) };
-  }
-  return null;
-}
-
-function reasonLabel(reasonKind: PatrolReasonKind, ownBackground: boolean): string {
+function reasonLabel(reasonKind: WatchdogReasonKind, ownBackground: boolean): string {
   switch (reasonKind) {
     case "quota_prompt": return "quota exhausted";
     case "trust_prompt": return "waiting on trust prompt";
     case "approval_prompt": return "waiting on permission approval prompt";
+    case "terminal_error": return "terminal error";
     case "unexpected_exit": return "unexpected exit";
+    case "lost_background_wait": return "background command ended without waking terminal";
     case "silent_timeout": return ownBackground ? "background command timed out without new output" : "silent timeout";
   }
 }
 
-function formatWakeMessage(terminal: HerdrTerminal, finding: PatrolFinding, nowMs: number): string {
-  const silentMinutes = Math.floor(Math.max(0, nowMs - finding.lastOutputMs) / MS_PER_MINUTE);
-  const tail = finding.screenTail.slice(-5).join(" | ");
-  return `[orca:watchdog] ${displayName(terminal)} (${terminal.address}) ${reasonLabel(finding.reasonKind, finding.ownBackground)} (silent ${String(silentMinutes)}m)${tail.length > 0 ? `. Screen: ${tail}` : ""}`;
+function isOwnBackgroundJudgement(judgement: WatchdogJudgement): boolean {
+  return judgement.actionKind === "wake_self" || judgement.reasonKind === "lost_background_wait";
+}
+
+function formatWakeMessage(terminal: HerdrTerminal, judgement: WatchdogJudgement, reasonKind: WatchdogReasonKind): string {
+  const tail = judgement.evidence.screenTailLines.slice(-5).join(" | ");
+  const ownBackground = isOwnBackgroundJudgement(judgement);
+  return `[orca:watchdog] ${displayName(terminal)} (${terminal.address}) ${reasonLabel(reasonKind, ownBackground)} (silent ${String(judgement.evidence.silentMinutes)}m)${tail.length > 0 ? `. Screen: ${tail}` : ""}`;
 }
 
 async function sendWakeOnce(params: {
@@ -365,8 +286,9 @@ function pickEscalationTarget(
   byAddress: ReadonlyMap<string, HerdrTerminal>,
   productRefs: ReadonlySet<string>,
   activeLiaisons: ReadonlyMap<string, ActiveLiaisonInfo>,
+  deps: WatchdogPatrolDeps,
 ): HerdrTerminal | null {
-  const chain = walkParentChain(terminal, byAddress);
+  const chain = walkParentChain(terminal, byAddress, deps);
   if (chain.nearestLiveAi !== null) {
     const parentKey = bareAddress(chain.nearestLiveAi.address);
     if (productRefs.has(parentKey) || activeLiaisons.has(parentKey)) return chain.nearestLiveAi;
@@ -375,32 +297,33 @@ function pickEscalationTarget(
   return firstLiaison?.terminal ?? null;
 }
 
-async function handleLiaisonFinding(params: {
+async function handleLiaisonJudgement(params: {
   readonly terminal: HerdrTerminal;
   readonly scripted: boolean;
   readonly ambiguous: boolean;
-  readonly finding: PatrolFinding;
+  readonly judgement: WatchdogJudgement;
+  readonly reasonKind: WatchdogReasonKind;
   readonly eventKey: string;
   readonly deps: WatchdogPatrolDeps;
 }): Promise<void> {
-  const { terminal, scripted, ambiguous, finding, eventKey, deps } = params;
+  const { terminal, scripted, ambiguous, judgement, reasonKind, eventKey, deps } = params;
   const name = displayName(terminal);
   const tag = `watchdog:${bareAddress(terminal.address)}`;
   const ambiguousNote = ambiguous ? " (ambiguous: multiple active liaisons)" : "";
-  const body = `Current liaison ${name}${ambiguousNote} · ${reasonLabel(finding.reasonKind, finding.ownBackground)}`;
+  const ownBackground = isOwnBackgroundJudgement(judgement);
+  const body = `Current liaison ${name}${ambiguousNote} · ${reasonLabel(reasonKind, ownBackground)}`;
 
-  if (!finding.ownBackground) {
+  if (!ownBackground) {
     await pushOwnerOnce({ eventKey, body, tag, deps });
     return;
   }
-  // Rule #141: wake self first (if product-owned), then wait liaisonWaitMinutes before pushing once.
   const wakeAt = deps.state.liaisonWakeAtMs.get(eventKey);
   if (wakeAt === undefined) {
     if (!scripted) {
       const wake = await sendWakeOnce({
         target: terminal,
         eventKey,
-        text: formatWakeMessage(terminal, finding, deps.nowMs),
+        text: formatWakeMessage(terminal, judgement, reasonKind),
         deps,
       });
       if (wake.kind !== "sent") return;
@@ -413,44 +336,46 @@ async function handleLiaisonFinding(params: {
   }
 }
 
-async function routeFinding(params: {
+async function routeJudgement(params: {
   readonly terminal: HerdrTerminal;
   readonly ownership: PatrolOwnership;
-  readonly finding: PatrolFinding;
+  readonly judgement: WatchdogJudgement;
+  readonly reasonKind: WatchdogReasonKind;
+  readonly eventKey: string;
   readonly byAddress: ReadonlyMap<string, HerdrTerminal>;
   readonly productRefs: ReadonlySet<string>;
   readonly activeLiaisons: ReadonlyMap<string, ActiveLiaisonInfo>;
   readonly deps: WatchdogPatrolDeps;
 }): Promise<void> {
-  const { terminal, ownership, finding, byAddress, productRefs, activeLiaisons, deps } = params;
+  const { terminal, ownership, judgement, reasonKind, eventKey, byAddress, productRefs, activeLiaisons, deps } = params;
   if (ownership.kind === "ignore") return;
-  const eventKey = `patrol:${bareAddress(terminal.address)}:${finding.reasonKind}:${String(finding.lastOutputMs)}`;
   const name = displayName(terminal);
   const tag = `watchdog:${bareAddress(terminal.address)}`;
-  const reason = reasonLabel(finding.reasonKind, finding.ownBackground);
+  const reason = reasonLabel(reasonKind, isOwnBackgroundJudgement(judgement));
 
   switch (ownership.kind) {
     case "liaison":
-      await handleLiaisonFinding({
+      await handleLiaisonJudgement({
         terminal,
         scripted: ownership.scripted,
         ambiguous: ownership.ambiguous,
-        finding,
+        judgement,
+        reasonKind,
         eventKey,
         deps,
       });
       return;
     case "product": {
-      const target = pickEscalationTarget(terminal, byAddress, productRefs, activeLiaisons);
+      const target = pickEscalationTarget(terminal, byAddress, productRefs, activeLiaisons, deps);
       if (target !== null) {
-        await sendWakeOnce({ target, eventKey, text: formatWakeMessage(terminal, finding, deps.nowMs), deps });
+        await sendWakeOnce({ target, eventKey, text: formatWakeMessage(terminal, judgement, reasonKind), deps });
       } else {
         await pushOwnerOnce({ eventKey, body: `${name} · ${reason}`, tag, deps });
       }
       return;
     }
     case "helper_of_product":
-      await sendWakeOnce({ target: ownership.parent, eventKey, text: formatWakeMessage(terminal, finding, deps.nowMs), deps });
+      await sendWakeOnce({ target: ownership.parent, eventKey, text: formatWakeMessage(terminal, judgement, reasonKind), deps });
       return;
     case "helper_of_owner":
       await pushOwnerOnce({ eventKey, body: `${name} (helper of ${displayName(ownership.parent)}) · ${reason}`, tag, deps });
@@ -458,7 +383,7 @@ async function routeFinding(params: {
     case "orphan_product": {
       const liaison = activeLiaisons.values().next().value?.terminal ?? null;
       if (liaison !== null) {
-        await sendWakeOnce({ target: liaison, eventKey, text: formatWakeMessage(terminal, finding, deps.nowMs), deps });
+        await sendWakeOnce({ target: liaison, eventKey, text: formatWakeMessage(terminal, judgement, reasonKind), deps });
       } else {
         await pushOwnerOnce({ eventKey, body: `${name} (parent exited) · ${reason}`, tag, deps });
       }
@@ -473,6 +398,83 @@ async function routeFinding(params: {
   }
 }
 
+function shouldWaitForConfirm(
+  terminal: HerdrTerminal,
+  judgement: WatchdogJudgement,
+  eventKey: string,
+  state: WatchdogPatrolState,
+): boolean {
+  const addrKey = bareAddress(terminal.address);
+  if (!judgement.confirmNextRound) {
+    state.pendingConfirmByAddress.delete(addrKey);
+    return false;
+  }
+  if (state.pendingConfirmByAddress.get(addrKey) === eventKey) {
+    return false;
+  }
+  state.pendingConfirmByAddress.set(addrKey, eventKey);
+  return true;
+}
+
+interface PatrolCandidate {
+  readonly terminal: HerdrTerminal;
+  readonly ownership: PatrolOwnership;
+  readonly snapshot: WatchdogTerminalSnapshot;
+}
+
+function collectPatrolCandidates(
+  deps: WatchdogPatrolDeps,
+  terminals: readonly HerdrTerminal[],
+  byAddress: ReadonlyMap<string, HerdrTerminal>,
+  productRefs: ReadonlySet<string>,
+  activeLiaisons: ReadonlyMap<string, ActiveLiaisonInfo>,
+): readonly PatrolCandidate[] {
+  const machineCodes = readMachineCodes(deps);
+  const boardAgents = readBoardAgents(deps);
+  const candidates: PatrolCandidate[] = [];
+  for (const terminal of terminals) {
+    const { hcMachineName, rawLocalId } = parseHerdrAddress(terminal.address);
+    const machineCode = hcMachineName === null ? LOCAL_MACHINE_CODE : (machineCodes.get(hcMachineName) ?? null);
+    const scoped = machineCode === null ? null : buildScopedIds(machineCode, rawLocalId);
+    const persistedProvider = scoped === null ? null : (deps.store?.getAgentRecord?.(scoped.agentId)?.provider ?? null);
+    const provider = recognizeAgentProvider({
+      terminal,
+      persistedProvider,
+      ...(deps.knownCommands !== undefined ? { extraCommands: deps.knownCommands } : {}),
+    });
+    if (provider === null) continue;
+    const ownership = classifyTerminal(terminal, byAddress, productRefs, activeLiaisons, deps);
+    if (ownership.kind === "ignore") continue;
+    const agent = scoped === null ? undefined : boardAgents.get(scoped.terminalId);
+    const sessionEndReason = deps.sessionEndStore?.get(terminal.address) ?? null;
+    candidates.push({
+      terminal,
+      ownership,
+      snapshot: buildAiTerminalSnapshot({ terminal, provider, machineCode, agent, sessionEndReason }),
+    });
+  }
+  return candidates;
+}
+
+function createPatrolScreenReader(
+  deps: WatchdogPatrolDeps,
+  candidates: readonly PatrolCandidate[],
+): (address: string, lines: number) => Promise<string> {
+  const finishedAddresses = new Set(
+    candidates.filter(({ terminal }) => terminal.state === "finished").map(({ terminal }) => terminal.address),
+  );
+  return async (address, lines) => {
+    if (finishedAddresses.has(address)) throw new Error("not read: the terminal has finished");
+    if (deps.herdrClient.readTerminalScreen === undefined) throw new Error("this herdr-core client cannot read screens");
+    try {
+      return (await deps.herdrClient.readTerminalScreen({ terminal: address, lines })).text;
+    } catch (err: unknown) {
+      if (extractHerdrRpcErrorKind(err) === "not_found") return "";
+      throw err;
+    }
+  };
+}
+
 export async function runWholeMachinePatrol(
   deps: WatchdogPatrolDeps,
   terminals: readonly HerdrTerminal[],
@@ -481,16 +483,44 @@ export async function runWholeMachinePatrol(
   const byAddress = new Map<string, HerdrTerminal>(terminals.map((t) => [bareAddress(t.address), t]));
   const productRefs = buildProductRegisteredRefs(rosters);
   const activeLiaisons = resolveActiveLiaisons(terminals);
-  let examined = 0;
+  const candidates = collectPatrolCandidates(deps, terminals, byAddress, productRefs, activeLiaisons);
+  if (candidates.length === 0) return 0;
 
-  for (const terminal of terminals) {
-    if (terminal.state !== "live" || !isAiTerminal(terminal)) continue;
-    const ownership = classifyTerminal(terminal, byAddress, productRefs, activeLiaisons);
-    if (ownership.kind === "ignore") continue;
-    examined += 1;
-    const finding = await detectPatrolFinding(terminal, deps);
-    if (finding === null) continue;
-    await routeFinding({ terminal, ownership, finding, byAddress, productRefs, activeLiaisons, deps });
+  const judgements = await inspectTerminals({
+    snapshots: candidates.map(({ snapshot }) => snapshot),
+    probes: {
+      readScreen: createPatrolScreenReader(deps, candidates),
+      cpu: deps.cpuProbe ?? createProcessTreeCpuProbe(),
+      screenDeadline: AbortSignal.timeout(SCREEN_READ_BUDGET_MS),
+    },
+    stallMinutes: deps.limits.stallMinutes,
+    backgroundWaitMinutes: deps.limits.backgroundWaitMinutes,
+    nowMs: deps.nowMs,
+  });
+
+  for (let idx = 0; idx < candidates.length; idx += 1) {
+    const candidate = candidates[idx];
+    const judgement = judgements[idx];
+    if (candidate === undefined || judgement === undefined) continue;
+    if (judgement.verdict !== "stuck" || judgement.reasonKind === null || judgement.eventKey === null) {
+      deps.state.pendingConfirmByAddress.delete(bareAddress(candidate.terminal.address));
+      continue;
+    }
+    if (shouldWaitForConfirm(candidate.terminal, judgement, judgement.eventKey, deps.state)) {
+      continue;
+    }
+    await routeJudgement({
+      terminal: candidate.terminal,
+      ownership: candidate.ownership,
+      judgement,
+      reasonKind: judgement.reasonKind,
+      eventKey: judgement.eventKey,
+      byAddress,
+      productRefs,
+      activeLiaisons,
+      deps,
+    });
   }
-  return examined;
+
+  return candidates.length;
 }

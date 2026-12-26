@@ -6,8 +6,9 @@ import { classifyTerminalExit } from "./status-calculator.ts";
 import { findBackgroundTasks, findWaitCommand, hasActiveBackgroundRecords } from "./watchdog-wait-commands.ts";
 import { readParkedWait, type ParkedWait } from "./watchdog-parked.ts";
 import { matchTerminalPrompt, type WatchdogPromptKind, type WatchdogPromptMatch } from "./watchdog-prompt-rules.ts";
+import { isSuppressedSessionEndReason, type WatchdogSessionEndReason } from "./watchdog-session-end.ts";
 
-type WatchdogReasonKind = WatchdogPromptKind | "terminal_error" | "unexpected_exit" | "silent_timeout" | "lost_background_wait";
+export type WatchdogReasonKind = WatchdogPromptKind | "terminal_error" | "unexpected_exit" | "silent_timeout" | "lost_background_wait";
 
 type WatchdogActionKind =
   | "none"
@@ -39,6 +40,7 @@ export interface WatchdogTerminalSnapshot {
   readonly onThisMachine: boolean;
   /** Board's conclusion on whether active background records count as waiting; omitted falls back to records. */
   readonly waitingForBackground?: boolean;
+  readonly sessionEndReason?: WatchdogSessionEndReason | null;
 }
 
 interface WatchdogScreenReading {
@@ -201,18 +203,34 @@ function findSilentTimeout(observation: WatchdogObservation, limits: WatchdogLim
   }
   if (isKnownExternalWait(observation.waitingOn)) return null;
   const waitingOn = resolveWaitingOn(observation);
-  if (parked === null && !observation.cpu.active && waitingOn?.kind !== "command" && waitingOn?.kind !== "background") {
+  const hasBackgroundEvidence =
+    parked !== null || observation.cpu.active || waitingOn?.kind === "command" || waitingOn?.kind === "background";
+  if (!hasBackgroundEvidence && observation.onThisMachine) {
     return { reasonKind: "silent_timeout", prompt: null };
   }
   if (silent < limits.backgroundWaitMinutes * MS_PER_MINUTE) return { hold: describeHold(waitingOn, parked) };
-  return { reasonKind: "silent_timeout", prompt: null, ownBackground: true };
+  return hasBackgroundEvidence
+    ? { reasonKind: "silent_timeout", prompt: null, ownBackground: true }
+    : { reasonKind: "silent_timeout", prompt: null };
+}
+
+function isLiveUnexpectedExit(observation: WatchdogObservation): boolean {
+  const { terminal } = observation;
+  if (terminal.status !== null && terminal.status !== undefined) return false;
+  if (terminal.reported) return false;
+  return !isSuppressedSessionEndReason(observation.sessionEndReason ?? null);
 }
 
 function findStuck(observation: WatchdogObservation, limits: WatchdogLimits, parked: ParkedWait | null): Finding | Held | null {
   if (observation.terminal.state === "finished") {
     return classifyTerminalExit(observation.terminal) === "crashed" ? { reasonKind: "unexpected_exit", prompt: null } : null;
   }
-  return findDirectStuck(observation) ?? findSilentTimeout(observation, limits, parked);
+  const direct = findDirectStuck(observation);
+  if (direct !== null) return direct;
+  if (isLiveUnexpectedExit(observation)) {
+    return { reasonKind: "unexpected_exit", prompt: null };
+  }
+  return findSilentTimeout(observation, limits, parked);
 }
 
 /** Confirming needs an exactly laid out dialog, a known question, the consent row and the cursor row; without them a parent has to look. */
@@ -260,7 +278,9 @@ function judgeTerminal(observation: WatchdogObservation, limits: WatchdogLimits)
     reasonKind: finding?.reasonKind ?? null,
     actionKind,
     eventKey: finding === null ? null : eventKeyOf(finding.reasonKind, actionKind, observation),
-    confirmNextRound: finding?.reasonKind === "lost_background_wait",
+    confirmNextRound:
+      finding?.reasonKind === "lost_background_wait" ||
+      (finding?.reasonKind === "unexpected_exit" && terminal.state === "live"),
     prompt: finding?.prompt ?? null,
     backgroundHold: result !== null && "hold" in result ? result.hold : null,
     hasOwnBackground: ownBackgroundOf(observation, parked),
