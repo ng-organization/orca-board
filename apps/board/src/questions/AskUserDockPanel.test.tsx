@@ -150,7 +150,7 @@ it("navigates two-step ask_user dock, preserves drafts on Previous, advances to 
 
   const secondDock = await screen.findByTestId("ask-user-dock-q:ask_t1_single");
   expect(within(secondDock).queryByText("第 1 题 / 共 1 题")).toBeNull();
-  advancePastDockCardSwapGuard();
+  await advancePastDockCardSwapGuard();
   await user.click(within(secondDock).getByText("只清过期索引"));
   await user.type(within(secondDock).getByTestId("ask-freetext-q:ask_t1_single-0"), "只保留三天");
   expect(within(secondDock).getByTestId("ask-option-q:ask_t1_single-0-0").getAttribute("data-selected")).toBe("false");
