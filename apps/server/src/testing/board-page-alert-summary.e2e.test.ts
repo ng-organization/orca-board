@@ -19,7 +19,7 @@ import { aiSays, ownerSays, type ClaudeRecord } from "./board-wide-layout-scroll
 //   摘要只占一行：卡片高不超过 40px、文字只占一行，对话可见高度最多少 48px（旧版一条一行往下叠，3 条约占 iPhone 屏的四分之一）；
 // - 跟看板同一套样式（量 `page-alert-summary` 本身）：四角圆角至少 4px、四边有边框且边框浅（边框色跟卡片底色对比度不超过 3）；底色不是蓝色块，
 //   跟所在页面是同一套配色（两者对比度不超过 1.6）；文字对比度至少 4.5；
-// - 状态词（等你、出错，取自双语词典）：每处都在一行里、本身设成不许折行（white-space: nowrap），且没被截掉。
+// - 状态词（等你、出错，取自双语词典）和多个时的个数：每处都在一行里、本身设成不许折行（white-space: nowrap），且没被截掉。
 // 对外约定见 apps/board/src/testing/board-alerts/ 里页面提醒摘要那组测试的文件头
 // （`page-alert-summary` / `page-alert-summary-open` / `page-alert-summary-dismiss`）。
 // 测不了、留给真机核对的项：主屏幕独立窗口里摘要行与状态栏 / 安全区的间距；深浅截图由工人另交对接。
@@ -117,7 +117,7 @@ function statusWordProblems(card: SummaryCard, expected: readonly string[]): rea
   if (card === null) return ["找不到显示着的摘要卡片"];
   const missing = expected.filter((word) => !card.words.some((f) => f.word === word));
   return [
-    ...missing.map((word) => `摘要里没有状态词「${word}」`),
+    ...missing.map((word) => `摘要里没有「${word}」`),
     ...card.words.flatMap((f) => [
       ...(f.lines > 1 ? [`「${f.word}」折成了 ${String(f.lines)} 行`] : []),
       ...(f.noWrap ? [] : [`「${f.word}」没设成不许折行`]),
@@ -126,11 +126,12 @@ function statusWordProblems(card: SummaryCard, expected: readonly string[]): rea
   ];
 }
 
+/** `words`：这一行里必须看得见的字（状态词，或多个时的个数），每处都不折行、不被截掉。 */
 async function expectSummaryLooksRight(page: Page, before: ConversationLayout, words: readonly string[]): Promise<void> {
   await expectConversationKept(page, before);
-  const card = await readSummaryCard(page, REGION, [WAITING, ERROR]);
+  const card = await readSummaryCard(page, REGION, [...new Set([WAITING, ERROR, ...words])]);
   expect(cardProblems(card), "摘要卡片：一行、圆角浅边框、跟看板同配色").toEqual([]);
-  expect(statusWordProblems(card, words), "状态词不折行、不被截掉").toEqual([]);
+  expect(statusWordProblems(card, words), "状态词和个数不折行、不被截掉").toEqual([]);
 }
 
 async function headerSays(page: Page, text: string): Promise<void> {
@@ -167,13 +168,13 @@ async function manyCase(board: SummaryBoard): Promise<void> {
   for (const key of ["w1", "w2", "w3", "e1"] as const) await board.fire(key);
   await expect.poll(async () => (await shownSummary(page).count()) === 1 ? shownSummary(page).innerText() : "", {
     message: "顶部只有一行，屏幕只显示图标加数字 3、1（正在看的对接不算）", ...WAIT,
-  }).toMatch(/(?<!\d)3[\s\S]*(?<!\d)1/u);
+  }).toMatch(/^\s*3\s+1\s*$/u);
   const expectedLabel = `${t("zh-CN", "board.page_alert_summary_lead", { count: 3 })}${WAITING}${t("zh-CN", "board.page_alert_summary_more", { count: 1 })}${ERROR}`;
   expect(await shownSummary(page).getByTestId("page-alert-summary-open").getAttribute("aria-label"), "打开按钮读屏名字保留整句").toBe(expectedLabel);
   const copy = await readRegionCopy(page, REGION);
   expect([NAMES.viewed, ...OTHER_NAMES].filter((name) => copy.includes(name)), "多个时不写 AI 名，不一条一行").toEqual([]);
   expect(await page.getByTestId("page-alert").filter({ visible: true }).count(), "不再给每个 AI 各出一条").toBe(0);
-  await expectSummaryLooksRight(page, before, []);
+  await expectSummaryLooksRight(page, before, ["3", "1"]);
 
   await board.press(shownSummary(page).getByTestId("page-alert-summary-open"));
   if (board.device.touch) {
