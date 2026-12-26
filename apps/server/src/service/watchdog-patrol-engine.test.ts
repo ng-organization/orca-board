@@ -5,10 +5,10 @@ import {
 import { expect, it } from "vitest";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { TreeProcess } from "../adapters/process-cpu-probe.ts";
-import { CLAUDE_TRUST } from "../testing/watchdog-screens-1168-test-fixture.ts";
+import { AGY_QUOTA_BOX, CLAUDE_TRUST } from "../testing/watchdog-screens-1168-test-fixture.ts";
 import type { MachineRuntimeInfo } from "./board-machine-registry.ts";
 import { createWatchdogPatrolState, runWholeMachinePatrol, type WatchdogPushNotice } from "./watchdog-patrol.ts";
-import { createWatchdogSessionEndStore, type WatchdogSessionEndStore } from "./watchdog-session-end.ts";
+import { createWatchdogSessionEndStore, type WatchdogSessionEndPersistence, type WatchdogSessionEndStore } from "./watchdog-session-end.ts";
 
 const MIN = 60_000;
 const NOW = Date.UTC(2026, 11, 26, 10);
@@ -402,4 +402,83 @@ it("整个终端都没了的算被人关掉：自己开的 AI 和它的帮手，
   const { deps, pushes } = makeDeps({ nowMs: NOW });
   await runWholeMachinePatrol(deps, terminals, []);
   expect(pushes.map((push) => push.body)).toEqual([]);
+});
+
+it("整个终端都没了的算被人关掉：上级也没了、查不到归属的帮手，终端以非零退出码结束同样不推", async () => {
+  const gone = { state: "finished", exit_code: 1, reason: "exited", finished_ms: NOW - MIN, status: null } as const;
+  const terminals = [
+    claudeTerminal("t-owner-gone", { ...gone, labels: { "orca.name": "owner-gone" } }),
+    claudeTerminal("t-helper-with-owner", { ...gone, parent: "t-owner-gone", labels: { "orca.name": "helper-with-owner" } }),
+    claudeTerminal("t-helper-lost", { ...gone, parent: "t-deleted", labels: { "orca.name": "helper-lost" } }),
+  ];
+  const { deps, pushes } = makeDeps({ nowMs: NOW });
+  await runWholeMachinePatrol(deps, terminals, []);
+  expect(pushes.map((push) => push.body)).toEqual([]);
+});
+
+const BACK_AT_SHELL: Partial<HerdrTerminal> = { status: null, reported: true, foreground: { pid: 201, name: "zsh", argv: ["-zsh"], cwd: "/work/repo" } };
+
+it("终端还在的意外退出隔一轮再确认：头一轮不推，下一轮还这样才推", async () => {
+  const terminal = claudeTerminal("t-crashed", { ...BACK_AT_SHELL, labels: { "orca.managed": "1", "orca.provider": "claude_code", "orca.name": "claude-crashed" } });
+  const state = createWatchdogPatrolState();
+  const pushes: WatchdogPushNotice[] = [];
+  await runWholeMachinePatrol(makeDeps({ nowMs: NOW, state, pushes }).deps, [terminal], []);
+  expect(pushes).toEqual([]);
+  await runWholeMachinePatrol(makeDeps({ nowMs: NOW + MIN, state, pushes }).deps, [terminal], []);
+  expect(pushes.map((push) => push.agentName)).toEqual(["claude-crashed"]);
+});
+
+it("清空对话后接着干活、中途后台重启过：旧的收尾记录不再算数，再崩照推", async () => {
+  const saved = new Map<string, ReturnType<WatchdogSessionEndPersistence["listAll"]>[number]>();
+  const persistence: WatchdogSessionEndPersistence = {
+    listAll: () => [...saved.values()],
+    upsert: (entry) => { saved.set(entry.terminalKey, entry); },
+    remove: (terminalKey) => { saved.delete(terminalKey); },
+  };
+  const labels = { "orca.managed": "1", "orca.provider": "claude_code", "orca.name": "claude-cleared" };
+  const before = createWatchdogSessionEndStore(persistence);
+  before.record("m1:t-cleared", "clear", NOW - MIN);
+  await runWholeMachinePatrol(makeDeps({ nowMs: NOW, sessionEndStore: before }).deps, [claudeTerminal("t-cleared", { status_ms: NOW, labels })], []);
+
+  const sessionEndStore = createWatchdogSessionEndStore(persistence);
+  const state = createWatchdogPatrolState();
+  const pushes: WatchdogPushNotice[] = [];
+  const crashed = claudeTerminal("t-cleared", { ...BACK_AT_SHELL, status_ms: NOW + MIN, labels });
+  for (const nowMs of [NOW + 2 * MIN, NOW + 3 * MIN]) await runWholeMachinePatrol(makeDeps({ nowMs, state, pushes, sessionEndStore }).deps, [crashed], []);
+  expect(pushes.map((push) => push.agentName)).toEqual(["claude-cleared"]);
+});
+
+it("标签写明不是 Claude 的 AI 退回 shell：没有收尾钩子、分不开，不推意外退出", async () => {
+  const terminals = ["antigravity", "codex"].map((provider) =>
+    claudeTerminal(`t-${provider}`, { ...BACK_AT_SHELL, argv: ["-zsh"], labels: { "orca.managed": "1", "orca.provider": provider, "orca.name": provider } }));
+  const state = createWatchdogPatrolState();
+  const pushes: WatchdogPushNotice[] = [];
+  for (const nowMs of [NOW, NOW + MIN]) await runWholeMachinePatrol(makeDeps({ nowMs, state, pushes }).deps, terminals, []);
+  expect(pushes.map((push) => push.agentName)).toEqual([]);
+});
+
+it("第 134 条：产品帮手停在信任框、额度框上，先叫上级，满 5 分钟才推手机一次", async () => {
+  const roster: WorkGroupRosterDoc = {
+    groupId: "wg-1965-boxes1", projectId: ProjectIdSchema.parse("repo:0123456789abcdef"), issueNumber: 1965, issueQueue: [1965], completedIssues: [],
+    leadTerminalId: "t-lead", configVersion: "a".repeat(64), createdAt: iso(NOW - 60 * MIN),
+    members: [], worktrees: [], scratchDirs: [], pendingCleanupDirs: [], isolatedSessions: [],
+  };
+  const terminals = [
+    claudeTerminal("t-lead", { status_ms: NOW, labels: { "orca.name": "lead-boxes" } }),
+    claudeTerminal("t-trust", { parent: "t-lead", status_ms: NOW, labels: { "orca.name": "helper-trust" } }),
+    claudeTerminal("t-quota", { parent: "t-lead", argv: ["agy"], status: { state: "working", app: "agy" }, status_ms: NOW, labels: { "orca.name": "helper-quota" } }),
+  ];
+  const state = createWatchdogPatrolState();
+  const pushes: WatchdogPushNotice[] = [];
+  const sent: { readonly terminal: string; readonly text: string }[] = [];
+  const pushedAfter = async (minutes: number): Promise<readonly (string | undefined)[]> => {
+    const screens = { "t-trust": CLAUDE_TRUST, "t-quota": AGY_QUOTA_BOX };
+    await runWholeMachinePatrol(makeDeps({ nowMs: NOW + minutes * MIN, state, pushes, sent, screens }).deps, terminals, [roster]);
+    return pushes.map((push) => push.agentName);
+  };
+  expect(await pushedAfter(0)).toEqual([]);
+  expect(sent.map((message) => message.terminal)).toEqual(["t-lead", "t-lead"]);
+  expect(await pushedAfter(4)).toEqual([]);
+  expect(await pushedAfter(5)).toEqual(["helper-trust", "helper-quota"]);
+  expect(await pushedAfter(6)).toHaveLength(2);
 });
