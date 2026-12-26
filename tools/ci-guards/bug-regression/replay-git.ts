@@ -52,32 +52,111 @@ function directoriesOf(files: readonly string[]): ReadonlySet<string> {
   return dirs;
 }
 
-function readBlobs(cwd: string, sha: string, paths: readonly string[]): Promise<readonly SourceText[]> {
-  if (paths.length === 0) return Promise.resolve([]);
+export interface BatchBlobRequest {
+  readonly oid: string;
+  readonly path: string;
+}
+
+/** 从 `git ls-tree -r -z` 输出解析 `文件路径 -> blob 对象号`，按 NUL 分隔以兼容含换行、制表符的路径。 */
+export function parseTreeBlobs(output: Buffer): ReadonlyMap<string, string> {
+  const blobs = new Map<string, string>();
+  for (const entry of nulList(output)) {
+    const tabIndex = entry.indexOf("\t");
+    if (tabIndex === -1) continue;
+    const meta = entry.slice(0, tabIndex).split(" ");
+    const type = meta[1];
+    const oid = meta[2];
+    if (type !== "blob" || oid === undefined || oid.length === 0) continue;
+    blobs.set(entry.slice(tabIndex + 1), oid);
+  }
+  return blobs;
+}
+
+/** 解析 `git cat-file --batch` 输出并按请求对象号校验，避免缺失对象或长度异常造成后续文件错位。 */
+export function parseCatFileBatch(params: {
+  readonly output: Buffer;
+  readonly sha: string;
+  readonly requests: readonly BatchBlobRequest[];
+}): ReadonlyMap<string, string> {
+  const contents = new Map<string, string>();
+  let offset = 0;
+  for (const request of params.requests) {
+    const headerEnd = params.output.indexOf(0x0a, offset);
+    if (headerEnd === -1) {
+      throw new Error(`无法从 ${params.sha} 读取 ${request.path}`);
+    }
+    const header = params.output.subarray(offset, headerEnd).toString("utf8");
+    const parts = header.split(" ");
+    const [actualOid, type, sizeText] = parts;
+    if (
+      parts.length !== 3 ||
+      actualOid !== request.oid ||
+      type !== "blob" ||
+      sizeText === undefined ||
+      !/^\d+$/u.test(sizeText)
+    ) {
+      throw new Error(`无法从 ${params.sha} 读取 ${request.path}`);
+    }
+    const size = Number(sizeText);
+    const contentStart = headerEnd + 1;
+    const contentEnd = contentStart + size;
+    if (!Number.isSafeInteger(size) || contentEnd > params.output.length || params.output[contentEnd] !== 0x0a) {
+      throw new Error(`无法从 ${params.sha} 读取 ${request.path}`);
+    }
+    contents.set(request.oid, params.output.subarray(contentStart, contentEnd).toString("utf8"));
+    offset = contentEnd + 1;
+  }
+  return contents;
+}
+
+function runCatFileBatch(cwd: string, input: string): Promise<Buffer> {
   return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn("git", ["cat-file", "--batch"], { cwd, stdio: ["pipe", "pipe", "inherit"] });
-    const chunks: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    const child = spawn("git", ["cat-file", "--batch"], { cwd, stdio: ["pipe", "pipe", "pipe"] });
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+    child.stdin.on("error", (err: NodeJS.ErrnoException) => {
+      // git 提前退出时写管道会触发 EPIPE/ECONNRESET，真正的失败原因留给 close 回调按退出码与 stderr 报。
+      if (err.code !== "EPIPE" && err.code !== "ECONNRESET") rejectPromise(err);
+    });
     child.on("error", rejectPromise);
     child.on("close", (code) => {
       if (code !== 0) {
-        rejectPromise(new Error(`git cat-file 退出码 ${String(code)}`));
+        const stderrText = Buffer.concat(stderrChunks).toString("utf8").trim();
+        const suffix = stderrText.length > 0 ? `：${stderrText}` : "";
+        rejectPromise(new Error(`git cat-file 退出码 ${String(code)}${suffix}`));
         return;
       }
-      const output = Buffer.concat(chunks);
-      let offset = 0;
-      resolvePromise(
-        paths.map((path) => {
-          const headerEnd = output.indexOf("\n", offset);
-          const size = Number(output.subarray(offset, headerEnd).toString("utf8").split(" ")[2]);
-          if (!Number.isInteger(size)) throw new Error(`无法从 ${sha} 读取 ${path}`);
-          const text = output.subarray(headerEnd + 1, headerEnd + 1 + size).toString("utf8");
-          offset = headerEnd + size + 2;
-          return { path, text };
-        }),
-      );
+      resolvePromise(Buffer.concat(stdoutChunks));
     });
-    child.stdin.end(paths.map((path) => `${sha}:${path}\n`).join(""));
+    child.stdin.end(input);
+  });
+}
+
+async function readBlobs(cwd: string, sha: string, paths: readonly string[]): Promise<readonly SourceText[]> {
+  if (paths.length === 0) return [];
+  // 先用 ls-tree -z 换成纯十六进制对象号再喂给 cat-file --batch，兼容老版本 Git 且路径里的换行不会拆行。
+  const blobMap = parseTreeBlobs(await runCommandBuffer("git", ["ls-tree", "-r", "-z", "--full-tree", sha], cwd));
+  const requests: BatchBlobRequest[] = [];
+  const seenOids = new Set<string>();
+  const pathOids: string[] = [];
+  for (const path of paths) {
+    const oid = blobMap.get(path);
+    if (oid === undefined) throw new Error(`无法从 ${sha} 读取 ${path}`);
+    pathOids.push(oid);
+    if (!seenOids.has(oid)) {
+      seenOids.add(oid);
+      requests.push({ oid, path });
+    }
+  }
+  const output = await runCatFileBatch(cwd, requests.map((req) => `${req.oid}\n`).join(""));
+  const contents = parseCatFileBatch({ output, sha, requests });
+  return paths.map((path, index) => {
+    const oid = pathOids[index];
+    const text = oid === undefined ? undefined : contents.get(oid);
+    if (text === undefined) throw new Error(`无法从 ${sha} 读取 ${path}`);
+    return { path, text };
   });
 }
 
