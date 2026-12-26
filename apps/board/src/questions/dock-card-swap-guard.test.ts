@@ -318,6 +318,24 @@ describe("useDockCardSwapGuard（受控双帧与单调时钟）", () => {
     expect(pressPointerAndClick(button, env.nowMs, onAction).blocked).toBe(false);
   });
 
+  it("按下的时刻在画出来以前或画出来 500ms 以内、排队到 500ms 以后才处理的点击不算，按下的时刻满 500ms 的才算", () => {
+    const onAction = vi.fn<() => void>();
+    const cardA = makeApprovalQuestion(AGENT_ONE, "q:queued_a", "pnpm queued-a");
+    const cardB = makeApprovalQuestion(AGENT_ONE, "q:queued_b", "pnpm queued-b");
+
+    const { rerender } = renderGuard(AGENT_ONE, cardA, onAction);
+    const button = screen.getByTestId("guard-action");
+
+    rerender(createElement(GuardHarness, { agentId: AGENT_ONE, question: cardB, onAction }));
+    env.nowMs = 2_000;
+    env.flushTwoFrameWaves();
+
+    env.nowMs = 2_900;
+    expect(pressPointerAndClick(button, 1_900, onAction).blocked).toBe(true);
+    expect(pressPointerAndClick(button, 2_100, onAction).blocked).toBe(true);
+    expect(pressPointerAndClick(button, 2_700, onAction).blocked).toBe(false);
+  });
+
   it("画出来以前按回车或空格（detail: 0 虚拟点击）照常生效，不被拦截", () => {
     const onAction = vi.fn<() => void>();
     const cardA = makeApprovalQuestion(AGENT_ONE, "q:kbd_a", "pnpm kbd-a");

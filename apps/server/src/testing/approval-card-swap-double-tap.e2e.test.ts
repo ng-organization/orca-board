@@ -704,4 +704,40 @@ describe("第 7 条（受控时序，永远成立的话）：底部问题卡无�
       });
     },
   );
+
+  it.each(["看见新卡以后", "手指按下以前"] as const)(
+    "量得准（approval / phone）：测试自己在%s耽搁了 700ms，量出来的间隔要把这 700ms 算进去，不许报成没耽搁",
+    async (stalledAt) => {
+      await withQueuedCardPair("phone", "approval", async (ctx) => {
+        const stall = async (): Promise<void> => {
+          await waitPastReadPause(ctx.page, await ctx.page.evaluate(() => performance.now()), 700);
+        };
+        const freshCardMarker = ctx.dock.getByText(ctx.freshMark).first();
+        if (stalledAt === "看见新卡以后") {
+          const waitFor = freshCardMarker.waitFor.bind(freshCardMarker);
+          vi.spyOn(freshCardMarker, "waitFor").mockImplementation(async (options) => {
+            await waitFor(options);
+            await stall();
+          });
+        } else {
+          const { touchscreen } = ctx.page;
+          const tap = touchscreen.tap.bind(touchscreen);
+          let taps = 0;
+          vi.spyOn(touchscreen, "tap").mockImplementation(async (x, y) => {
+            taps += 1;
+            if (taps > 1) await stall();
+            await tap(x, y);
+          });
+        }
+        const swap = await doublePressAcrossCardSwap({
+          page: ctx.page,
+          device: "phone",
+          firstButton: ctx.button,
+          freshCardMarker,
+          freshButton: ctx.button,
+        });
+        expect(swap.secondPressedAtMs - swap.freshCardPaintedAtMs, formatSwapTiming(swap)).toBeGreaterThanOrEqual(600);
+      });
+    },
+  );
 });
