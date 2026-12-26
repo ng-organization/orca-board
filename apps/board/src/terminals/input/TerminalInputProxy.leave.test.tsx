@@ -11,6 +11,7 @@ import {
   type TerminalScreenStreamEvent,
 } from "@orca-board/contract";
 import { t } from "@orca-board/i18n";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState, type ReactElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -41,6 +42,14 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
+
+async function flushMicrotasks(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
 
 function createProjectsFixture(): {
   readonly projects: readonly ProjectGroup[];
@@ -367,9 +376,7 @@ async function runDelayedLeaveCase(params: {
       onSwitchStarted={onSwitchStarted}
     />,
   );
-  await act(async () => {
-    await Promise.resolve();
-  });
+  await flushMicrotasks();
 
   holdCompositionAfterBlur(getProxyTextarea(), params.draft);
   expect(sent).toEqual([]);
@@ -407,9 +414,7 @@ async function mountStandaloneTerminalForHold(text: string): Promise<{
       onVersionMismatch={vi.fn()}
     />,
   );
-  await act(async () => {
-    await Promise.resolve();
-  });
+  await flushMicrotasks();
 
   const proxy = getProxyTextarea();
   holdCompositionAfterBlur(proxy, text);
@@ -447,33 +452,34 @@ it("discards held composition immediately when clicking back from manual termina
   vi.useFakeTimers();
   const sent: string[] = [];
   const { agentA } = createProjectsFixture();
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
 
   render(
-    <ConversationView
-      locale="zh-CN"
-      apiBundle={createStubApiBundle()}
-      conversationStreamAdapter={createQuietConversationAdapter()}
-      terminalScreenStreamAdapter={createRecordingTerminalAdapter(sent)}
-      questionsController={createStubQuestionsController()}
-      quotesController={createStubQuotesController()}
-      referenceNowMs={NOW_MS}
-      agentId={agentA.id}
-      agent={agentA}
-      projectName="orca-board"
-      onBack={vi.fn()}
-      onUnauthorized={vi.fn()}
-      onVersionMismatch={vi.fn()}
-    />,
+    <QueryClientProvider client={queryClient}>
+      <ConversationView
+        locale="zh-CN"
+        apiBundle={createStubApiBundle()}
+        conversationStreamAdapter={createQuietConversationAdapter()}
+        terminalScreenStreamAdapter={createRecordingTerminalAdapter(sent)}
+        questionsController={createStubQuestionsController()}
+        quotesController={createStubQuotesController()}
+        referenceNowMs={NOW_MS}
+        agentId={agentA.id}
+        agent={agentA}
+        projectName="orca-board"
+        onBack={vi.fn()}
+        onUnauthorized={vi.fn()}
+        onVersionMismatch={vi.fn()}
+      />
+    </QueryClientProvider>,
   );
-  await act(async () => {
-    await Promise.resolve();
-  });
+  await flushMicrotasks();
 
   fireEvent.click(screen.getByTestId("conversation-menu-trigger"));
   fireEvent.click(screen.getByTestId("conversation-menu-terminal"));
-  await act(async () => {
-    await Promise.resolve();
-  });
+  await flushMicrotasks();
 
   holdCompositionAfterBlur(getProxyTextarea(), "draft-back");
   expect(sent).toEqual([]);
@@ -493,6 +499,7 @@ it("sends held composition when blurring and refocusing without leaving terminal
   act(() => {
     proxy.focus();
   });
+  await flushMicrotasks();
   expect(sent).toEqual(["stay-back"]);
 
   act(() => {
@@ -511,6 +518,8 @@ it("sends held composition before key-bar button input in exact order without le
   fireEvent.mouseUp(enterBtn);
   fireEvent.click(enterBtn);
 
+  // terminal-input-queue drains one batch per promise turn, so "\r" is sent after "key-bar" settles.
+  await flushMicrotasks();
   expect(sent).toEqual(["key-bar", "\r"]);
 
   act(() => {
