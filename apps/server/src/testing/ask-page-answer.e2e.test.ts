@@ -119,6 +119,7 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
         await viewAllZero.waitFor({ state: "visible", ...WAIT });
         await press(viewAllZero, IPHONE_DEVICE);
         await page.getByRole("heading", { name: /等你定|Waiting on you/u }).filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
+        await page.getByText("暂无等你定的事").filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
         expect(await page.getByTestId("ask-card-delivered").count(), "离开这页再回来应已收走").toBe(0);
       }, { installClock: true });
     });
@@ -300,6 +301,7 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
         await page.reload();
         await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"], [data-testid="board-empty"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
         await openAskPageFromOverview(page, IPHONE_DEVICE, press, entryFallbackName);
+        await page.getByRole("alert").filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
         expect(await page.getByText("暂无等你定的事").count(), "unreadable 不为空时不许写暂无").toBe(0);
         expect(await page.getByRole("alert").count()).toBeGreaterThan(0);
 
@@ -307,6 +309,7 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
         await page.reload();
         await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"], [data-testid="board-empty"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
         await openAskPageFromOverview(page, IPHONE_DEVICE, press, entryFallbackName);
+        await page.getByRole("alert").filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
         expect(await page.getByText("暂无等你定的事").count()).toBe(0);
       });
     }, { approvalCount: 2 });
@@ -317,6 +320,7 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
     await withAskPageBoard([item], async ({ withPage, press }) => {
       await withPage(IPHONE_DEVICE, async (page) => {
         await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(1));
+        await page.getByTestId("ask-card").filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
         for (const forbidden of [/延后|Snooze/u, /已处理|Handled/u, /更改|Change/u, /一键全答|Answer all/u]) {
           expect(await page.getByRole("button", { name: forbidden }).count(), `不应存在按钮 ${String(forbidden)}`).toBe(0);
         }
