@@ -327,11 +327,10 @@ it("retries recording the waiting task once after a transient write failure and 
   attempts = 0;
   failLeft = 100;
   const failed = await service.mergeWorkGroup(OWNER, { groupId, pr: 43, wait: false });
-  expect(failed.ok).toBe(false);
   expect(attempts).toBeGreaterThanOrEqual(2);
-  if (!failed.ok) {
-    expect(failed.code).toBe("BACKEND_UNAVAILABLE");
-    expect(failed.message).toContain("already in the merge queue");
-    expect(failed.message).toContain("not being watched");
-  }
+  expect(failed).toMatchObject({
+    ok: false,
+    code: "BACKEND_UNAVAILABLE",
+    message: expect.stringMatching(/already in the merge queue[\s\S]*not being watched/u),
+  });
 });
