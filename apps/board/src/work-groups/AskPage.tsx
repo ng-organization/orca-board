@@ -113,6 +113,7 @@ export function AskPage(props: AskPageProps): ReactElement {
   };
 
   const handleUndo = (item: AskItemView): void => {
+    guardUntilRef.current = 0;
     setActionFailed(false);
     onUndo({ groupId: item.groupId, entryId: item.entryId })
       .catch((error: unknown) => { handleActionFailure("undo", item.entryId, error); });
