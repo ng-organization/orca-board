@@ -24,6 +24,10 @@ describe("验收临时目录：排队轮到时现判", () => {
   it.each<Case>([
     { when: "这张单又排进了队", change: (world, scratch) => { world.patch({ issueQueue: [90], completedIssues: [90], scratchDirs: [{ machineCode: "m1", path: scratch, repoPath: world.repoPath, issueNumber: 90 }] }); } },
     { when: "登记撤掉了", change: (world) => { world.patch({ completedIssues: [90] }); } },
+    { when: "另一个组的组文档读不出来了", change: (world) => {
+      world.core.writeDocDirect("owg-index", { groups: [GROUP_ID, "wg-102-abc002"] });
+      world.core.writeDocDirect("owg-wg-102-abc002", { broken: true });
+    } },
     { when: "进了活终端", change: (world, scratch) => world.core.addTerminal("m1:t9", {}, scratch) },
     { when: "里面登记了一个工作目录", change: (world, scratch) => {
       world.patch({
