@@ -278,66 +278,7 @@ type FieldsRequiredOffsetResult =
   | { readonly kind: "unmeasurable" }
   | { readonly kind: "measured"; readonly requiredOffsetPx: number };
 
-function expandToLineBoxBottom(top: number, bottom: number, lineHeight: number): number {
-  const glyphHeight = Math.max(0, bottom - top);
-  return bottom + Math.max(0, (lineHeight - glyphHeight) / 2);
-}
-
-function countNodeVisualLinesUntil(
-  doc: Document,
-  node: Node,
-  startCount: number,
-  targetLines: number,
-  lineHeight: number,
-): { readonly counted: number; readonly targetBottom: number | null; readonly sawRect: boolean } {
-  if (typeof doc.createRange !== "function") {
-    return { counted: startCount, targetBottom: null, sawRect: false };
-  }
-  const range = doc.createRange();
-  range.selectNodeContents(node);
-  const rects = range.getClientRects();
-  let counted = startCount;
-  let curLineTop = Number.POSITIVE_INFINITY;
-  let curLineBottom = Number.NEGATIVE_INFINITY;
-  let sawRect = false;
-
-  for (const rect of rects) {
-    if (rect.height <= 0) continue;
-    sawRect = true;
-    if (curLineBottom === Number.NEGATIVE_INFINITY || rect.top >= curLineBottom - 1) {
-      counted += 1;
-      curLineTop = rect.top;
-      curLineBottom = rect.bottom;
-      if (counted >= targetLines) {
-        return {
-          counted,
-          targetBottom: expandToLineBoxBottom(curLineTop, curLineBottom, lineHeight),
-          sawRect: true,
-        };
-      }
-    } else {
-      curLineTop = Math.min(curLineTop, rect.top);
-      curLineBottom = Math.max(curLineBottom, rect.bottom);
-    }
-  }
-  return { counted, targetBottom: null, sawRect };
-}
-
-function readEmptyLineBottom(doc: Document, span: Element, lineHeight: number): number | null {
-  const spanRect = span.getBoundingClientRect();
-  if (spanRect.height > 0) return expandToLineBoxBottom(spanRect.top, spanRect.bottom, lineHeight);
-  if (typeof doc.createRange !== "function") return null;
-  const range = doc.createRange();
-  range.setStart(span, 0);
-  range.collapse(true);
-  for (const rect of range.getClientRects()) {
-    if (rect.height > 0) return expandToLineBoxBottom(rect.top, rect.bottom, lineHeight);
-  }
-  return null;
-}
-
 function measureValueLinesUntil(
-  doc: Document,
   valueEl: Element,
   startCount: number,
   targetLines: number,
@@ -352,43 +293,13 @@ function measureValueLinesUntil(
   }
 
   const lineHeight = readLineHeightPx(valueEl);
-  const lineSpans = [...valueEl.children].filter((child) => child.tagName === "SPAN");
-  if (lineSpans.length === 0) {
-    const res = countNodeVisualLinesUntil(doc, valueEl, startCount, targetLines, lineHeight);
-    return {
-      counted: res.counted,
-      targetBottom: res.targetBottom,
-      uncountable: !res.sawRect,
-    };
+  const rect = valueEl.getBoundingClientRect();
+  if (!Number.isFinite(rect.height) || rect.height <= 0) {
+    return { counted: startCount, targetBottom: null, uncountable: true };
   }
-
-  let counted = startCount;
-  const hasNewline = text.includes("\n");
-  const lastSpanIdx = lineSpans.length - 1;
-  for (const [idx, span] of lineSpans.entries()) {
-    const spanText = span.textContent;
-    if (spanText.length === 0) {
-      if (!hasNewline || idx === lastSpanIdx) continue;
-      counted += 1;
-      if (counted >= targetLines) {
-        return {
-          counted,
-          targetBottom: readEmptyLineBottom(doc, span, lineHeight),
-          uncountable: false,
-        };
-      }
-      continue;
-    }
-    const res = countNodeVisualLinesUntil(doc, span, counted, targetLines, lineHeight);
-    if (!res.sawRect) {
-      return { counted, targetBottom: null, uncountable: true };
-    }
-    counted = res.counted;
-    if (res.targetBottom !== null) {
-      return { counted, targetBottom: res.targetBottom, uncountable: false };
-    }
-  }
-  return { counted, targetBottom: null, uncountable: false };
+  const counted = startCount + Math.round(rect.height / lineHeight);
+  if (counted < targetLines) return { counted, targetBottom: null, uncountable: false };
+  return { counted, targetBottom: rect.top + (targetLines - startCount) * lineHeight, uncountable: false };
 }
 
 function findFieldsBoxBodyFields(boxEl: HTMLElement): readonly HTMLElement[] | null {
@@ -404,7 +315,6 @@ function toMeasuredOffsetResult(offset: number): FieldsRequiredOffsetResult {
 }
 
 function scanFieldsTargetBottom(
-  doc: Document,
   bodyFieldEls: readonly HTMLElement[],
 ): { readonly kind: "ok"; readonly targetBottom: number | null } | { readonly kind: "unmeasurable" } {
   let counted = 0;
@@ -414,7 +324,7 @@ function scanFieldsTargetBottom(
     const valueEl = fieldEl.querySelector("[data-field-value='true']");
     if (valueEl === null) return { kind: "unmeasurable" };
     if (uncountable || targetBottom !== null) continue;
-    const res = measureValueLinesUntil(doc, valueEl, counted, REQUIRED_BODY_LINES);
+    const res = measureValueLinesUntil(valueEl, counted, REQUIRED_BODY_LINES);
     if (res.uncountable) {
       uncountable = true;
       continue;
@@ -435,15 +345,14 @@ function computeFieldsRequiredContentHeight(boxEl: HTMLElement): FieldsRequiredO
   const lastField = bodyFieldEls.at(-1);
   if (lastField === undefined) return { kind: "not_applicable" };
 
-  const doc = boxEl.ownerDocument;
-  const win = doc.defaultView;
+  const win = boxEl.ownerDocument.defaultView;
   const boxSt = win !== null ? win.getComputedStyle(boxEl) : null;
   const borderTop = boxSt !== null ? parseCssPx(boxSt.borderTopWidth) : 0;
   const padTop = boxSt !== null ? parseCssPx(boxSt.paddingTop) : 0;
   const boxContentTopRaw = boxEl.getBoundingClientRect().top + borderTop + padTop;
   const scrollTop = boxEl.scrollTop;
 
-  const scan = scanFieldsTargetBottom(doc, bodyFieldEls);
+  const scan = scanFieldsTargetBottom(bodyFieldEls);
   if (scan.kind === "unmeasurable") return { kind: "unmeasurable" };
   const bottom = scan.targetBottom ?? lastField.getBoundingClientRect().bottom;
   return toMeasuredOffsetResult(bottom + scrollTop - boxContentTopRaw);
