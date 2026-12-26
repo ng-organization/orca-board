@@ -24,6 +24,8 @@ it.each([
   "(cd /tmp/claude/-home-zed7)",
   "ls /tmp/claude/-home-zed7|cat",
   "ls /tmp/claude/{-home-zed7,b}",
+  "ls -d /tmp/claude/-home-zed7*",
+  "ls /tmp/claude/-home-zed7.jsonl",
 ])("批准卡：拼成目录名的写法后面接标点时判只读：%s", (command) => {
   expect(readBox("cd /tmp/claude/-home-other9; ls", [DEFAULT_DESCRIPTION]).ok).toBe(true);
   expect(readBox(command, [DEFAULT_DESCRIPTION])).toEqual({ ok: false, reason: "home-path" });
@@ -45,4 +47,9 @@ it("批准卡：拼成目录名的写法大小写不同也判只读", () => {
     ok: false,
     reason: "home-path",
   });
+});
+
+it("批准卡：别人的主目录前面是 .../../ 时照旧判只读", () => {
+  expect(readBox("cat .../../opt/other9/a", [DEFAULT_DESCRIPTION]).ok).toBe(true);
+  expect(readBox("cat .../../home/other9/a", [DEFAULT_DESCRIPTION])).toEqual({ ok: false, reason: "home-path" });
 });
