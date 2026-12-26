@@ -53,7 +53,7 @@ check_blocked_prefix_cmd() {
   fi
   case "$cmd" in
     remote-*|merge-*)
-      if ! is_in_list "git-${cmd}" "$_exec_names"; then
+      if ! is_in_list "$cmd" "$_builtins" && ! is_in_list "git-${cmd}" "$_exec_names"; then
         echo "已拦下 git 子命令：${cmd}" >&2
         exit 1
       fi
