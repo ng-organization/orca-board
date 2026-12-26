@@ -118,7 +118,7 @@ async function readSingleCommitMetadata(
 ): Promise<{ readonly ok: true; readonly meta: CommitMetadata } | GitRangeExtractFailure> {
   const res = await captureReadOnlyGitText(
     ctx.gitBin,
-    ["log", "-n", "1", "--format=%P%x00%an%x00%ae%x00%cn%x00%ce%x00%B", sha],
+    ["log", "-n", "1", "--no-show-signature", "--format=%P%x00%an%x00%ae%x00%cn%x00%ce%x00%B", sha],
     ctx.cwd,
     ctx.env,
   );
@@ -171,6 +171,7 @@ async function readCommitMetadataBatch(
       "-z",
       "--no-walk=unsorted",
       "--stdin",
+      "--no-show-signature",
       "--format=%H%x00%P%x00%an%x00%ae%x00%cn%x00%ce%x00%B",
     ],
     ctx.cwd,
@@ -232,7 +233,7 @@ async function extractChangedFilesBatch(
   if (shas.length === 0) return { ok: true, byCommit: new Map() };
   const diffTree = await captureReadOnlyGitBuffer(
     ctx.gitBin,
-    ["diff-tree", "-r", "--root", "-m", "-M", "-z", "--no-abbrev", "--stdin"],
+    ["diff-tree", "-r", "--root", "-m", "-M", "-z", "--no-abbrev", "--always", "--stdin"],
     ctx.cwd,
     ctx.env,
     { stdin: `${shas.join("\n")}\n` },
@@ -244,7 +245,18 @@ async function extractChangedFilesBatch(
       message: formatGitFailure("git diff-tree --stdin", diffTree.exitCode, diffTree.stderr),
     };
   }
-  return parseBatchDiffTreeZ(diffTree.stdout.toString("utf8"), new Set(shas));
+  const parsed = parseBatchDiffTreeZ(diffTree.stdout.toString("utf8"), new Set(shas));
+  if (!parsed.ok) return parsed;
+  for (const sha of shas) {
+    if (!parsed.byCommit.has(sha)) {
+      return {
+        ok: false,
+        code: "git_error",
+        message: `git diff-tree --stdin missing output for commit ${sha.slice(0, 8)}`,
+      };
+    }
+  }
+  return parsed;
 }
 
 function collectUniqueReadableBlobShas(
