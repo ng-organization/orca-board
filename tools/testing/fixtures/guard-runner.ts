@@ -16,7 +16,7 @@ interface TrackedChild {
   readonly cwd: string;
   readonly home: string | undefined;
   readonly exited: Promise<void>;
-  isExited: boolean;
+  readonly isExited: () => boolean;
 }
 
 const activeChildren = new Set<TrackedChild>();
@@ -38,24 +38,29 @@ function signalProcess(pid: number, signal: NodeJS.Signals): void {
   }
 }
 
-async function waitForExit(entry: TrackedChild, timeoutMs: number): Promise<void> {
-  if (entry.isExited) return;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<void>((resolveTimer) => {
-    timer = setTimeout(resolveTimer, timeoutMs);
+async function waitForExit(entry: TrackedChild, timeoutMs: number): Promise<boolean> {
+  if (entry.isExited()) return true;
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  let onAbort: (() => void) | undefined;
+  const timeout = new Promise<boolean>((resolveTimer) => {
+    onAbort = (): void => {
+      resolveTimer(false);
+    };
+    timeoutSignal.addEventListener("abort", onAbort, { once: true });
   });
   try {
-    await Promise.race([entry.exited, timeout]);
+    return await Promise.race([entry.exited.then(() => true), timeout]);
   } finally {
-    if (timer !== undefined) clearTimeout(timer);
+    if (onAbort !== undefined) {
+      timeoutSignal.removeEventListener("abort", onAbort);
+    }
   }
 }
 
 async function stopTrackedChild(entry: TrackedChild): Promise<void> {
-  if (entry.isExited) return;
+  if (entry.isExited()) return;
   signalProcess(entry.pid, "SIGTERM");
-  await waitForExit(entry, SIGTERM_GRACE_MS);
-  if (entry.isExited) return;
+  if (await waitForExit(entry, SIGTERM_GRACE_MS)) return;
   signalProcess(entry.pid, "SIGKILL");
   await waitForExit(entry, SIGTERM_GRACE_MS);
 }
@@ -181,6 +186,7 @@ export function spawnCommand(params: {
       stdio: [params.stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
     });
     let resolveExited: (() => void) | undefined;
+    let exitedFlag = false;
     const tracked: TrackedChild | undefined =
       child.pid !== undefined
         ? {
@@ -190,15 +196,15 @@ export function spawnCommand(params: {
             exited: new Promise<void>((done) => {
               resolveExited = done;
             }),
-            isExited: false,
+            isExited: () => exitedFlag,
           }
         : undefined;
     if (tracked !== undefined) {
       activeChildren.add(tracked);
     }
     const markExited = (): void => {
-      if (tracked !== undefined && !tracked.isExited) {
-        tracked.isExited = true;
+      if (tracked !== undefined && !exitedFlag) {
+        exitedFlag = true;
         activeChildren.delete(tracked);
         resolveExited?.();
       }
