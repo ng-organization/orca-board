@@ -615,7 +615,7 @@ const LONG_BADGES = [
 async function measureBadge(page: Page, spot: keyof typeof BARS) {
   await page.locator(`${BARS[spot]} [data-testid="overview-waiting-badge"]`).filter({ visible: true }).waitFor({ state: "visible" });
   await settleMotion(page);
-  return z.object({ iconCovered: z.number(), coversLabel: z.boolean(), neighbours: z.array(z.string()), outsideBar: z.boolean() }).parse(await page.evaluate(`((selector) => {
+  return z.object({ iconCovered: z.number(), coversLabel: z.boolean(), neighbours: z.array(z.string()), outsideBar: z.boolean(), astray: z.boolean() }).parse(await page.evaluate(`((selector) => {
     const nav = [...document.querySelectorAll(selector)].find((el) => el.checkVisibility());
     const badge = nav.querySelector('[data-testid="overview-waiting-badge"]');
     const button = badge.closest("button");
@@ -629,6 +629,7 @@ async function measureBadge(page: Page, spot: keyof typeof BARS) {
         .filter((other) => area(other.querySelector("svg").getBoundingClientRect()) > 1 || area(other.querySelector("span").getBoundingClientRect()) > 1)
         .map((other) => other.dataset.testid),
       outsideBar: b.left < nav.getBoundingClientRect().left - 0.5 || b.right > nav.getBoundingClientRect().right + 0.5,
+      astray: b.left + b.width / 2 < button.getBoundingClientRect().left + 8 || b.left + b.width / 2 > button.getBoundingClientRect().right - 8,
     };
   })(${JSON.stringify(BARS[spot])})`));
 }
@@ -656,12 +657,14 @@ async function badgeProblems(page: Page, spot: keyof typeof BARS, what: string):
   const problems: string[] = [];
   for (const width of PHONE_WIDTHS) {
     await page.setViewportSize({ width, height: PHONE.height });
-    const { iconCovered, coversLabel, neighbours, outsideBar } = await measureBadge(page, spot);
+    const { iconCovered, coversLabel, neighbours, outsideBar, astray } = await measureBadge(page, spot);
     const where = `${what} ${String(width)} ${spot}`;
     if (iconCovered > 0.25) problems.push(`${where}：角标盖掉了图标的 ${String(Math.round(iconCovered * 100))}%`);
     if (coversLabel) problems.push(`${where}：角标压到字`);
     if (neighbours.length > 0) problems.push(`${where}：角标压到旁边的 ${neighbours.join("、")}`);
     if (outsideBar) problems.push(`${where}：角标伸出底栏`);
+    // 件数得落在「总览」这个按钮上头：飘在两个按钮中间，看不出是谁的。
+    if (astray) problems.push(`${where}：角标不在「总览」按钮上头`);
     // 角标把别的按钮挤窄时，字会挤出自己的按钮、跟旁边的字叠在一起：四个按钮整排再量一遍。
     expectFourButtonsFit(await measureFourButtonBar(page, spot), where);
   }
