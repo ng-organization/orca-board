@@ -1,7 +1,8 @@
 import { LOCAL_MACHINE_CODE, type AgentId, type MachineCode } from "@orca-board/contract";
 import type { LocatedSession } from "../adapters/conversation-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
-import { isRemoteReadTimeout } from "../adapters/remote-file-tail-batch.ts";
+import { isRemoteReadTimeout, type FileFingerprint } from "../adapters/remote-file-tail-batch.ts";
+import { REMOTE_TURN_STARTER_BATCH_SIZE } from "../adapters/remote-turn-starter-batch.ts";
 import type { ActivityThrottler } from "./activity-throttler.ts";
 import type { BackgroundWaitTracker } from "./background-wait-tracker.ts";
 import {
@@ -42,6 +43,7 @@ interface AgentReads {
   failedInARow: number;
   /** Which lookup this was, counting up; 0 when never looked up. */
   lookedUpAs: number;
+  starterAskedAs: number;
   /** From the store, used while the remote lookup is temporarily unavailable. */
   fallbackSession: LocatedSession | null;
 }
@@ -68,6 +70,7 @@ export class BoardConversationRounds {
   private readonly readsByAgent = new Map<AgentId, AgentReads>();
   private readonly busyLanes = new Set<string>();
   private lookupCount = 0;
+  private starterAskCount = 0;
   private stopped = false;
 
   constructor(options: BoardConversationActivityProbeOptions, tracker: BoardActivityTracker) {
@@ -116,7 +119,7 @@ export class BoardConversationRounds {
   private readsOf(target: ConversationActivityTarget): AgentReads {
     const existing = this.readsByAgent.get(target.agentId);
     if (existing !== undefined) return existing;
-    const created: AgentReads = { lastActivityAt: null, failedInARow: 0, lookedUpAs: 0, fallbackSession: null };
+    const created: AgentReads = { lastActivityAt: null, failedInARow: 0, lookedUpAs: 0, starterAskedAs: 0, fallbackSession: null };
     this.readsByAgent.set(target.agentId, created);
     if (this.files.sessions.canRead(target)) this.tracker.awaitFirstRead(target.agentId);
     return created;
@@ -228,6 +231,75 @@ export class BoardConversationRounds {
       readings = items.map(() => ({ kind: "failed", lastActivityAt: null }));
     }
     this.applyReadings(state, items, readings);
+    this.maybeStartRemoteStarterLane(state, machine, items, readings);
+  }
+
+  private maybeStartRemoteStarterLane(
+    state: RoundBoardState,
+    machine: RemoteMachine,
+    items: readonly (RoundItem & RemoteActivityItem)[],
+    readings: readonly ConversationActivityReading[],
+  ): void {
+    const tracker = state.backgroundWaitTracker;
+    if (tracker === undefined) return;
+    const toAsk: { readonly item: RoundItem & RemoteActivityItem; readonly stopSeq: number; readonly fingerprint: FileFingerprint }[] = [];
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+      const reading = readings[index];
+      if (item === undefined || reading?.kind !== "read" || item.session.provider !== "claude_code" || !this.isCurrent(item)) {
+        continue;
+      }
+      const stopSeq = tracker.currentLocalTurnStarterStopSeq(item.target.agentId);
+      if (stopSeq === null) continue;
+      const fingerprint = this.files.remoteFileFingerprint(machine.machineCode, item.session);
+      if (fingerprint === null) continue;
+      const cached = this.files.cachedRemoteTurnStarter(machine.machineCode, item.session, fingerprint);
+      if (cached !== null) {
+        if (tracker.applyLocalTurnStarter(item.target.agentId, stopSeq, cached)) {
+          this.republishReleasedAgent(state, item.target.agentId);
+        }
+        continue;
+      }
+      toAsk.push({ item, stopSeq, fingerprint });
+    }
+    if (toAsk.length === 0) return;
+    toAsk.sort((a, b) => a.item.reads.starterAskedAs - b.item.reads.starterAskedAs);
+    const batch = toAsk.slice(0, REMOTE_TURN_STARTER_BATCH_SIZE);
+    this.runLane(`${machine.machineCode}:starter`, async () => {
+      for (const entry of batch) {
+        this.starterAskCount += 1;
+        entry.item.reads.starterAskedAs = this.starterAskCount;
+      }
+      await this.fetchRemoteTurnStarters(state, machine, batch);
+    });
+  }
+
+  private async fetchRemoteTurnStarters(
+    state: RoundBoardState,
+    machine: RemoteMachine,
+    batch: readonly { readonly item: RoundItem & RemoteActivityItem; readonly stopSeq: number; readonly fingerprint: FileFingerprint }[],
+  ): Promise<void> {
+    const tracker = state.backgroundWaitTracker;
+    if (tracker === undefined) return;
+    const answers = await this.files.readRemoteTurnStarters(machine, batch.map(({ item }) => item));
+    for (let index = 0; index < batch.length; index += 1) {
+      const entry = batch[index];
+      const answer = answers[index];
+      if (entry === undefined || answer === undefined) continue;
+      const { agentId } = entry.item.target;
+      if (!this.isCurrent(entry.item)) {
+        if (!this.readsByAgent.has(agentId)) this.files.delete(agentId);
+        continue;
+      }
+      if (answer.kind === "invalid") continue;
+      const cached = answer.kind === "no_py"
+        ? { ...entry.fingerprint, starter: "unknown" as const }
+        : { ...answer.fingerprint, starter: answer.starter };
+      this.files.setRemoteTurnStarter(agentId, machine.machineCode, entry.item.session, cached);
+      if (tracker.applyLocalTurnStarter(agentId, entry.stopSeq, cached.starter)) {
+        this.republishReleasedAgent(state, agentId);
+      }
+    }
   }
 
   private isCurrent({ target, reads }: RoundItem): boolean {

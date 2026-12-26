@@ -233,7 +233,7 @@ export function classifyClaudeTurnStarterRecord(raw: unknown): TurnStarter | nul
   return classifyHumanContent(content, false);
 }
 
-function parseLineStarter(lineBytes: Buffer): TurnStarter | null {
+export function parseLineStarter(lineBytes: Buffer): TurnStarter | null {
   if (lineBytes.length === 0) return null;
   const trimmed = lineBytes.toString("utf8").trim();
   if (!trimmed.startsWith("{")) return null;
