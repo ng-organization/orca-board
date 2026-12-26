@@ -10,6 +10,7 @@ import { t, type Locale } from "@orca-board/i18n";
 import { useEffect, useId, type ReactElement } from "react";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
+import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { SafeMarkdown } from "../../shared/shell/SafeMarkdown.tsx";
 import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import { formatCiTextValue } from "../ci/ci-labels.ts";
@@ -184,13 +185,24 @@ function IssueDetailBody(props: {
     return <p role="status" className="m-0 rounded-xl bg-bg-subtle px-4 py-4 text-agent leading-body text-text-muted">{t(locale, "board.issues_detail_loading")}</p>;
   }
   if (entry.status === "error") {
-    const retryBtn = <button type="button" className={ISSUES_ACTION_BUTTON_CLASS} onClick={onRetry}>{t(locale, "board.ci_retry")}</button>;
+    const retryBtn = (
+      <button
+        type="button"
+        className={mergeClassNames(ISSUES_ACTION_BUTTON_CLASS, "min-h-11 min-w-11 lg:min-h-0 lg:min-w-0")}
+        onClick={onRetry}
+      >
+        {t(locale, "board.ci_retry")}
+      </button>
+    );
     if (entry.failure.kind === "api" && entry.failure.code === "INTERNAL_ERROR" && entry.failure.detail !== undefined && entry.failure.detail !== null) {
       return <DetailedErrorAlert locale={locale} detail={entry.failure.detail} variant="card" trailingAction={retryBtn} />;
     }
+    const message = entry.failure.kind === "api" && entry.failure.code === "INTERNAL_ERROR"
+      ? t(locale, "errors.step.issues_get")
+      : formatIssuesFailureMessage(locale, entry.failure, { suppressTailscaleHint });
     return (
       <div role="alert" className="flex w-full max-w-full min-w-0 flex-col items-start gap-2 rounded-xl border border-danger-border bg-danger-bg px-4 py-3">
-        <p className="m-0 min-w-0 text-agent leading-body wrap-anywhere text-danger-fg">{formatIssuesFailureMessage(locale, entry.failure, { suppressTailscaleHint })}</p>
+        <p className="m-0 min-w-0 text-agent leading-body wrap-anywhere text-danger-fg">{message}</p>
         {retryBtn}
       </div>
     );

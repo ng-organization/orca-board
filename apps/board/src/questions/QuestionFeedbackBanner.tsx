@@ -13,13 +13,13 @@ export const CORAL_ERROR_STRIP_CLASS =
   "flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-solid border-danger-border bg-danger-bg px-3 py-2 text-caption leading-body text-danger-fg";
 
 export const CORAL_ERROR_BUTTON_CLASS =
-  "shrink-0 cursor-pointer appearance-none rounded-md border border-solid border-danger-border bg-bg-surface px-2 py-1 font-sans text-caption leading-tight font-medium whitespace-nowrap text-danger-fg hover:bg-danger-bg";
+  "inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer appearance-none items-center justify-center rounded-md border border-solid border-danger-border bg-bg-surface px-2 py-1 font-sans text-caption leading-tight font-medium whitespace-nowrap text-danger-fg hover:bg-danger-bg lg:min-h-0 lg:min-w-0";
 
 const NEUTRAL_FEEDBACK_STRIP_CLASS =
   "flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-solid border-border-subtle bg-bg-subtle px-3 py-2 text-caption leading-body text-text-secondary";
 
 const NEUTRAL_FEEDBACK_BUTTON_CLASS =
-  "shrink-0 cursor-pointer appearance-none rounded-md border border-solid border-border-subtle bg-bg-raised px-2 py-1 font-sans text-caption leading-tight font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover";
+  "inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer appearance-none items-center justify-center rounded-md border border-solid border-border-subtle bg-bg-raised px-2 py-1 font-sans text-caption leading-tight font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover lg:min-h-0 lg:min-w-0";
 
 export function CoralErrorGlyph(): ReactElement {
   return (
@@ -64,7 +64,7 @@ function formatFeedbackText(
             errorId: feedback.errorId,
           });
         }
-        return t(locale, "questions.error_submit_internal");
+        return t(locale, "errors.step.questions_answer");
       }
       return formatBoardApiError(locale, feedback.errorCode, { suppressTailscaleHint });
   }

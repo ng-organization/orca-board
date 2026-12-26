@@ -4,6 +4,7 @@ import type { ReactElement } from "react";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { QuotaAccountRow } from "./QuotaAccountRow.tsx";
 import {
+  formatLocalClock,
   formatQuotaProviderName,
   formatQuotaStaleBanner,
   formatQuotaUnavailableReason,
@@ -81,11 +82,21 @@ export function QuotaProviderCard(props: QuotaProviderCardProps): ReactElement {
   const { locale, group, referenceNowMs } = props;
   const hasAccounts = group.accounts.length > 0;
   const staleReasonKey = group.refreshErrorReason ?? group.unavailableReason ?? "command_failed";
+  const staleSourceIso = group.lastKnownAt ?? group.dataUpdatedAt;
+  const staleClock = staleSourceIso !== null ? formatLocalClock(staleSourceIso) : null;
+  const staleProvider = formatQuotaProviderName(locale, group.provider);
+  const staleReason = formatQuotaUnavailableReason(locale, staleReasonKey);
   const staleAccessibleLabel = group.stale === true
-    ? t(locale, "quota.stale_banner_aria", {
-        provider: formatQuotaProviderName(locale, group.provider),
-        reason: formatQuotaUnavailableReason(locale, staleReasonKey),
-      })
+    ? staleClock !== null
+      ? t(locale, "quota.stale_banner_aria_with_time", {
+          provider: staleProvider,
+          reason: staleReason,
+          time: staleClock,
+        })
+      : t(locale, "quota.stale_banner_aria", {
+          provider: staleProvider,
+          reason: staleReason,
+        })
     : undefined;
 
   return (

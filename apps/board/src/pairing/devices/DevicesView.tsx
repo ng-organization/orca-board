@@ -129,7 +129,7 @@ function DevicesErrorAlert(props: {
     <button
       type="button"
       onClick={props.onRetry}
-      className="shrink-0 cursor-pointer rounded-md border border-border-subtle bg-bg-raised px-3 py-1 text-caption leading-body font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover"
+      className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border-subtle bg-bg-raised px-3 py-1 text-caption leading-body font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover lg:min-h-0 lg:min-w-0"
     >
       {t(props.locale, "board.devices_retry")}
     </button>
@@ -137,13 +137,16 @@ function DevicesErrorAlert(props: {
   if (props.code === "INTERNAL_ERROR" && props.detail !== null) {
     return <DetailedErrorAlert locale={props.locale} detail={props.detail} variant="card" trailingAction={retryBtn} />;
   }
+  const message = props.code === "INTERNAL_ERROR"
+    ? t(props.locale, "errors.step.devices_list")
+    : formatBoardApiError(props.locale, props.code, { retryAfterSeconds: props.retryAfterSeconds, suppressTailscaleHint });
   return (
     <div
       className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-danger-border bg-danger-bg px-3 py-2 text-caption leading-body text-danger-fg"
       role="alert"
     >
       <p className="m-0 min-w-0 wrap-anywhere">
-        {formatBoardApiError(props.locale, props.code, { retryAfterSeconds: props.retryAfterSeconds, suppressTailscaleHint })}
+        {message}
       </p>
       {retryBtn}
     </div>

@@ -180,7 +180,7 @@ export function doesOfflineNoticeShowTailscaleHint(params: {
 }
 
 const DISMISS_BUTTON_CLASS =
-  "shrink-0 cursor-pointer rounded-md border border-danger-border bg-transparent px-2 py-1 text-caption leading-tight font-medium whitespace-nowrap text-danger-fg transition-colors hover:bg-bg-surface focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
+  "inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-md border border-danger-border bg-transparent px-2 py-1 text-caption leading-tight font-medium whitespace-nowrap text-danger-fg transition-colors hover:bg-bg-surface focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent lg:min-h-0 lg:min-w-0";
 
 function BoardErrorBanner(props: {
   readonly locale: Locale;
