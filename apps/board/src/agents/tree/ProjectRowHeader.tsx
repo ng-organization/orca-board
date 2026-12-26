@@ -48,7 +48,7 @@ function ProjectItemCount(props: {
         className="shrink-0 text-caption leading-tight whitespace-nowrap text-text-muted tabular-nums"
         aria-label={t(locale, "board.project_agent_count", { count: section.agentCount })}
       >
-        {t(locale, "board.issues_group_count", { count: String(section.agentCount) })}
+        {t(locale, "board.project_agent_total_value", { count: String(section.agentCount) })}
       </span>
     );
   }
@@ -58,9 +58,9 @@ function ProjectItemCount(props: {
         <StatusDotIcon kind="working" />
       </span>
       <span className="sr-only">{t(locale, "board.status_working")}</span>
-      {t(locale, "conversation.detail_context_ratio", {
-        used: String(section.workingCount),
-        limit: String(section.agentCount),
+      {t(locale, "board.project_agent_working_ratio", {
+        working: String(section.workingCount),
+        total: String(section.agentCount),
       })}
     </span>
   );

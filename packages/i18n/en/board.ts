@@ -143,6 +143,8 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.ci_runner_aria": "Runner {name}: {availability}, {activity}",
   "board.ci_text_value": "{value}",
   "board.project_agent_count": { one: "{count} AI", other: "{count} AIs" },
+  "board.project_agent_total_value": "{count}",
+  "board.project_agent_working_ratio": "{working} / {total}",
   "board.project_terminal_count": { one: "{count} plain terminal", other: "{count} plain terminals" },
   "board.project_waiting_badge": { one: "{count} waiting", other: "{count} waiting" },
   "board.agent_waiting_mark": "Waiting",
