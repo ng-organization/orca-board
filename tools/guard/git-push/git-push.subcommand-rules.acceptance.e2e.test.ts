@@ -59,7 +59,7 @@ afterEach(async () => {
   await fx.cleanup();
 });
 
-it("bisect：view 与 visualize（带或不带别名参数）均拦下且不跑起别名；常规二分流程能找到引入提交", async () => {
+it("bisect：view 与 visualize 均拦下；常规二分流程能找到引入提交", async () => {
   await fx.gitLocal(["config", "--local", "alias.zzbisect", `!echo BISECT > "${markerFile}"`]);
 
   for (const args of [
@@ -108,7 +108,7 @@ it("bisect：view 与 visualize（带或不带别名参数）均拦下且不跑�
   expect((await runShim(["bisect", "reset"])).code).toBe(0);
 });
 
-it("合并策略名：非自带策略名（仓库别名与 PATH 假程序）在五个子命令及各写法下均拦下且不跑记号", async () => {
+it("合并策略名：非自带策略名在五个子命令及各写法下均拦下", async () => {
   await fx.gitLocal(["config", "--local", "alias.merge-zzstrat", `!echo ALIAS > "${markerFile}"`]);
   await writeExecutableScript(
     join(extraPathDir, "git-merge-zzprog"),
