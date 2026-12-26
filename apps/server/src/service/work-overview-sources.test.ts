@@ -262,3 +262,12 @@ it("等你的 AI：手起只读批准卡的内部原因代号不当问题正文�
   expect(byId.get("m1:t_normal")).toBe("准备执行发布前检查");
   expect(byId.get("m1:t_hook")).toBe("pending");
 });
+
+it("等你的 AI：画面没读到的只读批准卡，那句话是 AI 问的原话", async () => {
+  const world = new OverviewWorld();
+  world.agents = [{ id: "m1:t_unread", waitingKind: "approval" }];
+  world.approvals = { "m1:t_unread": { summary: "screen-unavailable", toolName: "permission", inputPreview: "可以跑发布前检查吗？" } };
+
+  const { waitingAgents } = await world.load();
+  expect(itemsOf(waitingAgents).map((item) => item["question"])).toEqual(["可以跑发布前检查吗？"]);
+});

@@ -321,8 +321,9 @@ function isObservedReadOnlyApprovalReasonCard(question: PendingQuestion | undefi
 function findQuestion(questions: readonly PendingQuestion[], agentId: string, waitingKind: "answer" | "approval" | "login"): string | null {
   const kind = waitingKind === "answer" ? "ask_user" : waitingKind;
   const oldest = questions.find((question) => question.agentId === agentId && question.kind === kind);
-  const approvalSummary = isObservedReadOnlyApprovalReasonCard(oldest) ? null : oldest?.approval?.summary;
-  const text = oldest?.askUser?.items[0]?.question ?? approvalSummary ?? oldest?.login?.reason ?? "";
+  // On a read-only reason card the summary is a code; what the AI said, when the card has it, is in the preview.
+  const approvalText = isObservedReadOnlyApprovalReasonCard(oldest) ? oldest?.approval?.inputPreview : oldest?.approval?.summary;
+  const text = oldest?.askUser?.items[0]?.question ?? approvalText ?? oldest?.login?.reason ?? "";
   return text.trim().length === 0 ? null : text;
 }
 

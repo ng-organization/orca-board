@@ -110,6 +110,7 @@ export class OverviewWorld {
     readonly source?: "hook" | "observed";
     readonly answerableOnBoard?: boolean;
     readonly toolName?: string;
+    readonly inputPreview?: string;
   }>> = {};
   /** 出错的那一处；写了就抛。 */
   boardError: Error | null = null;
@@ -274,7 +275,7 @@ export class OverviewWorld {
         answerableOnBoard: spec.answerableOnBoard ?? (source !== "observed"), kind: "approval" as const, agentId,
         agentName: null, provider: "claude_code" as const, machineCode: agentId.split(":")[0], machineLabel: null, projectId: PROJECT, projectName: "widgets",
         isWorkerRole: false, askedAt: ago(HOUR_MS),
-        approval: { toolName: spec.toolName ?? "Bash", summary: spec.summary, command: null, inputPreview: null, suggestions: [] },
+        approval: { toolName: spec.toolName ?? "Bash", summary: spec.summary, command: null, inputPreview: spec.inputPreview ?? null, suggestions: [] },
       };
     });
     const questions = [...askItems, ...approvalItems];
