@@ -36,16 +36,18 @@ function probeGroupAlive(pgid: number): { readonly state: "alive" | "gone" } {
   }
 }
 
-function sendSignalToGroup(pgid: number, signal: NodeJS.Signals): void {
+export function sendSignalToGroup(pgid: number, signal: NodeJS.Signals): boolean {
   if (pgid <= 0 || pgid === process.pid) {
-    return;
+    return false;
   }
   try {
     process.kill(targetIdForGroup(pgid), signal);
+    return true;
   } catch (err: unknown) {
-    if (!isGroupGoneError(err)) {
-      throw err;
+    if (isGroupGoneError(err)) {
+      return false;
     }
+    throw err;
   }
 }
 

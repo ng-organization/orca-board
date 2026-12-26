@@ -3,6 +3,7 @@ import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { delimiter, join, sep } from "node:path";
 import { findRealGitBinary } from "../../check-git-push.ts";
 import { isExecutableFile } from "../../guard-shared.ts";
+import { sendSignalToGroup } from "../../quality/push/check-push-process-group.ts";
 import { writeExecutableScript } from "./executable-script.ts";
 
 export { writeExecutableScript };
@@ -39,7 +40,7 @@ function attachSignalForwarders(): void {
     const handler = (): void => {
       for (const entry of activeChildren) {
         if (!IS_WINDOWS || !entry.isLeaderExited()) {
-          signalProcessGroup(entry.pid, "SIGKILL");
+          sendSignalToGroup(entry.pid, "SIGTERM");
         }
       }
       removeSignalForwarders();
@@ -54,24 +55,6 @@ function belongsToDir(targetDir: string, candidate: string | undefined): boolean
   if (candidate === undefined || candidate.length === 0) return false;
   const prefix = targetDir.endsWith(sep) ? targetDir : `${targetDir}${sep}`;
   return candidate === targetDir || candidate.startsWith(prefix);
-}
-
-/**
- * 向子进程组发信号（非 Windows 用 `-pid`，Windows 用 `pid`）。
- * 忽略无效进程号（`<= 0`）与已退出（`ESRCH`），返回是否实际发出信号。
- */
-function signalProcessGroup(pid: number, signal: NodeJS.Signals): boolean {
-  if (pid <= 0) return false;
-  const target = IS_WINDOWS ? pid : -pid;
-  try {
-    process.kill(target, signal);
-    return true;
-  } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === "ESRCH") {
-      return false;
-    }
-    throw err;
-  }
 }
 
 async function waitForExit(entry: TrackedChild, timeoutMs: number): Promise<boolean> {
@@ -96,10 +79,10 @@ async function waitForExit(entry: TrackedChild, timeoutMs: number): Promise<bool
 async function stopTrackedChild(entry: TrackedChild): Promise<void> {
   if (entry.isExited()) return;
   if (IS_WINDOWS && entry.isLeaderExited()) return;
-  if (!signalProcessGroup(entry.pid, "SIGTERM")) return;
+  if (!sendSignalToGroup(entry.pid, "SIGTERM")) return;
   if (await waitForExit(entry, SIGTERM_GRACE_MS)) return;
   if (IS_WINDOWS && entry.isLeaderExited()) return;
-  if (!signalProcessGroup(entry.pid, "SIGKILL")) return;
+  if (!sendSignalToGroup(entry.pid, "SIGKILL")) return;
   await waitForExit(entry, SIGTERM_GRACE_MS);
 }
 
