@@ -25,8 +25,9 @@ const PATH_TAIL = `[^${TOKEN_STOP}]*`;
 const POSIX_USER = `(?:home|users)\\/+[^/${TOKEN_STOP}]+`;
 const WIN_USER = `users[\\\\/]+[^\\\\/${TOKEN_STOP}]+`;
 const ROOT_DIR = `root(?=[\\\\/${TOKEN_STOP}]|$)`;
-const POSIX_DOTS = `(?:${START_GUARD}|\\/+)(?:\\.{1,2}\\/+)+`;
-const WIN_DOTS = `(?:${START_GUARD}|[\\\\/]+)(?:\\.{1,2}[\\\\/]+)+`;
+const DOT_START_GUARD = "(?<!\\.)(?<!\\.[\\\\/]+)";
+const POSIX_DOTS = `${DOT_START_GUARD}(?:\\.{1,2}\\/+)+`;
+const WIN_DOTS = `${DOT_START_GUARD}(?:\\.{1,2}[\\\\/]+)+`;
 
 const POSIX_HOME_RE = new RegExp(
   `(?:${POSIX_DOTS}|${START_GUARD}\\/+)(?:${POSIX_USER}|${ROOT_DIR})${PATH_TAIL}`,

@@ -2,15 +2,26 @@ export const SAFE_OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 
 const CONTROL_OR_FORMAT_CHAR_PATTERN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 const HOME_STOP_CHARS = "\\s\"'`<>)}\\]\\x2c;:";
-const POSIX_HOME_TARGET =
-  `(?:(?:home|Users)\\/+[^/${HOME_STOP_CHARS}]+|root(?=\\/|[${HOME_STOP_CHARS}]|$))`;
+const DOT_START_GUARD = "(?<!\\.)(?<!\\.[\\\\/]+)";
+const REL_DOTS_POSIX = `${DOT_START_GUARD}(?:\\.\\/+)*\\.\\.\\/+(?:\\.{1,2}\\/+)*`;
+const REL_DOTS_WIN = `${DOT_START_GUARD}(?:\\.\\\\+)*\\.\\.\\\\+(?:\\.{1,2}\\\\+)*`;
+const POSIX_ACCOUNT =
+  `(?!(?:\\.\\.?)(?:\\/|[${HOME_STOP_CHARS}]|$))[^/${HOME_STOP_CHARS}]+`;
+const WIN_ACCOUNT =
+  `(?!(?:\\.\\.?)(?:[\\\\/]|[${HOME_STOP_CHARS}]|$))[^\\\\/${HOME_STOP_CHARS}]+`;
+const POSIX_HOME_ABS_TARGET =
+  `(?:(?:home|Users)\\/+(?:\\.\\/+)*${POSIX_ACCOUNT}|root(?=\\/|[${HOME_STOP_CHARS}]|$))`;
+const POSIX_HOME_REL_TARGET =
+  `(?:(?:home|Users)\\/+(?:\\.\\/+)*${POSIX_ACCOUNT}(?=\\/)|root(?=\\/))`;
+const WIN_HOME_REL_TARGET =
+  `(?:(?:home|Users)\\\\+(?:\\.\\\\+)*${WIN_ACCOUNT}(?=\\\\)|root(?=\\\\))`;
 
 export const FILE_URI_HOME_PATH_SOURCE =
-  `file:\\/\\/[^/${HOME_STOP_CHARS}]*\\/+(?:(?:home|Users)\\/+[^/${HOME_STOP_CHARS}]+|root(?=\\/|[${HOME_STOP_CHARS}]|$)|[A-Za-z]:[\\\\/]+Users[\\\\/]+[^\\\\/${HOME_STOP_CHARS}]+)`;
+  `file:\\/\\/[^/${HOME_STOP_CHARS}]*\\/+(?:(?:home|Users)\\/+(?:\\.\\/+)*${POSIX_ACCOUNT}|root(?=\\/|[${HOME_STOP_CHARS}]|$)|[A-Za-z]:[\\\\/]+Users[\\\\/]+(?:\\.[\\\\/]+)*${WIN_ACCOUNT})`;
 export const POSIX_HOME_PATH_SOURCE =
-  `(^|[^A-Za-z0-9_.~/-])(?:\\/+|(?:\\.{1,2}\\/+)+)${POSIX_HOME_TARGET}|(?<=\\/)(?:\\.{1,2}\\/+)+${POSIX_HOME_TARGET}`;
+  `(^|[^A-Za-z0-9_.~/-])\\/+${POSIX_HOME_ABS_TARGET}|${REL_DOTS_POSIX}${POSIX_HOME_REL_TARGET}|${REL_DOTS_WIN}${WIN_HOME_REL_TARGET}`;
 export const WINDOWS_HOME_PATH_SOURCE =
-  `(^|[^A-Za-z0-9_.~\\\\/-])[A-Za-z]:[\\\\/]+Users[\\\\/]+[^\\\\/${HOME_STOP_CHARS}]+`;
+  `(^|[^A-Za-z0-9_.~\\\\/-])[A-Za-z]:[\\\\/]+Users[\\\\/]+(?:\\.[\\\\/]+)*${WIN_ACCOUNT}`;
 
 const FILE_URI_HOME_PATH_PATTERN = new RegExp(FILE_URI_HOME_PATH_SOURCE, "iu");
 const POSIX_HOME_PATH_PATTERN = new RegExp(POSIX_HOME_PATH_SOURCE, "u");
@@ -28,13 +39,14 @@ export function buildDashedOwnHomePattern(homeDir: string | undefined): RegExp |
   if (normalized.length <= 1 || /^(?:\/+|\\+)root$/iu.test(normalized)) {
     return null;
   }
-  const dashed = normalized.replace(/[\\/]+/gu, "-");
-  if (dashed.split("-").filter((part) => part.length > 0).length < 2) {
+  const segments = normalized.split(/[\\/]+/u).filter((part) => part.length > 0);
+  if (segments.length < 2) {
     return null;
   }
+  const dashed = normalized.replace(/[\\/]+/gu, "-");
   return new RegExp(
-    `(?<![A-Za-z0-9_.-])${escapeRegexLiteral(dashed)}(?=[-/\\\\\\s"'\\x60]|$)`,
-    "gu",
+    `(?<![A-Za-z0-9_.-])${escapeRegexLiteral(dashed)}(?=[-/\\\\\\s"'\\x60)\\],;:}<>|&]|$)`,
+    "giu",
   );
 }
 

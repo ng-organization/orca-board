@@ -31,9 +31,15 @@ function scrubExplicitHomeDir(text: string, homeDir: string | undefined): string
   if (normalized.length <= 1) {
     return text;
   }
+  const strippedRoot = normalized.replace(/^(?:[A-Za-z]:)?[\\/]+/u, "");
+  const segments = strippedRoot.split(/[\\/]+/u).filter((part) => part.length > 0);
+  if (segments.length === 0) {
+    return text;
+  }
+  const body = segments.map(escapeRegexLiteral).join("[\\\\/]+(?:\\.[\\\\/]+)*");
   const pattern = new RegExp(
-    `(?<![A-Za-z0-9_.~\\\\/-])${escapeRegexLiteral(normalized)}(?=[\\\\/\\s"'\\x60<>)}\\]\\x2c;:]|$)`,
-    "gu",
+    `(?:(?<!\\.)(?<!\\.[\\\\/]+)(?:\\.{1,2}[\\\\/]+)+|(?:[A-Za-z]:)?[\\\\/]+)${body}(?=[\\\\/\\s"'\\x60<>)}\\]\\x2c;:)]|$)`,
+    "giu",
   );
   let out = text.replace(pattern, "~");
   const dashedPattern = buildDashedOwnHomePattern(normalized);
