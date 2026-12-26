@@ -2,9 +2,10 @@ import { formatUnknownError } from "../check-shared.ts";
 import { scanLineForStopgaps } from "../check-stopgap.ts";
 import type { IssueLookupOutcome } from "../stopgap-github.ts";
 import type { ScriptAuditRecord, ScriptStamp } from "./script-audit-record.ts";
+import { createOwnShimVerifier } from "./script-audit-own-shim.ts";
 import type { ScannedScript } from "./script-audit-scan.ts";
 
-export const FINDING_KINDS = ["没有记号", "新增", "改过", "已关闭", "不存在", "是 PR", "没核到"] as const;
+export const FINDING_KINDS = ["没有记号", "新增", "改过", "已关闭", "不存在", "是 PR", "没核到", "替身被改过"] as const;
 type FindingKind = (typeof FINDING_KINDS)[number];
 
 export type LookupIssue = (issueNumber: number) => Promise<IssueLookupOutcome>;
@@ -87,18 +88,32 @@ async function lookupOutcomes(
 
 /**
  * 挑出要处理的脚本：没有有效记号的，和上次每周检查以后改过的。
+ * 核对过是自家安装且没被改过的替身跳过；被改过的替身照列。
  * 新增只是附带说明：记号有效的新脚本不列。没有上次记录时不说新增、改过。
  */
 export async function judgeScripts(
   scripts: readonly ScannedScript[],
   lastAudit: ScriptAuditRecord["lastAudit"],
   lookupIssue: LookupIssue,
+  signal?: AbortSignal,
 ): Promise<readonly Finding[]> {
-  const judged = scripts.map((script) => ({ script, marks: readHeadMarks(script) }));
-  const outcomes = await lookupOutcomes(judged.map((entry) => entry.marks), lookupIssue);
+  const verifyOwnShim = createOwnShimVerifier();
+  const shimChecks = await Promise.all(scripts.map((script) => verifyOwnShim(script, signal)));
+  const entries = scripts.map((script, index) => {
+    const shim = shimChecks[index] ?? { kind: "not_shim" as const };
+    return { script, shim, marks: shim.kind === "not_shim" ? readHeadMarks(script) : null };
+  });
+  const outcomes = await lookupOutcomes(
+    entries.flatMap(({ marks }) => (marks === null ? [] : [marks])),
+    lookupIssue,
+  );
   const previousStamps = new Map(Object.entries(lastAudit?.scripts ?? {}));
-  return judged.flatMap(({ script, marks }) => {
-    const markReasons = describeMarks(marks, outcomes);
+  return entries.flatMap(({ script, shim, marks }) => {
+    if (shim.kind === "valid") return [];
+    if (shim.kind === "tampered") {
+      return [{ path: script.path, reasons: [{ kind: "替身被改过", text: `替身被改过（${shim.detail}）` }] }];
+    }
+    const markReasons = describeMarks(marks ?? readHeadMarks(script), outcomes);
     const previous = previousStamps.get(script.path);
     const reasons: FindingReason[] = [...markReasons];
     if (previous !== undefined) {

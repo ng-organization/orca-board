@@ -73,7 +73,7 @@ async function runAudit(
 ): Promise<{ readonly report: AuditReportInput; readonly scripts: readonly ScannedScript[] }> {
   const { scripts, errors } = await scanScripts(config, signal);
   const { lastAudit } = loaded.record;
-  const findings = await judgeScripts(scripts, lastAudit, options.lookupIssue);
+  const findings = await judgeScripts(scripts, lastAudit, options.lookupIssue, signal);
   const report = {
     homeDir: paths.homeDir,
     scriptCount: scripts.length,
