@@ -512,6 +512,7 @@ describe("script-audit-own-shim 边界", () => {
     await writeText(manifestPath, originalManifest);
   });
 
+  // test-guard-reason: root 下 chmod 0o000 对进程仍可读写，无法模拟无权限目录
   it.skipIf(IS_ROOT)("无权限（EACCES）读记录、登记路径父目录或快照目录时，只算对应替身「替身被改过」", async () => {
     const { record } = await installSyntheticShims();
     const ownTool = join(binDir, "own-tool.sh");
