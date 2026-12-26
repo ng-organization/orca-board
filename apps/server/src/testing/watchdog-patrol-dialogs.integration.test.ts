@@ -631,9 +631,10 @@ it("点了已读、终端结束都不清记录：巡检下一轮再扫到同一�
     toml: FAST_TOML,
     terminals: [
       agyAt("t-ack-keep", { status: herdrStatus("error", "agy", { msg: "API Error: 529 Overloaded" }), status_ms: NOW - 5 * MIN, turn: 1, labels: { "orca.name": "ack-keep" } }),
-      claudeAt("t-exit-keep", { state: "finished", status: null, exit_code: 1, reason: "exited", finished_ms: NOW - 5 * MIN, labels: { "orca.name": "exit-keep" } }),
+      claudeAt("t-exit-keep", { state: "finished", status: null, exit_code: 1, reason: "exited", finished_ms: NOW - 5 * MIN, labels: { "orca.role": "lead", "orca.name": "exit-keep" } }),
     ],
     screens: { "t-ack-keep": LIAISON_ERROR, "t-exit-keep": "" },
+    prepareScene: (scene) => { writeProductRoster(scene, "wg-1965-exit01", "t-exit-keep"); },
   });
   await waitUntil(() => {
     expect(phoneHitsFor(rig, "ack-keep")).toHaveLength(1);
@@ -661,15 +662,15 @@ it("主扫描有一份花名册读坏时：通知照常发出，但清理（runG
     ],
     screens: { "t-liaison": AGY_WORKING, "t-lead-good": AGY_WORKING },
     prepareScene: (scene) => {
-      writeProductRoster(scene, "wg-1965-good", "t-lead-good");
-      const goodName = workGroupRosterDocName("wg-1965-good");
+      writeProductRoster(scene, "wg-1965-good01", "t-lead-good");
+      const goodName = workGroupRosterDocName("wg-1965-good01");
       const goodDoc = WorkGroupRosterDocSchema.parse(scene.core.base.readDoc(goodName).value);
       scene.core.base.writeDocDirect(goodName, {
         ...goodDoc,
         pendingCleanupDirs: [{ machineCode: "m1", dirPath: pendingDir, agentId: "m1:t-gone", issueNumber: 1 }],
       });
-      scene.core.base.writeDocDirect("owg-index", { groups: ["wg-1965-good", "wg-1965-bad"] });
-      scene.core.base.writeDocDirect(workGroupRosterDocName("wg-1965-bad"), { broken: true });
+      scene.core.base.writeDocDirect("owg-index", { groups: ["wg-1965-good01", "wg-1965-bad001"] });
+      scene.core.base.writeDocDirect(workGroupRosterDocName("wg-1965-bad001"), { broken: true });
       scene.client.execOnMachine = (params) => {
         rmCalls.push(params.argv.join(" "));
         return Promise.resolve({ code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: false, timed_out: false, ms: 1 });
@@ -680,6 +681,6 @@ it("主扫描有一份花名册读坏时：通知照常发出，但清理（runG
   await waitNextPatrolRound(rig.server);
   await waitNextPatrolRound(rig.server);
   expect(rmCalls.filter((cmd) => cmd.includes(pendingDir))).toEqual([]);
-  const goodAfter = WorkGroupRosterDocSchema.parse(rig.scene.core.base.readDoc(workGroupRosterDocName("wg-1965-good")).value);
+  const goodAfter = WorkGroupRosterDocSchema.parse(rig.scene.core.base.readDoc(workGroupRosterDocName("wg-1965-good01")).value);
   expect(goodAfter.pendingCleanupDirs).toHaveLength(1);
 });
