@@ -539,7 +539,7 @@ it("敲的名字带正则符号、或只是别的名字的一截时，不匹配�
   await runRealGitRequired(fx, fx.localRepo, ["config", "--local", "alias.ab", HARMLESS]);
   await runRealGitRequired(fx, fx.localRepo, ["config", "--local", "other.alias.a", HARMLESS]);
   const lookup = createRealGitAliasLookup(fx.realGitPath, fx.localRepo, fx.baseEnv);
-  for (const name of [".*", "a"]) {
+  for (const name of [".*", "a", "a."]) {
     const decision = await resolveGitCommand([name], { env: fx.baseEnv, lookupConfigAlias: lookup });
     expect.soft(decision, name).toEqual({ kind: "deny", code: "unrecognized_subcommand", detail: name });
     const shimRun = await runThroughShim(fx, [name]);
