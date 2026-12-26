@@ -294,7 +294,8 @@ it("落到 push 的一层别名、两层别名及子模块别名被拦下；普�
 
   // 子模块里配同名别名（主仓指 status，子模块指 push）
   const subRepo = await createRepoPairWithCommit("sub-alias");
-  await runRealGit(realGitPath, repo.localRepo, ["submodule", "add", subRepo.localRepo, "sub"], baseEnv);
+  const submoduleEnv = { ...baseEnv, PATH: [toolBinDir, "/usr/bin", "/bin"].join(delimiter) };
+  await runRealGit(realGitPath, repo.localRepo, ["submodule", "add", subRepo.localRepo, "sub"], submoduleEnv);
   await runRealGit(realGitPath, repo.localRepo, ["config", "alias.same", "status"], baseEnv);
   const subDir = join(repo.localRepo, "sub");
   await runRealGit(realGitPath, subDir, ["config", "alias.same", "push"], baseEnv);
