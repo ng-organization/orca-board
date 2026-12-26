@@ -117,7 +117,10 @@ it("#1035 第 5 条：超时清理整个进程组，子进程拉起的孙进程�
   tempDirs.push(dir);
   const grandchildPidFile = join(dir, "grandchild.pid");
   const grandScript = [
-    "require('node:fs').writeFileSync(process.argv[1], String(process.pid));",
+    "const fs = require('node:fs');",
+    "const tmp = process.argv[1] + '.' + String(process.pid) + '.tmp';",
+    "fs.writeFileSync(tmp, String(process.pid));",
+    "fs.renameSync(tmp, process.argv[1]);",
     "setTimeout(() => {}, 5000);",
   ].join("\n");
   const parentScript = [
