@@ -1,3 +1,4 @@
+import type { Locator, Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import {
   APPROVAL_TERMINAL_PREFIX,
@@ -17,9 +18,33 @@ import {
   readPlaceholderOverflow,
   readTouchTargetMinPx,
   withAskPageBoard,
+  type AskDevice,
 } from "./ask-page-answer-test-fixture.ts";
 
 const WAIT = { timeout: 5_000, interval: 100 } as const;
+
+interface TapPoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+async function readTapPoint(target: Locator): Promise<TapPoint> {
+  await target.waitFor({ state: "visible", ...WAIT });
+  await target.scrollIntoViewIfNeeded();
+  const box = await target.boundingBox();
+  if (box === null) throw new Error("button has no bounding box");
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+function tapAtPoint(page: Page, device: AskDevice, point: TapPoint): Promise<void> {
+  return device.touch ? page.touchscreen.tap(point.x, point.y) : page.mouse.click(point.x, point.y);
+}
+
+function readAnswerTexts(requests: readonly { readonly path: string; readonly body: unknown }[]): readonly unknown[] {
+  return requests
+    .filter((request) => request.path === "/work-groups/answer")
+    .map((request) => (typeof request.body === "object" && request.body !== null && "text" in request.body ? request.body.text : undefined));
+}
 const viewAllName = (count: number): RegExp => new RegExp(`查看全部\\s*${String(count)}\\s*件|View all\\s*${String(count)}`, "u");
 const entryFallbackName = /^(?:等你定|Waiting on you)$/u;
 const approvalAiName = new RegExp(APPROVAL_TERMINAL_PREFIX, "u");
@@ -473,9 +498,11 @@ describe("#1844 永远成立：一次点击最多送出一句，只送给卡片�
       await withPage(IPHONE_DEVICE, async (page) => {
         await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(1));
         const btn = page.getByRole("button", { name: /执行/u }).filter({ visible: true }).first();
-        await Promise.all([press(btn, IPHONE_DEVICE), press(btn, IPHONE_DEVICE)]);
+        const point = await readTapPoint(btn);
+        await Promise.all([tapAtPoint(page, IPHONE_DEVICE, point), tapAtPoint(page, IPHONE_DEVICE, point)]);
         await page.getByTestId("ask-card-pending").waitFor({ state: "visible", ...WAIT });
         backend.advance(UNDO_SECONDS * 1_000 + 500);
+        expect(readAnswerTexts(backend.requests).length).toBe(1);
         expect(backend.sentDeliveries.length).toBe(1);
         expect(backend.sentDeliveries[0]).toMatchObject({ entryId: "t1#1", to: "m1:t9", text: "执行" });
       });
@@ -488,11 +515,14 @@ describe("#1844 永远成立：一次点击最多送出一句，只送给卡片�
       await withTwoPages(IPHONE_DEVICE, async (first, second) => {
         await openAskPageFromOverview(first, IPHONE_DEVICE, press, viewAllName(1));
         await openAskPageFromOverview(second, IPHONE_DEVICE, press, viewAllName(1));
+        const firstPoint = await readTapPoint(first.getByRole("button", { name: /选项一/u }).filter({ visible: true }).first());
+        const secondPoint = await readTapPoint(second.getByRole("button", { name: /选项二/u }).filter({ visible: true }).first());
         await Promise.all([
-          press(first.getByRole("button", { name: /选项一/u }).filter({ visible: true }).first(), IPHONE_DEVICE),
-          press(second.getByRole("button", { name: /选项二/u }).filter({ visible: true }).first(), IPHONE_DEVICE),
+          tapAtPoint(first, IPHONE_DEVICE, firstPoint),
+          tapAtPoint(second, IPHONE_DEVICE, secondPoint),
         ]);
-        await expect.poll(() => backend.requests.filter((r) => r.path === "/work-groups/answer").length, WAIT).toBeGreaterThanOrEqual(1);
+        await expect.poll(() => readAnswerTexts(backend.requests).length, WAIT).toBe(2);
+        expect(readAnswerTexts(backend.requests)).toEqual(expect.arrayContaining(["选项一", "选项二"]));
         await expect.poll(() => backend.items[0]?.entry.pending !== undefined, WAIT).toBe(true);
         backend.advance(UNDO_SECONDS * 1_000 + 500);
         expect(backend.sentDeliveries.length).toBe(1);
