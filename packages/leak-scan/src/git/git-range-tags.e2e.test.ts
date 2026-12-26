@@ -283,21 +283,21 @@ function breakGit(part: string): string {
 }
 
 it.each([
-  { part: " log ", message: "git log -n 1 failed" },
-  { part: " cat-file --batch ", message: "git cat-file --batch failed" },
-])("读提交的哪一次 git 出错都算没查成：$message", async ({ part, message }) => {
+  { part: " log ", addedMessage: "git log -n 1 failed", rangeMessage: "git log --no-walk=unsorted --stdin failed" },
+  { part: " cat-file --batch ", addedMessage: "git cat-file --batch failed", rangeMessage: "git cat-file --batch failed" },
+])("读提交的哪一次 git 出错都算没查成：$rangeMessage", async ({ part, addedMessage, rangeMessage }) => {
   const sha = writeCommit({ parent: base, message: "clean" });
   const update = { localRef: "refs/heads/main", localSha: sha, remoteRef: "refs/heads/main", remoteSha: base };
   const brokenGit = breakGit(part);
   const added = await extractPrePushAddedTexts({ updates: [update], gitBin: brokenGit, cwd, env });
   const range = await extractGitRangeContent({ revArgs: [`${base}..${sha}`], gitBin: brokenGit, cwd, env });
   expect([added, range].map((res) => (res.ok ? "放行" : res.message))).toEqual([
-    expect.stringContaining(message),
-    expect.stringContaining(message),
+    expect.stringContaining(addedMessage),
+    expect.stringContaining(rangeMessage),
   ]);
 });
 
-it("每个提交都照旧起一次 git log，对象那边每条路只批量取一次；设没设输出编码都一样", async () => {
+it("查原话每提交起一次 git log，查泄露对安全编码批量读一次、回退编码逐提交读；对象那边各批量取一次", async () => {
   const calls = join(cwd, "calls.txt");
   const countingGit = join(cwd, "counting-git");
   writeFileSync(countingGit, `#!/bin/sh\necho " $* " >> "${calls}"\nexec "${gitBin}" "$@"\n`, { mode: 0o755 });
@@ -309,12 +309,16 @@ it("每个提交都照旧起一次 git log，对象那边每条路只批量取�
     writeFileSync(calls, "");
     return [" cat-file --batch ", " log ", " config --get-regexp ^i18n"].map((part) => lines.filter((line) => line.includes(part)).length);
   };
-  for (const encoding of ["", "ISO-8859-1"]) {
+  for (const { encoding, rangeLogCalls } of [
+    { encoding: "", rangeLogCalls: 1 },
+    { encoding: "ISO-8859-1", rangeLogCalls: 1 },
+    { encoding: "UTF-16LE", rangeLogCalls: 2 },
+  ]) {
     if (encoding !== "") git(["config", "i18n.logOutputEncoding", encoding]);
     await extractPrePushAddedTexts({ updates: [update], gitBin: countingGit, cwd, env });
     expect(count()).toEqual([1, 2, 0]);
     await extractGitRangeContent({ revArgs: [`${base}..${sha}`], gitBin: countingGit, cwd, env });
-    expect(count()).toEqual([1, 2, 0]);
+    expect(count()).toEqual([1, rangeLogCalls, 0]);
   }
 });
 
