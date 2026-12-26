@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-be1ec3b0e607d4a8",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-be1ec3b0e607d4a8. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-af30d5c06dfcebf7",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-af30d5c06dfcebf7. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -8802,6 +8802,12 @@
                     "type": "null"
                   }
                 ]
+              },
+              "viaLiaison": {
+                "type": "boolean"
+              },
+              "copiedToLiaison": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -8817,6 +8823,140 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 180
+          },
+          "pending": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "by": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "owner",
+                      "coordinator",
+                      "dispatcher",
+                      "lead",
+                      "self"
+                    ],
+                    "type": "string"
+                  },
+                  "terminalId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 136,
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "terminalId"
+                ],
+                "additionalProperties": false
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "acceptedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "sendAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "toLiaison": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "text",
+              "by",
+              "version",
+              "acceptedAt",
+              "sendAt",
+              "toLiaison"
+            ],
+            "additionalProperties": false
+          },
+          "unsent": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "acceptedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "reason": {
+                "enum": [
+                  "question_changed",
+                  "nobody_left",
+                  "send_failed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "acceptedAt",
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "check": {
+            "type": "object",
+            "properties": {
+              "askedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "notFoundAt": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "notFoundText": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "askedAt",
+              "notFoundAt",
+              "notFoundText"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
