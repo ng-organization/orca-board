@@ -195,7 +195,8 @@ function ApprovalCommandBlocks(props: {
     return <ApprovalScreenBox locale={locale} commandText={detail.command} />;
   }
   const hasCommand = detail.command !== null;
-  const showInputPreview = detail.inputPreview !== null && detail.inputPreview !== detail.command;
+  // On a card whose screen was not read, the preview is already the sentence at the top.
+  const showInputPreview = detail.inputPreview !== null && detail.inputPreview !== detail.command && resolveObservedReadOnlyReason(question, detail) === null;
   const fallbackScreen = !question.answerableOnBoard ? (question.observedFallbackScreen ?? null) : null;
   if (!hasCommand && !showInputPreview && fallbackScreen === null) return null;
 
