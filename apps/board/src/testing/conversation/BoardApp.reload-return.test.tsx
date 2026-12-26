@@ -1110,3 +1110,24 @@ it("页面在后台时自动刷新，不把没人看过的新回复标成已读�
   act(() => { document.dispatchEvent(new Event("visibilitychange")); });
   await waitFor(() => { expect(openConversationText()).toContain(CEDAR_NAME); });
 });
+
+it("查不到版本号刷过一次以后，第一次查到新版本号时许再刷一次——两次都只各刷一次", async () => {
+  enterView(DESKTOP_VIEW);
+  const scene = mountReloadableScene({ view: DESKTOP_VIEW });
+  await scene.openAgent(HELPER_ID);
+  scene.triggerStreamVersionMismatch(null);
+  await waitFor(() => { expect(scene.reloadSpy).toHaveBeenCalledTimes(1); });
+
+  scene.health.reply = versionHealthReply("contract-v2", "b2");
+  scene.reloadPage({ streamMismatchOnConnect: true, mismatchServerVersion: "contract-v2" });
+  await waitFor(() => { expect(scene.reloadSpy).toHaveBeenCalledTimes(2); });
+});
+
+it("页面在前台时刷新，回到原对话照常把它的新回复标成已读", async () => {
+  enterView(DESKTOP_VIEW);
+  const scene = mountReloadableScene({ view: DESKTOP_VIEW });
+  await scene.openAgent(CODER_ID);
+  const markReadBefore = scene.backend.cedarMarkReadCalls;
+  scene.reloadPage({ roster: { cedarStatus: "new_reply" } });
+  await waitFor(() => { expect(scene.backend.cedarMarkReadCalls).toBe(markReadBefore + 1); });
+});
