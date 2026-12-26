@@ -52,14 +52,21 @@ export function createMainAheadRepo(): MainAheadRepo {
   const remote = join(root, "remote.git");
   const author = join(root, "author");
   git(root, ["init", "-q", "-b", "main", author]);
+  git(author, ["config", "maintenance.auto", "false"]);
+  git(author, ["config", "gc.auto", "0"]);
   writeRepoFile(author, "src/app.ts", "export const app = 1;\n");
   writeRepoFile(author, "docs/note.md", "# note\n");
   git(author, ["add", "-A"]);
   git(author, ["commit", "-q", "-m", "chore: initial layout"]);
   git(root, ["clone", "-q", "--bare", "-b", "main", author, remote]);
+  git(remote, ["config", "maintenance.auto", "false"]);
+  git(remote, ["config", "gc.auto", "0"]);
+  git(remote, ["config", "receive.autogc", "false"]);
   const repoDir = join(root, "repo");
   const deployedDir = join(root, "deployed");
   git(root, ["clone", "-q", "-b", "main", remote, repoDir]);
+  git(repoDir, ["config", "maintenance.auto", "false"]);
+  git(repoDir, ["config", "gc.auto", "0"]);
   git(root, ["clone", "-q", "-b", "main", remote, deployedDir]);
   return {
     repoDir,

@@ -63,6 +63,11 @@ export interface RolePushLab {
 
 async function buildTemplate(fx: GitPushFixture): Promise<void> {
   const git = fx.gitLocal;
+  await git(["config", "maintenance.auto", "false"]);
+  await git(["config", "gc.auto", "0"]);
+  await runRealGit(fx.realGitPath, fx.remoteRepo, ["config", "maintenance.auto", "false"], fx.baseEnv);
+  await runRealGit(fx.realGitPath, fx.remoteRepo, ["config", "gc.auto", "0"], fx.baseEnv);
+  await runRealGit(fx.realGitPath, fx.remoteRepo, ["config", "receive.autogc", "false"], fx.baseEnv);
   const base = await fx.remoteRef();
   const diverge = async (branch: string): Promise<void> => {
     const slug = branch.replace("/", "-");
