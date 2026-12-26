@@ -4,16 +4,22 @@
 
 ## 检查：`pnpm run check:external-scripts`
 
-在 `pnpm run check` 里跑，查 git 跟踪的这几类文件：章程（`packages/charters/`，不含测试文件 `*.test.ts`，它们不会发给 AI）、默认编排表（`packages/host-runtime/src/config/` 下的 `.toml`）、根目录的 `AGENTS.md` 和 `CLAUDE.md`、`docs/`、`.github/workflows/`。
+在 `pnpm run check` 里跑，查 git 跟踪的这几类文件：
+
+- 按整行文本扫：章程（`packages/charters/`，不含 `*.test.ts`）、`.toml`、`.md`（含根目录 `AGENTS.md`、`CLAUDE.md`、`docs/`）、`.github/workflows/`、`.sh`、`.githooks/`。
+- 按源码字符串扫：非测试的 `.ts`、`.tsx`、`.mts`、`.cts`、`.js`、`.jsx`、`.mjs`、`.cjs`（不含 `*.test.*`；只看字符串字面量、模板字符串和直接调用的命令位置，不看注释、正则和 import/export）。
 
 **会拦下的**，报出文件、行、列：
 
 - 家目录或缓存目录下的脚本：以 `~/`、`$HOME/`、`$XDG_CACHE_HOME/` 这类写法或 `.cache/` 开头，以 `.sh`、`.py`、`.ts`、`.js` 等脚本扩展名结尾的路径。双引号在变量后面就收的写法（`"$HOME"/` 开头）也算。
 - 家目录的绝对路径：`/home/` 或 `/Users/` 后面跟着账号名，再往下还有一级的，不看扩展名。
+- `~/.local/bin/` 下除 `orca` 以外的程序位置（含 `$HOME`、`${HOME}`、`/home/<账号>`、`/Users/<账号>` 写法）。
+- 各平台和包管理器的默认目录（Homebrew、Cellar、`/usr/local` 下的 bin、Linuxbrew、Nix store、Snap bin、macOS 应用目录；完整前缀表见 `tools/quality/external-scripts/hardcoded-location-rules.ts` 的 `DEFAULT_PLATFORM_DIR_PREFIXES`）：只允许写在 `packages/host-runtime/src/paths/` 里，别处写了就拦。
+- 裸调 `python3`（`.sh`、`.githooks/`、`.toml` 非注释行，以及源码里拼进去的脚本、`["python3", ...]`、`spawn*`/`exec*("python3", ...)`、`{ bin|command|cmd: "python3" }`）。
 
-**不拦的**：只讲目录或配置文件的路径，例如 `~/.config/orca-board/config.toml`；产品自己装的东西，即防泄露替身目录 `orca-board-shims/` 和 `orca` 命令本身。放行名单只写在 `tools/quality/external-scripts/external-script-paths.ts` 一处。
+**不拦的**：只讲目录或配置文件的路径，例如 `~/.config/orca-board/config.toml`；POSIX 基础系统目录（`/usr/bin`、`/bin`、`/usr/sbin`、`/sbin`）；`packages/host-runtime/src/paths/` 里的默认目录表；产品自己装的防泄露替身目录 `orca-board-shims/` 和 `~/.local/bin/orca` 命令本身；非 `docs/` 的 `*.test.*` 单元测试样例路径；源码注释里的说明文字。放行名单写在 `tools/quality/external-scripts/external-script-paths.ts` 和 `tools/quality/external-scripts/hardcoded-location-rules.ts`。
 
-**查不到的**：家目录下没有扩展名的可执行文件，写成 `~/` 开头时跟普通目录分不开，不拦。双引号收在路径中间的也查不到，例如 `"$HOME/bin"/x.sh`。
+**查不到的**：家目录下没有扩展名的可执行文件，写成 `~/` 开头时跟普通目录分不开（`~/.local/bin/<非 orca>` 例外），不拦。双引号收在路径中间的也查不到，例如 `"$HOME/bin"/x.sh`。
 
 **被拦了怎么改**：换成仓库里的命令或 `orca` 命令。真要过渡，在**同一行**写 `STOPGAP(#工单号)`，指向一张没关的工单，规矩见 [ADR 0004](adr/0004-no-stopgaps-rules-enforced-by-programs.md)。单子关了、不存在、是 PR 或没查到，检查都会失败。
 
