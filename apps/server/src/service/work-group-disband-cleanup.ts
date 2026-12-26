@@ -30,7 +30,7 @@ export interface DisbandWorktreeInput {
   readonly branch: string;
   /** 三样没过、有没提交的改动也照删。 */
   readonly force: boolean;
-  /** 目录里有没有活着的终端；收没干过活的空分支目录、或没有自己 PR 按内容判成已合入的目录时问。 */
+  /** 目录里有没有活着的终端；收没干过活的空分支目录、或按内容（`git_cherry`）判成已合入的目录时问。 */
   readonly occupied?: () => Promise<boolean>;
 }
 type WorktreeOutcome = Pick<WorkGroupDisbandWorktreeItem, "status" | "detail">;
