@@ -77,8 +77,8 @@ const OLD_SESSION_TEXT = "ARCHIVED_REVIEW_DONE";
 export const CURRENT_LATEST_TEXT = "CURRENT_LINKS_POSTED";
 const TERMINAL_READY_LINE = "TERM_LIVE_READY";
 
-/** 哪些对话读不出来：都读得出、全读不出、只有旧会话读不出。 */
-export type UnreadableConversations = "none" | "all" | "old_session";
+/** 哪些对话看不到内容：都看得到、全读不出、只有旧会话读不出、当前的还是空的、当前的一直没读回来（后两种旧会话也读不出）。 */
+export type UnreadableConversations = "none" | "all" | "old_session" | "current_empty" | "current_loading";
 
 export type SubSurface = "terminal" | "old_session" | "session_list";
 
@@ -261,8 +261,33 @@ function buildUnreadableConversationReply(rawAgentId: string): Response {
   );
 }
 
-function answerConversation(rawAgentId: string, sessionId: string | null, unreadable: UnreadableConversations): Response {
-  const isUnreadable = unreadable === "all" || (unreadable === "old_session" && sessionId === OLD_SESSION_ID);
+/** 当前这一段还没有对话记录。 */
+function buildEmptyConversationReply(rawAgentId: string): Response {
+  return jsonResponse(
+    GetConversationOutputSchema.parse({
+      agentId: rawAgentId,
+      serverTime: SERVER_TIME,
+      conversationSeq: 2,
+      hasPreviousSessions: true,
+      mode: "empty",
+      sessionId: null,
+      isCurrentSession: true,
+      olderCursor: null,
+      hasMoreOlder: false,
+      blocks: [],
+    }),
+  );
+}
+
+function answerConversation(
+  rawAgentId: string,
+  sessionId: string | null,
+  unreadable: UnreadableConversations,
+): Response | Promise<Response> {
+  const isOldSession = sessionId === OLD_SESSION_ID;
+  if (unreadable === "current_loading" && !isOldSession) return new Promise<Response>(() => undefined);
+  if (unreadable === "current_empty" && !isOldSession) return buildEmptyConversationReply(rawAgentId);
+  const isUnreadable = unreadable === "all" || (unreadable !== "none" && isOldSession);
   return isUnreadable ? buildUnreadableConversationReply(rawAgentId) : buildConversationReply(rawAgentId, sessionId);
 }
 
