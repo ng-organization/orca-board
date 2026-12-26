@@ -221,7 +221,10 @@ function checkI18nLayoutAndTestSuffixes(
   }
 }
 
-export async function checkI18n(source: I18nCheckSource): Promise<I18nCheckResult> {
+export async function checkI18n(
+  source: I18nCheckSource,
+  options?: { readonly checkDeadKeys?: boolean },
+): Promise<I18nCheckResult> {
   const sortedFiles = [...GitTrackedFilesSchema.parse(await source.listTrackedFiles())].sort(
     compareCodeUnitOrder,
   );
@@ -243,8 +246,10 @@ export async function checkI18n(source: I18nCheckSource): Promise<I18nCheckResul
       await checkPairedFeatureModule(feature, zhPath, enPath, source, allZhKeys, allEnKeys, violations);
     }
   }
-  checkSlotDeadKeys(allZhKeys, allEnKeys, violations);
-  checkProgramNameDeadKeys(allZhKeys, allEnKeys, violations);
+  if (options?.checkDeadKeys === true) {
+    checkSlotDeadKeys(allZhKeys, allEnKeys, violations);
+    checkProgramNameDeadKeys(allZhKeys, allEnKeys, violations);
+  }
 
   const scannedSourceFiles = await checkUnusedI18nKeys(
     sortedFiles,
@@ -278,7 +283,7 @@ export function formatViolationReport(violations: readonly I18nViolation[]): str
 }
 
 async function runCli(): Promise<void> {
-  const result = await checkI18n(createDefaultSource(process.cwd()));
+  const result = await checkI18n(createDefaultSource(process.cwd()), { checkDeadKeys: true });
   if (!result.ok) {
     process.stderr.write(
       `双语词典检查未通过，共 ${String(result.violations.length)} 处问题：\n${formatViolationReport(result.violations)}\n`,
