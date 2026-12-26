@@ -68,6 +68,8 @@ interface RelaunchQuotaExhaustedLeadInput {
   readonly herdrDispatch: HerdrDispatchPort;
   readonly reason: string;
   readonly nowMs?: number;
+  /** Runs after account selection and cooldown, before staging anything on the target machine. */
+  readonly beforeLaunch?: () => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
   /** Without all of it the relaunch is refused: a lead never starts without its own settings. */
   readonly launchWiring?: LeadRelaunchWiring;
 }
@@ -151,7 +153,7 @@ export function relaunchQuotaExhaustedLead(input: RelaunchQuotaExhaustedLeadInpu
   });
 }
 
-function relaunchOnAccount(
+async function relaunchOnAccount(
   input: RelaunchQuotaExhaustedLeadInput, accountAlias: string, bindReservation: (address: string) => void,
 ): Promise<RelaunchQuotaExhaustedLeadResult> {
   const resolved = resolveLeadRelaunchDeps(
@@ -159,15 +161,19 @@ function relaunchOnAccount(
     { herdrClient: input.herdrClient, herdrDispatch: input.herdrDispatch },
     input.target?.isLocal ?? true,
   );
-  if (!resolved.ok) return Promise.resolve({ ok: false, code: "launch_failed", reason: resolved.reason });
+  if (!resolved.ok) return { ok: false, code: "launch_failed", reason: resolved.reason };
   if (!input.throttle.tryAcquire(input.roster.groupId, input.nowMs)) {
-    return Promise.resolve({ ok: false, code: "throttled", reason: `Quota relaunch for group "${input.roster.groupId}" is within minimum cooldown interval` });
+    return { ok: false, code: "throttled", reason: `Quota relaunch for group "${input.roster.groupId}" is within minimum cooldown interval` };
   }
   let charterText: string;
   try {
     charterText = buildLeadCharterText(input.leadRole);
   } catch (err: unknown) {
-    return Promise.resolve({ ok: false, code: "launch_failed", reason: `The charter configured for role "${input.leadRole.id}" cannot be used (${failureCode(err)})` });
+    return { ok: false, code: "launch_failed", reason: `The charter configured for role "${input.leadRole.id}" cannot be used (${failureCode(err)})` };
+  }
+  if (input.beforeLaunch !== undefined) {
+    const ready = await input.beforeLaunch();
+    if (!ready.ok) return { ok: false, code: "launch_failed", reason: ready.reason };
   }
   return startAndHandOver(input, resolved.deps, { newAccountAlias: accountAlias, reason: input.reason, charterText }, bindReservation);
 }

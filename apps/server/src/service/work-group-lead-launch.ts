@@ -239,29 +239,24 @@ async function stageAndRunLeadTerminal(params: {
   return { staged, terminal };
 }
 
-function checkRemoteLeadCwd(
+function isHomePath(value: string): boolean {
+  return value === "~" || value.startsWith("~/");
+}
+
+function resolveLeadCwd(
   cwd: string | undefined,
-  machineSpecified: boolean,
   target: ResolvedSpawnTargetMachine,
   logger: Pick<ServerLogger, "getSanitizerContext">,
-): WorkGroupServiceError | null {
-  if (target.isLocal || cwd === undefined) return null;
-  if (cwd === "~" || cwd.startsWith("~/")) {
+): { readonly ok: true; readonly cwd: string | undefined } | WorkGroupServiceError {
+  if (cwd === undefined || !isHomePath(cwd)) return { ok: true, cwd };
+  if (!target.isLocal) {
     return invalidInput(
       "cwd",
       `A path starting with "~" cannot be expanded for remote machine "${target.machineCode}". Pass an absolute path on "${target.machineCode}" instead.`,
     );
   }
-  if (!machineSpecified) {
-    const controllerHome = (logger.getSanitizerContext?.().homeDir ?? homedir()).replace(/\/+$/u, "");
-    if (controllerHome.length > 0 && (cwd === controllerHome || cwd.startsWith(`${controllerHome}/`))) {
-      return invalidInput(
-        "cwd",
-        `Refusing to use controller home directory path for remote machine "${target.machineCode}" when "machine" is omitted. Pass an absolute path on "${target.machineCode}" instead.`,
-      );
-    }
-  }
-  return null;
+  const controllerHome = (logger.getSanitizerContext?.().homeDir ?? homedir()).replace(/\/+$/u, "");
+  return { ok: true, cwd: `${controllerHome}${cwd.slice(1)}` };
 }
 
 export async function startWorkGroupWithDirectLead(
@@ -277,8 +272,9 @@ export async function startWorkGroupWithDirectLead(
     deps, input, role: roleRes.role, program: roleRes.program, machines: listed.machines,
   });
   if (!targetRes.ok) return targetRes;
-  const cwdErr = checkRemoteLeadCwd(input.cwd, input.machine !== undefined, targetRes.target, deps.logger);
-  if (cwdErr !== null) return cwdErr;
+  const cwdRes = resolveLeadCwd(input.cwd, targetRes.target, deps.logger);
+  if (!cwdRes.ok) return cwdRes;
+  const resolvedInput = cwdRes.cwd === input.cwd ? input : { ...input, cwd: cwdRes.cwd };
   const bindingRes = validateRoleAccountBinding({
     role: roleRes.role, program: roleRes.program, target: targetRes.target, accountBindings: deps.accountBindings, localCoreId: deps.localCoreId,
   });
@@ -292,7 +288,7 @@ export async function startWorkGroupWithDirectLead(
   const release = await holdBaseForLaunch(deps.ctx.herdrClient);
   try {
     const freshListed = await runLaunchStep("prepare", () => deps.herdrClient.listTerminals(true));
-    return await launchDirectLead(deps, input, validated, freshListed, issueQueue);
+    return await launchDirectLead(deps, resolvedInput, validated, freshListed, issueQueue);
   } finally {
     release();
   }
