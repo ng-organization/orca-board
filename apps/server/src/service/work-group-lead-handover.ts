@@ -162,7 +162,8 @@ async function pointRosterBack(input: LeadHandover, replacement: string, previou
 
 function toScopedLeadTerminalId(address: string, request: LeadLaunchRequest): string {
   const machineCode = request.target?.machineCode ?? LOCAL_MACHINE_CODE;
-  return buildScopedIds(machineCode, parseHerdrAddress(address).rawLocalId).terminalId;
+  const localId = parseHerdrAddress(address).rawLocalId;
+  return machineCode === LOCAL_MACHINE_CODE ? localId : buildScopedIds(machineCode, localId).terminalId;
 }
 
 /**
