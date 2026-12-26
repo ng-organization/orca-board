@@ -363,8 +363,12 @@ export function ApprovalDockPanel(props: ApprovalDockPanelProps): ReactElement {
     String(props.quotes.length),
   ].join("\u0000");
 
+  const hasExpectedBody =
+    detail.command !== null || (detail.inputPreview !== null && readOnlyReason === null);
+
   const { dockRef, clippedNoticeKey } = useApprovalClippedNoticeKey({
     answerable: question.answerableOnBoard,
+    hasExpectedBody,
     questionId: question.id,
     allowOnceLabel,
     hasSuggestions: suggestionEntries.length > 0,
