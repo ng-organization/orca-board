@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, Server as HttpServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Server as NetServer } from "node:net";
 import { delimiter, join } from "node:path";
 import { writeFakeGitConfig } from "../../testing/fixtures/fake-git-home.ts";
@@ -152,7 +152,7 @@ export async function listenOnLoopback(server: NetServer): Promise<number> {
 }
 
 export async function closeServer(server: NetServer): Promise<void> {
-  if ("closeAllConnections" in server && typeof server.closeAllConnections === "function") {
+  if (server instanceof HttpServer) {
     server.closeAllConnections();
   }
   await new Promise<void>((done) => {

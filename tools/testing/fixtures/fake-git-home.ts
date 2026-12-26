@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 /** 空值会把系统级等前面配过的 `credential.helper` 清空；写在假主目录的 `.gitconfig` 里不受环境变量清理影响。 */
 const EMPTY_CREDENTIAL_HELPER_BLOCK = "[credential]\n\thelper =\n";
-const EMPTY_CREDENTIAL_HELPER_RE = /^\[credential\][^\S\n]*\n(?:[^\[]*\n)*?[ \t]*helper[ \t]*=[ \t]*$/mu;
+const EMPTY_CREDENTIAL_HELPER_RE = /^\[credential\][^\S\n]*\n(?:[^[]*\n)*?[ \t]*helper[ \t]*=[ \t]*$/mu;
 
 function isEnoent(err: unknown): boolean {
   return err instanceof Error && "code" in err && err.code === "ENOENT";
