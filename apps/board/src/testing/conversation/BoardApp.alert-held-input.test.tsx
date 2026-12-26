@@ -5,10 +5,12 @@ import { act, createEvent, fireEvent, screen, within } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 import {
   COPYWRITER_AGENT,
+  OLD_SESSION_ID,
   PUBLISHER_AGENT,
   mountAlertReturnScene,
   resetAlertReturnScene,
   type ReturnSceneHandle,
+  type UnreadableConversations,
 } from "./alert-return-to-conversation-test-fixture.tsx";
 
 const DRAFT = "nihao";
@@ -19,6 +21,16 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** 终端画面是怎么来的：从菜单打开、对话读不出来整页退成、退成以后又从菜单打开、看着一段读不出来的旧会话。 */
+type TerminalView = "menu" | "unreadable" | "unreadable_then_menu" | "unreadable_old_session";
+
+const UNREADABLE_BY_VIEW: Record<TerminalView, UnreadableConversations> = {
+  menu: "none",
+  unreadable: "all",
+  unreadable_then_menu: "all",
+  unreadable_old_session: "old_session",
+};
+
 interface HalfTypedScene {
   readonly proxy: HTMLTextAreaElement;
   readonly received: () => readonly string[];
@@ -27,11 +39,17 @@ interface HalfTypedScene {
 async function typeHalfInTerminal(
   device: ReturnSceneHandle["device"],
   agent: typeof PUBLISHER_AGENT,
-  conversationUnreadable = false,
+  view: TerminalView = "menu",
 ): Promise<HalfTypedScene> {
-  const scene = await mountAlertReturnScene({ device, questions: [], conversationUnreadable });
+  const scene = await mountAlertReturnScene({ device, questions: [], unreadable: UNREADABLE_BY_VIEW[view] });
   await scene.openAgent(agent);
-  if (!conversationUnreadable) await scene.openSurface("terminal");
+  if (view === "menu" || view === "unreadable_then_menu") await scene.openSurface("terminal");
+  if (view === "unreadable_old_session") {
+    await scene.press(await screen.findByTestId("conversation-menu-trigger"));
+    await scene.press(await screen.findByTestId("conversation-menu-sessions"));
+    await scene.press(await screen.findByTestId(`session-item-${OLD_SESSION_ID}`));
+    await screen.findByTestId("conversation-subpage-back");
+  }
   await screen.findByTestId("terminal-input-proxy");
   const proxy = screen.getByTestId("terminal-input-proxy");
   if (!(proxy instanceof HTMLTextAreaElement)) throw new Error("expected textarea terminal-input-proxy");
@@ -80,13 +98,14 @@ async function leaveSlowly(startLeaving: () => void): Promise<void> {
 }
 
 it.each([
-  { label: "有新回复", focus: "new_reply", conversationUnreadable: false },
-  { label: "出错", focus: "error", conversationUnreadable: false },
-  { label: "等你，但对话读不出来、整页就是终端画面", focus: "waiting", conversationUnreadable: true },
+  { label: "有新回复", focus: "new_reply", view: "menu" },
+  { label: "出错", focus: "error", view: "menu" },
+  { label: "等你，但对话读不出来、整页就是终端画面", focus: "waiting", view: "unreadable" },
+  { label: "等你，对话读不出来、又从菜单打开过终端画面", focus: "waiting", view: "unreadable_then_menu" },
 ] as const)(
   "正开着这个 AI 的终端，点它自己的提醒（$label）：画面不离开，扣住的字照旧送到、只送一次",
-  async ({ focus, conversationUnreadable }) => {
-    const { proxy, received } = await typeHalfInTerminal("iphone_standalone", PUBLISHER_AGENT, conversationUnreadable);
+  async ({ focus, view }) => {
+    const { proxy, received } = await typeHalfInTerminal("iphone_standalone", PUBLISHER_AGENT, view);
     finishComposition(proxy);
 
     act(() => {
@@ -114,10 +133,11 @@ it("正开着这个 AI 的终端，还没拼完就点它自己的「有新回复
 });
 
 it.each([
-  { label: "它自己在等你", agent: PUBLISHER_AGENT, focus: "waiting" },
-  { label: "别的 AI 有新回复", agent: COPYWRITER_AGENT, focus: "new_reply" },
-] as const)("点系统提醒离开终端（$label），切走拖过时限也不送半截字", async ({ agent, focus }) => {
-  const { proxy, received } = await typeHalfInTerminal("iphone_standalone", PUBLISHER_AGENT);
+  { label: "它自己在等你", agent: PUBLISHER_AGENT, focus: "waiting", view: "menu" },
+  { label: "它自己在等你，正看着读不出来的旧会话", agent: PUBLISHER_AGENT, focus: "waiting", view: "unreadable_old_session" },
+  { label: "别的 AI 有新回复", agent: COPYWRITER_AGENT, focus: "new_reply", view: "menu" },
+] as const)("点系统提醒离开终端（$label），切走拖过时限也不送半截字", async ({ agent, focus, view }) => {
+  const { proxy, received } = await typeHalfInTerminal("iphone_standalone", PUBLISHER_AGENT, view);
   finishComposition(proxy);
 
   await leaveSlowly(() => {
@@ -132,6 +152,20 @@ it("点系统提醒离开终端，画面切走之前输入法才报拼完：半�
 
   await leaveSlowly(() => {
     tapSystemAlert(COPYWRITER_AGENT.id, "new_reply");
+    finishComposition(proxy);
+  });
+
+  expect(received()).toEqual([]);
+});
+
+it("点系统提醒离开终端，画面切走之前输入法把字当普通输入上屏、再报拼完：一个字也不送", async () => {
+  const { proxy, received } = await typeHalfInTerminal("iphone_standalone", PUBLISHER_AGENT);
+
+  await leaveSlowly(() => {
+    tapSystemAlert(COPYWRITER_AGENT.id, "new_reply");
+    // 真 WebKit 里，拼到一半清空输入框以后，上屏的字是 isComposing=false 的 insertText。
+    proxy.value = DRAFT;
+    fireEvent(proxy, new InputEvent("input", { bubbles: true, inputType: "insertText", data: DRAFT }));
     finishComposition(proxy);
   });
 

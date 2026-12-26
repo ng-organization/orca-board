@@ -71,11 +71,14 @@ export const PUBLISHER_AGENT: AgentSpec = {
   provider: "claude_code",
 };
 
-const OLD_SESSION_ID = "sess-old";
+export const OLD_SESSION_ID = "sess-old";
 const CURRENT_SESSION_ID = "sess-cur";
 const OLD_SESSION_TEXT = "ARCHIVED_REVIEW_DONE";
 export const CURRENT_LATEST_TEXT = "CURRENT_LINKS_POSTED";
 const TERMINAL_READY_LINE = "TERM_LIVE_READY";
+
+/** 哪些对话读不出来：都读得出、全读不出、只有旧会话读不出。 */
+export type UnreadableConversations = "none" | "all" | "old_session";
 
 export type SubSurface = "terminal" | "old_session" | "session_list";
 
@@ -258,6 +261,11 @@ function buildUnreadableConversationReply(rawAgentId: string): Response {
   );
 }
 
+function answerConversation(rawAgentId: string, sessionId: string | null, unreadable: UnreadableConversations): Response {
+  const isUnreadable = unreadable === "all" || (unreadable === "old_session" && sessionId === OLD_SESSION_ID);
+  return isUnreadable ? buildUnreadableConversationReply(rawAgentId) : buildConversationReply(rawAgentId, sessionId);
+}
+
 function buildSessionsReply(rawAgentId: string): Response {
   const agentId = AgentIdSchema.parse(rawAgentId);
   return jsonResponse(
@@ -314,7 +322,7 @@ function buildAgentQuotaReply(rawAgentId: string): Response {
 function createSceneFetch(
   alertsServer: AlertsFakeServer,
   sentMessages: SentAgentMessage[],
-  conversationUnreadable: boolean,
+  unreadable: UnreadableConversations,
 ): typeof globalThis.fetch {
   return async (input, init) => {
     const req = input instanceof Request ? input : new Request(input, init);
@@ -336,8 +344,7 @@ function createSceneFetch(
     }
     const convMatch = /^\/api\/agents\/([^/]+)\/conversation$/u.exec(path);
     if (req.method === "GET" && convMatch !== null) {
-      if (conversationUnreadable) return buildUnreadableConversationReply(convMatch[1] ?? "");
-      return buildConversationReply(convMatch[1] ?? "", url.searchParams.get("sessionId"));
+      return answerConversation(convMatch[1] ?? "", url.searchParams.get("sessionId"), unreadable);
     }
     const msgMatch = /^\/api\/agents\/([^/]+)\/messages$/u.exec(path);
     if (req.method === "POST" && msgMatch !== null) {
@@ -477,7 +484,7 @@ export async function mountAlertReturnScene(options: {
   readonly device: "iphone_standalone" | "desktop";
   readonly questions: readonly PendingQuestion[];
   readonly dropPostMessage?: boolean;
-  readonly conversationUnreadable?: boolean;
+  readonly unreadable?: UnreadableConversations;
 }): Promise<ReturnSceneHandle> {
   const viewport = options.device === "desktop" ? DESKTOP_VIEWPORT : IPHONE_VIEWPORT;
   setViewport(viewport.width, viewport.height);
@@ -486,7 +493,7 @@ export async function mountAlertReturnScene(options: {
   alertsServer.setQuestions(options.questions);
   const sentMessages: SentAgentMessage[] = [];
   const sentScreenInputs: SendTerminalScreenInput[] = [];
-  const sceneFetch = createSceneFetch(alertsServer, sentMessages, options.conversationUnreadable === true);
+  const sceneFetch = createSceneFetch(alertsServer, sentMessages, options.unreadable ?? "none");
   vi.stubGlobal("fetch", sceneFetch);
 
   const { sw, credentialStore } = await bootReturnServiceWorker({
