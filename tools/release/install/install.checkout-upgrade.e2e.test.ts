@@ -1,3 +1,4 @@
+// @reads-real-docs: runReleasePackage 经 git 对象库读取 HEAD 的 docs/reference/third-party-notices.md
 // #1111 验收预写（AC1 + AC2）：`orca upgrade --from-checkout` 免 .tar.gz 往返直装，黑盒全链路。在隔离 ORCA_HOME + ORCA_ISOLATED_RUN=1 的一次性沙盒
 // （install-sandbox.e2e-helper.ts）里按顺序真跑：tools/release/release-package.ts 打本机包 v0.1.0（用小脚本顶替 node）
 // → 解开包，把 bin/node 换成跑测试这份 node 的零拷贝克隆（真 node 二进制），按规范 tar 重新打包并签名（单独占一条准备用例，不跟打包挤同一条的时限，#1167）
