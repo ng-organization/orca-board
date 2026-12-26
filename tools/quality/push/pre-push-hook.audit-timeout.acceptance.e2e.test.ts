@@ -4,7 +4,9 @@ import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { runScriptAudit } from "../audit-scripts.ts";
+import { createAuditSandbox, markedScript } from "../script-audit/script-audit.acceptance-test-fixture.ts";
 import {
   AUDIT_ENTRY_REL,
   REPO_ROOT,
@@ -93,6 +95,40 @@ it("#1655 盘点真报错：推送照常成功，原来的提示一字不少（�
 });
 
 it("#1655 脚本盘点时限仍为 25 秒", async () => {
-  const source = await readFile(join(REPO_ROOT, AUDIT_ENTRY_REL), "utf8");
-  expect(source).toMatch(/WEEKLY_TIME_LIMIT_MS\s*=\s*25_000\b/u);
+  const box = await createAuditSandbox();
+  try {
+    await box.configure('directories = ["~/scripts"]');
+    await box.write("scripts/tool.sh", markedScript(11, "echo 1"));
+    let resolveLookupStarted: (() => void) | undefined;
+    const lookupStarted = new Promise<void>((resolve) => {
+      resolveLookupStarted = resolve;
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let settled = false;
+    const pending = runScriptAudit({
+      weekly: true,
+      env: box.env,
+      homeDir: box.homeDir,
+      now: new Date(),
+      lookupIssue: () => {
+        resolveLookupStarted?.();
+        return new Promise(() => undefined);
+      },
+    }).then((result) => {
+      settled = true;
+      return result;
+    });
+    await lookupStarted;
+    await vi.advanceTimersByTimeAsync(24_999);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toBe(true);
+    const result = await pending;
+    expect(result.exitCode).toBe(1);
+    expect(result.timedOut).toBe(true);
+    expect(result.output).toContain("超过 25 秒没查完");
+  } finally {
+    vi.useRealTimers();
+    await box.cleanup();
+  }
 });
