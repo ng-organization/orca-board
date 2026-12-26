@@ -188,8 +188,6 @@ function renderSection(options: {
   );
 }
 
-// 后台命令口径（idle/done 但仍有未结束后台命令时算处理中）由后端统一计算后下发 status: "working"，
-// 端到端链路验证见 apps/server/src/testing/project-working-count.e2e.test.ts。
 const ALL_STATUS_CASES: readonly {
   readonly id: string;
   readonly label: string;

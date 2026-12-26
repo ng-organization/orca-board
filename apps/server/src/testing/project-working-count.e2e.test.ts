@@ -1,9 +1,6 @@
-// 浏览器验收测试：看板左栏项目标题右边显示处理中人数、实时更新与停住减数、收起展开一致、
-// 旁边有「1 个等你」不换行不被截、中英文读屏念得到「处理中」与两个数、
-// 后台还有命令在跑时算处理中且与转圈圆环同一判断，
-// 以及「等你回应」在电脑和手机上颜色一致而停住仍是灰字。
 import { afterEach, expect, it } from "vitest";
 import { stopStalledScenes } from "./board-stalled-test-fixture.ts";
+import { isAmberColor } from "./board-u10-project-cards-dom-test-fixture.ts";
 import {
   readProjectHeaderFacts,
   readWaitingAndStalledColors,
@@ -17,6 +14,7 @@ import { MIN, NOW } from "./watchdog-1168-test-fixture.ts";
 afterEach(stopStalledScenes);
 
 const PROJECT_NAME = "widgets";
+const LONG_PROJECT_NAME = "very-long-project-name-for-truncation-verification-across-narrow-phone-and-desktop-sidebars";
 const WAIT = { timeout: 6_000, interval: 200 } as const;
 const MODES: readonly ViewMode[] = ["desktop", "phone"];
 
@@ -57,6 +55,29 @@ it.each(MODES)(
         expect(expanded?.countWraps).toBe(false);
         expect(expanded?.countClipped).toBe(false);
         expect(expanded?.pageOverflow).toBe(false);
+      },
+    );
+  },
+);
+
+it.each(MODES)(
+  "%s（中文）：长项目名确实被截断且旁边有「1 个等你」时，处理中和总数只占一行、完整落在标题行内",
+  async (mode) => {
+    await withWorkingCountScene(
+      { stalledMinutes: 65, clockNowMs: NOW + 20_000, projectName: LONG_PROJECT_NAME },
+      async ({ openPage }) => {
+        const page = await openPage(mode, "zh-CN");
+        await expect
+          .poll(async () => (await readProjectHeaderFacts(page, mode, LONG_PROJECT_NAME))?.visibleCountText ?? "", WAIT)
+          .toBe("2 / 5");
+
+        const facts = await readProjectHeaderFacts(page, mode, LONG_PROJECT_NAME);
+        expect(facts?.waitingBadgeText).toContain("1 个等你");
+        expect(facts?.titleTruncated).toBe(true);
+        expect(facts?.countWraps).toBe(false);
+        expect(facts?.countClipped).toBe(false);
+        expect(facts?.headerFits).toBe(true);
+        expect(facts?.pageOverflow).toBe(false);
       },
     );
   },
@@ -125,6 +146,8 @@ it("「等你回应」在电脑和手机上的颜色相等，停住那行仍是�
 
       expect(phoneColors.waitingOwnerColor).not.toBeNull();
       expect(desktopColors.waitingOwnerColor).toBe(phoneColors.waitingOwnerColor);
+      expect(isAmberColor(desktopColors.waitingOwnerColor)).toBe(true);
+      expect(isAmberColor(phoneColors.waitingOwnerColor)).toBe(true);
       expect(desktopColors.stalledColor).not.toBeNull();
       expect(desktopColors.stalledColor).not.toBe(desktopColors.waitingOwnerColor);
       expect(phoneColors.stalledColor).not.toBeNull();
