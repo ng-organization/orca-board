@@ -1,17 +1,22 @@
 // 从 PR 版本读出认夹具要看的东西，并把要带的文件按原样放进旧代码工作树。
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { appendFile, readFile, realpath, stat } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
-import { RepoRelativePathSchema, runCommandBuffer } from "../../quality/check-shared.ts";
+import {
+  compareCodeUnitOrder,
+  isEnoentError,
+  RepoRelativePathSchema,
+  runCommandBuffer,
+} from "../../quality/check-shared.ts";
 import { readGitBlobText } from "../pr-policy/base-config-sync.ts";
 import type { ChangedFileEntry } from "../pr-policy/policy.ts";
-import { moduleCandidates, toRepoPath, type MissingFixtureExport, type ReplayContext } from "./replay-failures.ts";
+import { moduleCandidates, type ReplayContext } from "./replay-failures.ts";
 import {
+  buildMissingExportStub,
   extractExportedNames,
-  extractImportedBindings,
   findFixtureCandidates,
   isCodeFile,
   isTestCode,
@@ -142,172 +147,89 @@ export async function checkoutCommitFiles(worktreeDir: string, sha: string, path
   await runCommandBuffer("git", ["checkout", sha, "--", ...validated], worktreeDir);
 }
 
-interface ResolvedFixtureBinding {
-  readonly fixture: string;
-  readonly importedName: string;
-  readonly localName: string;
-  readonly isNamespace: boolean;
-}
-
-const ESM_MISSING_EXPORT = /The requested module '([^']+)' does not provide an export named '([^']+)'/gu;
-const SSR_MISSING_CALL =
-  /(?:\(\s*0\s*,\s*)?__vite_ssr_import_\d+__\.([A-Za-z_$][\w$]*)\)?\s+is not a (?:function|constructor)/gu;
-const SSR_MISSING_INDEX =
-  /(?:\(\s*0\s*,\s*)?__vite_ssr_import_\d+__\[['"]([^'"]+)['"]\]\)?\s+is not a (?:function|constructor)/gu;
-const GENERIC_MISSING_EXPORT = [
-  /missing export ['"]?([A-Za-z_$][\w$]*)['"]?/gu,
-  /does not provide an export named '([^']+)'/gu,
-];
-const NS_MISSING_CALL =
-  /(?:\(\s*0\s*,\s*)?([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)\)?\s+is not a (?:function|constructor)/gu;
-
-function resolveFixturePath(
-  roots: readonly string[],
-  fixtureSet: ReadonlySet<string>,
+async function findExistingModulePath(
+  worktreeDir: string,
   fromRepoFile: string,
   specifier: string,
-): string | null {
-  let target: string | null;
-  if (specifier.startsWith(".")) target = posix.join(posix.dirname(fromRepoFile), specifier);
-  else if (posix.isAbsolute(specifier)) target = toRepoPath(roots, specifier) ?? specifier.slice(1);
-  else return null;
-  return moduleCandidates(target).find((candidate) => fixtureSet.has(candidate)) ?? null;
-}
-
-interface FixtureExportIndex {
-  readonly roots: readonly string[];
-  readonly fixtureSet: ReadonlySet<string>;
-  readonly missingByFixture: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly starExportFixtures: ReadonlySet<string>;
-  readonly bindingsByFile: ReadonlyMap<string, readonly ResolvedFixtureBinding[]>;
-}
-
-function isMissingOnFixture(index: FixtureExportIndex, fixture: string, name: string): boolean {
-  return index.missingByFixture.get(fixture)?.has(name) ?? false;
-}
-
-function collectCandidateExportNames(message: string): ReadonlySet<string> {
-  const names = new Set<string>();
-  for (const pattern of [SSR_MISSING_CALL, SSR_MISSING_INDEX, ...GENERIC_MISSING_EXPORT]) {
-    for (const [, name = ""] of message.matchAll(pattern)) {
-      if (name.length > 0) names.add(name);
+): Promise<string | null> {
+  if (!specifier.startsWith(".")) return null;
+  const target = posix.join(posix.dirname(fromRepoFile), specifier);
+  for (const candidate of moduleCandidates(target)) {
+    try {
+      if ((await stat(join(worktreeDir, candidate))).isFile()) return candidate;
+    } catch (err: unknown) {
+      if (!isEnoentError(err)) throw err;
     }
   }
-  return names;
+  return null;
 }
 
-function collectEsmMissingExports(
-  index: FixtureExportIndex,
-  primaryRepoFile: string | null,
-  message: string,
-  add: (fixture: string, exportName: string) => void,
-): void {
-  if (primaryRepoFile === null) return;
-  for (const [, specifier = "", exportName = ""] of message.matchAll(ESM_MISSING_EXPORT)) {
-    const fixture = resolveFixturePath(index.roots, index.fixtureSet, primaryRepoFile, specifier);
-    if (fixture !== null && (isMissingOnFixture(index, fixture, exportName) || index.starExportFixtures.has(fixture))) {
-      add(fixture, exportName);
-    }
+async function collectResolvedExportNames(
+  worktreeDir: string,
+  repoPath: string,
+  visited: Set<string>,
+): Promise<{ readonly names: ReadonlySet<string>; readonly hasUnresolvedStar: boolean }> {
+  if (visited.has(repoPath)) return { names: new Set(), hasUnresolvedStar: false };
+  visited.add(repoPath);
+  let text: string;
+  try {
+    text = await readFile(join(worktreeDir, repoPath), "utf8");
+  } catch (err: unknown) {
+    if (isEnoentError(err)) return { names: new Set(), hasUnresolvedStar: true };
+    throw err;
   }
-}
-
-function matchSingleBinding(
-  index: FixtureExportIndex,
-  binding: ResolvedFixtureBinding,
-  candidateNames: ReadonlySet<string>,
-  nsCalls: readonly { readonly localName: string; readonly memberName: string }[],
-  add: (fixture: string, exportName: string) => void,
-): void {
-  if (!binding.isNamespace) {
-    if (candidateNames.has(binding.importedName) && isMissingOnFixture(index, binding.fixture, binding.importedName)) {
-      add(binding.fixture, binding.importedName);
-    }
-    return;
-  }
-  for (const call of nsCalls) {
-    if (call.localName === binding.localName && isMissingOnFixture(index, binding.fixture, call.memberName)) {
-      add(binding.fixture, call.memberName);
-    }
-  }
-}
-
-function lookupMissingOldFixtureExports(
-  index: FixtureExportIndex,
-  file: string,
-  message: string,
-): readonly MissingFixtureExport[] {
-  const found = new Map<string, MissingFixtureExport>();
-  const add = (fixture: string, exportName: string): void => {
-    found.set(`${fixture}\0${exportName}`, { fixture, exportName });
-  };
-  const primaryRepoFile = toRepoPath(index.roots, file);
-  const filesToCheck = new Set<string>(primaryRepoFile === null ? [] : [primaryRepoFile]);
-  for (const key of index.bindingsByFile.keys()) {
-    if (message.includes(key)) filesToCheck.add(key);
-  }
-  collectEsmMissingExports(index, primaryRepoFile, message, add);
-  const candidateNames = collectCandidateExportNames(message);
-  const nsCalls = [...message.matchAll(NS_MISSING_CALL)].map((match) => ({
-    localName: match[1] ?? "",
-    memberName: match[2] ?? "",
-  }));
-  for (const repoFile of filesToCheck) {
-    for (const binding of index.bindingsByFile.get(repoFile) ?? []) {
-      matchSingleBinding(index, binding, candidateNames, nsCalls, add);
-    }
-  }
-  return [...found.values()];
-}
-
-/** 构造「旧夹具留旧版」模式下用于判定整份加载失败是不是旧夹具缺导出的查找器。 */
-async function buildMissingOldFixtureExportFinder(params: {
-  readonly cwd: string;
-  readonly mergeBaseSha: string;
-  readonly headSha: string;
-  readonly roots: readonly string[];
-  readonly keptOldFixtures: readonly string[];
-  readonly importerFiles: readonly string[];
-}): Promise<(file: string, message: string) => readonly MissingFixtureExport[]> {
-  const codeFixtures = params.keptOldFixtures.filter(isCodeFile);
-  if (codeFixtures.length === 0) return () => [];
-  const fixtureSet = new Set(codeFixtures);
-  const codeImporters = [...new Set(params.importerFiles.filter(isCodeFile))];
-  const [headFixtures, baseFixtures, importerSources] = await Promise.all([
-    readBlobs(params.cwd, params.headSha, codeFixtures),
-    readBlobs(params.cwd, params.mergeBaseSha, codeFixtures),
-    readBlobs(params.cwd, params.headSha, codeImporters),
-  ]);
-  const baseMap = new Map(baseFixtures.map((source) => [source.path, extractExportedNames(source)]));
-  const missingByFixture = new Map<string, ReadonlySet<string>>();
-  const starExportFixtures = new Set<string>();
-  for (const source of headFixtures) {
-    const baseSurface = baseMap.get(source.path);
-    if (baseSurface === undefined) continue;
-    if (baseSurface.hasStarExport) {
-      starExportFixtures.add(source.path);
+  const surface = extractExportedNames({ path: repoPath, text });
+  const names = new Set(surface.names);
+  let hasUnresolvedStar = false;
+  for (const specifier of surface.starSpecifiers) {
+    const target = await findExistingModulePath(worktreeDir, repoPath, specifier);
+    if (target === null) {
+      hasUnresolvedStar = true;
       continue;
     }
-    const headSurface = extractExportedNames(source);
-    const added = new Set([...headSurface.names].filter((name) => !baseSurface.names.has(name)));
-    if (added.size > 0) missingByFixture.set(source.path, added);
+    const child = await collectResolvedExportNames(worktreeDir, target, visited);
+    if (child.hasUnresolvedStar) hasUnresolvedStar = true;
+    for (const name of child.names) {
+      // ESM 规范里 export * 不转出 default。
+      if (name !== "default") names.add(name);
+    }
   }
-  const bindingsByFile = new Map<string, readonly ResolvedFixtureBinding[]>();
-  for (const source of importerSources) {
-    const resolved = extractImportedBindings(source).flatMap((binding) => {
-      const fixture = resolveFixturePath(params.roots, fixtureSet, source.path, binding.specifier);
-      if (fixture === null) return [];
-      return [{ fixture, importedName: binding.importedName, localName: binding.localName, isNamespace: binding.isNamespace }];
+  return { names, hasUnresolvedStar };
+}
+
+/**
+ * 退回旧版后，给每个旧夹具补上「新版有、旧版没有」的导出桩；
+ * 任何地方用到（顶层加载、铺用例、继承类、命名空间导入、经汇总夹具转出、用例或钩子里调）都会明确报出哪份夹具缺哪个导出。
+ * 先读完全部旧版文件再统一追加，避免彼此污染。
+ */
+export async function stubMissingOldFixtureExports(params: {
+  readonly cwd: string;
+  readonly headSha: string;
+  readonly worktreeDir: string;
+  readonly keptOldFixtures: readonly string[];
+}): Promise<void> {
+  const codeFixtures = params.keptOldFixtures.filter(isCodeFile);
+  if (codeFixtures.length === 0) return;
+  const headSources = await readBlobs(params.cwd, params.headSha, codeFixtures);
+  const headMap = new Map(headSources.map((source) => [source.path, source]));
+  const planned: { readonly path: string; readonly stub: string }[] = [];
+  for (const path of codeFixtures) {
+    const headSource = headMap.get(path);
+    if (headSource === undefined) continue;
+    const oldText = await readFile(join(params.worktreeDir, path), "utf8");
+    const oldSurface = await collectResolvedExportNames(params.worktreeDir, path, new Set());
+    if (oldSurface.hasUnresolvedStar) continue;
+    const headSurface = extractExportedNames(headSource);
+    const missingNames = [...headSurface.names]
+      .filter((name) => !oldSurface.names.has(name))
+      .sort(compareCodeUnitOrder);
+    if (missingNames.length === 0) continue;
+    planned.push({
+      path,
+      stub: buildMissingExportStub({ fixturePath: path, oldText, missingNames }),
     });
-    if (resolved.length > 0) bindingsByFile.set(source.path, resolved);
   }
-  const index: FixtureExportIndex = {
-    roots: params.roots,
-    fixtureSet,
-    missingByFixture,
-    starExportFixtures,
-    bindingsByFile,
-  };
-  return (file, message) => lookupMissingOldFixtureExports(index, file, message);
+  await Promise.all(planned.map((item) => appendFile(join(params.worktreeDir, item.path), item.stub, "utf8")));
 }
 
 /** `exports` 里这个子路径指向的文件（条件导出的各个分支都算上）。 */
@@ -338,26 +260,15 @@ export async function buildReplayContext(params: {
   readonly headSha: string;
   readonly worktreeDir: string;
   readonly tree: HeadTree;
-  readonly keptOldFixtures?: readonly string[];
-  readonly importerFiles?: readonly string[];
+  readonly checkMissingOldFixtureExport?: boolean;
 }): Promise<ReplayContext> {
   const roots = [...new Set([params.worktreeDir, await realpath(params.worktreeDir)])];
   const isMissingRepoPath = (path: string): boolean =>
     params.tree.paths.has(path) && !existsSync(join(params.worktreeDir, path));
   const isProductCode = (path: string): boolean => params.tree.files.has(path) && isCodeFile(path) && !isTestCode(path);
-  const [headPackages, basePackages, findMissingOldFixtureExport] = await Promise.all([
+  const [headPackages, basePackages] = await Promise.all([
     readWorkspacePackages(params.cwd, params.headSha),
     readWorkspacePackages(params.cwd, params.mergeBaseSha),
-    params.keptOldFixtures !== undefined && params.keptOldFixtures.length > 0
-      ? buildMissingOldFixtureExportFinder({
-          cwd: params.cwd,
-          mergeBaseSha: params.mergeBaseSha,
-          headSha: params.headSha,
-          roots,
-          keptOldFixtures: params.keptOldFixtures,
-          importerFiles: params.importerFiles ?? [],
-        })
-      : Promise.resolve(undefined),
   ]);
   const baseNames = new Set(basePackages.map((item) => item.name));
   return {
@@ -370,6 +281,6 @@ export async function buildReplayContext(params: {
       if (found === undefined) return false;
       return exportTargets(found.exports, subpath).some((target) => isProductCode(posix.join(found.dir, target)));
     },
-    ...(findMissingOldFixtureExport === undefined ? {} : { findMissingOldFixtureExport }),
+    ...(params.checkMissingOldFixtureExport === true ? { checkMissingOldFixtureExport: true } : {}),
   };
 }
