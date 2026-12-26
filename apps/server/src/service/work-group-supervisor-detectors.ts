@@ -104,8 +104,9 @@ function evaluateStalledLead(params: {
   readonly slots: readonly SlotHolderLike[] | undefined;
   readonly thresholdMs: number;
   readonly nowMs: number;
+  readonly matchesRef?: (address: string, leadTerminalId: string) => boolean;
 }): LeadStallEvent | null {
-  const lead = findLeadTerminal(params.terminals, params.roster.leadTerminalId);
+  const lead = findLeadTerminal(params.terminals, params.roster.leadTerminalId, params.matchesRef);
   if (lead === undefined || lead.state !== "live" || lead.status?.state !== "done") return null;
   const statusMs = lead.status_ms;
   if (statusMs === null || statusMs === undefined || params.nowMs - statusMs < params.thresholdMs) return null;
@@ -133,6 +134,7 @@ interface DetectStalledLeadsInput {
   readonly activeMergeGroupIds?: IdCollection;
   readonly limits: { readonly stallMinutes: number };
   readonly nowMs: number;
+  readonly matchesRef?: (address: string, leadTerminalId: string) => boolean;
 }
 
 export function detectStalledLeads(input: DetectStalledLeadsInput): readonly LeadStallEvent[] {
@@ -141,7 +143,10 @@ export function detectStalledLeads(input: DetectStalledLeadsInput): readonly Lea
   for (const roster of input.rosters) {
     if (collectionHas(input.completedGroupIds, roster.groupId)) continue;
     if (collectionHas(input.activeMergeGroupIds, roster.groupId)) continue;
-    const event = evaluateStalledLead({ roster, terminals: input.terminals, slots: input.slots, thresholdMs, nowMs: input.nowMs });
+    const event = evaluateStalledLead({
+      roster, terminals: input.terminals, slots: input.slots, thresholdMs, nowMs: input.nowMs,
+      ...(input.matchesRef !== undefined ? { matchesRef: input.matchesRef } : {}),
+    });
     if (event !== null) events.push(event);
   }
   return events;
@@ -154,6 +159,7 @@ interface DetectDeadOrErroredLeadsInput {
   readonly handledQuotaGroupIds?: IdCollection;
   readonly limits: { readonly newGroupGraceSeconds: number };
   readonly nowMs: number;
+  readonly matchesRef?: (address: string, leadTerminalId: string) => boolean;
 }
 
 function evaluateLeadHealth(params: {
@@ -162,9 +168,10 @@ function evaluateLeadHealth(params: {
   readonly handledQuotaGroupIds: IdCollection | undefined;
   readonly graceMs: number;
   readonly nowMs: number;
+  readonly matchesRef?: (address: string, leadTerminalId: string) => boolean;
 }): LeadHealthEvent | null {
   const { roster } = params;
-  const lead = findLeadTerminal(params.terminals, roster.leadTerminalId);
+  const lead = findLeadTerminal(params.terminals, roster.leadTerminalId, params.matchesRef);
   if (lead === undefined || lead.state === "finished") {
     const createdMs = Date.parse(roster.createdAt);
     if (Number.isFinite(createdMs) && params.nowMs - createdMs < params.graceMs) return null;
@@ -201,6 +208,7 @@ export function detectDeadOrErroredLeads(input: DetectDeadOrErroredLeadsInput): 
       handledQuotaGroupIds: input.handledQuotaGroupIds,
       graceMs,
       nowMs: input.nowMs,
+      ...(input.matchesRef !== undefined ? { matchesRef: input.matchesRef } : {}),
     });
     if (event !== null) events.push(event);
   }

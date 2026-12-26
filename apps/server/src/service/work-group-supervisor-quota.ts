@@ -6,8 +6,17 @@ import type {
 } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 
+const MACHINE_CODE_SLASH_REF = /^(m\d+)\/(.+)$/u;
+
+/** Normalizes `m1:t1` -> `t1` and `mN/t1` -> `mN:t1` so local and remote lead refs compare uniformly. */
 export function normalizeLeadRef(ref: string): string {
-  return ref.startsWith("m1:") ? ref.slice(3) : ref;
+  if (ref.startsWith("m1:")) return ref.slice(3);
+  if (ref.startsWith("m1/")) return ref.slice(3);
+  const slashMatch = MACHINE_CODE_SLASH_REF.exec(ref);
+  if (slashMatch?.[1] !== undefined && slashMatch[2] !== undefined) {
+    return `${slashMatch[1]}:${slashMatch[2]}`;
+  }
+  return ref;
 }
 
 export function findLeadTerminal(

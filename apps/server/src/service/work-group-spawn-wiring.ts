@@ -44,6 +44,7 @@ interface GeminiSelectionParams {
   readonly boardService: BoardService;
   readonly store: StoragePort;
   readonly nowIso: string;
+  readonly lockToTarget?: boolean;
 }
 
 function invalidRoleOrMachine(field: "role" | "machine", message: string): WorkGroupServiceError {
@@ -175,7 +176,7 @@ function targetOfView(params: GeminiSelectionParams, view: HerdrMachineView): Re
 function buildGeminiCandidates(params: GeminiSelectionParams): readonly ResolvedSpawnTargetMachine[] {
   const { role, target } = params.validated;
   const pinned = isMasterPinnedRole(role);
-  const fixed = params.input.machine !== undefined || role.machine !== undefined || pinned;
+  const fixed = params.lockToTarget === true || params.input.machine !== undefined || role.machine !== undefined || pinned;
   const local = fixed ? null : resolveTargetMachineFromViews({ ...params, rawMachine: LOCAL_MACHINE_CODE });
   const others = fixed ? [] : params.machines.filter((m) => m.state === "connected").map((m) => targetOfView(params, m));
   const byName = new Map<string, ResolvedSpawnTargetMachine>();

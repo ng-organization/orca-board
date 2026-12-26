@@ -154,7 +154,11 @@ export function relaunchQuotaExhaustedLead(input: RelaunchQuotaExhaustedLeadInpu
 function relaunchOnAccount(
   input: RelaunchQuotaExhaustedLeadInput, accountAlias: string, bindReservation: (address: string) => void,
 ): Promise<RelaunchQuotaExhaustedLeadResult> {
-  const resolved = resolveLeadRelaunchDeps(input.launchWiring ?? {}, { herdrClient: input.herdrClient, herdrDispatch: input.herdrDispatch });
+  const resolved = resolveLeadRelaunchDeps(
+    input.launchWiring ?? {},
+    { herdrClient: input.herdrClient, herdrDispatch: input.herdrDispatch },
+    input.target?.isLocal ?? true,
+  );
   if (!resolved.ok) return Promise.resolve({ ok: false, code: "launch_failed", reason: resolved.reason });
   if (!input.throttle.tryAcquire(input.roster.groupId, input.nowMs)) {
     return Promise.resolve({ ok: false, code: "throttled", reason: `Quota relaunch for group "${input.roster.groupId}" is within minimum cooldown interval` });

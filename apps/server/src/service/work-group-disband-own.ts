@@ -136,6 +136,11 @@ async function stopOwnLead(
     const terminals = await ports.listTerminals();
     const lead = findOwnLead(roster, terminals, machineCtx);
     if (lead === null) {
+      if (resolveTerminalRef(roster.leadTerminalId, machineCtx).isOffline) {
+        pending.set(roster.groupId, roster);
+        ctx.logger.warn("work_group_disband_lead_stop_deferred", { ...fields, reason: "machine_offline" });
+        return;
+      }
       pending.delete(roster.groupId);
       return;
     }

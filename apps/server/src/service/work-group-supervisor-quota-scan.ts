@@ -155,6 +155,38 @@ function buildMissingRoleNotice(
   };
 }
 
+type LeadRelaunchTargetOutcome =
+  | { readonly ok: true; readonly target: ResolvedSpawnTargetMachine; readonly machineId: string }
+  | { readonly ok: false; readonly reason: string };
+
+function resolveLeadRelaunchTarget(params: {
+  readonly leadAddress: string;
+  readonly machineCtx: MachineLookupContext;
+  readonly accountBindings: readonly AccountBindingEntry[];
+  readonly localCoreId: string | null;
+}): LeadRelaunchTargetOutcome {
+  const leadResolved = resolveTerminalRef(params.leadAddress, params.machineCtx);
+  const colonIdx = leadResolved.terminalId.indexOf(":");
+  const leadMachineCode = colonIdx > 0 ? leadResolved.terminalId.slice(0, colonIdx) : LOCAL_MACHINE_CODE;
+  if (leadMachineCode === LOCAL_MACHINE_CODE) {
+    return {
+      ok: true,
+      target: { isLocal: true, machineCode: LOCAL_MACHINE_CODE, hcMachineName: LOCAL_MACHINE_CODE, hcMachineId: params.localCoreId },
+      machineId: resolveMasterMachineId(params.accountBindings, params.localCoreId),
+    };
+  }
+  const remoteEntry = params.machineCtx.byCode.get(leadMachineCode);
+  if (remoteEntry === undefined || remoteEntry.state !== "connected") {
+    const stateDesc = remoteEntry === undefined ? "missing" : remoteEntry.state;
+    return { ok: false, reason: `Refusing to relaunch lead "${params.leadAddress}": remote machine "${leadMachineCode}" is unavailable (state: ${stateDesc})` };
+  }
+  return {
+    ok: true,
+    target: { isLocal: false, machineCode: remoteEntry.machineCode, hcMachineName: remoteEntry.hcMachineName, hcMachineId: remoteEntry.hcMachineId },
+    machineId: remoteEntry.hcMachineId,
+  };
+}
+
 export async function checkAndRelaunchQuotaLead(params: {
   readonly deps: QuotaScanDeps;
   readonly roster: WorkGroupRosterDoc;
@@ -191,22 +223,17 @@ export async function checkAndRelaunchQuotaLead(params: {
     return { handledQuota: true, relaunched: false, notice: buildMissingRoleNotice(roster, lead, verdict.source, nowIso) };
   }
   const localCoreId = deps.getLocalCoreId();
-  const leadResolved = resolveTerminalRef(lead.address, params.machineCtx);
-  const colonIdx = leadResolved.terminalId.indexOf(":");
-  const leadMachineCode = colonIdx > 0 ? leadResolved.terminalId.slice(0, colonIdx) : LOCAL_MACHINE_CODE;
-  const isLocalLead = leadMachineCode === LOCAL_MACHINE_CODE;
-  const remoteEntry = isLocalLead ? undefined : params.machineCtx.byCode.get(leadMachineCode);
-  const target: ResolvedSpawnTargetMachine = isLocalLead
-    ? { isLocal: true, machineCode: LOCAL_MACHINE_CODE, hcMachineName: LOCAL_MACHINE_CODE, hcMachineId: localCoreId }
-    : {
-        isLocal: false,
-        machineCode: remoteEntry?.machineCode ?? LOCAL_MACHINE_CODE,
-        hcMachineName: remoteEntry?.hcMachineName ?? lead.address.split("/")[0] ?? leadMachineCode,
-        hcMachineId: remoteEntry?.hcMachineId ?? null,
-      };
-  const machineId = isLocalLead
-    ? resolveMasterMachineId(deps.accountBindings, localCoreId)
-    : (remoteEntry?.hcMachineId ?? leadMachineCode);
+  const targetRes = resolveLeadRelaunchTarget({
+    leadAddress: lead.address, machineCtx: params.machineCtx, accountBindings: deps.accountBindings, localCoreId,
+  });
+  if (!targetRes.ok) {
+    return {
+      handledQuota: true,
+      relaunched: false,
+      notice: buildQuotaNotice({ roster, lead, outcome: { ok: false, code: "launch_failed", reason: targetRes.reason }, source: verdict.source, nowIso }),
+    };
+  }
+  const { target, machineId } = targetRes;
   const outcome = await relaunchQuotaExhaustedLead({
     roster: mergeLiveGroupMembers(roster, terminals, params.machineCtx),
     inbox: params.inbox,

@@ -39,7 +39,9 @@ import {
   type QuotaReadOutcome,
   type QuotaScanDeps,
 } from "./work-group-supervisor-quota-scan.ts";
-import { buildMachineLookupFromViews, buildStrictMachineLookupFromViews, type MachineLookupContext } from "./work-group-terminal-address.ts";
+import {
+  buildMachineLookupFromViews, buildStrictMachineLookupFromViews, sameTerminalRef, type MachineLookupContext,
+} from "./work-group-terminal-address.ts";
 
 export interface SupervisorScanDeps extends QuotaScanDeps {
   readonly boardService: Pick<BoardService, "listMachineStates">;
@@ -63,6 +65,7 @@ export interface SupervisorScanOutput {
   readonly rosters: readonly WorkGroupRosterDoc[];
   /** 还没读、只是在等正式那句、这一轮先不报的上报，按去重编号。 */
   readonly heldKeys: readonly string[];
+  readonly machineCtx?: MachineLookupContext;
 }
 
 /** 占位和正式那句是同一条目编号，去重要分开：占位报过以后正式的才到，还要再报一次正式的。 */
@@ -157,6 +160,7 @@ function collectHealthAndStallNotices(params: {
   readonly deps: SupervisorScanDeps;
   readonly rosters: readonly WorkGroupRosterDoc[];
   readonly terminals: readonly HerdrTerminal[];
+  readonly machineCtx: MachineLookupContext;
   readonly slots: readonly { readonly scope: string; readonly holders: readonly { readonly holder: string }[] }[];
   readonly handledQuotaGroupIds: ReadonlySet<string>;
   readonly relaunchedGroupIds: ReadonlySet<string>;
@@ -164,17 +168,19 @@ function collectHealthAndStallNotices(params: {
   readonly nowIso: string;
 }): SupervisorNotice[] {
   const notices: SupervisorNotice[] = [];
+  const matchesRef = (address: string, leadTerminalId: string): boolean =>
+    sameTerminalRef(address, leadTerminalId, params.machineCtx);
   const activeRosters = params.rosters.filter((r) => !params.relaunchedGroupIds.has(r.groupId));
   for (const health of detectDeadOrErroredLeads({
     rosters: activeRosters, terminals: params.terminals, handledQuotaGroupIds: params.handledQuotaGroupIds,
-    limits: { newGroupGraceSeconds: params.deps.limits.newGroupGraceSeconds }, nowMs: params.nowMs,
+    limits: { newGroupGraceSeconds: params.deps.limits.newGroupGraceSeconds }, nowMs: params.nowMs, matchesRef,
   })) {
     notices.push({ kind: health.kind, dedupeKey: health.dedupeKey, time: params.nowIso, summary: health.summary, groupId: health.groupId, terminal: health.leadRef, links: [] });
   }
   const stallRosters = activeRosters.filter((r) => !params.handledQuotaGroupIds.has(r.groupId));
   for (const stall of detectStalledLeads({
     rosters: stallRosters, terminals: params.terminals, slots: params.slots,
-    limits: { stallMinutes: params.deps.limits.stallMinutes }, nowMs: params.nowMs,
+    limits: { stallMinutes: params.deps.limits.stallMinutes }, nowMs: params.nowMs, matchesRef,
   })) {
     notices.push({
       kind: "lead_stalled", dedupeKey: stall.dedupeKey, time: params.nowIso, summary: stall.summary,
@@ -222,12 +228,12 @@ async function collectScanNotices(
     ...reports.notices,
     ...quotaScan.notices,
     ...collectHealthAndStallNotices({
-      deps, rosters, terminals: listed.terminals, slots: slotsDoc.value?.scopes ?? [],
+      deps, rosters, terminals: listed.terminals, machineCtx, slots: slotsDoc.value?.scopes ?? [],
       handledQuotaGroupIds: quotaScan.handledQuotaGroupIds, relaunchedGroupIds: quotaScan.relaunchedGroupIds, nowMs, nowIso,
     }),
     ...(options.includeMainAhead ? await scanMainAheadNotices(deps, nowIso) : []),
   ];
-  return { notices, terminals: listed.terminals, rosters, heldKeys: reports.heldKeys };
+  return { notices, terminals: listed.terminals, rosters, heldKeys: reports.heldKeys, machineCtx };
 }
 
 /**

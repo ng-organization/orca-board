@@ -165,7 +165,7 @@
   - `worker_complex`（并行干命令行复杂单，`extends = "worker"`，`min_model_tier = "medium"`，移除 Helium 轻档）：主配置 Neon（`agy`）→ 备选 Sonnet（先 `agy` 3p、再 `claude_code` 订阅）；
   - `reviewer`（`min_model_tier = "medium"`，照决定第 128 条用 Opus，默认表不配 Sonnet 备选）：Gemini 写的单用 Opus（`claude_code` 订阅）；Claude 写的单（`when.peer_vendor_is = { role = "worker", vendor = "anthropic" }`）用 Gemini App（`gemini-app-carbon`）→ Neon（`agy`）；
   - `verifier`（`min_model_tier = "medium"`；**仓库默认表不给 Gemini 写的单分支配 Sonnet 备选，并配单测断言守住「默认表 Gemini 写单验收仅用 Opus」**）：Gemini 写的单走 Opus（`claude_code` 订阅）；Claude 写的单（`when.peer_vendor_is = { role = "worker", vendor = "anthropic" }`）用 Gemini App（`gemini-app-carbon`）→ Neon（`agy`）；
-  - `lead` 与 `dispatcher`（`min_model_tier = "medium"`，`can_spawn_children = true` 锁定主控机 `m1`，照决定第 120 条）：Neon（`agy`）；
+  - `lead` 与 `dispatcher`（`min_model_tier = "medium"`，`can_spawn_children = true`，其中 `dispatcher` 属于第一层锁定主控机 `m1`，`lead` 为第二层随组落在同一台设备上，照决定第 121 条）：Neon（`agy`）；
   - 调研旁活（`researcher`，`kind = "side"`，`min_model_tier = "strong"`，角色条目随 T5 #1011 落盘）：Gemini App（`gemini-app-carbon`）→ Opus 或 Carbon。
 - **每周实测统计校正的边界**：花名册、终端标签与工单记录落盘每张单实际生效的 `aiProgram`、`model`、`modelTier`；每周统计「各审查模型放过后合入后修复单的多少」与各档表现的自动化报表另单实现，校正时仅改配置表即生效。
 

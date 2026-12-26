@@ -7,6 +7,7 @@ import {
 import { failureCode } from "../adapters/failure-code.ts";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { ASK_LANES_WAIT_MS, waitForAskLanes } from "./work-group-ask-lane.ts";
+import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { deliverFirstMessage } from "./work-group-first-message.ts";
 import { sendHandoverMessage } from "./work-group-lead-handover-send.ts";
@@ -159,14 +160,19 @@ async function pointRosterBack(input: LeadHandover, replacement: string, previou
   return { pointedAtReplacement: errored, failure: null };
 }
 
+function toScopedLeadTerminalId(address: string, request: LeadLaunchRequest): string {
+  const machineCode = request.target?.machineCode ?? LOCAL_MACHINE_CODE;
+  return buildScopedIds(machineCode, parseHerdrAddress(address).rawLocalId).terminalId;
+}
+
 /**
  * The previous lead keeps the group: the replacement is taken back, and what may have gone to it meanwhile is sent on.
  * Counted from what the replacement was shown, so some may have reached the previous lead already; the message says so.
  */
 async function giveBack(
-  input: LeadHandover, lead: LaunchedReplacementLead, failure: string, prompt: ShownPrompt,
+  input: LeadHandover, lead: LaunchedReplacementLead, failure: string, prompt: ShownPrompt, replacementTerminalId: string,
 ): Promise<HandoverResult> {
-  const back = await pointRosterBack(input, lead.address, input.roster.leadTerminalId);
+  const back = await pointRosterBack(input, replacementTerminalId, input.roster.leadTerminalId);
   const settled = back.pointedAtReplacement ? await settleAnswers(input) : true;
   const abandoned = await abandonReplacement(input, lead, new LaunchStoppedError(failure, "nothing"));
   if (back.pointedAtReplacement) {
@@ -179,15 +185,16 @@ async function giveBack(
 
 /** The replacement has taken up its task: make it the lead, then stop the previous one. */
 async function takeOver(
-  input: LeadHandover, lead: LaunchedReplacementLead, roster: WorkGroupRosterDoc, prompt: ShownPrompt,
+  input: LeadHandover, lead: LaunchedReplacementLead, roster: WorkGroupRosterDoc, prompt: ShownPrompt, request: LeadLaunchRequest,
 ): Promise<HandoverResult> {
-  const moved = await pointRosterAt(input, expectedLead(input), lead.address);
+  const replacementTerminalId = toScopedLeadTerminalId(lead.address, request);
+  const moved = await pointRosterAt(input, expectedLead(input), replacementTerminalId);
   // A write that errored may still have landed, so a failure here goes back the same way.
-  if (!moved.ok) return giveBack(input, lead, moved.reason, prompt);
+  if (!moved.ok) return giveBack(input, lead, moved.reason, prompt, replacementTerminalId);
   // From here on answers go to the replacement.
   const settled = await settleAnswers(input);
   const stopFailure = await stopSafely(input.deps.herdrDispatch, input.previous.address);
-  if (stopFailure !== null && await stillRuns(input)) return giveBack(input, lead, stopFailure, prompt);
+  if (stopFailure !== null && await stillRuns(input)) return giveBack(input, lead, stopFailure, prompt, replacementTerminalId);
   const since = { roster, shown: prompt.shown, warned: prompt.warned, outdated: !settled };
   await catchUp(input, lead.address, since, buildLeadTakeoverUpdate);
   return { ok: true, address: lead.address, takeoverPrompt: prompt.text };
@@ -216,5 +223,5 @@ export async function handOverLead(input: LeadHandover): Promise<HandoverResult>
   } catch (err: unknown) {
     return abandonReplacement(input, lead, err);
   }
-  return takeOver(input, lead, roster, prompt);
+  return takeOver(input, lead, roster, prompt, request);
 }

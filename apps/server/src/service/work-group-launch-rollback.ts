@@ -13,6 +13,7 @@ import { roleDirsToRemove } from "./work-groups/command-sandbox/output-dir.ts";
 /** What a launch on the master machine has set up so far. */
 export interface LaunchedRoleRollbackState {
   staged: StagedRoleAssets | null;
+  hcMachineName?: string;
   terminalAddress: string | null;
   agentId: AgentId | null;
   credentialRegistered: boolean;
@@ -39,9 +40,9 @@ export async function runSafeRollback(logger: ServerLogger, event: string, what:
   }
 }
 
-async function removeRoleDir(client: HerdrClientPort, staged: StagedRoleAssets): Promise<void> {
+async function removeRoleDir(client: HerdrClientPort, staged: StagedRoleAssets, hcMachineName: string = LOCAL_MACHINE_CODE): Promise<void> {
   for (const path of staged.outputDirPath === undefined ? [staged.dirPath] : roleDirsToRemove(staged.dirPath)) {
-    const res = await client.execOnMachine(buildExecParams(LOCAL_MACHINE_CODE, ["rm", "-rf", "--", path], SHORT_GIT_TIMEOUT_SECONDS));
+    const res = await client.execOnMachine(buildExecParams(hcMachineName, ["rm", "-rf", "--", path], SHORT_GIT_TIMEOUT_SECONDS));
     if (res.timed_out || res.code !== 0) throw new Error(`rm ended with ${exitDetail(res)}`);
   }
 }
@@ -58,7 +59,7 @@ export async function rollbackLaunchedRole(deps: LaunchRollbackDeps, prefix: str
   }
   if (state.tracked && agentId !== null) deps.cleanupTracker.untrack(agentId);
   if (staged !== null) {
-    leftovers.push(...await runSafeRollback(deps.logger, `${prefix}_dir_failed`, "role directory", () => removeRoleDir(deps.herdrClient, staged)));
+    leftovers.push(...await runSafeRollback(deps.logger, `${prefix}_dir_failed`, "role directory", () => removeRoleDir(deps.herdrClient, staged, state.hcMachineName)));
   }
   return leftovers;
 }

@@ -48,7 +48,9 @@ interface RosterIndex {
 }
 
 function addRefGroup(map: Map<string, Set<string>>, ref: string, groupId: string): void {
-  for (const key of [ref, normalizeLeadRef(ref), `m1:${normalizeLeadRef(ref)}`]) {
+  const norm = normalizeLeadRef(ref);
+  const keys = norm.includes(":") || norm.includes("/") ? [ref, norm] : [ref, norm, `m1:${norm}`];
+  for (const key of keys) {
     let set = map.get(key);
     if (set === undefined) {
       set = new Set<string>();

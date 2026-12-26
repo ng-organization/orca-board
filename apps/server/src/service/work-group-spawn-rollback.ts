@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
   LIAISON_ROLE_ID,
-  LOCAL_MACHINE_CODE,
   LiaisonRoleIdentitySchema,
   WorkGroupRoleIdentitySchema,
   type AgentId,
@@ -125,7 +124,7 @@ export function buildAndValidateSpawnIdentity(params: {
         role: role.id,
         machineCode: target.machineCode,
         projectId: params.roster.projectId,
-        workGroupId: `${LOCAL_MACHINE_CODE}:${params.input.groupId}`,
+        workGroupId: `${target.machineCode}:${params.input.groupId}`,
         issueNumber: params.input.ticket ?? params.roster.issueNumber,
         roleInstanceId,
       };

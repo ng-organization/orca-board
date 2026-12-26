@@ -23,6 +23,7 @@ import { GEMINI_APP_RUNNER_FILENAME, buildGeminiAppRunnerScript } from "./work-g
 import { reportLaunchFailure, runLaunchStep } from "./work-group-launch-failure.ts";
 import { rollbackLaunchedRole, runSafeRollback, type LaunchedRoleRollbackState } from "./work-group-launch-rollback.ts";
 import { resolveDirectLeadBackendUrl, resolveDirectLeadTarget } from "./work-group-lead-target.ts";
+import { formatPreflightRefusalMessage, runControllerDevicePreflight } from "./work-group-preflight-expected.ts";
 import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
 import {
   disbandWorkGroupInDocs, generateGroupId, startWorkGroupInDocs, type RosterOpContext,
@@ -230,6 +231,7 @@ async function stageAndRunLeadTerminal(params: {
     }),
   };
   const staged = await runLaunchStep("stage_files", () => launcher.stage(request, { token: params.token, backendUrl }, deps.logger));
+  state.hcMachineName = target.hcMachineName;
   state.staged = staged;
   const terminal = await runLaunchStep("start_terminal", () => launcher.run(request, staged, backendUrl));
   state.terminalAddress = terminal.address;
@@ -261,7 +263,8 @@ export async function startWorkGroupWithDirectLead(
   // 从找底座到组记下来（起失败的话到回滚完）都占着它：别的组这时解散不关。
   const release = await holdBaseForLaunch(deps.ctx.herdrClient);
   try {
-    return await launchDirectLead(deps, input, validated, listed, issueQueue);
+    const freshListed = await runLaunchStep("prepare", () => deps.herdrClient.listTerminals(true));
+    return await launchDirectLead(deps, input, validated, freshListed, issueQueue);
   } finally {
     release();
   }
@@ -277,8 +280,10 @@ async function launchDirectLead(
   if (deps.authService === undefined) return { ok: false, code: "BACKEND_UNAVAILABLE", message: "authService unavailable" };
   const { role, target } = validated;
   if (!target.isLocal) {
-    const syncRes = await ensureRemoteQuoteSnapshotSynced({ quoteSync: deps.quoteSync, target });
-    if (!syncRes.ok) return syncRes;
+    const preflight = await runLaunchStep("prepare", () => runControllerDevicePreflight(deps.herdrClient, target.hcMachineName));
+    if (!preflight.ok) return invalidInput("machine", formatPreflightRefusalMessage(preflight));
+    const quoteRes = await runLaunchStep("prepare", () => ensureRemoteQuoteSnapshotSynced({ quoteSync: deps.quoteSync, target }));
+    if (!quoteRes.ok) return quoteRes;
   }
   const { base, groupId } = await runLaunchStep("prepare", async () => {
     const machineCtx = buildMachineLookupFromViews({ ...deps.ctx, machines: listed.machines });
@@ -303,7 +308,7 @@ async function launchDirectLead(
     const started = await runLaunchStep("record", () => startWorkGroupInDocs(deps.ctx, { projectId: input.projectId, issueNumber: input.issueNumber, leadTerminalId: terminalId, groupId }, issueQueue));
     const { trustConfirmed } = await deliverFirstMessage({
       ...deps, address: terminal.address, prompt: buildLeadInitialPrompt(role, input.prompt), program: validated.program,
-      place: { cwd: input.cwd ?? terminal.cwd, machine: target.hcMachineName, projectId: input.projectId },
+      place: { cwd: input.cwd ?? terminal.cwd, machine: target.hcMachineName, machineCode: target.machineCode, projectId: input.projectId },
     });
     return {
       ok: true,
