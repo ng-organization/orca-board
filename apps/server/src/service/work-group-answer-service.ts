@@ -8,9 +8,9 @@ import {
 } from "@orca-board/contract";
 import { extractCallerDocGroupId, forbiddenError, type WorkGroupResult, type WorkGroupServiceError } from "./work-group-access.ts";
 import {
-  composeCheckMessage, deliverDuePending, describeAnswerError, latestAskVersion,
-  readTerminalsNow, resolveAnswerTarget, sendThenRecord, unavailableError,
-  type AnswerDeliveryDeps, type OpenAsk,
+  composeCheckMessage, deliverDuePending, describeAnswerError, inspectAnswerState, latestAskVersion,
+  readTerminalsNow, resolveAnswerTarget, sendThenRecord, tryRecordUnsavedAnswer, unavailableError,
+  unsavedAnswerKey, type AnswerDeliveryDeps, type OpenAsk,
 } from "./work-group-answer-deliver.ts";
 import {
   clearPending, stripOwnerOnlyInboxFields, writeCheck, writeNotFound, writePending,
@@ -158,14 +158,15 @@ export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroup
   const recover = async (): Promise<void> => {
     try {
       const { inboxes, unreadable } = await readAllInboxes(deps);
-      const pendingItems = inboxes.flatMap((inbox) =>
-        inbox.entries
-          .filter((entry) => entry.pending !== undefined)
-          .map((entry) => ({ groupId: inbox.groupId, entry })),
+      const nowMs = deps.now().getTime();
+      const pendingTargets = inboxes.flatMap((inbox) =>
+        inbox.entries.flatMap((entry) => {
+          const state = inspectAnswerState({ groupId: inbox.groupId, entry, unsavedAnswers, nowMs });
+          if (state.state === "none" || state.pending === undefined) return [];
+          return [{ groupId: inbox.groupId, entryId: entry.id, sendAt: state.pending.sendAt }];
+        }),
       );
-      for (const { groupId, entry } of pendingItems) {
-        if (entry.pending !== undefined) scheduler.schedule(groupId, entry.id, entry.pending.sendAt);
-      }
+      for (const target of pendingTargets) scheduler.schedule(target.groupId, target.entryId, target.sendAt);
       if (unreadable.length > 0) scheduler.scheduleRecoveryRetry();
     } catch (err: unknown) {
       deps.logger.warn("work_group_answer_recover_failed", describeAnswerError(err));
@@ -176,6 +177,7 @@ export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroup
     now: deps.now,
     onDue: (groupId, entryId) =>
       deliverDuePending(deps, groupId, entryId, {
+        reschedule: (sendAtIso) => { scheduler.schedule(groupId, entryId, sendAtIso); },
         scheduleRetry: () => { scheduler.scheduleRetry(groupId, entryId); },
         isClosed: scheduler.isClosed,
         unsavedAnswers,
@@ -192,6 +194,34 @@ export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroup
     return judged.ok ? { ok: true, output: { caller, input, groupId: judged.output.groupId } } : judged;
   });
 
+  const queuePendingAnswer = async (
+    caller: AnswerCaller,
+    groupId: InboxGroupId,
+    open: OpenAsk,
+    input: AnswerInput,
+  ): Promise<WorkGroupResult<AnswerOutput>> => {
+    const state = inspectAnswerState({ groupId, entry: open.entry, unsavedAnswers, nowMs: deps.now().getTime() });
+    if (state.state === "pending_waiting" || state.state === "pending_due") {
+      scheduler.schedule(groupId, open.entry.id, state.pending.sendAt);
+      return { ok: true, output: forCaller(caller.identity, { status: "pending", entry: open.entry }) };
+    }
+    const undoSeconds = (await deps.getOrchestration?.())?.limits.answerUndoSeconds ?? DEFAULT_ORCHESTRATION_LIMITS.answerUndoSeconds;
+    const acceptedAtMs = deps.now().getTime();
+    const pending: InboxPending = {
+      text: input.text, by: open.by, version: open.entry.ask?.version ?? 1,
+      acceptedAt: new Date(acceptedAtMs).toISOString(), sendAt: new Date(acceptedAtMs + undoSeconds * 1000).toISOString(), toLiaison: input.toLiaison === true,
+    };
+    // Schedule before writing so a lost reply after a successful write still delivers on time.
+    scheduler.schedule(groupId, open.entry.id, pending.sendAt);
+    const updated = await writePending(deps, groupId, open.entry.id, pending);
+    if (updated === null) {
+      scheduler.cancel(groupId, open.entry.id);
+      return notFoundErr(open.entry.id);
+    }
+    pushInboxChanged(deps, { projectId: projectOfAsk(open), groupId });
+    return { ok: true, output: forCaller(caller.identity, { status: "pending", entry: updated }) };
+  };
+
   const deliverAnswer: WorkGroupAnswerService["deliverAnswer"] = (accepted) => guard(async () => {
     const { caller, input, groupId } = accepted;
     return runInAskLane(deps.herdrClient, groupId, input.entryId, async (): Promise<WorkGroupResult<AnswerOutput>> => {
@@ -205,30 +235,18 @@ export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroup
         pushInboxChanged(deps, { projectId: projectOfAsk(open), groupId });
         return { ok: true, output: forCaller(caller.identity, { status: "not_found", entry: updated }) };
       }
-      if (input.undoable === true) {
-        if (open.entry.pending !== undefined) {
-          scheduler.schedule(groupId, open.entry.id, open.entry.pending.sendAt);
-          return { ok: true, output: forCaller(caller.identity, { status: "pending", entry: open.entry }) };
-        }
-        const undoSeconds = (await deps.getOrchestration?.())?.limits.answerUndoSeconds ?? DEFAULT_ORCHESTRATION_LIMITS.answerUndoSeconds;
-        const acceptedAtMs = deps.now().getTime();
-        const pending: InboxPending = {
-          text: input.text, by: open.by, version: open.entry.ask?.version ?? 1,
-          acceptedAt: new Date(acceptedAtMs).toISOString(), sendAt: new Date(acceptedAtMs + undoSeconds * 1000).toISOString(), toLiaison: input.toLiaison === true,
-        };
-        const updated = await writePending(deps, groupId, open.entry.id, pending);
-        if (updated === null) return notFoundErr(open.entry.id);
-        scheduler.schedule(groupId, open.entry.id, pending.sendAt);
-        pushInboxChanged(deps, { projectId: projectOfAsk(open), groupId });
-        return { ok: true, output: forCaller(caller.identity, { status: "pending", entry: updated }) };
+      const state = inspectAnswerState({ groupId, entry: open.entry, unsavedAnswers, nowMs: deps.now().getTime() });
+      if (state.state === "sent_unsaved") {
+        const recorded = await tryRecordUnsavedAnswer(deps, open, state, unsavedAnswers, () => { scheduler.cancel(groupId, open.entry.id); });
+        return recorded.ok ? { ok: true, output: forCaller(caller.identity, recorded.output) } : recorded;
       }
+      if (input.undoable === true) return queuePendingAnswer(caller, groupId, open, input);
       const sent = await sendThenRecord(deps, open, input.text);
-      if (sent.ok) {
-        scheduler.cancel(groupId, open.entry.id);
-        pushInboxChanged(deps, { projectId: projectOfAsk(open), groupId });
-        return { ok: true, output: forCaller(caller.identity, sent.output) };
-      }
-      return sent;
+      if (!sent.ok) return sent;
+      if (open.entry.pending !== undefined) unsavedAnswers.delete(unsavedAnswerKey(groupId, open.entry.id, open.entry.pending.acceptedAt));
+      scheduler.cancel(groupId, open.entry.id);
+      pushInboxChanged(deps, { projectId: projectOfAsk(open), groupId });
+      return { ok: true, output: forCaller(caller.identity, sent.output) };
     });
   });
 
@@ -238,8 +256,12 @@ export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroup
       const found = await findInGroup(deps, input.groupId, input.entryId);
       if (!found.ok) return found;
       const ask = found.output;
-      if (ask.entry.answer !== undefined) return { ok: true, output: { status: "already_answered", entry: ask.entry } };
-      if (ask.entry.pending === undefined) return { ok: true, output: { status: "nothing_pending", entry: ask.entry } };
+      const state = inspectAnswerState({ groupId: input.groupId, entry: ask.entry, unsavedAnswers, nowMs: deps.now().getTime() });
+      if (state.state === "answered") return { ok: true, output: { status: "already_answered", entry: ask.entry } };
+      if (state.state === "sent_unsaved") {
+        return tryRecordUnsavedAnswer(deps, ask, state, unsavedAnswers, () => { scheduler.cancel(input.groupId, input.entryId); });
+      }
+      if (state.state === "none") return { ok: true, output: { status: "nothing_pending", entry: ask.entry } };
       const updated = await clearPending(deps, input.groupId, input.entryId);
       scheduler.cancel(input.groupId, input.entryId);
       if (updated === null) return notFoundErr(input.entryId);

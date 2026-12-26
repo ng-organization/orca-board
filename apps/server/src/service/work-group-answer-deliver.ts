@@ -207,52 +207,79 @@ async function runWriteOrRetry(
   }
 }
 
+export function unsavedAnswerKey(groupId: InboxGroupId, entryId: string, acceptedAt: string): string {
+  return `${groupId}\0${entryId}\0${acceptedAt}`;
+}
+
+export type AnswerEntryState =
+  | { readonly state: "answered"; readonly pending: InboxPending | undefined; readonly savedKey: string | null }
+  | { readonly state: "sent_unsaved"; readonly pending: InboxPending; readonly savedKey: string; readonly answer: InboxAnswer }
+  | { readonly state: "pending_waiting"; readonly pending: InboxPending }
+  | { readonly state: "pending_due"; readonly pending: InboxPending; readonly savedKey: string }
+  | { readonly state: "none" };
+
+/** Single state check for an entry's answer lifecycle shared by delivery, undo, immediate answer, and recovery. */
+export function inspectAnswerState(params: {
+  readonly groupId: InboxGroupId;
+  readonly entry: WorkGroupInboxEntry;
+  readonly unsavedAnswers: ReadonlyMap<string, InboxAnswer>;
+  readonly nowMs: number;
+}): AnswerEntryState {
+  const { groupId, entry, unsavedAnswers, nowMs } = params;
+  const pending = entry.pending;
+  const savedKey = pending === undefined ? null : unsavedAnswerKey(groupId, entry.id, pending.acceptedAt);
+  if (entry.answer !== undefined) return { state: "answered", pending, savedKey };
+  if (pending === undefined || savedKey === null) return { state: "none" };
+  const savedAnswer = unsavedAnswers.get(savedKey);
+  if (savedAnswer !== undefined) return { state: "sent_unsaved", pending, savedKey, answer: savedAnswer };
+  const sendAtMs = Date.parse(pending.sendAt);
+  if (Number.isFinite(sendAtMs) && sendAtMs > nowMs) return { state: "pending_waiting", pending };
+  return { state: "pending_due", pending, savedKey };
+}
+
+export async function tryRecordUnsavedAnswer(
+  deps: AnswerDeliveryDeps,
+  ask: AskInInbox,
+  state: Extract<AnswerEntryState, { readonly state: "sent_unsaved" }>,
+  unsavedAnswers: Map<string, InboxAnswer>,
+  cancelTimer: () => void,
+): Promise<WorkGroupResult<{ readonly status: "already_answered"; readonly entry: WorkGroupInboxEntry }>> {
+  const { inbox: { groupId }, entry } = ask;
+  try {
+    const recorded = await recordAnswer(deps, groupId, entry.id, state.answer);
+    if (recorded === null) throw new Error("entry_missing_for_record");
+    unsavedAnswers.delete(state.savedKey);
+    cancelTimer();
+    pushInboxChanged(deps, { projectId: projectOfAsk(ask), groupId });
+    return { ok: true, output: { status: "already_answered", entry: recorded } };
+  } catch (err: unknown) {
+    deps.logger.warn("work_group_answer_record_retry_failed", { groupId, entryId: entry.id, ...describeAnswerError(err) });
+    return unavailableError("The answer was already delivered but could not be recorded yet. The entry still counts as unanswered.");
+  }
+}
+
 export interface DueDeliveryOptions {
+  readonly reschedule: (sendAtIso: string) => void;
   readonly scheduleRetry: () => void;
   readonly isClosed: () => boolean;
   readonly unsavedAnswers: Map<string, InboxAnswer>;
 }
 
-async function handleSavedAnswerRetry(
-  deps: AnswerDeliveryDeps,
-  ask: AskInInbox,
-  savedKey: string,
-  savedAnswer: InboxAnswer,
-  options: DueDeliveryOptions,
-): Promise<void> {
-  const { inbox: { groupId }, entry } = ask;
-  const recorded = await runWriteOrRetry(deps, groupId, entry.id, "record", options.scheduleRetry, async () => {
-    if ((await recordAnswer(deps, groupId, entry.id, savedAnswer)) === null) throw new Error("entry_missing_for_record");
-  });
-  if (recorded.ok) {
-    options.unsavedAnswers.delete(savedKey);
-    pushInboxChanged(deps, { projectId: projectOfAsk(ask), groupId });
-  }
-}
-
-async function deliverDueEntry(
+async function deliverDuePendingEntry(
   deps: AnswerDeliveryDeps,
   ask: AskInInbox,
   now: TerminalsNow,
   pending: InboxPending,
+  savedKey: string,
   options: DueDeliveryOptions,
 ): Promise<void> {
   const { inbox: { groupId }, entry } = ask;
   const { scheduleRetry, isClosed, unsavedAnswers } = options;
-  const savedKey = `${groupId}\0${entry.id}\0${pending.acceptedAt}`;
   const writeAndNotify = async (step: string, op: () => Promise<unknown>): Promise<void> => {
     if ((await runWriteOrRetry(deps, groupId, entry.id, step, scheduleRetry, op)).ok) {
       pushInboxChanged(deps, { projectId: projectOfAsk(ask), groupId });
     }
   };
-
-  if (entry.answer !== undefined) {
-    unsavedAnswers.delete(savedKey);
-    await runWriteOrRetry(deps, groupId, entry.id, "clear", scheduleRetry, () => clearPending(deps, groupId, entry.id));
-    return;
-  }
-  const savedAnswer = unsavedAnswers.get(savedKey);
-  if (savedAnswer !== undefined) { await handleSavedAnswerRetry(deps, ask, savedKey, savedAnswer, options); return; }
   if (entry.supersededBy !== undefined || (entry.ask?.version ?? 1) !== pending.version) {
     await writeAndNotify("superseded", () =>
       movePendingToSupersededUnsent(deps, groupId, entry.id, { text: pending.text, acceptedAt: pending.acceptedAt, reason: "question_changed" }),
@@ -283,7 +310,7 @@ export async function deliverDuePending(
   entryId: string,
   options: DueDeliveryOptions,
 ): Promise<void> {
-  const { scheduleRetry, isClosed } = options;
+  const { reschedule, scheduleRetry, isClosed, unsavedAnswers } = options;
   await runInAskLane(deps.herdrClient, groupId, entryId, async () => {
     if (isClosed()) return;
     const loaded = await readDueState(deps, groupId, entryId);
@@ -291,8 +318,21 @@ export async function deliverDuePending(
     if (!loaded.ok || loaded.read.status === "unreadable") { scheduleRetry(); return; }
     if (loaded.read.status === "no_group") return;
     const entry = loaded.read.inbox.entries.find((item) => item.id === entryId);
-    const pending = entry?.pending;
-    if (entry === undefined || pending === undefined) return;
-    await deliverDueEntry(deps, { inbox: loaded.read.inbox, entry }, loaded.now, pending, options);
+    if (entry === undefined) return;
+    const ask: AskInInbox = { inbox: loaded.read.inbox, entry };
+    const state = inspectAnswerState({ groupId, entry, unsavedAnswers, nowMs: deps.now().getTime() });
+    if (state.state === "none") return;
+    if (state.state === "answered") {
+      if (state.savedKey !== null) unsavedAnswers.delete(state.savedKey);
+      if (state.pending !== undefined) await runWriteOrRetry(deps, groupId, entry.id, "clear", scheduleRetry, () => clearPending(deps, groupId, entry.id));
+      return;
+    }
+    if (state.state === "sent_unsaved") {
+      const recorded = await tryRecordUnsavedAnswer(deps, ask, state, unsavedAnswers, () => undefined);
+      if (!recorded.ok) scheduleRetry();
+      return;
+    }
+    if (state.state === "pending_waiting") { reschedule(state.pending.sendAt); return; }
+    await deliverDuePendingEntry(deps, ask, loaded.now, state.pending, state.savedKey, options);
   });
 }

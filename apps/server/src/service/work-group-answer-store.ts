@@ -179,7 +179,7 @@ export function movePendingToSupersededUnsent(
     }
     const latestEntry = findLatestEntry(entries, oldEntry);
     if (latestEntry === oldEntry) {
-      const shouldWriteUnsent = oldEntry.answer === undefined;
+      const shouldWriteUnsent = oldEntry.answer === undefined && oldEntry.supersededBy === undefined;
       const nextEntries = entries.map((item) =>
         item === oldEntry
           ? (shouldWriteUnsent ? { ...stripEntryFields(item, ["pending"]), unsent } : stripEntryFields(item, ["pending"]))
