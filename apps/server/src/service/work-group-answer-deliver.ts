@@ -29,7 +29,10 @@ export interface OpenAsk extends AskInInbox {
 }
 type AnswerOutput = ContractOutputs["workGroups"]["answer"];
 
-export const unavailableError = (message: string): WorkGroupServiceError => ({ ok: false, code: "BACKEND_UNAVAILABLE", message });
+export const unavailableError = (message: string, reason?: string): WorkGroupServiceError =>
+  reason === undefined
+    ? { ok: false, code: "BACKEND_UNAVAILABLE", message }
+    : { ok: false, code: "BACKEND_UNAVAILABLE", message, reason };
 
 /** Error messages may quote what was being sent or written, so only the kind of error goes into the log. */
 export function describeAnswerError(err: unknown): { readonly errorName: string; readonly errorKind: string | null } {
@@ -138,14 +141,17 @@ async function sendThenRecordDetailed(deps: AnswerDeliveryDeps, ask: OpenAsk, te
       return {
         ok: false,
         stage: "send_failed",
-        error: unavailableError(`The answer could not be delivered to ${recipient.terminalId}. The entry still counts as unanswered.`),
+        error: unavailableError(`The answer could not be delivered to ${recipient.terminalId}. The entry still counts as unanswered.`, "send_failed"),
       };
     }
   }
   const copiedToLiaison = (await copyToLiaison(deps, ask, text)).ok;
-  const notRecorded = unavailableError(recipient === null
-    ? "The answer could not be recorded. The entry still counts as unanswered."
-    : `The answer reached ${recipient.terminalId} but could not be recorded, so the entry still counts as unanswered. Answering again sends it a second time.`);
+  const notRecorded = unavailableError(
+    recipient === null
+      ? "The answer could not be recorded. The entry still counts as unanswered."
+      : `The answer reached ${recipient.terminalId} but could not be recorded, so the entry still counts as unanswered. Answering again sends it a second time.`,
+    "send_failed",
+  );
   const answer: InboxAnswer = {
     at: deps.now().toISOString(), by: ask.by, text,
     via: recipient === null ? "received" : "sent",
@@ -254,7 +260,7 @@ export async function tryRecordUnsavedAnswer(
     return { ok: true, output: { status: "already_answered", entry: recorded } };
   } catch (err: unknown) {
     deps.logger.warn("work_group_answer_record_retry_failed", { groupId, entryId: entry.id, ...describeAnswerError(err) });
-    return unavailableError("The answer was already delivered but could not be recorded yet. The entry still counts as unanswered.");
+    return unavailableError("The answer was already delivered but could not be recorded yet. The entry still counts as unanswered.", "send_failed");
   }
 }
 

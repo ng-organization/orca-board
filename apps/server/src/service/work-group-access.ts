@@ -23,7 +23,7 @@ import {
 export type WorkGroupServiceError =
   | { readonly ok: false; readonly code: "INVALID_INPUT"; readonly field?: string; readonly message?: string }
   | { readonly ok: false; readonly code: "FORBIDDEN"; readonly identity: Identity["kind"]; readonly procedure: string }
-  | { readonly ok: false; readonly code: "BACKEND_UNAVAILABLE"; readonly message?: string; readonly explained?: boolean };
+  | { readonly ok: false; readonly code: "BACKEND_UNAVAILABLE"; readonly message?: string; readonly explained?: boolean; readonly reason?: string };
 
 export type WorkGroupResult<T> = { readonly ok: true; readonly output: T } | WorkGroupServiceError;
 

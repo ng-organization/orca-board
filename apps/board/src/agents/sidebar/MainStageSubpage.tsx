@@ -245,15 +245,33 @@ function OverviewStageSubpage(props: {
   );
 }
 
+function buildAgentNamesMap(projects: readonly ProjectGroup[]): Readonly<Record<string, string>> {
+  const names: Record<string, string> = {};
+  for (const group of projects) {
+    for (const agent of group.agents) {
+      const displayName = agent.customName ?? agent.name;
+      names[agent.id] = displayName;
+      names[agent.terminalId] = displayName;
+      const colonIdx = agent.terminalId.indexOf(":");
+      if (colonIdx >= 0) {
+        names[agent.terminalId.slice(colonIdx + 1)] = displayName;
+      }
+    }
+  }
+  return names;
+}
+
 function AsksStageSubpage(props: {
   readonly locale: Locale;
+  readonly projects: readonly ProjectGroup[];
   readonly apiBundle: BoardApiClientBundle;
   readonly asks: MainStageAsksModel;
   readonly subpages: MainSubpagesController;
   readonly alertsNode?: ReactElement | null | undefined;
   readonly onVersionMismatch: () => void;
 }): ReactElement {
-  const { locale, apiBundle, asks, subpages, alertsNode, onVersionMismatch } = props;
+  const { locale, projects, apiBundle, asks, subpages, alertsNode, onVersionMismatch } = props;
+  const agentNames = buildAgentNamesMap(projects);
   return (
     <section className="main-subpage-view">
       <header className="detail-header">
@@ -275,6 +293,7 @@ function AsksStageSubpage(props: {
           inboxSyncTrigger={asks.inboxSyncTrigger}
           connectionState={asks.connectionState}
           approvalsCount={asks.approvalsCount}
+          agentNames={agentNames}
           onOpenApprovals={asks.onOpenApprovals}
           onUnauthorized={subpages.onUnauthorized}
           onVersionMismatch={onVersionMismatch}
@@ -352,6 +371,7 @@ export function renderMainStageSubpage(input: MainStageSubpageInput): ReactEleme
     return input.asks === undefined ? null : (
       <AsksStageSubpage
         locale={locale}
+        projects={projects}
         apiBundle={apiBundle}
         asks={input.asks}
         subpages={subpages}

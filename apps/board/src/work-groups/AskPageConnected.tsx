@@ -12,6 +12,7 @@ export interface AskPageConnectedProps {
   readonly inboxSyncTrigger?: number | undefined;
   readonly connectionState?: BoardConnectionState | undefined;
   readonly approvalsCount: number;
+  readonly agentNames?: Readonly<Record<string, string>> | undefined;
   readonly onOpenApprovals: () => void;
   readonly onUnauthorized?: () => void;
   readonly onVersionMismatch?: () => void;
@@ -26,6 +27,7 @@ export function AskPageConnected(props: AskPageConnectedProps): ReactElement {
     inboxSyncTrigger,
     connectionState,
     approvalsCount,
+    agentNames,
     onOpenApprovals,
     onUnauthorized,
     onVersionMismatch,
@@ -100,6 +102,7 @@ export function AskPageConnected(props: AskPageConnectedProps): ReactElement {
         items={controller.items}
         unreadable={controller.unreadable}
         approvalsCount={approvalsCount}
+        agentNames={agentNames}
         onAnswer={controller.answer}
         onUndo={controller.undo}
         onCheck={controller.check}

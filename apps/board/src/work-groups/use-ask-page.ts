@@ -3,7 +3,9 @@ import type {
   ContractOutputs,
   WorkGroupInboxEntry,
 } from "@orca-board/contract";
+import { ORPCError } from "@orpc/client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { z } from "zod";
 import type { BoardConnectionState } from "../agents/state/board-store.ts";
 import {
   classifyApiError,
@@ -12,7 +14,7 @@ import {
   type BoardContractClient,
 } from "../shared/api/api-client.ts";
 import { subscribeForegroundReturn } from "../shared/api/foreground-wake.ts";
-import { askItemKey, type AskAnswerInput, type AskEntryRef, type AskItemView } from "./ask-page-view.ts";
+import { askItemKey, type AskAnswerInput, type AskEntryRef, type AskItemView, type AskUnsentReason } from "./ask-page-view.ts";
 
 type ListAsksOutput = ContractOutputs["workGroups"]["listAsks"];
 type AnswerWorkGroupInput = ContractInputs["workGroups"]["answer"];
@@ -72,6 +74,18 @@ interface DeliveredRecord {
 
 const PENDING_DEADLINE_BUFFER_MS = 250;
 
+const UnavailableReasonParamsSchema = z.object({
+  params: z.object({
+    reason: z.enum(["nobody_left", "send_failed", "machine_offline", "read_failed"]),
+  }),
+});
+
+function extractBackendUnavailableReason(error: unknown): AskUnsentReason | null {
+  if (!(error instanceof ORPCError)) return null;
+  const parsed = UnavailableReasonParamsSchema.safeParse(error.data);
+  return parsed.success ? parsed.data.params.reason : null;
+}
+
 function createAskPageApi(client: BoardContractClient): AskPageApi {
   return {
     listAsks: () => client.workGroups.listAsks(),
@@ -89,9 +103,8 @@ function mapEntryToAskItemView(
   groupId: string,
   entry: WorkGroupInboxEntry,
   unsentOverride?: AskItemView["unsent"],
-): AskItemView | null {
+): AskItemView {
   const ask = entry.ask;
-  if (ask === undefined) return null;
   const pending = entry.pending !== undefined
     ? { text: entry.pending.text, sendAt: entry.pending.sendAt, version: entry.pending.version }
     : undefined;
@@ -108,17 +121,17 @@ function mapEntryToAskItemView(
   return {
     groupId,
     entryId: entry.id,
-    version: ask.version,
+    version: ask?.version ?? 1,
     from: entry.from,
-    question: ask.question,
-    options: ask.options,
-    recommendation: ask.recommendation,
-    ...(ask.ifUndecided !== undefined ? { ifUndecided: ask.ifUndecided } : {}),
-    needs: ask.needs ?? "decide",
-    ...(ask.steps !== undefined ? { steps: ask.steps } : {}),
-    ...(ask.device !== undefined ? { device: ask.device } : {}),
-    ...(ask.optionEffects !== undefined ? { optionEffects: ask.optionEffects } : {}),
-    since: ask.since,
+    question: ask?.question ?? entry.summary,
+    options: ask?.options ?? [],
+    recommendation: ask?.recommendation ?? "",
+    ...(ask?.ifUndecided !== undefined ? { ifUndecided: ask.ifUndecided } : {}),
+    needs: ask?.needs ?? "decide",
+    ...(ask?.steps !== undefined ? { steps: ask.steps } : {}),
+    ...(ask?.device !== undefined ? { device: ask.device } : {}),
+    ...(ask?.optionEffects !== undefined ? { optionEffects: ask.optionEffects } : {}),
+    since: ask?.since ?? entry.time,
     ...(pending !== undefined ? { pending } : {}),
     ...(unsent !== undefined ? { unsent } : {}),
     ...(check !== undefined ? { check } : {}),
@@ -148,8 +161,7 @@ function mapListAsksOutput(
     const activeOverride = row.entry.unsent === undefined && localRecord !== undefined && localRecord.version === version
       ? localRecord.unsent
       : undefined;
-    const mapped = mapEntryToAskItemView(row.groupId, row.entry, activeOverride);
-    if (mapped !== null) items.push(mapped);
+    items.push(mapEntryToAskItemView(row.groupId, row.entry, activeOverride));
   }
   for (const key of [...localUnsent.keys()]) {
     if (!seenKeys.has(key)) localUnsent.delete(key);
@@ -188,9 +200,6 @@ function upsertItemView(
     ? items.filter((item) => !(item.groupId === groupId && item.entryId === removeEntryId))
     : items;
   const next = mapEntryToAskItemView(groupId, entry, unsentOverride);
-  if (next === null) {
-    return filtered.filter((item) => !(item.groupId === groupId && item.entryId === entry.id));
-  }
   const index = filtered.findIndex((item) => item.groupId === groupId && item.entryId === entry.id);
   if (index === -1) return [...filtered, next];
   const copy = [...filtered];
@@ -331,7 +340,15 @@ function reconcileLocalPendingAfterRefresh(
   for (const [key, tracked] of [...localPending.entries()]) {
     const current = mappedByKey.get(key);
     if (current !== undefined) {
-      if (current.pending === undefined) localPending.delete(key);
+      if (current.pending === undefined) {
+        localPending.delete(key);
+      } else {
+        localPending.set(key, {
+          item: current,
+          text: current.pending.text,
+          sendAt: current.pending.sendAt,
+        });
+      }
       continue;
     }
     const sendAtMs = Date.parse(tracked.sendAt);
@@ -515,7 +532,7 @@ export function useAskPage(params: UseAskPageParams): AskPageController {
     async (
       key: string,
       task: () => Promise<void>,
-      onError?: (code: BoardApiErrorCode) => void,
+      onError?: (code: BoardApiErrorCode, error: unknown) => void,
     ): Promise<void> => {
       if (actionInFlightRef.current.has(key)) return;
       actionInFlightRef.current.add(key);
@@ -525,7 +542,7 @@ export function useAskPage(params: UseAskPageParams): AskPageController {
       } catch (error: unknown) {
         const code = classifyApiError(error);
         if (!handleAuthOrVersionError(code, callbacksRef.current) && mountedRef.current) {
-          onError?.(code);
+          onError?.(code, error);
           setState((prev) => ({ ...prev, actionError: code }));
         }
         throw error;
@@ -553,9 +570,10 @@ export function useAskPage(params: UseAskPageParams): AskPageController {
           };
           const result = await api.answer(payload);
           if (!mountedRef.current) return;
+          requestSeqRef.current += 1;
           if (result.status === "pending") {
             const mapped = mapEntryToAskItemView(input.groupId, result.entry);
-            if (mapped?.pending !== undefined) {
+            if (mapped.pending !== undefined) {
               localPendingRef.current.set(key, {
                 item: mapped,
                 text: mapped.pending.text,
@@ -612,11 +630,12 @@ export function useAskPage(params: UseAskPageParams): AskPageController {
           }
           refresh();
         },
-        (code) => {
+        (code, error) => {
           if (code !== "BACKEND_UNAVAILABLE") return;
+          const reason = extractBackendUnavailableReason(error) ?? "read_failed";
           const unsentOverride: NonNullable<AskItemView["unsent"]> = {
             text: input.text,
-            reason: "nobody_left",
+            reason,
             acceptedAt: new Date(Date.now()).toISOString(),
           };
           localUnsentRef.current.set(key, { version: input.version, unsent: unsentOverride });
@@ -636,6 +655,7 @@ export function useAskPage(params: UseAskPageParams): AskPageController {
       return runCardAction(key, async () => {
         const result = await api.undoAnswer({ groupId: input.groupId, entryId: input.entryId });
         if (!mountedRef.current) return;
+        requestSeqRef.current += 1;
         if (result.status === "undone") {
           localPendingRef.current.delete(key);
           localUnsentRef.current.delete(key);
@@ -673,6 +693,7 @@ export function useAskPage(params: UseAskPageParams): AskPageController {
       return runCardAction(key, async () => {
         const result = await api.checkAnswer({ groupId: input.groupId, entryId: input.entryId });
         if (!mountedRef.current) return;
+        requestSeqRef.current += 1;
         setState((prev) => ({ ...prev, items: upsertItemView(prev.items, input.groupId, result.entry) }));
       });
     },

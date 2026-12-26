@@ -91,7 +91,7 @@ function throwWorkGroupServiceError(err: WorkGroupServiceError): never {
     status: 503,
     message: err.message ?? "BACKEND_UNAVAILABLE",
     data: {
-      params: {},
+      params: err.reason !== undefined ? { reason: err.reason } : {},
       retryable: true,
       aiHint: "retry_with_backoff",
       ...(err.explained === true ? { explained: true } : {}),

@@ -73,7 +73,7 @@ function pickEntry(inbox: InboxView, entryId: string): AskInInbox[] {
 async function findInGroup(deps: AnswerServiceDeps, groupId: InboxGroupId, entryId: string): Promise<WorkGroupResult<AskInInbox>> {
   const read = await readInbox(deps, groupId);
   if (read.status === "no_group") return invalid("groupId", `Work group "${groupId}" does not exist.`);
-  if (read.status === "unreadable") return unavailableError(`The ${read.missing.doc} of ${groupId} could not be read.`);
+  if (read.status === "unreadable") return unavailableError(`The ${read.missing.doc} of ${groupId} could not be read.`, "read_failed");
   const [ask] = pickEntry(read.inbox, entryId);
   return ask === undefined ? notFoundErr(entryId) : { ok: true, output: ask };
 }
@@ -84,7 +84,7 @@ async function findAnywhere(deps: AnswerServiceDeps, now: TerminalsNow, caller: 
   const [ask, ...others] = all.filter((item) => identifyAnswerer(now, caller, item, true) !== null);
   if (ask === undefined) {
     if (all.length > 0) return forbiddenError(caller.identity, PROCEDURE);
-    return unreadable.length > 0 ? unavailableError("Some inboxes could not be read, so the entry may still exist. Name its group with groupId.") : notFoundErr(entryId);
+    return unreadable.length > 0 ? unavailableError("Some inboxes could not be read, so the entry may still exist. Name its group with groupId.", "read_failed") : notFoundErr(entryId);
   }
   if (others.length === 0) return { ok: true, output: ask };
   return invalid("groupId", `Entry "${entryId}" is in several inboxes; name one with groupId: ${[ask, ...others].map(({ inbox }) => inbox.groupId).join(", ")}.`);
@@ -140,8 +140,8 @@ async function judge(deps: AnswerServiceDeps, caller: AnswerCaller, input: Answe
   }
   if (received || notFound) return { ok: true, output: { status: "open", ask: { ...ask, now, by, recipient: null }, groupId: ask.inbox.groupId } };
   const target = resolveAnswerTarget(now, ask, toLiaison);
-  if (target.status === "machine_offline") return unavailableError("The machine of the AI that asked cannot be reached. The entry still counts as unanswered.");
-  if (target.status === "nobody") return unavailableError(toLiaison ? "No live liaison is available for this project." : "The AI that asked has closed and no lead or liaison is left to pass the answer on. The entry still counts as unanswered.");
+  if (target.status === "machine_offline") return unavailableError("The machine of the AI that asked cannot be reached. The entry still counts as unanswered.", "machine_offline");
+  if (target.status === "nobody") return unavailableError(toLiaison ? "No live liaison is available for this project." : "The AI that asked has closed and no lead or liaison is left to pass the answer on. The entry still counts as unanswered.", "nobody_left");
   return { ok: true, output: { status: "open", ask: { ...ask, now, by, recipient: target.recipient }, groupId: ask.inbox.groupId } };
 }
 
@@ -152,7 +152,7 @@ export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroup
       return await step();
     } catch (err: unknown) {
       deps.logger.warn("work_group_answer_failed", describeAnswerError(err));
-      return unavailableError("The work group documents or terminals could not be read. Nothing was sent or recorded.");
+      return unavailableError("The work group documents or terminals could not be read. Nothing was sent or recorded.", "read_failed");
     }
   };
   const recover = async (): Promise<void> => {
@@ -288,12 +288,12 @@ export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroup
       if (ask.entry.answer !== undefined) return { ok: true, output: { entry: ask.entry } };
       if (ask.entry.pending !== undefined) return invalid("entryId", "Undo the pending answer before requesting a check.");
       const target = resolveAnswerTarget(now, ask, false);
-      if (target.status !== "found") return unavailableError("No live AI is available to check this entry.");
+      if (target.status !== "found") return unavailableError("No live AI is available to check this entry.", target.status === "machine_offline" ? "machine_offline" : "nobody_left");
       try {
         await deps.herdrDispatch.sendToTerminal({ terminal: target.recipient.address, text: composeCheckMessage(ask) });
       } catch (err: unknown) {
         deps.logger.warn("work_group_answer_check_failed", { groupId: input.groupId, entryId: input.entryId, ...describeAnswerError(err) });
-        return unavailableError("Could not send the check request.");
+        return unavailableError("Could not send the check request.", "send_failed");
       }
       const updated = await writeCheck(deps, input.groupId, input.entryId, { askedAt: deps.now().toISOString(), notFoundAt: null, notFoundText: null });
       if (updated === null) return notFoundErr(input.entryId);
