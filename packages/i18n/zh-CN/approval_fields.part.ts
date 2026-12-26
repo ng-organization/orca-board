@@ -1,6 +1,5 @@
 import type {} from "../src/message-parts.ts";
 
-/** 批准卡按项分开排时各参数段的中文标签。 */
 export const part = {
   "approval_fields.file_path": "文件",
   "approval_fields.content": "要写的内容",
