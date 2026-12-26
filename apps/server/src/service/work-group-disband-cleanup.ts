@@ -70,6 +70,8 @@ async function refuseWorktree(git: GcRulesDeps, input: DisbandWorktreeInput): Pr
     const kept = { status: TREE_STATUS[verdict.kind], detail: clip(describeTreeRefusal(verdict, branch)) };
     if (!(await isUntouchedBranch(git, input, verdict))) return kept;
     if (await input.occupied?.() === true) return { ...kept, detail: clip(`a terminal is still running inside; ${kept.detail}`) };
+  } else if (verdict.evidence === "git_cherry" && await input.occupied?.() === true) {
+    return { status: "check_failed_preserved", detail: clip(`a terminal is still running inside (registered branch ${branch})`) };
   }
   const moved = await refuseByMoved(git, machine, worktreePath, verdict.state);
   return moved === null ? null : { status: TREE_STATUS[moved.kind], detail: clip(describeTreeRefusal({ ...moved, state: verdict.state }, branch)) };
