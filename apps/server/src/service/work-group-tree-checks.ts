@@ -118,11 +118,10 @@ async function verifyMergePositiveEvidence(deps: GcRulesDeps, input: TreeCheckIn
   if (!merged.ok) return { ok: false, reason: "merge_check_failed", detail: merged.detail };
   if (merged.heads.includes(head.sha)) return { ok: true, evidence: "pr_head", localHead: head.sha };
   const noMergedPr = merged.heads.length === 0;
-  const cherry = await checkCherryMerged(deps, input, head.sha, noMergedPr);
-  if (cherry.ok && noMergedPr && input.allowCherryWithoutPr !== true) {
+  if (noMergedPr && input.allowCherryWithoutPr !== true) {
     return { ok: false, reason: "no_merged_pr" };
   }
-  return cherry;
+  return checkCherryMerged(deps, input, head.sha, noMergedPr);
 }
 
 export async function checkPathExists(deps: GcRulesDeps, machine: string, path: string): Promise<{ readonly ok: true; readonly exists: boolean } | CheckFailure> {
