@@ -106,7 +106,7 @@ export function restoreEntryIdInputs(input: unknown, logger: AiExitLogger): unkn
   );
 }
 
-/** 装本机路径的入参。开组和调度的终端只起在主控机上，不写设备就是它；起人不写设备是自动挑。 */
+/** 装本机路径的入参。调度的终端只起在主控机上，不写设备就是它；起人不写设备是自动挑。开组（workGroups.start）在入口不展开，定下目标设备后再处理。 */
 const HOME_PATH_INPUTS = [
   { path: "cwd", omittedMeansMaster: true },
   { path: "worktree.repoPath", omittedMeansMaster: false },

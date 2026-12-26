@@ -152,6 +152,9 @@ function enforceContractAuth(params: {
   return { identity: resolvedAuth?.identity ?? null, auth: resolvedAuth, procedurePath };
 }
 
+/** 开组要等定下目标设备后再处理 `~`，不在接口入口展开或拒绝。 */
+const DEFERRED_HOME_PATH_PROCEDURES: ReadonlySet<string> = new Set(["workGroups.start"]);
+
 function buildContractAuthMiddleware(
   authService: AuthService,
   logger: ApiLogger,
@@ -162,7 +165,9 @@ function buildContractAuthMiddleware(
     const resolved = enforceContractAuth({ context, path, accessMeta: Reflect.get(meta, "access"), authService, logger, recentErrors });
     if (isExposedToAi(meta)) {
       refuseAmbiguousAddress(context.exitTrace?.callerInput ?? input, logger);
-      refuseUnexpandableHomePath(context.exitTrace?.callerInput ?? input, logger);
+      if (!DEFERRED_HOME_PATH_PROCEDURES.has(resolved.procedurePath)) {
+        refuseUnexpandableHomePath(context.exitTrace?.callerInput ?? input, logger);
+      }
     }
     return next({ context: resolved });
   });
@@ -216,7 +221,10 @@ function createProcedureInterceptor(deps: ExitDeps): ProcedureInterceptor {
       trace.exposedToAi = exposedToAi;
       trace.callerInput = interceptOpts.input;
     }
-    const input = exposedToAi ? expandHomePathInputs(restoreEntryIdInputs(interceptOpts.input, deps.logger), deps.logger) : interceptOpts.input;
+    const restored = exposedToAi ? restoreEntryIdInputs(interceptOpts.input, deps.logger) : interceptOpts.input;
+    const input = exposedToAi && !DEFERRED_HOME_PATH_PROCEDURES.has(step)
+      ? expandHomePathInputs(restored, deps.logger)
+      : restored;
     let output: unknown;
     try {
       output = await interceptOpts.next({ ...interceptOpts, input });

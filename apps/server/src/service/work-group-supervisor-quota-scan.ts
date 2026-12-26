@@ -261,14 +261,6 @@ export async function checkAndRelaunchQuotaLead(params: {
     };
   }
   const { target, machineId } = targetRes;
-  const readyRes = await runRemoteRelaunchPreflightAndQuoteSync(deps, target);
-  if (!readyRes.ok) {
-    return {
-      handledQuota: true,
-      relaunched: false,
-      notice: buildQuotaNotice({ roster, lead, outcome: { ok: false, code: "launch_failed", reason: readyRes.reason }, source: verdict.source, nowIso }),
-    };
-  }
   const outcome = await relaunchQuotaExhaustedLead({
     roster: mergeLiveGroupMembers(roster, terminals, params.machineCtx),
     inbox: params.inbox,
@@ -286,6 +278,7 @@ export async function checkAndRelaunchQuotaLead(params: {
     throttle: deps.throttle,
     herdrClient: deps.herdrClient,
     herdrDispatch: deps.herdrDispatch,
+    beforeLaunch: () => runRemoteRelaunchPreflightAndQuoteSync(deps, target),
     launchWiring: { ...deps, leadLauncher: deps.leadLauncher ?? createLeadLauncher(deps) },
     reason: verdict.reason ?? "quota exhausted",
     nowMs,
