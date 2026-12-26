@@ -315,13 +315,13 @@ it("准备阶段连续两次读屏都慢过半秒：不把遗留的读屏和缓�
   });
 });
 
-it("准备阶段有一次读屏过了半秒才回来、看板又晚一点才收到那次拉题的回应：卡住的 AI 不能拿准备阶段的旧画面当成能点", async () => {
+it("准备阶段头两次读屏都过了半秒才回来、看板又晚一点才收到拉题的回应：卡住的 AI 不能拿准备阶段的旧画面当成能点", async () => {
   const stuck = new HandStartedClaude({ address: "t2", name: "claude-stuck", pid: 160_051, recorded: false }, BUILD);
   const healthy = new HandStartedClaude({ address: "t3", name: "claude-healthy", pid: 160_052, recorded: false }, DEPLOY);
   await withObservedBoard([stuck.spec, healthy.spec], "", async (board) => {
     for (const ai of [stuck, healthy]) await ai.stopNoticed(board);
     await settleStartupWatchdog(board, [stuck, healthy]);
-    answerReadsAfter(board, [stuck, healthy], ({ ai, nth }) => (ai === stuck && nth === 2 ? SLOW_MS : 0));
+    answerReadsAfter(board, [stuck, healthy], ({ ai, nth }) => (ai === stuck && nth <= 2 ? SLOW_MS : 0));
     const { boardService } = board.server;
     const readScreen = boardService.readTerminalScreen.bind(boardService);
     const screenReads: Promise<unknown>[] = [];
