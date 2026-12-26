@@ -28,6 +28,7 @@ import { LiaisonBacklog } from "./work-group-liaison-backlog.ts";
 import { findLeadTerminal } from "./work-group-supervisor-quota.ts";
 import { QuotaRelaunchThrottle } from "./work-group-supervisor-relaunch.ts";
 import { runSupervisorScan, type SupervisorScanDeps } from "./work-group-supervisor-scan.ts";
+import { sameTerminalRef } from "./work-group-terminal-address.ts";
 
 const MAX_RETAINED_DEDUPE_KEYS = 5_000;
 const MS_PER_SECOND = 1_000;
@@ -48,6 +49,8 @@ export interface WorkGroupSupervisorOptions extends Pick<SupervisorScanDeps, "se
   readonly accountRuntime?: AccountSelectionRuntime;
   readonly cleanupTracker?: WorkGroupCleanupTracker;
   readonly getApiBaseUrl?: () => string;
+  readonly getRemoteApiBaseUrl?: () => string | null;
+  readonly allowInsecureRemoteSpawnUrl?: boolean;
   readonly limits?: OrchestrationLimits;
   readonly mainAheadWatches?: readonly MainAheadWatchEntry[];
   readonly getLocalCoreId: () => string | null;
@@ -140,6 +143,8 @@ export class WorkGroupSupervisor {
       ...(options.accountRuntime !== undefined ? { accountRuntime: options.accountRuntime } : {}),
       ...(options.cleanupTracker !== undefined ? { cleanupTracker: options.cleanupTracker } : {}),
       ...(options.getApiBaseUrl !== undefined ? { getApiBaseUrl: options.getApiBaseUrl } : {}),
+      ...(options.getRemoteApiBaseUrl !== undefined ? { getRemoteApiBaseUrl: options.getRemoteApiBaseUrl } : {}),
+      ...(options.allowInsecureRemoteSpawnUrl !== undefined ? { allowInsecureRemoteSpawnUrl: options.allowInsecureRemoteSpawnUrl } : {}),
       limits,
       mainAheadWatches: options.mainAheadWatches ?? [],
       getLocalCoreId: options.getLocalCoreId,
@@ -219,7 +224,16 @@ export class WorkGroupSupervisor {
       const outcome = await runSupervisorScan(this.roundDeps(), { includeMainAhead });
       if (this.isClosed()) return;
       this.lastRosters = outcome.rosters;
-      const examined = outcome.rosters.map((roster) => findLeadTerminal(outcome.terminals, roster.leadTerminalId)?.address);
+      const machineCtx = outcome.machineCtx;
+      const examined = outcome.rosters.map((roster) =>
+        findLeadTerminal(
+          outcome.terminals,
+          roster.leadTerminalId,
+          machineCtx !== undefined
+            ? (address, ref) => sameTerminalRef(address, ref, machineCtx)
+            : undefined,
+        )?.address,
+      );
       this.lastScan = { at, examinedCount: new Set(examined.filter((address) => address !== undefined)).size };
       this.marks.delivered(await this.liaison.push(this.ingestNotices(outcome.notices), outcome));
       this.wakeMatchingWaiters();

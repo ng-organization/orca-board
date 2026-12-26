@@ -12,7 +12,7 @@ import type { BoardService } from "./board-service.ts";
 import type { WorkGroupServiceError } from "./work-group-access.ts";
 import type { ResolvedSpawnTargetMachine } from "./work-group-spawn-checks.ts";
 import { resolveSpawnBackendUrl } from "./work-group-spawn-rollback.ts";
-import { buildMachineLookupFromViews, identifyDevice } from "./work-group-terminal-address.ts";
+import { buildStrictMachineLookupFromViews, identifyDevice } from "./work-group-terminal-address.ts";
 
 export interface DirectLeadTargetDeps {
   readonly boardService?: Pick<BoardService, "listMachineStates">;
@@ -76,7 +76,7 @@ export function resolveDirectLeadTarget(params: {
   if (deps.boardService === undefined || deps.store === undefined) {
     return invalidInput("machine", `Cannot resolve remote target machine "${effectiveRawMachine}": machine registry unavailable.`);
   }
-  const lookup = buildMachineLookupFromViews({
+  const lookup = buildStrictMachineLookupFromViews({
     boardService: deps.boardService,
     store: deps.store,
     machines,

@@ -51,7 +51,7 @@ export function formatOrchestrationIssueHint(issue: z.core.$ZodIssue, pathText: 
   if (specificHint !== null) return specificHint;
   if (pathText.endsWith(".machine")) {
     return issue.message.includes("cannot be pinned to remote machine")
-      ? 'Keep liaison and roles with can_spawn_children = true pinned to machine = "m1".'
+      ? 'Keep liaison and layer 1 roles with can_spawn_children = true pinned to machine = "m1".'
       : 'Set machine to "m1" or a valid herdr-core machine identifier.';
   }
   if (pathText.endsWith(".model")) return "Specify a fixed model id instead of an empty string or floating alias (e.g. latest/auto/default/*-latest/opus).";

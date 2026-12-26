@@ -8,6 +8,7 @@ import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { reportLaunchFailure, runLaunchStep } from "./work-group-launch-failure.ts";
 import { rollbackLaunchedRole, type LaunchedRoleRollbackState } from "./work-group-launch-rollback.ts";
+import { resolveDirectLeadBackendUrl } from "./work-group-lead-target.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
 import type { LeadLaunchRequest, LeadLauncher } from "./work-group-lead-launch.ts";
 
@@ -17,6 +18,8 @@ export interface LeadRelaunchWiring {
   readonly authService?: AuthService;
   readonly cleanupTracker?: WorkGroupCleanupTracker;
   readonly getApiBaseUrl?: () => string;
+  readonly getRemoteApiBaseUrl?: () => string | null;
+  readonly allowInsecureRemoteSpawnUrl?: boolean;
   readonly logger?: ServerLogger;
 }
 
@@ -40,14 +43,29 @@ type Failure = { readonly ok: false; readonly reason: string };
 
 /** A lead started without its settings would fall back to the user's personal ones, so a missing part refuses the relaunch. */
 export function resolveLeadRelaunchDeps(
-  wiring: LeadRelaunchWiring, herdr: Pick<LeadRelaunchDeps, "herdrClient" | "herdrDispatch">,
+  wiring: LeadRelaunchWiring, herdr: Pick<LeadRelaunchDeps, "herdrClient" | "herdrDispatch">, isLocal = true,
 ): { readonly ok: true; readonly deps: LeadRelaunchDeps } | Failure {
   const { leadLauncher: launcher, authService, cleanupTracker, logger } = wiring;
-  const backendUrl = wiring.getApiBaseUrl?.() ?? "";
-  if (launcher === undefined || authService === undefined || cleanupTracker === undefined || logger === undefined || backendUrl.length === 0) {
+  const getApiBaseUrl = wiring.getApiBaseUrl;
+  if (launcher === undefined || authService === undefined || cleanupTracker === undefined || logger === undefined || getApiBaseUrl === undefined) {
     return { ok: false, reason: "Refusing to relaunch the lead: its settings, charter and credential cannot be staged" };
   }
-  return { ok: true, deps: { launcher, authService, cleanupTracker, backendUrl, logger, ...herdr } };
+  const urlRes = resolveDirectLeadBackendUrl(
+    {
+      localCoreId: null,
+      getApiBaseUrl,
+      ...(wiring.getRemoteApiBaseUrl !== undefined ? { getRemoteApiBaseUrl: wiring.getRemoteApiBaseUrl } : {}),
+      ...(wiring.allowInsecureRemoteSpawnUrl !== undefined ? { allowInsecureRemoteSpawnUrl: wiring.allowInsecureRemoteSpawnUrl } : {}),
+    },
+    isLocal,
+  );
+  if (!urlRes.ok) {
+    const reason = "message" in urlRes && typeof urlRes.message === "string"
+      ? urlRes.message
+      : "Refusing to relaunch the lead: backend URL is unavailable";
+    return { ok: false, reason };
+  }
+  return { ok: true, deps: { launcher, authService, cleanupTracker, backendUrl: urlRes.url, logger, ...herdr } };
 }
 
 /** The labels a first launch writes, minus the account. Others on the old terminal, such as its pending report, stay behind. */
@@ -149,6 +167,7 @@ export async function launchReplacementLead(
   try {
     const token = deps.authService.generateSecretToken();
     const staged = await runLaunchStep("stage_files", () => deps.launcher.stage(request, { token, backendUrl: deps.backendUrl }, deps.logger));
+    state.hcMachineName = request.target?.hcMachineName ?? LOCAL_MACHINE_CODE;
     state.staged = staged;
     const { address } = await runLaunchStep("start_terminal", () => deps.launcher.run(request, staged, deps.backendUrl));
     state.terminalAddress = address;

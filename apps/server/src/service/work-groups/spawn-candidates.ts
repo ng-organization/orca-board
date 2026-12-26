@@ -109,21 +109,52 @@ function vendorRuleParams(ctx: SpawnCandidatesContext, role: RoleEntry) {
   };
 }
 
-function locateCandidate(ctx: SpawnCandidatesContext, role: RoleEntry): ReturnType<typeof validateSpawnRoleAndTarget> {
+type LocateCandidateResult =
+  | { readonly ok: true; readonly value: ValidatedRoleAndTarget }
+  | (WorkGroupServiceError & { readonly sameMachineMismatch?: boolean });
+
+function resolveGroupLeadMachine(
+  ctx: SpawnCandidatesContext,
+): { readonly ok: true; readonly machineCode: string } | { readonly ok: false; readonly error: WorkGroupServiceError } {
+  const resolved = resolveTerminalRef(ctx.roster.leadTerminalId, ctx.machineCtx);
+  if (resolved.isOffline) {
+    return {
+      ok: false,
+      error: invalidRole(
+        `Cannot determine or reach the machine for work group lead "${ctx.roster.leadTerminalId}" (state: ${resolved.machineState}).`,
+      ),
+    };
+  }
+  const colonIdx = resolved.terminalId.indexOf(":");
+  const machineCode = colonIdx > 0 ? resolved.terminalId.slice(0, colonIdx) : "";
+  if (machineCode.length === 0) {
+    return {
+      ok: false,
+      error: invalidRole(`Cannot determine the machine for work group lead "${ctx.roster.leadTerminalId}".`),
+    };
+  }
+  return { ok: true, machineCode };
+}
+
+function sameMachineMismatchError(ctx: SpawnCandidatesContext, roleId: string, leadMachineCode: string): WorkGroupServiceError & { readonly sameMachineMismatch: true } {
+  const leadDevice = ctx.machineCtx.byCode.get(leadMachineCode);
+  const leadLabel = leadDevice !== undefined ? `${leadDevice.hcMachineName} (${leadMachineCode})` : leadMachineCode;
+  return {
+    ...invalidRole(`Role "${roleId}" must run on the same machine as the work group lead: ${leadLabel}.`),
+    sameMachineMismatch: true,
+  };
+}
+
+function locateCandidate(ctx: SpawnCandidatesContext, role: RoleEntry): LocateCandidateResult {
+  const leadMachine = resolveGroupLeadMachine(ctx);
+  if (!leadMachine.ok) return leadMachine.error;
   const { boardService, store, nowIso, localCoreId } = ctx.deps;
   const located = validateSpawnRoleAndTarget({
     input: ctx.input, role, aiPrograms: ctx.aiPrograms, machines: ctx.listed.machines, boardService, store, nowIso, localCoreId,
   });
   if (!located.ok) return located;
-  const leadTerminalId = resolveTerminalRef(ctx.roster.leadTerminalId, ctx.machineCtx).terminalId;
-  const colonIdx = leadTerminalId.indexOf(":");
-  const leadMachineCode = colonIdx > 0 ? leadTerminalId.slice(0, colonIdx) : "m1";
-  if (leadMachineCode !== "m1" && located.value.target.machineCode !== leadMachineCode) {
-    const leadDevice = ctx.machineCtx.byCode.get(leadMachineCode);
-    const leadLabel = leadDevice !== undefined ? `${leadDevice.hcMachineName} (${leadMachineCode})` : leadMachineCode;
-    return invalidRole(
-      `Role "${role.id}" must run on the same machine as the work group lead: ${leadLabel}.`,
-    );
+  if (leadMachine.machineCode !== "m1" && located.value.target.machineCode !== leadMachine.machineCode) {
+    return sameMachineMismatchError(ctx, role.id, leadMachine.machineCode);
   }
   return located;
 }
@@ -175,11 +206,19 @@ async function settleTarget(
 ): Promise<ValidatedRoleAndTarget | Skip | Stop> {
   const { deps } = ctx;
   if (validated.program.mode === "gemini_app") {
+    const leadMachine = resolveGroupLeadMachine(ctx);
+    if (!leadMachine.ok) return { kind: "stop", error: leadMachine.error };
     const { accountBindings, localCoreId, geminiPreflight, boardService, store, nowIso } = deps;
     const res = await atEntryStep("Checking the Gemini app", () => selectAndValidateGeminiTarget({
       input: ctx.input, validated, machines: ctx.listed.machines, accountBindings, localCoreId, geminiPreflight, boardService, store, nowIso,
+      lockToTarget: leadMachine.machineCode !== "m1",
     }));
-    if (res.ok) return res.value;
+    if (res.ok) {
+      if (leadMachine.machineCode !== "m1" && res.value.target.machineCode !== leadMachine.machineCode) {
+        return { kind: "stop", error: sameMachineMismatchError(ctx, candidate.role.id, leadMachine.machineCode) };
+      }
+      return res.value;
+    }
     // Only the account setup is reported against the role; everything else means the app cannot be used there.
     if (res.code === "INVALID_INPUT" && res.field === "role") return { kind: "stop", error: accountSetupError(candidate, res) };
     // Whoever writes code never moves from the app to another program on its own (ADR 0033 section 4).
@@ -224,7 +263,12 @@ async function tryCandidate(ctx: ProbingContext, candidate: RoleCandidate, avail
   const ruledOut = checkRules(ctx, candidate, availableVendors);
   if (ruledOut !== null) return ruledOut;
   const located = locateCandidate(ctx, candidate.role);
-  if (!located.ok) return { kind: "stop", error: located };
+  if (!located.ok) {
+    if (located.sameMachineMismatch === true && ctx.input.machine === undefined) {
+      return skipFor("when_not_matched", located);
+    }
+    return { kind: "stop", error: located };
+  }
   const pick = await pickSpawnAccount({
     deps: ctx.deps, validated: located.value, aiPrograms: ctx.aiPrograms, listed: ctx.listed,
     snapshotCapturedAtMs: ctx.snapshotCapturedAtMs, machineCtx: ctx.machineCtx,
@@ -282,7 +326,10 @@ async function usableVendorsForChain(
   for (const { candidate, skip } of skipped) {
     if (NEVER_LAUNCHABLE.has(skip.reason)) continue;
     const located = locateCandidate(ctx, candidate.role);
-    if (!located.ok) return { kind: "stop", error: located };
+    if (!located.ok) {
+      if (located.sameMachineMismatch === true && ctx.input.machine === undefined) continue;
+      return { kind: "stop", error: located };
+    }
     machineNames.add(located.value.target.hcMachineName);
   }
   const usable = await atEntryStep("Finding out which AI programs the device has", () => collectUsableVendors({

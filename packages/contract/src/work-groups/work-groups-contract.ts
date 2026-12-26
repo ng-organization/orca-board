@@ -137,7 +137,7 @@ export const spawnWorkGroupProcedure = defineProcedure({
   path: "/work-groups/{groupId}/spawn",
   summary: "Spawn a role member terminal inside a work group after device, model, and vendor checks",
   description:
-    "Enforces master-pinning on m1 for liaison and child-spawning roles, runs target device preflight, model availability, and vendor-difference verification, stages an isolated 0700 role directory with a 0600 scoped credential, thin single-file orca CLI, and rendered charter, reserves concurrency slots, and launches the role terminal via herdr-core terminal.run without parent cascade.",
+    "Enforces master-pinning on m1 for liaison and layer 1 child-spawning roles, runs target device preflight, model availability, and vendor-difference verification, stages an isolated 0700 role directory with a 0600 scoped credential, thin single-file orca CLI, and rendered charter, reserves concurrency slots, and launches the role terminal via herdr-core terminal.run without parent cascade.",
   tags: ["work-groups"],
   access: WORK_GROUP_ACCESS,
   scope: WORK_GROUP_BOUND_SCOPE,
