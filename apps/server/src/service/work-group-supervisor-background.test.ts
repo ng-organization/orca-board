@@ -157,12 +157,12 @@ async function createHarness(options: { readonly initialQuotaPct?: number } = {}
       };
     },
   };
-  const innerKill = core.dispatch.killTerminal.bind(core.dispatch);
+  const innerKill = core.dispatch.killTerminal?.bind(core.dispatch);
   const herdrDispatch: HerdrDispatchPort = {
     ...core.dispatch,
     killTerminal: (params) => {
       stoppedTerminals.push(params.terminal);
-      return innerKill(params);
+      return innerKill?.(params) ?? Promise.reject(new Error("fake core has no killTerminal"));
     },
     writeFile: (params) => devices.dispatch.writeFile?.(params) ?? Promise.reject(new Error("fake devices have no file.write")),
   };
@@ -191,9 +191,9 @@ async function createHarness(options: { readonly initialQuotaPct?: number } = {}
     now: clock.now,
   });
 
-  onTestFinished(() => {
+  onTestFinished(async () => {
     supervisor.close();
-    board.close();
+    await board.close();
   });
 
   const scanNotices = async (): Promise<readonly SupervisorNotice[]> => {
