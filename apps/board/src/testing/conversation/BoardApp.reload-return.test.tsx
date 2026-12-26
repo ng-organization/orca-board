@@ -253,6 +253,7 @@ interface ReloadableBackendState {
   sendMode: "ok" | "down" | "gone";
   mismatchServerVersion: string | null;
   streamMismatchOnConnect: boolean;
+  questionsMismatch: boolean;
   cedarMarkReadCalls: number;
   eventSeq: number;
   readonly questionsState: FakeSeg5ServerState;
@@ -334,7 +335,15 @@ function createReloadableFetch(backend: ReloadableBackendState): typeof globalTh
     const path = decodeURIComponent(new URL(req.url).pathname);
     if (path === "/health") return globalThis.fetch(input, init);
     if (path === "/api/board/settings") return jsonResponse({ defaultLocale: null });
-    if (path.startsWith("/api/questions")) return seg5(req);
+    if (path.startsWith("/api/questions")) {
+      if (backend.questionsMismatch) {
+        return jsonResponse(
+          { defined: true, status: 426, code: "CONTRACT_VERSION_MISMATCH", message: "CONTRACT_VERSION_MISMATCH", data: { params: {}, retryable: false } },
+          426,
+        );
+      }
+      return seg5(req);
+    }
     if (req.method === "POST") {
       const overridden = await routePostOverride(req, path, backend);
       if (overridden !== null) return overridden;
@@ -514,6 +523,7 @@ function mountReloadableScene(options: MountSceneOptions): ReloadableScene {
     sendMode: "ok",
     mismatchServerVersion: options.mismatchServerVersion ?? null,
     streamMismatchOnConnect: options.streamMismatchOnConnect === true,
+    questionsMismatch: false,
     cedarMarkReadCalls: 0,
     eventSeq: 1,
     questionsState: { questions: [], listCalls: 0, answerCalls: [] },
@@ -1130,4 +1140,32 @@ it("页面在前台时刷新，回到原对话照常把它的新回复标成已�
   const markReadBefore = scene.backend.cedarMarkReadCalls;
   scene.reloadPage({ roster: { cedarStatus: "new_reply" } });
   await waitFor(() => { expect(scene.backend.cedarMarkReadCalls).toBe(markReadBefore + 1); });
+});
+
+it("刷新后事件流连得上、别的请求却一直报版本对不上时，也不许反复刷新——连着重开六次，自动刷新总共不超过两次，停下后带刷新按钮", async () => {
+  enterView(DESKTOP_VIEW);
+  const scene = mountReloadableScene({ view: DESKTOP_VIEW });
+  await scene.openAgent(HELPER_ID);
+  scene.backend.questionsMismatch = true;
+  for (let round = 0; round < 6; round += 1) {
+    scene.reloadPage();
+    await flushAsync();
+  }
+  expect(scene.reloadSpy.mock.calls.length).toBeLessThanOrEqual(2);
+  const bannerText = findVisibleBanners().map((el) => el.textContent).join("\n");
+  expect(bannerText).not.toMatch(ZH_HOLD_COPY.reloading);
+  expect(screen.getByRole("button", { name: "刷新看板" })).toBeTruthy();
+});
+
+it("换到新版、正常连上以后又升级，这次查不到版本号也照常自动刷新", async () => {
+  enterView(DESKTOP_VIEW);
+  const scene = mountReloadableScene({ view: DESKTOP_VIEW });
+  await scene.openAgent(HELPER_ID);
+  scene.triggerStreamVersionMismatch("contract-v2", "b2");
+  await waitFor(() => { expect(scene.reloadSpy).toHaveBeenCalledTimes(1); });
+  scene.reloadPage();
+  await waitFor(() => { expect(openConversationText()).toContain(MAPLE_NAME); });
+
+  scene.triggerStreamVersionMismatch(null);
+  await waitFor(() => { expect(scene.reloadSpy).toHaveBeenCalledTimes(2); });
 });
