@@ -644,9 +644,23 @@ function measureLiveCardWithAllowInPlace(
   const noticeEl = cardEl.querySelector<HTMLElement>(CLIPPED_NOTICE_SELECTOR);
   const noticeParent = noticeEl?.parentElement ?? null;
   if (noticeEl === null || noticeParent === null) {
+    const guarded = [...cardEl.querySelectorAll<HTMLButtonElement>('[data-clipped-hidden="true"]')];
+    const savedGuarded = guarded.map((btn) => ({
+      btn,
+      hidden: btn.hidden,
+      display: btn.style.display,
+    }));
+    for (const item of savedGuarded) {
+      item.btn.hidden = false;
+      item.btn.style.display = "";
+    }
     try {
       return measureCardBodyBlocks(cardEl, LIVE_BODY_BOX_SELECTOR, shellEl, viewportSpan.top, viewportSpan.bottom);
     } finally {
+      for (const item of savedGuarded) {
+        item.btn.hidden = item.hidden;
+        item.btn.style.display = item.display;
+      }
       dockEl.getBoundingClientRect();
       restoreScrollOffsets(savedScroll);
     }

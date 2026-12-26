@@ -354,7 +354,7 @@ it("卡外层先不显示再显示、内容露不够：显示后从第一帧起�
         questionId: card.id,
       },
       async ({ page }) => {
-        const sawAllowAfterReveal = await page.evaluate(`(async (questionId) => {
+        const leaksRaw: unknown = await page.evaluate(`(async (questionId) => {
           const dock = document.querySelector('[data-testid="approval-dock"]');
           if (!dock) throw new Error("missing approval dock");
           const prevDisplay = dock.style.display;
@@ -362,32 +362,54 @@ it("卡外层先不显示再显示、内容露不够：显示后从第一帧起�
           await new Promise((r) => requestAnimationFrame(r));
           await new Promise((r) => requestAnimationFrame(r));
 
-          const countVisibleAllow = () => {
+          const inspectAllowButtons = (stage, frame) => {
             const cardEl = document.querySelector('[data-testid="approval-dock-' + questionId + '"]');
-            if (!cardEl) return 0;
-            return [...cardEl.querySelectorAll('[data-testid^="question-allow-once-"], [data-testid^="question-allow-suggestion-"]')].filter((el) => {
-              if (el.disabled || el.closest('[aria-hidden="true"], [hidden]')) return false;
+            if (!cardEl) return [];
+            const boxEl = cardEl.querySelector('[data-fields-box="true"], [data-testid="question-command-text"], [data-testid="question-input-preview"]');
+            const dockH = Math.round(dock.getBoundingClientRect().height * 10) / 10;
+            const cardH = Math.round(cardEl.getBoundingClientRect().height * 10) / 10;
+            const boxH = boxEl ? Math.round(boxEl.getBoundingClientRect().height * 10) / 10 : -1;
+            const hits = [];
+            for (const el of cardEl.querySelectorAll('[data-testid^="question-allow-once-"], [data-testid^="question-allow-suggestion-"]')) {
+              if (el.disabled || el.closest('[aria-hidden="true"], [hidden]')) continue;
               const r = el.getBoundingClientRect();
               const st = getComputedStyle(el);
-              return r.width > 0.5 && r.height > 0.5 && st.display !== "none" && st.visibility !== "hidden";
-            }).length;
+              if (r.width > 0.5 && r.height > 0.5 && st.display !== "none" && st.visibility !== "hidden") {
+                hits.push(
+                  stage + " frame=" + String(frame)
+                    + " btn=" + (el.getAttribute("data-testid") || "unknown")
+                    + " hidden=" + String(el.hasAttribute("hidden"))
+                    + " display=" + st.display
+                    + " disabled=" + String(Boolean(el.disabled))
+                    + " dockH=" + String(dockH)
+                    + " cardH=" + String(cardH)
+                    + " boxH=" + String(boxH),
+                );
+              }
+            }
+            return hits;
           };
 
-          let sawAllow = false;
-          const observer = new MutationObserver(() => {
-            if (countVisibleAllow() > 0) sawAllow = true;
+          const leaks = [];
+          let firstIoChecked = false;
+          const io = new IntersectionObserver(() => {
+            if (!firstIoChecked) {
+              firstIoChecked = true;
+              leaks.push(...inspectAllowButtons("before-paint", 1));
+            }
           });
-          observer.observe(dock, { childList: true, subtree: true, attributes: true });
+          io.observe(dock);
           dock.style.display = prevDisplay;
-          if (countVisibleAllow() > 0) sawAllow = true;
-          for (let i = 0; i < 6; i += 1) {
+          await new Promise((r) => requestAnimationFrame(r));
+          for (let frame = 2; frame <= 7; frame += 1) {
             await new Promise((r) => requestAnimationFrame(r));
-            if (countVisibleAllow() > 0) sawAllow = true;
+            leaks.push(...inspectAllowButtons("after-paint", frame));
           }
-          observer.disconnect();
-          return sawAllow;
+          io.disconnect();
+          return leaks;
         })(${JSON.stringify(card.id)})`);
-        expect(sawAllowAfterReveal).toBe(false);
+        const leaks = z.array(z.string()).parse(leaksRaw);
+        expect(leaks, leaks.join("\n")).toEqual([]);
       },
     );
   });
