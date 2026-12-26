@@ -214,7 +214,7 @@ function ShortCodePairingForm(props: {
       <button
         type="submit"
         disabled={page.isSubmitting}
-        className="mt-1 inline-flex w-full cursor-pointer items-center justify-center rounded-xl border-0 bg-text-primary px-4 py-2 text-agent leading-body font-semibold text-bg-page hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+        className="mt-1 inline-flex min-h-11 w-full cursor-pointer items-center justify-center rounded-xl border-0 bg-text-primary px-4 py-2 text-agent leading-body font-semibold text-bg-page hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-0"
       >
         {submitLabel}
       </button>

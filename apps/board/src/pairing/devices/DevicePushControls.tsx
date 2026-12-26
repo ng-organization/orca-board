@@ -75,7 +75,7 @@ export function DevicePushControls(props: DevicePushControlsProps): ReactElement
 
   return (
     <div className="flex min-w-0 flex-col gap-1 pt-0.5">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="flex min-w-0 flex-nowrap items-center gap-2">
         <span
           data-testid={`device-push-status-${deviceId}`}
           className={mergeClassNames(
@@ -90,28 +90,34 @@ export function DevicePushControls(props: DevicePushControlsProps): ReactElement
             type="button"
             disabled={isSending}
             data-testid={`device-test-push-${deviceId}`}
+            aria-label={t(locale, isSending ? "board.devices_test_push_sending" : "board.devices_test_push_button_full")}
+            title={t(locale, isSending ? "board.devices_test_push_sending" : "board.devices_test_push_button_full")}
             onClick={() => { onSendTestPush(deviceId); }}
-            className="min-h-9 shrink-0 cursor-pointer rounded-md border border-border-subtle bg-bg-raised px-3 py-1 text-caption leading-tight font-medium whitespace-nowrap text-text-primary transition-colors hover:border-border-strong hover:bg-bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border-subtle bg-bg-raised px-3 py-1 text-caption leading-tight font-medium whitespace-nowrap text-text-primary transition-colors hover:border-border-strong hover:bg-bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-9 lg:min-w-0"
           >
             {isSending
               ? t(locale, "board.devices_test_push_sending")
               : t(locale, "board.devices_test_push_button")}
           </button>
         ) : null}
-        {feedback !== null ? (
-          <span
-            role="status"
-            className={mergeClassNames(
-              "min-w-0 text-caption leading-tight font-medium wrap-anywhere",
-              feedback.isError ? "text-danger-fg" : "text-status-done-fg",
-            )}
-          >
-            {feedback.text}
-          </span>
-        ) : null}
       </div>
+      {feedback !== null ? (
+        <span
+          role="status"
+          className={mergeClassNames(
+            "min-w-0 text-caption leading-tight font-medium wrap-anywhere",
+            feedback.isError ? "text-danger-fg" : "text-status-done-fg",
+          )}
+        >
+          {feedback.text}
+        </span>
+      ) : null}
       {push.staleReminderSuggested ? (
-        <p className="m-0 text-caption leading-body wrap-anywhere text-status-waiting-fg">
+        <p
+          aria-label={t(locale, "board.devices_push_stale_hint_full")}
+          title={t(locale, "board.devices_push_stale_hint_full")}
+          className="m-0 text-caption leading-body wrap-anywhere text-status-waiting-fg"
+        >
           {t(locale, "board.devices_push_stale_hint")}
         </p>
       ) : null}

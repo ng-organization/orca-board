@@ -49,11 +49,11 @@ const DEVICE_NAMES = DEVICES.map((d) => d.name);
 const PHRASES = {
   enableButton: "开启提醒",
   reenableButton: "重新开启提醒",
-  testButton: "发一条测试提醒",
+  testButton: "测试提醒",
   statusOn: "已开启提醒",
   statusOff: "未开启提醒",
   statusReenable: "需重新开启提醒",
-  staleHint: "建议发一条测试提醒确认",
+  staleHint: "30 天未收到提醒",
 } as const;
 
 const ZH: Readonly<Record<string, unknown>> = zhCnMessages;
@@ -136,7 +136,7 @@ it.each(LAYOUTS)("推送状态（中文，$name）：已开启 / 未开启 / 需
 
   for (const id of [OFFICE_MAC, OWNER_IPHONE]) {
     const button = within(await rowOf(id)).getByTestId(`device-test-push-${id}`);
-    expect(visibleCopyOf(button), "按钮写「发一条测试提醒」").toContain(PHRASES.testButton);
+    expect(visibleCopyOf(button), "按钮写「测试提醒」").toContain(PHRASES.testButton);
   }
   expect(within(await rowOf(LIVING_IPAD)).queryByTestId(`device-test-push-${LIVING_IPAD}`), "没开提醒的设备没有测试按钮").toBeNull();
   for (const device of DEVICES) {

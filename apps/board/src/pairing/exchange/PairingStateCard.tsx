@@ -41,7 +41,7 @@ export function PairingTopBar(props: {
         onClick={() => {
           props.onToggleLocale?.();
         }}
-        className="inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-bg-raised px-3 py-1.5 text-caption leading-tight font-medium whitespace-nowrap text-text-secondary hover:bg-bg-raised-hover hover:text-text-primary"
+        className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-bg-raised px-3 py-1.5 text-caption leading-tight font-medium whitespace-nowrap text-text-secondary hover:bg-bg-raised-hover hover:text-text-primary lg:min-h-0 lg:min-w-0"
       >
         {t(props.locale, "board.locale_toggle_short")}
       </button>
@@ -78,10 +78,12 @@ export function PairingInlineAlert(props: {
         <line x1="12" y1="16" x2="12.01" y2="16" />
       </svg>
       <span className="min-w-0 wrap-anywhere">
-        {formatBoardApiError(props.locale, props.errorCode, {
-          retryAfterSeconds: props.rateLimitRetrySeconds,
-          suppressTailscaleHint,
-        })}
+        {props.errorCode === "UNAUTHORIZED"
+          ? t(props.locale, "board.pairing_expired")
+          : formatBoardApiError(props.locale, props.errorCode, {
+              retryAfterSeconds: props.rateLimitRetrySeconds,
+              suppressTailscaleHint,
+            })}
       </span>
     </div>
   );
@@ -221,7 +223,7 @@ export function PairingSuccessCard(props: {
         onClick={() => {
           props.onEnterBoard?.();
         }}
-        className="mt-2 inline-flex w-full cursor-pointer items-center justify-center rounded-xl border-0 bg-text-primary px-4 py-2 text-agent leading-body font-semibold text-bg-page hover:opacity-90"
+        className="mt-2 inline-flex min-h-11 w-full cursor-pointer items-center justify-center rounded-xl border-0 bg-text-primary px-4 py-2 text-agent leading-body font-semibold text-bg-page hover:opacity-90 lg:min-h-0"
       >
         {t(locale, "board.auth_pair_success_enter")}
       </button>

@@ -137,8 +137,8 @@ it("calls pairing.create once under StrictMode, encodes verified boardUrl (443 a
 });
 
 it.each([
-  { locale: "zh-CN" as const, reasonRe: /打不开|暂不显示/u, expectHan: true },
-  { locale: "en" as const, reasonRe: /cannot|not detected/iu, expectHan: false },
+  { locale: "zh-CN" as const, reasonRe: /没有可用的 Tailscale 地址，请输入短码/u, expectHan: true },
+  { locale: "en" as const, reasonRe: /no tailscale address available/iu, expectHan: false },
 ])("omits QR SVG and renders localized Tailscale guidance while keeping 8-char short code and countdown when boardUrl is null ($locale)", async ({ locale, reasonRe, expectHan }) => {
   const clockMs = Date.parse("2026-12-15T10:00:00.000Z");
   const harness = createPairingTestBundle([UNAVAILABLE_PAIRING]);
