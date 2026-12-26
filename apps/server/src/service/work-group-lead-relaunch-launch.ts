@@ -3,6 +3,7 @@ import { failureCode } from "../adapters/failure-code.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
+import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { AuthService } from "./auth-service.ts";
 import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
@@ -16,6 +17,7 @@ import type { LeadLaunchRequest, LeadLauncher } from "./work-group-lead-launch.t
 export interface LeadRelaunchWiring {
   readonly leadLauncher?: LeadLauncher;
   readonly authService?: AuthService;
+  readonly projectResolver?: Pick<ProjectResolverPort, "resolveProject">;
   readonly cleanupTracker?: WorkGroupCleanupTracker;
   readonly getApiBaseUrl?: () => string;
   readonly getRemoteApiBaseUrl?: () => string | null;
@@ -26,6 +28,7 @@ export interface LeadRelaunchWiring {
 export interface LeadRelaunchDeps {
   readonly launcher: LeadLauncher;
   readonly authService: AuthService;
+  readonly projectResolver?: Pick<ProjectResolverPort, "resolveProject">;
   readonly cleanupTracker: WorkGroupCleanupTracker;
   readonly backendUrl: string;
   readonly logger: ServerLogger;
@@ -65,7 +68,13 @@ export function resolveLeadRelaunchDeps(
       : "Refusing to relaunch the lead: backend URL is unavailable";
     return { ok: false, reason };
   }
-  return { ok: true, deps: { launcher, authService, cleanupTracker, backendUrl: urlRes.url, logger, ...herdr } };
+  return {
+    ok: true,
+    deps: {
+      launcher, authService, cleanupTracker, backendUrl: urlRes.url, logger, ...herdr,
+      ...(wiring.projectResolver !== undefined ? { projectResolver: wiring.projectResolver } : {}),
+    },
+  };
 }
 
 /** The labels a first launch writes, minus the account. Others on the old terminal, such as its pending report, stay behind. */
