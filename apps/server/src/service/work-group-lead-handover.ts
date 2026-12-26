@@ -2,7 +2,7 @@
 // 旧的照旧在岗。名单指谁，答复和上报就只给谁；因此漏掉的，事后补给最后在岗的那一位。
 import {
   LOCAL_MACHINE_CODE, WorkGroupInboxDocSchema, WorkGroupRosterDocSchema, workGroupInboxDocName, workGroupRosterDocName,
-  type AiProgramEntry, type WorkGroupInboxEntry, type WorkGroupRosterDoc,
+  type AiProgramEntry, type TrustConfirmed, type WorkGroupInboxEntry, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import { failureCode } from "../adapters/failure-code.ts";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
@@ -35,7 +35,7 @@ export interface LeadHandover {
 }
 
 export type HandoverResult =
-  | { readonly ok: true; readonly address: string; readonly takeoverPrompt: string }
+  | { readonly ok: true; readonly address: string; readonly takeoverPrompt: string; readonly trustConfirmed?: TrustConfirmed }
   | { readonly ok: false; readonly reason: string };
 
 /** `write_failed`: the store errored, so the write may or may not have landed. */
@@ -187,6 +187,7 @@ async function giveBack(
 /** The replacement has taken up its task: make it the lead, then stop the previous one. */
 async function takeOver(
   input: LeadHandover, lead: LaunchedReplacementLead, roster: WorkGroupRosterDoc, prompt: ShownPrompt, request: LeadLaunchRequest,
+  trustConfirmed?: TrustConfirmed,
 ): Promise<HandoverResult> {
   const replacementTerminalId = toScopedLeadTerminalId(lead.address, request);
   const moved = await pointRosterAt(input, expectedLead(input), replacementTerminalId);
@@ -198,7 +199,7 @@ async function takeOver(
   if (stopFailure !== null && await stillRuns(input)) return giveBack(input, lead, stopFailure, prompt, replacementTerminalId);
   const since = { roster, shown: prompt.shown, warned: prompt.warned, outdated: !settled };
   await catchUp(input, lead.address, since, buildLeadTakeoverUpdate);
-  return { ok: true, address: lead.address, takeoverPrompt: prompt.text };
+  return { ok: true, address: lead.address, takeoverPrompt: prompt.text, ...(trustConfirmed !== undefined ? { trustConfirmed } : {}) };
 }
 
 export async function handOverLead(input: LeadHandover): Promise<HandoverResult> {
@@ -213,11 +214,12 @@ export async function handOverLead(input: LeadHandover): Promise<HandoverResult>
   input.account.bind(lead.address);
   let roster: WorkGroupRosterDoc;
   let prompt: ShownPrompt;
+  let trustConfirmed: TrustConfirmed | undefined;
   try {
     roster = await readCurrentRoster(input);
     prompt = await takeoverPromptNow(input, roster, lead.address);
     // The same way a first lead gets its first message: past its opening dialogs, sent once it takes input, taken up.
-    await deliverFirstMessage({
+    ({ trustConfirmed } = await deliverFirstMessage({
       herdrClient: input.deps.herdrClient, herdrDispatch: input.deps.herdrDispatch, logger: input.deps.logger,
       ...(input.deps.projectResolver !== undefined ? { projectResolver: input.deps.projectResolver } : {}),
       address: lead.address, prompt: prompt.text, program: input.program,
@@ -227,9 +229,9 @@ export async function handOverLead(input: LeadHandover): Promise<HandoverResult>
         machineCode: request.target?.machineCode ?? LOCAL_MACHINE_CODE,
         projectId: input.roster.projectId,
       },
-    });
+    }));
   } catch (err: unknown) {
     return abandonReplacement(input, lead, err);
   }
-  return takeOver(input, lead, roster, prompt, request);
+  return takeOver(input, lead, roster, prompt, request, trustConfirmed);
 }
