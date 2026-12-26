@@ -98,46 +98,13 @@ function scanHcOpenTag(text: string, start: number): HcOpenTagScan | "unclosed" 
   return "unclosed";
 }
 
-function isHcCloseAt(text: string, start: number): boolean {
-  return text.slice(start, start + HC_CLOSE_TAG.length).toLowerCase() === HC_CLOSE_TAG;
-}
-
-function findMatchingHcClose(text: string, start: number): number {
-  let cursor = start;
-  let depth = 1;
-  while (depth > 0) {
-    const lt = text.indexOf("<", cursor);
-    if (lt === -1) return -1;
-    if (isHcCloseAt(text, lt)) {
-      depth -= 1;
-      cursor = lt + HC_CLOSE_TAG.length;
-      continue;
-    }
-    const nested = scanHcOpenTag(text, lt);
-    if (nested === "unclosed") return -1;
-    if (nested !== null) {
-      depth += 1;
-      cursor = nested.end;
-      continue;
-    }
-    cursor = lt + 1;
-  }
-  return cursor;
-}
-
 export function isHcFromEnvelopeMessage(text: string): boolean {
-  let pos = skipWhitespace(text, 0);
-  if (pos >= text.length) return false;
-  let matchedAny = false;
-  while (pos < text.length) {
-    const open = scanHcOpenTag(text, pos);
-    if (open === null || open === "unclosed" || !open.hasFrom) return false;
-    const closeEnd = findMatchingHcClose(text, open.end);
-    if (closeEnd === -1) return false;
-    matchedAny = true;
-    pos = skipWhitespace(text, closeEnd);
-  }
-  return matchedAny;
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return false;
+  const open = scanHcOpenTag(trimmed, 0);
+  if (open === null || open === "unclosed" || !open.hasFrom) return false;
+  if (trimmed.length - open.end < HC_CLOSE_TAG.length) return false;
+  return trimmed.slice(trimmed.length - HC_CLOSE_TAG.length).toLowerCase() === HC_CLOSE_TAG;
 }
 
 function getRecordContent(rec: Readonly<Record<string, unknown>>): unknown {
@@ -200,6 +167,10 @@ function isNonHumanPromptContent(content: unknown): boolean {
   if (extracted === null) return false;
   const trimmed = extracted.text.trimStart();
   if (trimmed.startsWith(ROLE_MARKER)) return true;
+  const open = scanHcOpenTag(trimmed, 0);
+  if (open !== null && open !== "unclosed" && trimmed.slice(open.end).trimStart().startsWith(ROLE_MARKER)) {
+    return true;
+  }
   return isHcFromEnvelopeMessage(extracted.text);
 }
 
@@ -227,14 +198,13 @@ function classifyHumanContent(content: unknown, allowSlashCommands: boolean): Tu
 
 function classifyQueuedCommandAttachment(attachment: Readonly<Record<string, unknown>>): TurnStarter | null {
   if (attachment["type"] !== "queued_command") return null;
+  const prompt = attachment["prompt"];
+  if (isCompactCommandContent(prompt)) return null;
   if (attachment["commandMode"] === "task-notification") return "background";
+  if (isInterruptedContent(prompt) || isLocalCommandOutputContent(prompt)) return null;
   const origin = readOriginKind(attachment);
   if (!origin.hasOrigin) return null;
   if (origin.kind !== "human") return "background";
-  const prompt = attachment["prompt"];
-  if (isCompactCommandContent(prompt) || isInterruptedContent(prompt) || isLocalCommandOutputContent(prompt)) {
-    return null;
-  }
   return classifyHumanContent(prompt, true);
 }
 
@@ -306,7 +276,7 @@ export async function readLocalClaudeTurnStarterFromTail(
   filePath: string,
   initialTail: FileRangeResult,
   maxBytes = LOCAL_TURN_STARTER_MAX_BYTES,
-): Promise<TurnStarter> {
+): Promise<TurnStarter | null> {
   const minOffset = Math.max(0, initialTail.sizeBytes - maxBytes);
   let cursor = initialTail.offsetBytes;
   let step = scanChunkBackwards(initialTail.bytes, cursor === 0);
@@ -317,7 +287,14 @@ export async function readLocalClaudeTurnStarterFromTail(
     const chunkLen = cursor - chunkStart;
     if (chunkLen <= 0) break;
     const res = await reader.readRange(filePath, chunkStart, chunkLen);
-    if (!res.exists || res.bytes.length < chunkLen) return "unknown";
+    if (
+      !res.exists ||
+      res.inode !== initialTail.inode ||
+      res.sizeBytes < initialTail.sizeBytes ||
+      res.bytes.length < chunkLen
+    ) {
+      return null;
+    }
     const combined = carry.length > 0 ? Buffer.concat([res.bytes, carry]) : res.bytes;
     cursor = res.offsetBytes;
     step = scanChunkBackwards(combined, cursor === 0);

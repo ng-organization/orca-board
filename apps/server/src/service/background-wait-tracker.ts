@@ -6,7 +6,7 @@ import { listActiveBackgroundRecords } from "./watchdog-wait-commands.ts";
 interface AgentBackgroundHistory {
   lastStopActiveIds: ReadonlySet<string> | null;
   lastStopWaiting: boolean;
-  lastStopAllowHumanRelease: boolean;
+  releaseStopSeq: number | null;
   workedSinceLastStop: boolean;
   endedSinceLastStop: boolean;
   seenActiveIdsSinceLastStop: Set<string>;
@@ -43,6 +43,7 @@ function evaluateNonResting(
 ): boolean {
   if (state === "working") {
     history.workedSinceLastStop = true;
+    history.releaseStopSeq = null;
   }
   addAll(history.seenActiveIdsSinceLastStop, activeIds);
   if (activeIds.size === 0) return false;
@@ -72,6 +73,7 @@ function evaluateNonResting(
  */
 export class BackgroundWaitTracker {
   private readonly historyByAgent = new Map<AgentId, AgentBackgroundHistory>();
+  private nextStopSeq = 1;
 
   /** Records a live terminal update and returns whether active records count as waiting at a stop. */
   evaluate(agentId: AgentId, terminal: Pick<HerdrTerminal, "status" | "records">): boolean {
@@ -93,7 +95,7 @@ export class BackgroundWaitTracker {
     if (activeIds.size === 0) {
       history.lastStopActiveIds = activeIds;
       history.lastStopWaiting = false;
-      history.lastStopAllowHumanRelease = false;
+      history.releaseStopSeq = null;
       history.workedSinceLastStop = false;
       history.endedSinceLastStop = false;
       history.seenActiveIdsSinceLastStop.clear();
@@ -104,7 +106,7 @@ export class BackgroundWaitTracker {
       // Service just started or no prior stop history: treat active records as waiting.
       history.lastStopActiveIds = activeIds;
       history.lastStopWaiting = true;
-      history.lastStopAllowHumanRelease = false;
+      history.releaseStopSeq = null;
       history.workedSinceLastStop = false;
       history.endedSinceLastStop = false;
       history.seenActiveIdsSinceLastStop.clear();
@@ -117,7 +119,7 @@ export class BackgroundWaitTracker {
       addAll(history.seenActiveIdsSinceLastStop, activeIds);
       if (hasNew || history.endedSinceLastStop) {
         history.lastStopWaiting = true;
-        history.lastStopAllowHumanRelease = false;
+        history.releaseStopSeq = null;
         return true;
       }
       return history.lastStopWaiting;
@@ -126,19 +128,27 @@ export class BackgroundWaitTracker {
     const waiting = hasNew || history.endedSinceLastStop;
     history.lastStopActiveIds = activeIds;
     history.lastStopWaiting = waiting;
-    history.lastStopAllowHumanRelease = waiting;
+    history.releaseStopSeq = waiting ? this.nextStopSeq++ : null;
     history.workedSinceLastStop = false;
     history.endedSinceLastStop = false;
     history.seenActiveIdsSinceLastStop.clear();
     return waiting;
   }
 
-  applyLocalTurnStarter(agentId: AgentId, starter: TurnStarter): boolean {
+  currentLocalTurnStarterStopSeq(agentId: AgentId): number | null {
     const history = this.historyByAgent.get(agentId);
-    if (history === undefined || !history.lastStopAllowHumanRelease || history.workedSinceLastStop) {
+    if (history === undefined || history.workedSinceLastStop) return null;
+    return history.releaseStopSeq;
+  }
+
+  applyLocalTurnStarter(agentId: AgentId, stopSeq: number | null, starter: TurnStarter): boolean {
+    if (stopSeq === null) return false;
+    const history = this.historyByAgent.get(agentId);
+    if (history === undefined || history.workedSinceLastStop || history.releaseStopSeq !== stopSeq) {
       return false;
     }
-    history.lastStopAllowHumanRelease = false;
+    if (starter === "unknown") return false;
+    history.releaseStopSeq = null;
     if (starter !== "human") return false;
     history.lastStopWaiting = false;
     return true;
@@ -162,7 +172,7 @@ export class BackgroundWaitTracker {
     const created: AgentBackgroundHistory = {
       lastStopActiveIds: null,
       lastStopWaiting: false,
-      lastStopAllowHumanRelease: false,
+      releaseStopSeq: null,
       workedSinceLastStop: false,
       endedSinceLastStop: false,
       seenActiveIdsSinceLastStop: new Set(),
