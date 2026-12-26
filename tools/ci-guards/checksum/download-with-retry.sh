@@ -18,6 +18,7 @@ download_with_retry() {
 
   local http_code=""
   local curl_exit=0
+  local file_exists=0
   local err_text=""
   local retryable=0
   local last_error=""
@@ -31,10 +32,15 @@ download_with_retry() {
     : >"$err_file"
     http_code=""
     curl_exit=0
+    file_exists=0
     http_code=$(curl -fsSL --connect-timeout 10 --max-time 60 -o "$output" -w '%{http_code}' "$url" 2>"$err_file") || curl_exit=$?
-    http_code=$(tr -d '[:space:]' <<< "$http_code")
+    http_code=$(LC_ALL=C tr -d '[:space:]' <<< "$http_code")
 
-    if [ "$curl_exit" -eq 0 ]; then
+    if [ -f "$output" ]; then
+      file_exists=1
+    fi
+
+    if [ "$curl_exit" -eq 0 ] && [ "$file_exists" -eq 1 ]; then
       case "$http_code" in
         ""|2[0-9][0-9])
           rm -f "$err_file"
@@ -46,25 +52,35 @@ download_with_retry() {
     rm -f "$output"
     err_text=""
     if [ -s "$err_file" ]; then
-      err_text=$(tr '\r\n' '  ' < "$err_file" | sed 's/[[:space:]][[:space:]]*/ /g; s/^ //; s/ $//')
+      err_text=$( (LC_ALL=C tr '\r\n' '  ' < "$err_file"; printf '\n') | LC_ALL=C sed 's/[[:space:]][[:space:]]*/ /g; s/^ //; s/ $//' ) || err_text=""
     fi
 
     retryable=0
-    case "$http_code" in
-      403|408|429|5[0-9][0-9])
+    case "$curl_exit" in
+      7|18|28|52|55|56)
         retryable=1
-        last_error="HTTP ${http_code}"
-        ;;
-      ""|000|2[0-9][0-9])
         last_error="curl 退出码 ${curl_exit}"
-        case "$curl_exit" in
-          7|18|28|52|55|56)
+        ;;
+      0|22)
+        case "$http_code" in
+          403|408|429|5[0-9][0-9])
             retryable=1
+            last_error="HTTP ${http_code}"
+            ;;
+          ""|000|2[0-9][0-9])
+            if [ "$curl_exit" -eq 0 ] && [ "$file_exists" -eq 0 ]; then
+              last_error="未生成输出文件"
+            else
+              last_error="curl 退出码 ${curl_exit}"
+            fi
+            ;;
+          *)
+            last_error="HTTP ${http_code}"
             ;;
         esac
         ;;
       *)
-        last_error="HTTP ${http_code}"
+        last_error="curl 退出码 ${curl_exit}"
         ;;
     esac
     if [ -n "$err_text" ]; then
