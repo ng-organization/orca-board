@@ -58,8 +58,8 @@ const WorkflowSchema = z.object({
   name: z.string().optional(),
   on: z
     .object({
-      pull_request: PullRequestEventSchema.optional(),
-      pull_request_target: PullRequestEventSchema.optional(),
+      pull_request: PullRequestEventSchema.nullable().optional(),
+      pull_request_target: PullRequestEventSchema.nullable().optional(),
       merge_group: z.unknown().optional(),
     })
     .optional(),
@@ -106,16 +106,15 @@ function effectivePermissions(
 }
 
 function workflowsListeningToEdited(): readonly LoadedWorkflow[] {
-  return loadAllWorkflows().filter(
-    (item) =>
-      item.file !== "ci.yml" &&
-      pullRequestTypesOf(item.parsed).includes("edited"),
+  return loadAllWorkflows().filter((item) =>
+    pullRequestTypesOf(item.parsed).includes("edited"),
   );
 }
 
 function referencesSharedRerunLogic(scriptText: string): boolean {
   if (scriptText.includes("check-issue-label-sync.ts")) return true;
   if (scriptText.includes("rerun-after-label-change.ts")) return true;
+  if (scriptText.includes("label-sync-comment.ts")) return true;
   const match = /tools\/ci-guards\/github\/([\w.-]+\.ts)/u.exec(scriptText);
   if (match?.[1] === undefined) return false;
   const source = readFileSync(join(GITHUB_GUARDS_DIR, match[1]), "utf8");
