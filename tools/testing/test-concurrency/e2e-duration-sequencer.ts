@@ -1,28 +1,73 @@
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join, relative, resolve, sep } from "node:path";
-import { parseJson } from "@orca-board/contract";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
-import { z } from "zod";
-import { compareCodeUnitOrder } from "../../quality/check-shared.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
+const runtimeRequire = createRequire(import.meta.url);
 
 export const E2E_SHARD_DURATIONS_PATH = join(import.meta.dirname, "e2e-shard-durations.json");
 export const DEFAULT_E2E_FILE_DURATION_MS = 16_000;
 
-const e2eShardDurationsFileSchema = z.strictObject({
-  runId: z.number().int().positive(),
-  durationsMs: z.record(z.string(), z.number().nonnegative()),
-});
+export interface E2eShardDurationsFile {
+  runId: number;
+  durationsMs: Record<string, number>;
+}
 
-export type E2eShardDurationsFile = z.infer<typeof e2eShardDurationsFileSchema>;
+const compareCodeUnitOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonNegativeNumberMap(value: unknown): value is Record<string, number> {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return Object.values(value).every((entry) => typeof entry === "number" && Number.isFinite(entry) && entry >= 0);
+}
+
+function isE2eShardDurationsFile(value: unknown): value is E2eShardDurationsFile {
+  if (!isRecord(value)) {
+    return false;
+  }
+  const keys = Object.keys(value);
+  if (keys.length !== 2 || !Object.hasOwn(value, "runId") || !Object.hasOwn(value, "durationsMs")) {
+    return false;
+  }
+  return (
+    typeof value["runId"] === "number" &&
+    Number.isInteger(value["runId"]) &&
+    value["runId"] > 0 &&
+    isNonNegativeNumberMap(value["durationsMs"])
+  );
+}
+
+function isParseJson(value: unknown): value is (raw: string, schema: unknown) => unknown {
+  return typeof value === "function";
+}
+
+function isUnknownSchemaFactory(value: unknown): value is () => unknown {
+  return typeof value === "function";
+}
 
 function toPosixRelative(filePath: string, rootDir: string): string {
   return relative(rootDir, resolve(rootDir, filePath)).split(sep).join("/");
 }
 
 export function loadE2eShardDurations(filePath: string = E2E_SHARD_DURATIONS_PATH): Record<string, number> {
-  const parsed = parseJson(readFileSync(filePath, "utf8"), e2eShardDurationsFileSchema);
+  const contractModule: unknown = runtimeRequire("@orca-board/contract");
+  const zodModule: unknown = runtimeRequire("zod");
+  if (!isRecord(contractModule) || !isParseJson(contractModule["parseJson"])) {
+    throw new Error("无法从 @orca-board/contract 加载 parseJson");
+  }
+  if (!isRecord(zodModule) || !isRecord(zodModule["z"]) || !isUnknownSchemaFactory(zodModule["z"]["unknown"])) {
+    throw new Error("无法从 zod 加载 z.unknown");
+  }
+  const parsed: unknown = contractModule["parseJson"](readFileSync(filePath, "utf8"), zodModule["z"]["unknown"]());
+  if (!isE2eShardDurationsFile(parsed)) {
+    throw new Error(`e2e 分片用时表结构非法：${filePath}`);
+  }
   return parsed.durationsMs;
 }
 
