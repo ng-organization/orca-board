@@ -160,7 +160,11 @@ const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
 const realSpawn = childProcess.spawn;
 childProcess.spawn = (...args) => {
   const child = realSpawn(...args);
-  while (!(existsSync("child-pid") && readFileSync("child-pid", "utf8").endsWith("\\n"))) pause(10);
+  const giveUpAt = performance.now() + 4000;
+  while (!(existsSync("child-pid") && readFileSync("child-pid", "utf8").endsWith("\\n"))) {
+    if (performance.now() > giveUpAt) throw new Error("timeout waiting for child-pid");
+    pause(10);
+  }
   process.kill(process.pid, "SIGINT");
   pause(200);
   return child;
