@@ -113,9 +113,10 @@ function useTerminalInputControls(params: {
   readonly isEnded: boolean;
   readonly bodyRef: RefObject<HTMLDivElement | null>;
   readonly inputProxyRef: RefObject<HTMLTextAreaElement | null>;
+  readonly flushHeldCompositionRef: RefObject<(() => void) | null>;
   readonly sendInput: (data: string) => void;
 }) {
-  const { terminalId, isEnded, bodyRef, inputProxyRef, sendInput } = params;
+  const { terminalId, isEnded, bodyRef, inputProxyRef, flushHeldCompositionRef, sendInput } = params;
   const [ctrlState, setCtrlState] = useState<{ readonly terminalId: TerminalId; readonly active: boolean }>({
     terminalId,
     active: false,
@@ -151,10 +152,11 @@ function useTerminalInputControls(params: {
   const handlePressBarKey = useCallback(
     (bytes: string): void => {
       if (isEnded) return;
+      flushHeldCompositionRef.current?.();
       if (ctrlActive) clearCtrl();
       sendInput(bytes);
     },
-    [clearCtrl, ctrlActive, isEnded, sendInput],
+    [clearCtrl, ctrlActive, flushHeldCompositionRef, isEnded, sendInput],
   );
 
   return { ctrlActive, clearCtrl, toggleCtrl, focusInputProxy, handleBodyClick, handlePressBarKey };
@@ -167,6 +169,7 @@ export function TerminalScreenView(props: TerminalScreenViewProps): ReactElement
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputProxyRef = useRef<HTMLTextAreaElement | null>(null);
+  const flushHeldCompositionRef = useRef<(() => void) | null>(null);
   const defaultAdapter = useMemo(() => createOrpcTerminalScreenStreamAdapter(props.apiBundle.client), [props.apiBundle.client]);
   const streamState = useLiveTerminalStream({
     bodyRef, containerRef, terminalId: props.terminalId,
@@ -176,7 +179,7 @@ export function TerminalScreenView(props: TerminalScreenViewProps): ReactElement
   const isEnded = streamState.ended || props.exited === true;
   const { ctrlActive, clearCtrl, toggleCtrl, focusInputProxy, handleBodyClick, handlePressBarKey } =
     useTerminalInputControls({
-      terminalId: props.terminalId, isEnded, bodyRef, inputProxyRef, sendInput: streamState.sendInput,
+      terminalId: props.terminalId, isEnded, bodyRef, inputProxyRef, flushHeldCompositionRef, sendInput: streamState.sendInput,
     });
   const bodyClass = isEnded && useSafeBottom && !keyboardOpen
     ? "terminal-screen-body terminal-screen-body--safe-bottom"
@@ -195,7 +198,8 @@ export function TerminalScreenView(props: TerminalScreenViewProps): ReactElement
       )}
       <TerminalNotices locale={props.locale} noticeBanner={props.noticeBanner ?? null} ended={isEnded} reconnecting={streamState.reconnecting} />
       <TerminalInputProxy
-        ref={inputProxyRef} locale={props.locale} disabled={isEnded}
+        key={props.terminalId}
+        ref={inputProxyRef} flushHeldRef={flushHeldCompositionRef} locale={props.locale} disabled={isEnded}
         ctrlActive={ctrlActive} getModes={streamState.getModes}
         onConsumeCtrl={clearCtrl} onSendInput={streamState.sendInput}
       />
