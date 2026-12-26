@@ -4,6 +4,7 @@ import {
   type ContractInputs,
   type ContractOutputs,
   type Identity,
+  type WorkGroupInboxEntry,
 } from "@orca-board/contract";
 import { extractCallerDocGroupId, forbiddenError, type WorkGroupResult, type WorkGroupServiceError } from "./work-group-access.ts";
 import {
@@ -11,7 +12,10 @@ import {
   readTerminalsNow, resolveAnswerTarget, sendThenRecord, unavailableError,
   type AnswerDeliveryDeps, type OpenAsk,
 } from "./work-group-answer-deliver.ts";
-import { clearPending, writeCheck, writeNotFound, writePending, type InboxPending } from "./work-group-answer-store.ts";
+import {
+  clearPending, stripOwnerOnlyInboxFields, writeCheck, writeNotFound, writePending,
+  type InboxAnswer, type InboxPending,
+} from "./work-group-answer-store.ts";
 import { identifyAnswerer, projectOfAsk, type AnswerCaller, type AskInInbox, type TerminalsNow } from "./work-group-answer-target.ts";
 import { createPendingTimerScheduler } from "./work-group-answer-undo.ts";
 import { runInAskLane } from "./work-group-ask-lane.ts";
@@ -57,6 +61,9 @@ export interface WorkGroupAnswerService {
 
 const invalid = (field: string, message: string): WorkGroupServiceError => ({ ok: false, code: "INVALID_INPUT", field, message });
 const notFoundErr = (entryId: string): WorkGroupServiceError => invalid("entryId", `No inbox entry "${entryId}".`);
+
+const forCaller = <T extends { readonly entry: WorkGroupInboxEntry }>(identity: Identity, output: T): T =>
+  identity.kind === "owner" ? output : { ...output, entry: stripOwnerOnlyInboxFields(output.entry) };
 
 function pickEntry(inbox: InboxView, entryId: string): AskInInbox[] {
   const entry = inbox.entries.find((item) => item.id === entryId);
@@ -105,6 +112,7 @@ function checkAnswerFlags(identity: Identity, input: AnswerInput): WorkGroupServ
   if (undoable && notFound) return invalid("undoable", "undoable and notFound cannot be used together.");
   if (notFound && received) return invalid("notFound", "notFound and received cannot be used together.");
   if (notFound && toLiaison) return invalid("notFound", "notFound and toLiaison cannot be used together.");
+  if (toLiaison && received) return invalid("toLiaison", "toLiaison and received cannot be used together.");
   if (identity.kind !== "owner" && (undoable || toLiaison)) return forbiddenError(identity, PROCEDURE);
   return null;
 }
@@ -126,6 +134,10 @@ async function judge(deps: AnswerServiceDeps, caller: AnswerCaller, input: Answe
   if (ask.entry.kind !== "decide") return invalid("entryId", `Entry "${input.entryId}" is a ${ask.entry.kind} report and does not wait for an answer; send a normal message instead.`);
   const settled = settledOutput(ask, input.version);
   if (settled !== null) return { ok: true, output: { status: "settled", output: settled, groupId: ask.inbox.groupId } };
+  if (notFound && ask.entry.check === undefined) return invalid("notFound", "No check was requested for this entry.");
+  if (input.undoable === true && ask.entry.pending !== undefined) {
+    return { ok: true, output: { status: "open", ask: { ...ask, now, by, recipient: null }, groupId: ask.inbox.groupId } };
+  }
   if (received || notFound) return { ok: true, output: { status: "open", ask: { ...ask, now, by, recipient: null }, groupId: ask.inbox.groupId } };
   const target = resolveAnswerTarget(now, ask, toLiaison);
   if (target.status === "machine_offline") return unavailableError("The machine of the AI that asked cannot be reached. The entry still counts as unanswered.");
@@ -134,6 +146,7 @@ async function judge(deps: AnswerServiceDeps, caller: AnswerCaller, input: Answe
 }
 
 export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroupAnswerService {
+  const unsavedAnswers = new Map<string, InboxAnswer>();
   const guard = async <T>(step: () => Promise<WorkGroupResult<T>>): Promise<WorkGroupResult<T>> => {
     try {
       return await step();
@@ -161,7 +174,12 @@ export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroup
   };
   const scheduler = createPendingTimerScheduler({
     now: deps.now,
-    onDue: (groupId, entryId) => deliverDuePending(deps, groupId, entryId, () => { scheduler.scheduleRetry(groupId, entryId); }),
+    onDue: (groupId, entryId) =>
+      deliverDuePending(deps, groupId, entryId, {
+        scheduleRetry: () => { scheduler.scheduleRetry(groupId, entryId); },
+        isClosed: scheduler.isClosed,
+        unsavedAnswers,
+      }),
     onRecover: recover,
     onError: (event, err) => {
       deps.logger.warn(`work_group_answer_${event}`, { errorName: err instanceof Error ? err.name : typeof err });
@@ -179,17 +197,19 @@ export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroup
     return runInAskLane(deps.herdrClient, groupId, input.entryId, async (): Promise<WorkGroupResult<AnswerOutput>> => {
       const judged = await judge(deps, caller, { ...input, groupId });
       if (!judged.ok) return judged;
-      if (judged.output.status === "settled") return { ok: true, output: judged.output.output };
+      if (judged.output.status === "settled") return { ok: true, output: forCaller(caller.identity, judged.output.output) };
       const open = judged.output.ask;
       if (input.notFound === true) {
-        if (open.entry.check === undefined) return invalid("notFound", "No check was requested for this entry.");
         const updated = await writeNotFound(deps, groupId, open.entry.id, deps.now().toISOString(), input.text);
         if (updated === null) return notFoundErr(open.entry.id);
         pushInboxChanged(deps, { projectId: projectOfAsk(open), groupId });
-        return { ok: true, output: { status: "not_found", entry: updated } };
+        return { ok: true, output: forCaller(caller.identity, { status: "not_found", entry: updated }) };
       }
       if (input.undoable === true) {
-        if (open.entry.pending !== undefined) return { ok: true, output: { status: "pending", entry: open.entry } };
+        if (open.entry.pending !== undefined) {
+          scheduler.schedule(groupId, open.entry.id, open.entry.pending.sendAt);
+          return { ok: true, output: forCaller(caller.identity, { status: "pending", entry: open.entry }) };
+        }
         const undoSeconds = (await deps.getOrchestration?.())?.limits.answerUndoSeconds ?? DEFAULT_ORCHESTRATION_LIMITS.answerUndoSeconds;
         const acceptedAtMs = deps.now().getTime();
         const pending: InboxPending = {
@@ -200,11 +220,14 @@ export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroup
         if (updated === null) return notFoundErr(open.entry.id);
         scheduler.schedule(groupId, open.entry.id, pending.sendAt);
         pushInboxChanged(deps, { projectId: projectOfAsk(open), groupId });
-        return { ok: true, output: { status: "pending", entry: updated } };
+        return { ok: true, output: forCaller(caller.identity, { status: "pending", entry: updated }) };
       }
-      scheduler.cancel(groupId, open.entry.id);
       const sent = await sendThenRecord(deps, open, input.text);
-      if (sent.ok) pushInboxChanged(deps, { projectId: projectOfAsk(open), groupId });
+      if (sent.ok) {
+        scheduler.cancel(groupId, open.entry.id);
+        pushInboxChanged(deps, { projectId: projectOfAsk(open), groupId });
+        return { ok: true, output: forCaller(caller.identity, sent.output) };
+      }
       return sent;
     });
   });
@@ -231,6 +254,7 @@ export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroup
       const [now, found] = await Promise.all([readTerminalsNow(deps), findInGroup(deps, input.groupId, input.entryId)]);
       if (!found.ok) return found;
       const ask = found.output;
+      if (ask.entry.kind !== "decide") return invalid("entryId", `Entry "${input.entryId}" is a ${ask.entry.kind} report and does not wait for an answer; send a normal message instead.`);
       if (ask.entry.supersededBy !== undefined) return { ok: true, output: { entry: latestAskVersion(ask) } };
       if (ask.entry.answer !== undefined) return { ok: true, output: { entry: ask.entry } };
       if (ask.entry.pending !== undefined) return invalid("entryId", "Undo the pending answer before requesting a check.");

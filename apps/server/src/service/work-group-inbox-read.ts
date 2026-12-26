@@ -44,7 +44,8 @@ function isGroupDoneEntry(entry: WorkGroupInboxEntry, leadTerminalId: string | u
 
 /** 已读的只留最近几条。没答的「要你定」读没读过都不清，也不占名额；`keep` 那条不清，但占一条的数，由别的已读顶上。 */
 export function pruneInboxEntries(entries: readonly WorkGroupInboxEntry[], keep?: WorkGroupInboxEntry): WorkGroupInboxEntry[] {
-  const isPrunable = (entry: WorkGroupInboxEntry): boolean => entry.read && !isAwaitingAnswer(entry);
+  const isPrunable = (entry: WorkGroupInboxEntry): boolean =>
+    entry.read && !isAwaitingAnswer(entry) && entry.pending === undefined;
   const totalRead = entries.reduce((count, entry) => (isPrunable(entry) ? count + 1 : count), 0);
   let dropRemainingRead = Math.max(0, totalRead - WORK_GROUP_INBOX_READ_RETENTION);
   const retained: WorkGroupInboxEntry[] = [];

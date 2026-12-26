@@ -24,6 +24,7 @@ import { checkDispatchWorkGroupsAccess, dispatchWorkGroupsOp, runReportDispatchO
 import { createGeminiAppPreflightChecker, type GeminiAppPreflightChecker } from "./work-group-gemini-preflight.ts";
 import { startWorkGroupWithDirectLead, type BaseTerminalFlight } from "./work-group-lead-launch.ts";
 import { checkAsksBeforeDisband } from "./work-group-asks-read.ts";
+import { stripOwnerOnlyInboxFields } from "./work-group-answer-store.ts";
 import { connectInboxPush } from "./work-group-inbox-changes.ts";
 import { runMergeWorkGroupOp } from "./work-group-merge.ts";
 import { WorkGroupMergeWatcher, type WorkGroupMergeWatcherDeps } from "./work-group-merge-watcher.ts";
@@ -166,7 +167,9 @@ class WorkGroupServiceImpl implements WorkGroupService {
     if (denied !== null) return Promise.resolve(denied);
     return wrapCall(this.opts.logger, async () => {
       const output = await getWorkGroupFromDocs(this.opContext(this.tables()), input.groupId);
-      return output !== null ? { ok: true, output } : { ok: false, code: "INVALID_INPUT", field: "groupId" };
+      if (output === null) return { ok: false, code: "INVALID_INPUT", field: "groupId" };
+      const inbox = identity.kind === "owner" ? output.inbox : output.inbox.map(stripOwnerOnlyInboxFields);
+      return { ok: true, output: { ...output, inbox } };
     });
   }
 

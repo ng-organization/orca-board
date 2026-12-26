@@ -6,6 +6,8 @@ const ANSWER_MESSAGES = {
   recorded: enMessages["work_group_answer.recorded"],
   alreadyAnswered: enMessages["work_group_answer.already_answered"],
   superseded: enMessages["work_group_answer.superseded"],
+  pending: enMessages["work_group_answer.pending"],
+  notFound: enMessages["work_group_answer.not_found"],
 };
 
 /** `orca work-group answer`, plus the flags a `decide` report takes on top of the question itself. */
@@ -16,8 +18,8 @@ export const CLI_ANSWER_SECTION = [
   "}",
   "function describeAnswerOutcome({ status, entry }) {",
   "  const { id: entryId, answer, ask } = entry;",
-  '  if (status === "pending") return `Answer accepted for [entry ${entryId}]; sending at ${entry.pending?.sendAt ?? ""}.`;',
-  '  if (status === "not_found") return `Recorded not found for [entry ${entryId}].`;',
+  '  if (status === "pending") return fillMessage(ANSWER_MESSAGES.pending, { entryId, sendAt: entry.pending?.sendAt ?? "" });',
+  '  if (status === "not_found") return fillMessage(ANSWER_MESSAGES.notFound, { entryId });',
   '  if (status === "answered") {',
   '    return answer.via === "received" ? fillMessage(ANSWER_MESSAGES.recorded, { entryId }) : fillMessage(ANSWER_MESSAGES.answered, { entryId, terminal: answer.deliveredTo });',
   "  }",

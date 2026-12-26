@@ -34,6 +34,25 @@ function stripEntryFields(
   return copy;
 }
 
+/** Strips owner-only pending/unsent fields before returning an inbox entry to AI callers. */
+export function stripOwnerOnlyInboxFields(entry: WorkGroupInboxEntry): WorkGroupInboxEntry {
+  return entry.pending === undefined && entry.unsent === undefined
+    ? entry
+    : stripEntryFields(entry, ["pending", "unsent"]);
+}
+
+function findLatestEntry(entries: readonly WorkGroupInboxEntry[], start: WorkGroupInboxEntry): WorkGroupInboxEntry {
+  const seen = new Set<string>();
+  let latest = start;
+  while (latest.supersededBy !== undefined && !seen.has(latest.id)) {
+    seen.add(latest.id);
+    const next = entries.find((item) => item.id === latest.supersededBy);
+    if (next === undefined) break;
+    latest = next;
+  }
+  return latest;
+}
+
 function mutateInboxEntries<Result>(
   deps: AnswerStoreDeps,
   groupId: InboxGroupId,
@@ -144,14 +163,13 @@ export function replacePendingWithUnsent(
 }
 
 /**
- * Clears `pending` on a superseded entry and, if `latestEntryId` is a different unanswered entry,
- * stores `unsent` (`question_changed`) on that latest entry in the same write.
+ * Clears `pending` on a changed/superseded entry and, inside the same CAS write, resolves the latest version
+ * and stores `unsent` (`question_changed`) there unless it already has an answer or a newer `pending`.
  */
 export function movePendingToSupersededUnsent(
   deps: AnswerStoreDeps,
   groupId: InboxGroupId,
   entryId: string,
-  latestEntryId: string,
   unsent: InboxUnsent,
 ): Promise<{ readonly wroteUnsent: boolean }> {
   return mutateInboxEntries(deps, groupId, (entries) => {
@@ -159,8 +177,17 @@ export function movePendingToSupersededUnsent(
     if (oldEntry === undefined || oldEntry.pending === undefined) {
       return { entries: [...entries], shouldWrite: false, result: { wroteUnsent: false } };
     }
-    const latestEntry = latestEntryId === entryId ? undefined : entries.find((item) => item.id === latestEntryId);
-    const shouldWriteUnsent = latestEntry !== undefined && latestEntry.answer === undefined;
+    const latestEntry = findLatestEntry(entries, oldEntry);
+    if (latestEntry === oldEntry) {
+      const shouldWriteUnsent = oldEntry.answer === undefined;
+      const nextEntries = entries.map((item) =>
+        item === oldEntry
+          ? (shouldWriteUnsent ? { ...stripEntryFields(item, ["pending"]), unsent } : stripEntryFields(item, ["pending"]))
+          : item,
+      );
+      return { entries: nextEntries, shouldWrite: true, result: { wroteUnsent: shouldWriteUnsent } };
+    }
+    const shouldWriteUnsent = latestEntry.answer === undefined && latestEntry.pending === undefined;
     const nextEntries = entries.map((item) => {
       if (item === oldEntry) return stripEntryFields(item, ["pending"]);
       if (shouldWriteUnsent && item === latestEntry) return { ...item, unsent };

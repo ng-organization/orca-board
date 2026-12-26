@@ -30,7 +30,7 @@ export interface AskInInbox {
 }
 
 export type AnswerRecipient =
-  | { readonly status: "found"; readonly address: string; readonly terminalId: string; readonly askerClosed: boolean }
+  | { readonly status: "found"; readonly address: string; readonly terminalId: string; readonly askerClosed: boolean; readonly viaLiaison: boolean }
   | { readonly status: "machine_offline" }
   | { readonly status: "nobody" };
 
@@ -87,14 +87,16 @@ export function findLiaison({ terminals }: TerminalsNow, projectId: ProjectId | 
 
 /** The one that asked, else the current lead, else the liaison. A machine that cannot be reached does not mean its AI is gone. */
 export function findRecipient(now: TerminalsNow, ask: AskInInbox): AnswerRecipient {
-  const found = (terminal: HerdrTerminal, askerClosed: boolean): AnswerRecipient => ({
-    status: "found", address: terminal.address, terminalId: resolveTerminalRef(terminal.address, now.machineCtx).terminalId, askerClosed,
+  const found = (terminal: HerdrTerminal, askerClosed: boolean, viaLiaison: boolean): AnswerRecipient => ({
+    status: "found", address: terminal.address, terminalId: resolveTerminalRef(terminal.address, now.machineCtx).terminalId, askerClosed, viaLiaison,
   });
   const ref = askerRef(ask);
   const asker = findLive(now, ref);
-  if (asker !== undefined) return found(asker, false);
+  if (asker !== undefined) return found(asker, false, false);
   if (resolveTerminalRef(ref, now.machineCtx).isOffline) return { status: "machine_offline" };
   const { roster } = ask.inbox;
-  const standIn = (roster === null ? undefined : findLive(now, roster.leadTerminalId)) ?? findLiaison(now, projectOfAsk(ask));
-  return standIn === null ? { status: "nobody" } : found(standIn, true);
+  const lead = roster === null ? undefined : findLive(now, roster.leadTerminalId);
+  if (lead !== undefined) return found(lead, true, false);
+  const liaison = findLiaison(now, projectOfAsk(ask));
+  return liaison === null ? { status: "nobody" } : found(liaison, true, true);
 }

@@ -13,7 +13,8 @@ type AnswerOutput = ContractOutputs["workGroups"]["answer"];
 /** Only tells values from positionals; the generated parser checks the flags themselves. */
 const ANSWER_FLAGS: ParseArgsOptionsConfig = {
   "entry-id": { type: "string" }, text: { type: "string" }, group: { type: "string" }, "group-id": { type: "string" },
-  version: { type: "string" }, received: { type: "boolean" }, "input-json": { type: "string" },
+  version: { type: "string" }, received: { type: "boolean" }, "not-found": { type: "boolean" },
+  undoable: { type: "boolean" }, "to-liaison": { type: "boolean" }, "input-json": { type: "string" },
   url: { type: "string" }, "orca-home": { type: "string" }, help: { type: "boolean", short: "h" },
 };
 
@@ -41,6 +42,8 @@ export function toAnswerFlags(
 /** The thin `orca` staged for group roles says the same (`work-group-thin-cli-answer.ts` in the server). */
 function describeOutcome({ status, entry }: AnswerOutput, translator: CliTranslator): string {
   const { id: entryId, answer, ask } = entry;
+  if (status === "pending") return translator("work_group_answer.pending", { entryId, sendAt: entry.pending?.sendAt ?? "" });
+  if (status === "not_found") return translator("work_group_answer.not_found", { entryId });
   if (status === "superseded" || answer === undefined) {
     return translator("work_group_answer.superseded", {
       entryId, version: ask?.version ?? 1, question: ask?.question ?? entry.summary,
