@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { basename, dirname, join } from "node:path";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import {
   createIsolatedToolBin,
   runRealGit,
@@ -61,6 +61,10 @@ beforeAll(async () => {
   await writeExecutableScript(fakeShimPath, "#!/usr/bin/env bash\nexit 0\n");
 });
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 afterAll(async () => {
   await removeReadOnlyTree(workDir, TEMP_PREFIX);
 });
@@ -115,16 +119,12 @@ async function findNestedGitDir(root: string, expectedNames: readonly string[]):
   }
   return undefined;
 }
-
-// 用例 1：目录里的名字跟真 git 程序目录一样多；除了换掉的四个，其余都指到真的那份
 it("生成的目录包含真 git 程序目录的全部名字，四个入口换成可执行文件，其余链接到真 git 对应文件", async () => {
   const targetDir = join(workDir, "case1-nested");
   await buildNestedGitDir({ realGit: realGitPath, shim: fakeShimPath, targetDir });
   expect((await readdir(targetDir)).sort()).toEqual(realNames);
   await assertMatchesRealExecPath(targetDir, realExecPath, realNames);
 });
-
-// 用例 2：幂等、缺/多/指错/被改后重装恢复、搭到一半失败保留旧目录可用
 it("重复构建结果一致，缺失、多余、指错或改动里层脚本后重装均恢复原状", async () => {
   const targetDir = join(workDir, "case2-repair");
   await buildNestedGitDir({ realGit: realGitPath, shim: fakeShimPath, targetDir });
@@ -137,26 +137,18 @@ it("重复构建结果一致，缺失、多余、指错或改动里层脚本后�
   if (sampleLinkName === undefined) {
     throw new Error("真 git 程序目录缺少除四个入口以外的文件");
   }
-
-  // 少一个
   await unlink(join(targetDir, sampleLinkName));
   await buildNestedGitDir({ realGit: realGitPath, shim: fakeShimPath, targetDir });
   expect(await snapshotNestedDir(targetDir)).toEqual(baseline);
-
-  // 多一个
   await writeFile(join(targetDir, "extra-entry"), "extra\n", "utf8");
   await buildNestedGitDir({ realGit: realGitPath, shim: fakeShimPath, targetDir });
   expect(await snapshotNestedDir(targetDir)).toEqual(baseline);
-
-  // 指错一个
   const decoy = join(workDir, "decoy-file");
   await writeFile(decoy, "decoy\n", "utf8");
   await unlink(join(targetDir, sampleLinkName));
   await symlink(decoy, join(targetDir, sampleLinkName));
   await buildNestedGitDir({ realGit: realGitPath, shim: fakeShimPath, targetDir });
   expect(await snapshotNestedDir(targetDir)).toEqual(baseline);
-
-  // 里层脚本被改过
   const nestedGit = join(targetDir, "git");
   await chmod(nestedGit, 0o755);
   await writeFile(nestedGit, "#!/usr/bin/env bash\necho TAMPERED\n", "utf8");
@@ -186,8 +178,53 @@ it("重新构建中途失败时，旧目录内容不变且仍可执行", async (
   expect(res.code, res.stderr).toBe(0);
   expect(res.stdout).toMatch(/^git version\b/iu);
 });
+it("搭到一半写不下去时，旧目录内容不变", async () => {
+  const targetDir = join(workDir, "case2-halfway");
+  await buildNestedGitDir({ realGit: realGitPath, shim: fakeShimPath, targetDir });
+  const baseline = await snapshotNestedDir(targetDir);
 
-// 用例 4：安装器装完后这份目录在、内容对
+  const pathLimit = process.platform === "darwin" ? 1024 : 4096;
+  const listedDir = join(workDir, "listed");
+  const loopName = "d".repeat(200);
+  const longName = "z".repeat(150);
+  await mkdir(listedDir);
+  await symlink(".", join(listedDir, loopName));
+  await writeFile(join(listedDir, "a"), "a\n", "utf8");
+  await writeFile(join(listedDir, longName), "z\n", "utf8");
+  const loops = Math.floor((pathLimit - 10 - listedDir.length) / (loopName.length + 1));
+  let longDir = join(listedDir, ...Array.from({ length: loops }, () => loopName));
+  if (longDir.length + longName.length + 1 <= pathLimit) {
+    await symlink(".", join(listedDir, "e".repeat(pathLimit - 10 - longDir.length)));
+    longDir = join(longDir, "e".repeat(pathLimit - 10 - longDir.length));
+  }
+  const listingGit = join(workDir, "listing-real-git");
+  await writeExecutableScript(
+    listingGit,
+    [
+      "#!/usr/bin/env bash",
+      'if [ "$1" = "--exec-path" ]; then',
+      `  printf '%s\\n' '${longDir}'`,
+      "else",
+      "  echo status",
+      "fi",
+      "",
+    ].join("\n"),
+  );
+  await expect(
+    buildNestedGitDir({ realGit: listingGit, shim: fakeShimPath, targetDir }),
+  ).rejects.toThrow(/ENAMETOOLONG/u);
+  expect(await snapshotNestedDir(targetDir)).toEqual(baseline);
+});
+
+it("安装时环境里已经带着别的程序目录，仍链接到真 git 自己的那份", async () => {
+  const targetDir = join(workDir, "case4-env");
+  await buildNestedGitDir({ realGit: realGitPath, shim: fakeShimPath, targetDir });
+  const baseline = await snapshotNestedDir(targetDir);
+  vi.stubEnv("GIT_EXEC_PATH", targetDir);
+  await buildNestedGitDir({ realGit: realGitPath, shim: fakeShimPath, targetDir });
+  expect(await snapshotNestedDir(targetDir)).toEqual(baseline);
+});
+
 it("安装器完成后，账号级安装目录下存在内容完整的里层 git 目录", async () => {
   const fx: InstallerFixture = await createInstallerFixture();
   try {
@@ -229,6 +266,25 @@ it("安装器完成后，账号级安装目录下存在内容完整的里层 git
     });
     expect(res.code, res.stderr).toBe(0);
     expect(res.stdout).toMatch(/^git version\b/iu);
+
+    const nestedRoot = dirname(String(nestedDir));
+    const staleNames = [...Array(6).keys()].map((i) => `stale-${String(i)}`);
+    for (const [i, name] of staleNames.entries()) {
+      await mkdir(join(nestedRoot, name));
+      await utimes(join(nestedRoot, name), 1_000_000 + i, 1_000_000 + i);
+    }
+    const reinstalled = await runInstallerCli(fx, account, []);
+    expect(reinstalled.code, reinstalled.stderr).toBe(0);
+    const keptNames = (await readdir(nestedRoot)).sort();
+    expect(keptNames).toHaveLength(5);
+    expect(keptNames).toContain(basename(String(nestedDir)));
+    expect(keptNames.filter((name) => name.startsWith("stale-"))).toEqual(staleNames.slice(3));
+
+    const handedMarker = join(fx.tempDir, "handed.txt");
+    await writeExecutableScript(gitShim, `#!/bin/sh\nprintf '%s' "$*" > '${handedMarker}'\n`);
+    const pushed = await spawnCommand({ bin: join(String(nestedDir), "git"), args: ["push", "origin", "main"], cwd: fx.tempDir, env: runEnv });
+    expect(pushed.code, pushed.stderr).toBe(0);
+    expect(await readFile(handedMarker, "utf8")).toBe("push origin main");
   } finally {
     await fx.cleanup();
   }

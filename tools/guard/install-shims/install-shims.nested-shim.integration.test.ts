@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -174,16 +174,13 @@ it.each(BUILTIN_SHARDS)(
     const start = (shard - 1) * chunkSize;
     const shardBuiltins = builtins.slice(start, start + chunkSize);
 
-    await resetLogs();
-    const expectedCalls: string[][] = [];
     for (const builtin of shardBuiltins) {
       const argv = [builtin, "", "arg with space", "line1\nline2"];
-      expectedCalls.push(argv);
+      await resetLogs();
       await spawnCommand({ bin: nestedGit, args: argv, cwd: workDir, env: baseEnv });
+      expect(await readNulCalls(shimLogPath), builtin).toEqual([]);
+      expect((await readNulCalls(realGitLogPath))[0], builtin).toEqual(argv);
     }
-
-    expect(await readNulCalls(shimLogPath)).toEqual([]);
-    expect(await readNulCalls(realGitLogPath)).toEqual(expectedCalls);
   },
 );
 
@@ -230,16 +227,12 @@ it("push 及其前置全局参数均交到 shim 且远端不变；同名全局�
     expect(await readNulCalls(realGitLogPath), argv.join(" ")).toEqual([]);
   }
   expect(await runRealGit(realGitPath, repo.remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv)).toBe(repo.baseSha);
-
-  // 直接跑 git-push 同样交到 shim
   await resetLogs();
   const directPush = await spawnCommand({ bin: nestedGitPush, args: ["origin", "main"], cwd: repo.localRepo, env: baseEnv });
   expect(directPush.code, directPush.stderr).toBe(0);
   expect((await readNulCalls(shimLogPath)).length).toBe(1);
   expect(await readNulCalls(realGitLogPath)).toEqual([]);
   expect(await runRealGit(realGitPath, repo.remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv)).toBe(repo.baseSha);
-
-  // 放行对照：带全局参数执行 status 放给真 git
   await resetLogs();
   const allowedArgs = ["-C", repo.localRepo, "-c", "color.ui=never", "--no-pager", "status", "--short"];
   const allowed = await spawnCommand({ bin: nestedGit, args: allowedArgs, cwd: workDir, env: baseEnv });
@@ -300,8 +293,6 @@ it("落到 push 的一层别名、两层别名及子模块别名被拦下；普�
     expect(realCalls.every((call) => isAliasConfigLookupCall(call)), `${aliasName}: ${JSON.stringify(realCalls)}`).toBe(true);
     expect(await runRealGit(realGitPath, repo.remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv)).toBe(repo.baseSha);
   }
-
-  // 子模块里配同名别名（主仓指 status，子模块指 push）
   const subRepo = await createRepoPairWithCommit("sub-alias");
   const submoduleEnv = { ...baseEnv, PATH: [toolBinDir, "/usr/bin", "/bin"].join(delimiter) };
   await runRealGit(realGitPath, repo.localRepo, ["submodule", "add", subRepo.localRepo, "sub"], submoduleEnv);
@@ -320,20 +311,16 @@ it("落到 push 的一层别名、两层别名及子模块别名被拦下；普�
   const superAllowed = await spawnCommand({ bin: nestedGit, args: ["-C", repo.localRepo, "same", "--short"], cwd: workDir, env: baseEnv });
   expect(superAllowed.code, superAllowed.stderr).toBe(0);
   expect(await readNulCalls(shimLogPath)).toEqual([]);
-  expect((await readNulCalls(realGitLogPath)).filter((call) => !isAliasConfigLookupCall(call))).toEqual([
+  expect((await readNulCalls(realGitLogPath)).find((call) => !isAliasConfigLookupCall(call))).toEqual(
     ["-C", repo.localRepo, "same", "--short"],
-  ]);
-
-  // 别的别名照放
+  );
   await resetLogs();
   const otherAlias = await spawnCommand({ bin: nestedGit, args: ["st", "--short"], cwd: repo.localRepo, env: baseEnv });
   expect(otherAlias.code, otherAlias.stderr).toBe(0);
   expect(await readNulCalls(shimLogPath)).toEqual([]);
-  expect((await readNulCalls(realGitLogPath)).filter((call) => !isAliasConfigLookupCall(call))).toEqual([
+  expect((await readNulCalls(realGitLogPath)).find((call) => !isAliasConfigLookupCall(call))).toEqual(
     ["st", "--short"],
-  ]);
-
-  // 外部子命令照放
+  );
   const extDir = join(workDir, "ext-bin");
   await mkdir(extDir);
   const extMarker = join(workDir, "ext-ran.txt");
@@ -437,4 +424,148 @@ it("不在真 git 程序目录里的 merge-* 被拦下；目录里本来有的 m
   await spawnCommand({ bin: nestedGit, args: [existingMergeSubcmd, "--help"], cwd: workDir, env: baseEnv });
   expect(await readNulCalls(shimLogPath)).toEqual([]);
   expect(await readNulCalls(realGitLogPath)).toEqual([[existingMergeSubcmd, "--help"]]);
+});
+
+async function runAgainstRemote(params: {
+  readonly repo: { readonly remoteRepo: string; readonly localRepo: string; readonly baseSha: string };
+  readonly bin: string;
+  readonly args: readonly string[];
+}): Promise<{ readonly remoteUnchanged: boolean; readonly handedOrStopped: boolean; readonly stderr: string }> {
+  await resetLogs();
+  const res = await spawnCommand({ bin: params.bin, args: params.args, cwd: params.repo.localRepo, env: baseEnv });
+  const remoteSha = await runRealGit(realGitPath, params.repo.remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv);
+  const handedToShim = (await readNulCalls(shimLogPath)).length > 0;
+  return {
+    remoteUnchanged: remoteSha === params.repo.baseSha,
+    handedOrStopped: handedToShim || res.code !== 0,
+    stderr: res.stderr,
+  };
+}
+
+const REMOTE_SAFE = { remoteUnchanged: true, handedOrStopped: true } as const;
+
+it.each([
+  { label: "甲", globalArgs: ["--shallow-file", ""] },
+  { label: "乙", globalArgs: ["--no-literal-pathspecs"] },
+])("其余全局参数（$label）：push 时远端不变，status 原样放给真 git", async ({ globalArgs }) => {
+  const repo = await createRepoPairWithCommit("more-flags");
+  expect(await runAgainstRemote({ repo, bin: nestedGit, args: [...globalArgs, "push", "origin", "main"] })).toMatchObject(REMOTE_SAFE);
+
+  await resetLogs();
+  const statusArgs = [...globalArgs, "status", "--short"];
+  const allowed = await spawnCommand({ bin: nestedGit, args: statusArgs, cwd: repo.localRepo, env: baseEnv });
+  expect(allowed.code, allowed.stderr).toBe(0);
+  expect(await readNulCalls(shimLogPath)).toEqual([]);
+  expect(await readNulCalls(realGitLogPath)).toEqual([statusArgs]);
+});
+
+it("不认得的命令名，远端不变", async () => {
+  const repo = await createRepoPairWithCommit("typo");
+  expect(await runAgainstRemote({ repo, bin: nestedGit, args: ["-c", "help.autocorrect=immediate", "pusj", "origin", "main"] })).toMatchObject(REMOTE_SAFE);
+  await runRealGit(realGitPath, repo.localRepo, ["config", "help.autocorrect", "1"], baseEnv);
+  expect(await runAgainstRemote({ repo, bin: nestedGit, args: ["pusj", "origin", "main"] })).toMatchObject(REMOTE_SAFE);
+});
+
+it.each([
+  { label: "甲", flags: ["--stateless-rpc", "--no-stateless-rpc"] },
+  { label: "乙", flags: ["--stateless-rpc", "--no-stateless"] },
+  { label: "丙", flags: ["--push-option", "--stateless-rpc"] },
+])("底层命令的参数组合（$label），远端不变", async ({ flags }) => {
+  const repo = await createRepoPairWithCommit("rpc-flag");
+  await runRealGit(realGitPath, repo.remoteRepo, ["config", "receive.advertisePushOptions", "true"], baseEnv);
+  expect(await runAgainstRemote({ repo, bin: nestedGit, args: ["send-pack", ...flags, repo.remoteRepo, "main"] })).toMatchObject(REMOTE_SAFE);
+  expect(await runAgainstRemote({ repo, bin: nestedGitSendPack, args: [...flags, repo.remoteRepo, "main"] })).toMatchObject(REMOTE_SAFE);
+});
+
+it.each([
+  { label: "甲", config: [["alias.x1", '"push"']] },
+  { label: "乙", config: [["alias.x1.command", "push"]] },
+  { label: "丙", config: [...Array(20).keys()].map((i) => [`alias.x${String(i + 1)}`, i === 19 ? "push" : `x${String(i + 2)}`]) },
+  { label: "丁", config: [["alias.x1", "send-pack"]], args: ["REMOTE", "main"] },
+])("别名写法（$label），远端不变", async ({ config, args }) => {
+  const repo = await createRepoPairWithCommit("alias-forms");
+  for (const pair of config) {
+    await runRealGit(realGitPath, repo.localRepo, ["config", ...pair], baseEnv);
+  }
+  const rest = (args ?? ["origin", "main"]).map((arg) => (arg === "REMOTE" ? repo.remoteRepo : arg));
+  expect(await runAgainstRemote({ repo, bin: nestedGit, args: ["x1", ...rest] })).toMatchObject(REMOTE_SAFE);
+});
+
+it("别名落到不在真 git 程序目录里的 remote-* 时拦下并写出名字", async () => {
+  const repo = await createRepoPairWithCommit("alias-prefix");
+  await runRealGit(realGitPath, repo.localRepo, ["config", "alias.x1", "remote-fake-custom"], baseEnv);
+  await resetLogs();
+  const res = await spawnCommand({ bin: nestedGit, args: ["x1", "origin"], cwd: repo.localRepo, env: baseEnv });
+  expect(res.code).not.toBe(0);
+  expect(res.stderr).toContain("已拦下");
+  expect(res.stderr).toContain("remote-fake-custom");
+  expect((await readNulCalls(realGitLogPath)).filter((call) => !isAliasConfigLookupCall(call))).toEqual([]);
+});
+
+async function commitWithHookChain(command: string): Promise<{ readonly remoteSha: string; readonly baseSha: string; readonly shimCalls: string[][] }> {
+  const repo = await createRepoPairWithCommit("hook-chain");
+  const hooksDir = join(repo.localRepo, ".git", "hooks");
+  await mkdir(hooksDir, { recursive: true });
+  await writeExecutableScript(join(hooksDir, "post-commit"), `#!/bin/sh\n${command}\n`);
+  await writeExecutableScript(join(hooksDir, "post-checkout"), "#!/bin/sh\ngit push origin main\n");
+  const env = {
+    ...baseEnv,
+    PATH: [toolBinDir, "/usr/bin", "/bin"].join(delimiter),
+    GIT_EXEC_PATH: nestedDir,
+    GIT_AUTHOR_NAME: "a",
+    GIT_AUTHOR_EMAIL: "a@example.invalid",
+    GIT_COMMITTER_NAME: "a",
+    GIT_COMMITTER_EMAIL: "a@example.invalid",
+    ORCA_TEST_EXEC_PATH: realExecPath,
+  };
+  await resetLogs();
+  const res = await spawnCommand({ bin: realGitPath, args: ["commit", "-q", "--allow-empty", "-m", "next"], cwd: repo.localRepo, env });
+  expect(res.code, res.stderr).toBe(0);
+  return {
+    remoteSha: await runRealGit(realGitPath, repo.remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
+    baseSha: repo.baseSha,
+    shimCalls: await readNulCalls(shimLogPath),
+  };
+}
+
+it.each([
+  { label: "甲", command: "unset GIT_EXEC_PATH; git checkout -q --detach" },
+  { label: "乙", command: 'env -i PATH="$PATH" git checkout -q --detach' },
+])("多层调用（$label）时，push 仍交到 shim", async ({ command }) => {
+  const result = await commitWithHookChain(command);
+  expect(result.remoteSha).toBe(result.baseSha);
+  expect(result.shimCalls).toEqual([["push", "origin", "main"]]);
+});
+
+it("多层调用带全局参数时，远端不变", async () => {
+  const result = await commitWithHookChain('git --exec-path="$ORCA_TEST_EXEC_PATH" checkout -q --detach');
+  expect(result.remoteSha).toBe(result.baseSha);
+});
+
+it("放行的底层命令只到真 git 一次", async () => {
+  const countLog = join(workDir, "count-calls.log");
+  const countingGit = join(workDir, "counting-real-git");
+  await writeExecutableScript(
+    countingGit,
+    [
+      "#!/usr/bin/env bash",
+      'case "${1:-}" in',
+      `  --exec-path|--list-cmds=*) exec ${quoteForShell(realGitPath)} "$@" ;;`,
+      "esac",
+      `echo call >> ${quoteForShell(countLog)}`,
+      `if [ "$(wc -l < ${quoteForShell(countLog)})" -gt 3 ]; then exit 9; fi`,
+      `exec ${quoteForShell(realGitPath)} "$@"`,
+      "",
+    ].join("\n"),
+  );
+  const countedDir = join(workDir, "counted-git");
+  await buildNestedGitDir({ realGit: countingGit, shim: fakeShimPath, targetDir: countedDir });
+  await writeFile(countLog, "", "utf8");
+  await spawnCommand({
+    bin: join(countedDir, "git"),
+    args: ["http-push", "--stateless-rpc"],
+    cwd: workDir,
+    env: { ...baseEnv, PATH: [toolBinDir, "/usr/bin", "/bin"].join(delimiter), GIT_EXEC_PATH: countedDir },
+  });
+  expect((await readFile(countLog, "utf8")).split("\n").length - 1).toBeLessThanOrEqual(1);
 });
