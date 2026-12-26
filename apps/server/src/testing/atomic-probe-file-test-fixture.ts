@@ -97,6 +97,11 @@ function nodeProp(node: AstNode, key: string): AstNode | null {
   return isAstNode(value) ? value : null;
 }
 
+function isExecuteModeNumber(node: AstNode | undefined): boolean {
+  const modeVal = node?.type === "Literal" ? node["value"] : undefined;
+  return typeof modeVal === "number" && (modeVal & 0o111) !== 0;
+}
+
 function hasExecuteMode(options: AstNode | undefined): boolean {
   if (options?.type !== "ObjectExpression") return false;
   return asList(options["properties"]).some((prop) => {
@@ -105,9 +110,7 @@ function hasExecuteMode(options: AstNode | undefined): boolean {
     if (key === null) return false;
     const keyName = key.type === "Identifier" ? strProp(key, "name") : strProp(key, "value");
     if (keyName !== "mode") return false;
-    const val = nodeProp(prop, "value");
-    const modeVal = val?.type === "Literal" ? val["value"] : undefined;
-    return typeof modeVal === "number" && (modeVal & 0o111) !== 0;
+    return isExecuteModeNumber(nodeProp(prop, "value") ?? undefined);
   });
 }
 
@@ -126,55 +129,143 @@ function startsWithShebang(content: AstNode | undefined): boolean {
   return false;
 }
 
-/** 写出来随后拿去执行的文件：原地写可执行文件又没有在同一作用域里 renameSync 换过去。 */
+interface ExecWriteRecord {
+  readonly node: AstNode;
+  readonly target: string;
+  readonly executable: boolean;
+}
+
+interface ExecRenameRecord {
+  readonly source: string;
+  readonly at: number;
+}
+
+interface ExecScopeState {
+  readonly writes: ExecWriteRecord[];
+  readonly renames: ExecRenameRecord[];
+  readonly chmods: Set<string>;
+  readonly execArgIds: Set<string>;
+  readonly aliases: Map<string, Set<string>>;
+  hasExec: boolean;
+}
+
+function collectIdentifiers(node: AstNode | null | undefined, out: Set<string>): void {
+  if (node === null || node === undefined || node.type === "TemplateLiteral") return;
+  if (node.type === "Identifier") {
+    const name = strProp(node, "name");
+    if (name !== "") out.add(name);
+    return;
+  }
+  for (const child of childrenOf(node)) {
+    collectIdentifiers(child, out);
+  }
+}
+
+function recordAlias(node: AstNode, aliases: Map<string, Set<string>>): void {
+  if (node.type !== "VariableDeclarator") return;
+  const id = nodeProp(node, "id");
+  const init = nodeProp(node, "init");
+  if (id?.type !== "Identifier" || init === null) return;
+  const name = strProp(id, "name");
+  if (name === "") return;
+  const refs = aliases.get(name) ?? new Set<string>();
+  collectIdentifiers(init, refs);
+  aliases.set(name, refs);
+}
+
+function expandExecArgIds(initial: ReadonlySet<string>, aliases: ReadonlyMap<string, ReadonlySet<string>>): Set<string> {
+  const expanded = new Set<string>(initial);
+  const queue = [...initial];
+  while (queue.length > 0) {
+    const current = queue.pop();
+    if (current === undefined) continue;
+    const refs = aliases.get(current);
+    if (refs === undefined) continue;
+    for (const ref of refs) {
+      if (!expanded.has(ref)) {
+        expanded.add(ref);
+        queue.push(ref);
+      }
+    }
+  }
+  return expanded;
+}
+
+function isRenamedAfter(renames: readonly ExecRenameRecord[], target: string, writeAt: number): boolean {
+  return renames.some((r) => r.source === target && r.at > writeAt);
+}
+
+/** 写出来随后拿去执行的文件：原地写可执行文件或被执行调用引用的文件，又没有在同一作用域里写后 renameSync 换过去。 */
 function directExecFileWrites({ file, src }: SourceFile, body: readonly AstNode[]): readonly ProbeFileProblem[] {
   const textOf = (n: AstNode | null | undefined): string => (n === null || n === undefined ? "" : src.slice(n.start, n.end));
   const problems: ProbeFileProblem[] = [];
-  const collectCall = (
-    n: AstNode,
-    writes: { readonly node: AstNode; readonly target: string }[],
-    renamedSources: Set<string>,
-    state: { hasExec: boolean },
-  ): void => {
+
+  const collectCall = (n: AstNode, state: ExecScopeState): void => {
     const args = asList(n["arguments"]);
     const { name } = calleeOf(n);
-    if (EXEC_CALLEE_RE.test(name)) state.hasExec = true;
-    if (/^rename(?:Sync)?$/u.test(name)) renamedSources.add(textOf(args[0]));
-    if (!/^writeFile(?:Sync)?$/u.test(name) || (!hasExecuteMode(args[2]) && !startsWithShebang(args[1]))) return;
+    if (EXEC_CALLEE_RE.test(name)) {
+      state.hasExec = true;
+      collectIdentifiers(args[0], state.execArgIds);
+      collectIdentifiers(args[1], state.execArgIds);
+    }
+    if (/^rename(?:Sync)?$/u.test(name)) {
+      const source = textOf(args[0]);
+      if (source !== "") state.renames.push({ source, at: n.start });
+    }
+    if (/^chmod(?:Sync)?$/u.test(name) && isExecuteModeNumber(args[1])) {
+      const target = textOf(args[0]);
+      if (target !== "") state.chmods.add(target);
+    }
+    if (!/^writeFile(?:Sync)?$/u.test(name)) return;
     const target = textOf(args[0]);
-    if (target !== "") writes.push({ node: n, target });
+    if (target === "") return;
+    state.writes.push({
+      node: n,
+      target,
+      executable: hasExecuteMode(args[2]) || startsWithShebang(args[1]),
+    });
   };
-  const checkNode = (
-    n: AstNode,
-    writes: { readonly node: AstNode; readonly target: string }[],
-    renamedSources: Set<string>,
-    state: { hasExec: boolean },
-  ): void => {
+
+  const checkNode = (n: AstNode, state: ExecScopeState): void => {
     if (isFnNode(n)) {
-      if (checkScope(childrenOf(n))) state.hasExec = true;
+      const inner = checkScope(childrenOf(n));
+      if (inner.hasExec) {
+        state.hasExec = true;
+        for (const id of inner.execArgIds) state.execArgIds.add(id);
+      }
       return;
     }
-    if (n.type === "CallExpression") collectCall(n, writes, renamedSources, state);
-    for (const c of childrenOf(n)) checkNode(c, writes, renamedSources, state);
+    if (n.type === "VariableDeclarator") recordAlias(n, state.aliases);
+    if (n.type === "CallExpression") collectCall(n, state);
+    for (const c of childrenOf(n)) checkNode(c, state);
   };
-  const checkScope = (nodes: readonly AstNode[]): boolean => {
-    const writes: { readonly node: AstNode; readonly target: string }[] = [];
-    const renamedSources = new Set<string>();
-    const state = { hasExec: false };
-    for (const n of nodes) checkNode(n, writes, renamedSources, state);
-    if (!state.hasExec) return false;
-    for (const { node, target } of writes) {
-      if (renamedSources.has(target)) continue;
+
+  const checkScope = (nodes: readonly AstNode[]): { readonly hasExec: boolean; readonly execArgIds: ReadonlySet<string> } => {
+    const state: ExecScopeState = {
+      writes: [],
+      renames: [],
+      chmods: new Set<string>(),
+      execArgIds: new Set<string>(),
+      aliases: new Map<string, Set<string>>(),
+      hasExec: false,
+    };
+    for (const n of nodes) checkNode(n, state);
+    if (!state.hasExec) return { hasExec: false, execArgIds: state.execArgIds };
+    const reachedExecIds = expandExecArgIds(state.execArgIds, state.aliases);
+    for (const write of state.writes) {
+      if (isRenamedAfter(state.renames, write.target, write.node.start)) continue;
+      if (!write.executable && !state.chmods.has(write.target) && !reachedExecIds.has(write.target)) continue;
       problems.push({
         file,
-        line: lineOf(src, node.start),
+        line: lineOf(src, write.node.start),
         kind: "exec-file-write",
-        target,
-        message: `this writes executable file ${target} in place before executing it: ${FIX}`,
+        target: write.target,
+        message: `this writes executable file ${write.target} in place before executing it: ${FIX}`,
       });
     }
-    return true;
+    return { hasExec: true, execArgIds: state.execArgIds };
   };
+
   checkScope(body);
   return problems;
 }
@@ -270,6 +361,7 @@ export const PROBE_FILE_EXEMPTIONS: readonly ProbeFileExemption[] = [
   { file: "board-devices-page.qr-tailscale.e2e.test.ts", target: "portFile", reason: "the fake tailscale takes an empty file as no port yet, the same as a missing one" },
   { file: "board-pairing-page-test-fixture.ts", target: "portFile", reason: "the fake tailscale takes an empty file as no port yet, and the test polls until the address shows up" },
   { file: "hc-dbus-isolation.acceptance.e2e.test.ts", target: "file", reason: "one reader polls until it is not empty, the other reads after the writer exited" },
+  { file: "hc-dbus-isolation.acceptance.e2e.test.ts", target: "script", reason: "written once inside a fresh mkdtemp directory before spawning node" },
   { file: "segment5.e2e.test.ts", target: "agyOut", reason: "the reader polls until the file is not empty" },
   { file: "segment5.e2e.test.ts", target: "out", reason: "the reader polls until the file is not empty" },
   { file: "segment5.integration.test.ts", target: "markerPath", reason: "only checked for existence, the content is never read" },

@@ -250,8 +250,8 @@ async function expectQuietOfflineReturn(win: HeaderWindow): Promise<void> {
   await dispatchVisibility(win.page, "hidden");
   await dispatchVisibility(win.page, "visible");
   await expect.poll(() => win.quotaAsks("main"), { message: "切回来重拉了一次额度", timeout: 4_000 }).toBeGreaterThan(asked);
-  const quietWaitStart = await win.page.evaluate(() => performance.now());
-  await win.page.waitForFunction((start) => performance.now() - start >= 2_500, quietWaitStart);
+  // test-guard-reason: 断言切回后台断网后一段时间内没有弹出报错红条或断网黄条（没有可等的出现事件）
+  await win.page.waitForTimeout(2_500);
   expect.soft(await readAlarmBars(win.page), "没有报错红条、断网黄条或别的 role=alert 横幅").toEqual([]);
   await waitRing(win, "24%");
 }

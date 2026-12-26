@@ -56,11 +56,11 @@ async function scrollAndWatch(page: Page, which: ScrollArea): Promise<{ readonly
   await page.mouse.move(OUTSIDE.x, OUTSIDE.y);
   const samples: Sample[] = [];
   for (let i = 0; i < 60; i += 1) {
-    const sampleStart = await page.evaluate(() => performance.now());
     const now = await look(page, which);
     samples.push({ since: Math.round(now.raw.sinceScrollMs), scrollTop: now.raw.scrollTop, ...now });
     if (now.raw.scrollTop !== start.scrollTop && now.raw.sinceScrollMs >= 2_200) break;
-    await page.waitForFunction((prev) => performance.now() - prev >= 100, sampleStart);
+    // test-guard-reason: 以约 100ms 间隔周期采样滚动条显隐过渡过程，直到停滚 2.2s 后
+    await page.waitForTimeout(100);
   }
   return { before: start.scrollTop, samples };
 }
