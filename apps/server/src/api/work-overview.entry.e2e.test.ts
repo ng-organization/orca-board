@@ -574,3 +574,82 @@ it.each<{ readonly name: string; readonly env: IosViewportSpec }>([
     await page.context().close();
   }
 });
+
+// ---- 打回的测试 ----
+
+const okItems = (items: readonly unknown[], gaps: readonly unknown[] = []) => ({ status: "ok", items, gaps, unrecordedCount: 0 });
+/** 角标上最长的几种写法：「至少 12」/ At least 12，和整个接口查不到时的「查不到」/ Unavailable。 */
+const LONG_BADGES = [
+  {
+    name: "至少 12",
+    status: 200,
+    body: {
+      generatedAt: "2026-12-07T10:00:00.000Z",
+      waiting: {
+        ...okItems(
+          Array.from(Array.from({ length: 12 }).keys(), (i) => ({ id: `report/${String(i)}`, kind: "answer", unrecorded: false, question: "q", issue: null, agentName: null, since: null, target: null })),
+          [{ source: "inbox", projectId: null, githubReason: null }],
+        ),
+        beforeUpdate: [],
+      },
+      inProgress: okItems([]), queued: okItems([]), justMerged: okItems([]),
+    },
+  },
+  { name: "查不到", status: 500, body: { error: "INTERNAL_ERROR" } },
+] as const;
+
+/** 角标盖掉了自己图标面积的几成、压没压到字、有没有伸出自己的按钮。 */
+async function measureBadge(page: Page, spot: keyof typeof BARS) {
+  await page.locator(`${BARS[spot]} [data-testid="overview-waiting-badge"]`).filter({ visible: true }).waitFor({ state: "visible" });
+  await settleMotion(page);
+  return z.object({ iconCovered: z.number(), coversLabel: z.boolean(), sticksOut: z.number() }).parse(await page.evaluate(`((selector) => {
+    const nav = [...document.querySelectorAll(selector)].find((el) => el.checkVisibility());
+    const badge = nav.querySelector('[data-testid="overview-waiting-badge"]');
+    const button = badge.closest("button");
+    const b = badge.getBoundingClientRect();
+    const own = button.getBoundingClientRect();
+    const area = (r) => Math.max(0, Math.min(b.right, r.right) - Math.max(b.left, r.left)) * Math.max(0, Math.min(b.bottom, r.bottom) - Math.max(b.top, r.top));
+    const icon = button.querySelector("svg").getBoundingClientRect();
+    return {
+      iconCovered: area(icon) / (icon.width * icon.height),
+      coversLabel: area(button.querySelector("span").getBoundingClientRect()) > 1,
+      sticksOut: Math.max(0, own.left - b.left, b.right - own.right),
+    };
+  })(${JSON.stringify(BARS[spot])})`));
+}
+
+it.each(LOCALES.flatMap((locale) => LONG_BADGES.map((badge) => ({ locale, ...badge }))))(
+  "打回：手机 320/375/390（$locale，$name），底栏角标不盖住图标和字、不伸出自己的按钮，列表页和抽屉都一样",
+  async ({ locale, status, body }) => {
+    const { openPage } = getWorld();
+    const page = await openPage(locale, PHONE, true);
+    try {
+      await page.route("**/api/work-overview", (route) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }));
+      await page.reload();
+      await page.getByTestId("project-list").waitFor({ state: "visible" });
+      const check = async (spot: keyof typeof BARS): Promise<void> => {
+        for (const width of PHONE_WIDTHS) {
+          await page.setViewportSize({ width, height: PHONE.height });
+          const measured = await measureBadge(page, spot);
+          const where = `${String(width)} ${spot}`;
+          expect.soft(measured.iconCovered, `${where}：图标被角标盖掉的面积比例`).toBeLessThanOrEqual(0.25);
+          expect.soft(measured.coversLabel, `${where}：角标没压到字`).toBe(false);
+          expect.soft(measured.sticksOut, `${where}：角标伸出按钮的像素`).toBeLessThanOrEqual(0.5);
+        }
+        await page.setViewportSize(PHONE);
+      };
+      await check("page");
+      await pageBar(page).getByTestId("overview-open-button").tap();
+      await page.getByRole("heading", { level: 2, name: t(locale, "work_overview.title") }).waitFor({ state: "visible" });
+      await pageBar(page).getByTestId("conversations-open-button").tap();
+      const collapsed = page.locator('[data-testid="project-list"] [data-testid^="project-row-"] [aria-expanded="false"]');
+      if ((await collapsed.count()) > 0) await collapsed.first().tap();
+      await page.getByText("worker-asker", { exact: true }).filter({ visible: true }).first().tap();
+      await page.getByTestId("mobile-drawer-trigger").tap();
+      await drawerBar(page).waitFor({ state: "visible" });
+      await check("drawer");
+    } finally {
+      await page.context().close();
+    }
+  },
+);

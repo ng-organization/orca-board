@@ -17,7 +17,9 @@ import {
   githubGap,
   issue,
   lost,
+  merged,
   overview,
+  review,
   waiting,
   type WorkOverview,
 } from "../../work-groups/work-overview-test-fixture.ts";
@@ -54,6 +56,9 @@ interface MountedBoard {
   readonly getOverviewCalls: () => number;
   readonly setOverviewResponse: (next: { readonly status: number; readonly body: unknown }) => void;
   readonly setOverviewData: (data: WorkOverview) => void;
+  /** 从现在起每个请求发出去 `ms` 后才到得了回答的时候；到点的由 `answerDue` 放回来。 */
+  readonly setOverviewDelay: (ms: number) => void;
+  readonly answerDue: () => void;
   readonly holdNextOverview: () => { readonly waitStarted: Promise<void>; readonly release: () => void };
 }
 
@@ -83,6 +88,8 @@ function mountBoard(options: {
   );
 
   let overviewCalls = 0;
+  let overviewDelayMs = 0;
+  let pending: { readonly dueAt: number; readonly answer: () => void }[] = [];
   let overviewResponse: { readonly status: number; readonly body: unknown } = {
     status: options.initialStatus ?? 200,
     body: options.initialBody ?? options.initialOverview ?? overview({}),
@@ -108,6 +115,14 @@ function mountBoard(options: {
           heldGate = null;
           gate.started();
           await gate.promise;
+        }
+        if (overviewDelayMs > 0) {
+          // 跟真请求一样：回什么在发出去时就定了；被取消的请求不回。
+          const answer = overviewResponse;
+          const reply = Promise.withResolvers<Response>();
+          pending.push({ dueAt: Date.now() + overviewDelayMs, answer: () => { reply.resolve(new Response(JSON.stringify(answer.body), { status: answer.status, headers: { "content-type": "application/json" } })); } });
+          request.signal.addEventListener("abort", () => { reply.reject(new DOMException("aborted", "AbortError")); }, { once: true });
+          return reply.promise;
         }
         return new Response(JSON.stringify(overviewResponse.body), {
           status: overviewResponse.status,
@@ -170,6 +185,13 @@ function mountBoard(options: {
     },
     setOverviewData: (data) => {
       overviewResponse = { status: 200, body: data };
+    },
+    setOverviewDelay: (ms) => {
+      overviewDelayMs = ms;
+    },
+    answerDue: () => {
+      for (const { dueAt, answer } of pending) if (dueAt <= Date.now()) answer();
+      pending = pending.filter(({ dueAt }) => dueAt > Date.now());
     },
     holdNextOverview: () => {
       const start = Promise.withResolvers<undefined>();
@@ -598,7 +620,7 @@ it("埋错 3（去掉合并查询）：一秒内来 20 次变化，查询不超�
   for (let i = 1; i <= 20; i += 1) {
     board.setOverviewData(overview({ waiting: found([waiting(`report/${String(i)}`, { question: `第 ${String(i)} 次变化` })]) }));
     board.push(makeInboxChanged(1));
-    await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
   }
   await act(async () => { await vi.advanceTimersByTimeAsync(1_200); });
 
@@ -629,4 +651,113 @@ it("GitHub 没有推送：按默认 60 秒间隔重查，30 秒时不盲目重�
   await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_GITHUB_REFRESH_MS / 2 + 1_000); });
   expect(board.getOverviewCalls(), "到达间隔应自动重查一次").toBeGreaterThan(callsBefore);
   expect(readEntryCountText(within(pageBar()).getByTestId("overview-open-button"), "zh-CN")).toBe("1");
+});
+
+// ---- 打回的测试 ----
+
+const FAKE_TIMERS = ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] as const;
+const settle = async (ms: number): Promise<void> => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+
+it.each<{ readonly trigger: string; readonly fire: () => Promise<void> }>([
+  { trigger: "切回前台那一下没查到", fire: async () => { setDocumentVisibility("hidden"); setDocumentVisibility("visible"); await settle(1_000); } },
+  { trigger: "到点重查没查到", fire: async () => { await settle(DEFAULT_GITHUB_REFRESH_MS + 1_000); } },
+])("打回：手上已经有内容时（$trigger），照常显示原来的内容、件数和展开状态，不换成整页查不到", async ({ fire }) => {
+  vi.useFakeTimers({ toFake: [...FAKE_TIMERS] });
+  const data = overview({
+    waiting: found([waiting("report/old", { question: "原来的问题" })]),
+    inProgress: found([{
+      issue: SAMPLE_ISSUE,
+      progress: null,
+      childrenTotal: 1,
+      children: [{ issue: issue(102, "子任务 A", PROJECT_ID), progress: { stage: "coding", since: NOW_ISO, precision: "exact" }, waitingFor: null }],
+    }]),
+  });
+  const board = mountBoard({ width: DESKTOP, initialOverview: data });
+  board.push(makeSeg3BoardSnapshot());
+  await settle(100);
+  fireEvent.click(within(pageBar()).getByTestId("overview-open-button"));
+  await settle(100);
+  fireEvent.click(screen.getByRole("button", { name: "展开 #101 的小单" }));
+  await settle(100);
+
+  const callsBefore = board.getOverviewCalls();
+  board.setOverviewResponse({ status: 503, body: { error: "UNAVAILABLE" } });
+  await fire();
+  expect(board.getOverviewCalls(), "确实重查过、而且没查到").toBeGreaterThan(callsBefore);
+
+  expect.soft(screen.queryByText(t("zh-CN", "work_overview.load_failed")), "不换成整页查不到").toBeNull();
+  expect.soft(screen.queryByText("原来的问题"), "原来的内容还在").not.toBeNull();
+  expect.soft(screen.queryByText(/子任务 A/u), "展开的大单还展开着").not.toBeNull();
+  expect.soft(readEntryCountText(within(pageBar()).getByTestId("overview-open-button"), "zh-CN"), "入口件数跟页面一致").toBe("1");
+});
+
+it.each<{ readonly name: string; readonly delayMs: number; readonly everyMs: number }>([
+  { name: "变化比合并窗口来得密", delayMs: 0, everyMs: 200 },
+  { name: "一次查询比变化间隔慢", delayMs: 1_000, everyMs: 600 },
+])("打回：变化接连不断时页面照样跟着更新，不能等到变化停了才有（$name）", async ({ delayMs, everyMs }) => {
+  vi.useFakeTimers({ toFake: [...FAKE_TIMERS] });
+  const board = mountBoard({ width: DESKTOP, initialOverview: overview({ waiting: found([]) }) });
+  board.push(makeSeg3BoardSnapshot());
+  await settle(100);
+  const callsBefore = board.getOverviewCalls();
+
+  board.setOverviewDelay(delayMs);
+  board.setOverviewData(overview({ waiting: found([waiting("report/busy", { question: "忙的时候报上来的" })]) }));
+  for (let elapsed = 0; elapsed < 6_000; elapsed += 100) {
+    if (elapsed % everyMs === 0) board.push(makeInboxChanged(1));
+    await settle(100);
+    board.answerDue();
+    await settle(0);
+  }
+
+  expect(readEntryCountText(within(pageBar()).getByTestId("overview-open-button"), "zh-CN"), "变化还在来，件数已经跟上").toBe("1");
+  expect(board.getOverviewCalls() - callsBefore, "仍然是合并着查，不是来一次查一次").toBeLessThanOrEqual(6_000 / 500);
+});
+
+it("打回：从总览点一张单出去，按工单页的「返回」回到总览", async () => {
+  const ref = issue(95, "样子图等你看", PROJECT_ID);
+  const board = mountBoard({
+    width: PHONE,
+    initialOverview: overview({ waiting: found([review(ref, 30)]) }),
+  });
+  board.push(makeSeg3BoardSnapshot());
+  await screen.findByTestId("project-list");
+  await board.user.click(within(pageBar()).getByTestId("overview-open-button"));
+  await board.user.click(await screen.findByRole("button", { name: /样子图等你看/u }));
+  await board.user.click(await screen.findByTestId("issue-detail-close"));
+
+  expect(screen.queryByRole("region", { name: t("zh-CN", "work_overview.waiting") }), "返回后还在总览").not.toBeNull();
+  expect(within(pageBar()).getByTestId("overview-open-button").getAttribute("aria-pressed")).toBe("true");
+});
+
+it("打回：项目上已经没有 AI 了（组解散后），点「最近完成」里的单照样打开那张单", async () => {
+  const gone = issue(7, "解散那组做完的单", "repo:9999999999999999");
+  const board = mountBoard({ width: DESKTOP, initialOverview: overview({ justMerged: found([merged(gone, 30)]) }) });
+  board.push(makeSeg3BoardSnapshot());
+  await screen.findByTestId("sidebar-project-list");
+  await board.user.click(within(pageBar()).getByTestId("overview-open-button"));
+  await board.user.click(await screen.findByRole("button", { name: /解散那组做完的单/u }));
+
+  expect(await screen.findByTestId("issue-detail-view")).toBeTruthy();
+});
+
+it("打回：没有要你定的事时，三条杠和入口上的 0 不用「有人在等」的颜色", async () => {
+  const board = mountBoard({ width: PHONE, initialOverview: overview({ waiting: found([]) }) });
+  board.push(makeSeg3BoardSnapshot());
+  await screen.findByTestId("project-list");
+  const badge = await within(pageBar()).findByTestId("overview-waiting-badge");
+  expect(badge.textContent).toBe("0");
+  expect.soft(badge.classList.contains("bg-status-waiting-bg"), "底栏的 0").toBe(false);
+  await openAgentOnPhone(board.user);
+  const onTrigger = screen.getByTestId("mobile-drawer-waiting-count");
+  expect.soft(onTrigger.classList.contains("bg-status-waiting-bg"), "三条杠上的 0").toBe(false);
+});
+
+it("打回：总览接口回来的东西不成样子时，看板照常用，件数和页面写查不到，不整页白掉", async () => {
+  const board = mountBoard({ width: PHONE, initialBody: {} });
+  board.push(makeSeg3BoardSnapshot());
+  await screen.findByTestId("project-list");
+  await board.user.click(within(pageBar()).getByTestId("overview-open-button"));
+  await screen.findByText(t("zh-CN", "work_overview.load_failed"));
+  expect(readEntryCountText(within(pageBar()).getByTestId("overview-open-button"), "zh-CN")).toBe(t("zh-CN", "quota.account_unavailable"));
 });

@@ -12,6 +12,7 @@ import { getWorkJournal, type JournalEntry } from "../adapters/sqlite/sqlite-wor
 import { api, statusAndCode } from "../device-pairing-test-fixture.ts";
 import { startServer, type RunningServer } from "../index.ts";
 import { FakeGithub, REMOTE } from "../service/work-overview-github-test-fixture.ts";
+import { BoardStream } from "../testing/project-other-group-upgrade-test-fixture.ts";
 import { FakeWorkGroupCore, toAddress } from "../testing/work-groups-805-core-test-fixture.ts";
 import { PROJECT_ID, SETTLE, call, okJson } from "../testing/work-groups-805-test-fixture.ts";
 import { roleToken } from "../testing/work-groups-855-test-fixture.ts";
@@ -177,4 +178,47 @@ it("四块各摆一条，接口返回的跟摆的一致；组解散后刚做完�
 it("配置写错，后台不启动，报错指明是哪一项", async () => {
   const { boot } = createWorld();
   await expect(boot("[work_overview]\ngithub_refresh_seconds = 60\nmerged_hours = 0\n")).rejects.toThrow("work_overview.merged_hours");
+});
+
+it("打回：开一个带排队的组，看板事件流里要有通知，总览的「排队中」才会自己更新", async () => {
+  const { core, github, boot } = createWorld();
+  await core.addTerminal(LEAD, { "orca.name": "负责人" });
+  github.setIssues([{ number: 101, title: "队头" }, { number: 102, title: "排着的" }]);
+  const server = await boot();
+  const stream = await BoardStream.open(server, null);
+  cleanups.push(() => { stream.close(); });
+
+  const started = okJson(await call(server, "POST", "/work-groups", { projectId: PROJECT_ID, issueNumber: 101, leadTerminalId: LEAD, issueQueue: [101, 102] }), "workGroups.start");
+  const { groupId } = z.looseObject({ groupId: z.string() }).parse(started);
+
+  await vi.waitFor(() => {
+    const changes = stream.frames.map((frame) => frame.data).filter((data) => data?.["kind"] === "inbox_changed");
+    expect(changes).toContainEqual(expect.objectContaining({ projectId: PROJECT_ID, groupId }));
+  }, { timeout: 2_000, interval: 20 });
+});
+
+it("打回：上一轮查询还在等 GitHub 时报上来的「要你定」，之后发起的查询里要有", async () => {
+  const { core, github, boot } = createWorld();
+  await core.addTerminal(LEAD, { "orca.name": "负责人" });
+  github.setIssues([{ number: 101, title: "队头" }]);
+  const server = await boot();
+  const started = okJson(await call(server, "POST", "/work-groups", { projectId: PROJECT_ID, issueNumber: 101, leadTerminalId: LEAD }), "workGroups.start");
+  const { groupId } = z.looseObject({ groupId: z.string() }).parse(started);
+  github.calls.length = 0;
+  const { promise, resolve } = Promise.withResolvers<undefined>();
+  github.gate = promise;
+
+  const before = overviewText(server);
+  await expect.poll(() => github.count("list"), SETTLE).toBeGreaterThan(0);
+  okJson(await call(server, "POST", `/work-groups/${groupId}/report`, {
+    groupId, from: LEAD, seq: 1,
+    report: { kind: "decide", question: "查询途中报上来的问题", options: ["甲", "乙"], recommendation: "甲", reason: "测试" },
+  }), "workGroups.report");
+  const after = overviewText(server);
+  // 另做一次查询，好让第二个总览请求在放行前已经进了后台。
+  okJson(await call(server, "GET", "/work-groups"), "workGroups.list");
+  resolve(undefined);
+
+  await before;
+  expect(await after).toContain("查询途中报上来的问题");
 });
