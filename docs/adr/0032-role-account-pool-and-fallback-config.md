@@ -230,7 +230,7 @@
   - **两类明确豁免单核 CPU 负载与重活数准入拦截**：
     1. `isMasterPinnedRole(role) && effectiveHeavyWorkload === false`（主控机控制面轻活）：不进设备排队，极端 `memoryPressure === "critical"` 仅打告警日志仍放行以保控制面可操作；
     2. `program.mode === "gemini_app"`（主控机桌面 App 候选，`effectiveHeavyWorkload === false`）：只受 Gemini App 独占名额（`resource:*`）与安全预检控制，不受主控机单核 CPU 负载拦截，确保主控机上负责写代码（排队干，照决定第 118、120 条）或审/验/调研的 Gemini App 对话不被主控机其他进程 CPU 负载误拦。
-- **与决定第 120 条对齐（1066-2 切默认表后生效）**：排队干时负责人（`lead` 锁 `m1`）和 Gemini App（`default_machine = "m1"`）用的代码放在主控机（Mac）上，改完推到 GitHub，审查、验收与跑测试（命令行程序 `default_machine = "@dev"`）在远端开发机拉下来做（1009-1 到 1066-2 过渡期命令行程序暂仍沿用 `m1`）。
+- **与决定第 120 条对齐（1066-2 切默认表后生效）**：排队干时 Gemini App（`default_machine = "m1"`）用的代码放在主控机（Mac）上，改完推到 GitHub，审查、验收与跑测试（命令行程序 `default_machine = "@dev"`）在远端开发机拉下来做（1009-1 到 1066-2 过渡期命令行程序暂仍沿用 `m1`）。第二层负责人（`lead`）不锁 `m1`，跟自己那一组在同一台（决定第 121 条，#1854）。
 
 #### 5.2 跨平台轻量负载探测（`MachineLoadService`）
 
