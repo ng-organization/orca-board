@@ -1,13 +1,10 @@
 // @vitest-environment happy-dom
-// #2023（照 #1617）手机上设备页、添加设备和配对的字收短：
-// 覆盖逐句对照表里的每一行定稿（中英文）、旧字不再出现、重复句删掉、读屏文本完整，
-// 以及守住的定稿词「很久没用」与命令行共用的 errors.message.unauthorized。
-// 只断言界面上渲染出的文本、无障碍属性与词典键值对，不读源码字符串。
 import { enMessages, zhCnMessages, type Locale } from "@orca-board/i18n";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
+import { BoardAlerts } from "../../agents/alerts/BoardAlerts.tsx";
 import { MobileDrawerContext } from "../../agents/shell/MobileDrawerContext.tsx";
 import { BoardApp } from "../../BoardApp.tsx";
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
@@ -203,58 +200,74 @@ function renderUnauthorizedBoard(locale: Locale) {
   );
 }
 
-function readAccessibleDescription(el: HTMLElement): string {
-  const parts = [
-    el.getAttribute("aria-label") ?? "",
-    el.getAttribute("title") ?? "",
-  ];
-  return parts.join(" ").trim();
+function visibleTextWithoutSrOnly(el: Element): string {
+  const clone = el.cloneNode(true);
+  if (clone instanceof Element) {
+    for (const hidden of clone.querySelectorAll(".sr-only, [hidden]")) {
+      hidden.remove();
+    }
+    return clone.textContent.replace(/\s+/gu, " ").trim();
+  }
+  return el.textContent.replace(/\s+/gu, " ").trim();
 }
 
-describe("#2023 设备页、添加设备与配对页收短文案（预期先红）", () => {
-  it("中文：测试提醒按钮收短且旧字消失，读屏与悬停保留完整说明", async () => {
+function srOnlyTextOf(el: Element): string {
+  return [...el.querySelectorAll(".sr-only")]
+    .map((node) => node.textContent.trim())
+    .filter((text) => text.length > 0)
+    .join(" ");
+}
+
+describe("#2023 设备页、添加设备与配对页收短文案", () => {
+  it("中文：测试提醒按钮收短且旧字消失，读屏与悬停各自保留完整说明", async () => {
     renderMobileDevices("zh-CN");
     const row = await screen.findByTestId(`device-row-${CURRENT_DEVICE_ID}`);
     const button = within(row).getByTestId(`device-test-push-${CURRENT_DEVICE_ID}`);
 
-    expect(button.textContent.trim()).toBe(NEW_COPY.testPushButtonZh);
-    expect(button.textContent).not.toContain(OLD_COPY.testPushButtonZh);
-    const full = readAccessibleDescription(button);
-    expect(full.length, "读屏或悬停须提供完整说明").toBeGreaterThan(NEW_COPY.testPushButtonZh.length);
-    expect(full).toContain(OLD_COPY.testPushButtonZh);
+    expect(visibleTextWithoutSrOnly(button)).toBe(NEW_COPY.testPushButtonZh);
+    expect(visibleTextWithoutSrOnly(button)).not.toContain(OLD_COPY.testPushButtonZh);
+    expect(button.getAttribute("aria-label") ?? "", "按钮读屏 aria-label 须保留完整说明").toContain(OLD_COPY.testPushButtonZh);
+    expect(button.getAttribute("title") ?? "", "按钮悬停 title 须保留完整说明").toContain(OLD_COPY.testPushButtonZh);
   });
 
-  it("英文：测试提醒按钮收短且旧字消失，界面除设备名外无中文", async () => {
+  it("英文：测试提醒按钮收短且旧字消失，读屏与悬停各自保留完整说明且界面除设备名外无中文", async () => {
     renderMobileDevices("en");
     const row = await screen.findByTestId(`device-row-${CURRENT_DEVICE_ID}`);
     const button = within(row).getByTestId(`device-test-push-${CURRENT_DEVICE_ID}`);
 
-    expect(button.textContent.trim()).toBe(NEW_COPY.testPushButtonEn);
-    expect(button.textContent).not.toContain(OLD_COPY.testPushButtonEn);
-    expect(readAccessibleDescription(button).length).toBeGreaterThan(NEW_COPY.testPushButtonEn.length);
+    expect(visibleTextWithoutSrOnly(button)).toBe(NEW_COPY.testPushButtonEn);
+    expect(visibleTextWithoutSrOnly(button)).not.toContain(OLD_COPY.testPushButtonEn);
+    expect(button.getAttribute("aria-label") ?? "", "英文按钮读屏 aria-label 须保留完整说明").toContain(OLD_COPY.testPushButtonEn);
+    expect(button.getAttribute("title") ?? "", "英文按钮悬停 title 须保留完整说明").toContain(OLD_COPY.testPushButtonEn);
     expect(HAN_RE.test(stripNames(visibleCopyOf(row), DEVICE_NAMES))).toBe(false);
   });
 
-  it("中文：30 天未收到提醒收短为定稿且读屏/悬停保留完整句", async () => {
+  it("中文：30 天未收到提醒收短为定稿，读屏通过 .sr-only 且悬停通过 title 各自保留完整句", async () => {
     renderMobileDevices("zh-CN");
     const row = await screen.findByTestId(`device-row-${STALE_PUSH_DEVICE_ID}`);
+    const visibleRow = visibleTextWithoutSrOnly(row);
 
-    expect(row.textContent).toContain(NEW_COPY.pushStaleHintZh);
-    expect(row.textContent).not.toContain(OLD_COPY.pushStaleHintZh);
-    const hintNode = within(row).getByText(NEW_COPY.pushStaleHintZh);
-    const full = readAccessibleDescription(hintNode);
-    expect(full).toContain("30");
-    expect(full).toMatch(/测试提醒/u);
+    expect(visibleRow).toContain(NEW_COPY.pushStaleHintZh);
+    expect(visibleRow).not.toContain(OLD_COPY.pushStaleHintZh);
+    const hintVisible = within(row).getByText(NEW_COPY.pushStaleHintZh);
+    const hintBlock = hintVisible.closest("p") ?? hintVisible;
+    expect(hintVisible.getAttribute("aria-hidden"), "短提示可见节点须标记 aria-hidden 避免读屏重复念两遍").toBe("true");
+    expect(srOnlyTextOf(hintBlock), "30 天提示须通过 .sr-only 提供完整读屏句").toContain(OLD_COPY.pushStaleHintZh);
+    expect(hintBlock.getAttribute("title") ?? "", "30 天提示须通过 title 提供完整悬停句").toContain(OLD_COPY.pushStaleHintZh);
   });
 
-  it("英文：30 天未收到提醒收短且旧长句消失", async () => {
+  it("英文：30 天未收到提醒收短且旧长句消失，读屏与悬停各自保留完整句", async () => {
     renderMobileDevices("en");
     const row = await screen.findByTestId(`device-row-${STALE_PUSH_DEVICE_ID}`);
+    const visibleRow = visibleTextWithoutSrOnly(row);
 
-    expect(row.textContent).toContain(NEW_COPY.pushStaleHintEn);
-    expect(row.textContent).not.toContain(OLD_COPY.pushStaleHintEn);
-    const hintNode = within(row).getByText(NEW_COPY.pushStaleHintEn);
-    expect(readAccessibleDescription(hintNode).length).toBeGreaterThan(NEW_COPY.pushStaleHintEn.length);
+    expect(visibleRow).toContain(NEW_COPY.pushStaleHintEn);
+    expect(visibleRow).not.toContain(OLD_COPY.pushStaleHintEn);
+    const hintVisible = within(row).getByText(NEW_COPY.pushStaleHintEn);
+    const hintBlock = hintVisible.closest("p") ?? hintVisible;
+    expect(hintVisible.getAttribute("aria-hidden"), "英文短提示可见节点须标记 aria-hidden").toBe("true");
+    expect(srOnlyTextOf(hintBlock), "英文 30 天提示须通过 .sr-only 提供完整读屏句").toContain(OLD_COPY.pushStaleHintEn);
+    expect(hintBlock.getAttribute("title") ?? "", "英文 30 天提示须通过 title 提供完整悬停句").toContain(OLD_COPY.pushStaleHintEn);
     expect(HAN_RE.test(stripNames(visibleCopyOf(row), DEVICE_NAMES))).toBe(false);
   });
 
@@ -316,6 +329,24 @@ describe("#2023 设备页、添加设备与配对页收短文案（预期先红�
     });
     expect(alert.textContent).not.toContain(OLD_COPY.unauthorizedEn);
     expect(HAN_RE.test(visibleCopyOf(alert))).toBe(false);
+  });
+
+  it("中英文：看板顶部错误横幅收到 UNAUTHORIZED 显示配对已失效，不再显示命令行旧报错", () => {
+    const zhView = render(
+      <BoardAlerts locale="zh-CN" versionMismatch={false} isOffline={false} activeError="UNAUTHORIZED" onDismissError={() => undefined} />,
+    );
+    const zhAlert = within(zhView.container).getByTestId("error-banner");
+    expect(zhAlert.textContent).toContain(NEW_COPY.pairingExpiredZh);
+    expect(zhAlert.textContent).not.toContain(OLD_COPY.unauthorizedZh);
+    zhView.unmount();
+
+    const enView = render(
+      <BoardAlerts locale="en" versionMismatch={false} isOffline={false} activeError="UNAUTHORIZED" onDismissError={() => undefined} />,
+    );
+    const enAlert = within(enView.container).getByTestId("error-banner");
+    expect(enAlert.textContent).toMatch(/pair/iu);
+    expect(enAlert.textContent).not.toContain(OLD_COPY.unauthorizedEn);
+    expect(HAN_RE.test(visibleCopyOf(enAlert))).toBe(false);
   });
 });
 
