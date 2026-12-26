@@ -238,7 +238,7 @@ export class WorkGroupSupervisor {
       if (this.isClosed()) return;
       this.lastRosters = outcome.rosters;
       const machineCtx = outcome.machineCtx;
-      const examinedCount = await runWholeMachinePatrol(
+      await runWholeMachinePatrol(
         {
           herdrClient: this.scanDeps.herdrClient,
           herdrDispatch: this.scanDeps.herdrDispatch,
@@ -262,7 +262,7 @@ export class WorkGroupSupervisor {
         )?.address,
       );
       const leadCount = new Set(examined.filter((address) => address !== undefined)).size;
-      this.lastScan = { at, examinedCount: Math.max(leadCount, examinedCount) };
+      this.lastScan = { at, examinedCount: leadCount };
       this.marks.delivered(await this.liaison.push(this.ingestNotices(outcome.notices), outcome));
       this.wakeMatchingWaiters();
       await this.marks.flush();
