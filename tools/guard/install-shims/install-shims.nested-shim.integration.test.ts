@@ -179,7 +179,7 @@ it.each(BUILTIN_SHARDS)(
       await resetLogs();
       await spawnCommand({ bin: nestedGit, args: argv, cwd: workDir, env: baseEnv });
       expect(await readNulCalls(shimLogPath), builtin).toEqual([]);
-      expect((await readNulCalls(realGitLogPath))[0], builtin).toEqual(argv);
+      expect((await readNulCalls(realGitLogPath))[0], builtin).toEqual(["-c", "help.autocorrect=0", ...argv]);
     }
   },
 );
@@ -238,7 +238,9 @@ it("push 及其前置全局参数均交到 shim 且远端不变；同名全局�
   const allowed = await spawnCommand({ bin: nestedGit, args: allowedArgs, cwd: workDir, env: baseEnv });
   expect(allowed.code, allowed.stderr).toBe(0);
   expect(await readNulCalls(shimLogPath)).toEqual([]);
-  expect(await readNulCalls(realGitLogPath)).toEqual([allowedArgs]);
+  expect(await readNulCalls(realGitLogPath)).toEqual([
+    ["-C", repo.localRepo, "-c", "color.ui=never", "--no-pager", "-c", "help.autocorrect=0", "status", "--short"],
+  ]);
 });
 
 function isAliasConfigLookupCall(argv: readonly string[]): boolean {
@@ -263,6 +265,9 @@ function isAliasConfigLookupCall(argv: readonly string[]): boolean {
   let idx = 0;
   while (idx < argv.length) {
     const arg = argv[idx];
+    if (arg === "-c" && argv[idx + 1] === "help.autocorrect=0") {
+      break;
+    }
     if (arg !== undefined && repoValFlags.has(arg)) {
       if (idx + 1 >= argv.length) return false;
       idx += 2;
@@ -275,7 +280,15 @@ function isAliasConfigLookupCall(argv: readonly string[]): boolean {
     break;
   }
   const rest = argv.slice(idx);
-  return rest.length === 3 && rest[0] === "config" && rest[1] === "--get" && rest[2] !== undefined && rest[2].startsWith("alias.");
+  return (
+    rest.length === 5 &&
+    rest[0] === "-c" &&
+    rest[1] === "help.autocorrect=0" &&
+    rest[2] === "config" &&
+    rest[3] === "--get" &&
+    rest[4] !== undefined &&
+    rest[4].startsWith("alias.")
+  );
 }
 
 it("落到 push 的一层别名、两层别名及子模块别名被拦下；普通别名和外部子命令放行", async () => {
@@ -312,14 +325,14 @@ it("落到 push 的一层别名、两层别名及子模块别名被拦下；普�
   expect(superAllowed.code, superAllowed.stderr).toBe(0);
   expect(await readNulCalls(shimLogPath)).toEqual([]);
   expect((await readNulCalls(realGitLogPath)).find((call) => !isAliasConfigLookupCall(call))).toEqual(
-    ["-C", repo.localRepo, "same", "--short"],
+    ["-C", repo.localRepo, "-c", "help.autocorrect=0", "same", "--short"],
   );
   await resetLogs();
   const otherAlias = await spawnCommand({ bin: nestedGit, args: ["st", "--short"], cwd: repo.localRepo, env: baseEnv });
   expect(otherAlias.code, otherAlias.stderr).toBe(0);
   expect(await readNulCalls(shimLogPath)).toEqual([]);
   expect((await readNulCalls(realGitLogPath)).find((call) => !isAliasConfigLookupCall(call))).toEqual(
-    ["st", "--short"],
+    ["-c", "help.autocorrect=0", "st", "--short"],
   );
   const extDir = join(workDir, "ext-bin");
   await mkdir(extDir);
@@ -359,7 +372,7 @@ it("send-pack 和 http-push 带 --stateless-rpc 时放给真 git，不带时拦�
     await resetLogs();
     await spawnCommand({ bin: nestedGit, args: [item.subcmd, "--stateless-rpc", repo.remoteRepo], cwd: repo.localRepo, env: baseEnv });
     expect(await readNulCalls(shimLogPath), `${item.subcmd}-stateless`).toEqual([]);
-    expect(await readNulCalls(realGitLogPath), `${item.subcmd}-stateless`).toEqual([[item.subcmd, "--stateless-rpc", repo.remoteRepo]]);
+    expect(await readNulCalls(realGitLogPath), `${item.subcmd}-stateless`).toEqual([["-c", "help.autocorrect=0", item.subcmd, "--stateless-rpc", repo.remoteRepo]]);
 
     await resetLogs();
     await spawnCommand({ bin: item.directBin, args: ["--stateless-rpc", repo.remoteRepo], cwd: repo.localRepo, env: baseEnv });
@@ -396,7 +409,7 @@ it("不在真 git 程序目录里的 remote-* 和 remote-ext 被拦下并写出�
   const allowed = await spawnCommand({ bin: nestedGit, args: ["remote", "-v"], cwd: repo.localRepo, env: baseEnv });
   expect(allowed.code, allowed.stderr).toBe(0);
   expect(await readNulCalls(shimLogPath)).toEqual([]);
-  expect(await readNulCalls(realGitLogPath)).toEqual([["remote", "-v"]]);
+  expect(await readNulCalls(realGitLogPath)).toEqual([["-c", "help.autocorrect=0", "remote", "-v"]]);
 });
 
 it("不在真 git 程序目录里的 merge-* 被拦下；目录里本来有的 merge-* 照放", async () => {
@@ -423,7 +436,7 @@ it("不在真 git 程序目录里的 merge-* 被拦下；目录里本来有的 m
   await resetLogs();
   await spawnCommand({ bin: nestedGit, args: [existingMergeSubcmd, "--help"], cwd: workDir, env: baseEnv });
   expect(await readNulCalls(shimLogPath)).toEqual([]);
-  expect(await readNulCalls(realGitLogPath)).toEqual([[existingMergeSubcmd, "--help"]]);
+  expect(await readNulCalls(realGitLogPath)).toEqual([["-c", "help.autocorrect=0", existingMergeSubcmd, "--help"]]);
 });
 
 async function runAgainstRemote(params: {
@@ -457,7 +470,7 @@ it.each([
   const allowed = await spawnCommand({ bin: nestedGit, args: statusArgs, cwd: repo.localRepo, env: baseEnv });
   expect(allowed.code, allowed.stderr).toBe(0);
   expect(await readNulCalls(shimLogPath)).toEqual([]);
-  expect(await readNulCalls(realGitLogPath)).toEqual([statusArgs]);
+  expect(await readNulCalls(realGitLogPath)).toEqual([[...globalArgs, "-c", "help.autocorrect=0", "status", "--short"]]);
 });
 
 it("不认得的命令名，远端不变", async () => {
@@ -525,7 +538,7 @@ it("真 git 程序目录里的外部子命令，PATH 里找不到也照放", asy
   await resetLogs();
   const allowed = await spawnCommand({ bin: nestedGit, args: ["submodule", "status"], cwd: repo.localRepo, env });
   expect(allowed.code, allowed.stderr).toBe(0);
-  expect((await readNulCalls(realGitLogPath)).find((call) => !isAliasConfigLookupCall(call))).toEqual(["submodule", "status"]);
+  expect((await readNulCalls(realGitLogPath)).find((call) => !isAliasConfigLookupCall(call))).toEqual(["-c", "help.autocorrect=0", "submodule", "status"]);
   expect(await readNulCalls(shimLogPath)).toEqual([]);
 });
 
