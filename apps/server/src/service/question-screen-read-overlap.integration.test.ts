@@ -1,5 +1,6 @@
 // #1588 几处同时要读同一个终端的画面（两台设备拉题、推送提醒找题号、点选项）：谁先到、谁后到都不能把别人拖住，也不能让旧画面压住新画面。
 import { afterEach, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { API_PREFIX, AgentIdSchema, CONTRACT_VERSION, CONTRACT_VERSION_HEADER } from "@orca-board/contract";
 import { withObservedBoard, type ObservedBoard } from "../board-observed-question-keys-test-fixture.ts";
 import { SseProbe, runDeviceRevokeCleanups } from "../device-revoke-test-fixture.ts";
@@ -20,12 +21,85 @@ const askToGoOn = (toolUseId: string, question: string): ReturnType<typeof askCa
 
 afterEach(runDeviceRevokeCleanups);
 
-/** 等到这些 AI 的卡都能点了再往下走：后台刚起来那一下还没拿全终端状态，读屏走的是另一条路。 */
-async function readyToPress(board: ObservedBoard, ais: readonly HandStartedClaude[]): Promise<void> {
+const WatchdogReadParamsSchema = z.object({ terminal: z.string(), lines: z.number().optional() });
+
+function isReadForAi(terminal: string, ai: HandStartedClaude): boolean {
+  return terminal === ai.spec.address || terminal === ai.spec.name || terminal.endsWith(`/${ai.spec.address}`);
+}
+
+/**
+ * 后台停顿巡检在服务启动时会立刻异步读各终端末尾 60 行（不走读屏通道，也不经过 boardService），
+ * 并按配置定时再读。这里先拦住后续定时轮，再等启动那一轮打到假终端（同步回完），
+ * 避免它晚到后混进 answerReadsAfter / answerWholeSlowlyAfterHalf 的计数里。
+ */
+async function settleStartupWatchdog(board: ObservedBoard, ais: readonly HandStartedClaude[]): Promise<void> {
+  const judge = board.server.serviceParts.boardStallJudgementService;
+  if (judge !== undefined) {
+    vi.spyOn(judge, "runRound").mockResolvedValue();
+  }
+  await vi.waitFor(() => {
+    const calls = board.herdr.getCalls();
+    for (const ai of ais) {
+      const seen = calls.some((call) => {
+        if (call.method !== "terminal.read") return false;
+        const parsed = WatchdogReadParamsSchema.safeParse(call.params);
+        return parsed.success && parsed.data.lines === 60 && isReadForAi(parsed.data.terminal, ai);
+      });
+      if (!seen) throw new Error(`startup stall check has not read ${ai.spec.address} yet`);
+    }
+  }, { timeout: 3_000, interval: 10 });
+}
+
+/** 等到这个 AI 的卡能点、且本次拉题发起的读屏都已落定，不把在路上的慢读屏和缓存留到后面步骤。 */
+async function pullUntilSettled(board: ObservedBoard, agentId: string): Promise<ShownCard> {
+  const orig = board.server.boardService.readTerminalScreen.bind(board.server.boardService);
+  const inFlight = new Map<number, Promise<unknown>>();
+  let nextId = 0;
+  const spy = vi.spyOn(board.server.boardService, "readTerminalScreen").mockImplementation((...args) => {
+    nextId += 1;
+    const id = nextId;
+    const tracked = orig(...args).finally(() => { inFlight.delete(id); });
+    inFlight.set(id, tracked);
+    return tracked;
+  });
+  try {
+    return await vi.waitFor(async () => {
+      if (inFlight.size > 0) {
+        await Promise.allSettled([...inFlight.values()]);
+        throw new Error("waiting for previous screen read to settle");
+      }
+      const card = await pullCard(board, agentId);
+      if (inFlight.size > 0) {
+        await Promise.allSettled([...inFlight.values()]);
+        throw new Error("last pull left a screen read in flight");
+      }
+      if (card === null || !card.answerableOnBoard) {
+        throw new Error(`the wanted card is not listed yet: ${JSON.stringify(card)}`);
+      }
+      return card;
+    }, { timeout: 3_000, interval: 20 });
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+/** 等到这些 AI 的卡都能点了再往下走：同时等完后台启动巡检和本次拉题的读屏，不把旧读屏或缓存带进后续断言。 */
+async function readyToPress(board: ObservedBoard, ais: readonly HandStartedClaude[]): Promise<readonly ShownCard[]> {
   for (const ai of ais) {
     await ai.stopNoticed(board);
-    await pullUntil(board, ai.agentId);
   }
+  await settleStartupWatchdog(board, ais);
+  const cards: ShownCard[] = [];
+  for (const ai of ais) {
+    cards.push(await pullUntilSettled(board, ai.agentId));
+  }
+  return cards;
+}
+
+async function readyCard(board: ObservedBoard, ai: HandStartedClaude): Promise<ShownCard> {
+  const [card] = await readyToPress(board, [ai]);
+  if (card === undefined) throw new Error(`no card settled for ${ai.agentId}`);
+  return card;
 }
 
 interface TimedPull {
@@ -120,8 +194,7 @@ it("慢的那次读到半截画面、之后都读得到整张：看板照着通�
 it("只有一次读屏丢了、终端别的都正常：点「拒绝」不能跟着等那一次，更不能报没按成", async () => {
   const ai = new HandStartedClaude({ address: "t2", name: "claude-lost", pid: 160_037, recorded: false }, BUILD);
   await withObservedBoard([ai.spec], "", async (board) => {
-    await ai.stopNoticed(board);
-    const card = await pullUntil(board, ai.agentId);
+    const card = await readyCard(board, ai);
     const reads = answerReadsAfter(board, [ai], ({ nth }) => (nth === 1 ? null : 0));
     const pull = pullAllCards(board);
     await vi.waitFor(() => { expect(reads()).toBe(1); }, { timeout: 400, interval: 5 });
@@ -199,8 +272,7 @@ it.each([
 ])("$who：那次读屏丢了、终端别的都正常，点「拒绝」不能排在它后面等到报失败", async ({ read, pid }) => {
   const ai = new HandStartedClaude({ address: "t2", name: "claude-lost-other", pid, recorded: false }, BUILD);
   await withObservedBoard([ai.spec], "", async (board) => {
-    await ai.stopNoticed(board);
-    const card = await pullUntil(board, ai.agentId);
+    const card = await readyCard(board, ai);
     await loseOneRead(board, ai, read);
 
     const reply = await notHeldBack(answerAs(board, card, { kind: "approval", decision: "deny" }));
@@ -230,8 +302,7 @@ it("推送提醒找题号的那次读屏丢了、终端别的都正常：看板�
 it("人在终端里答掉一题、herdr-core 记的停下时间没变就到了下一题：再拉题不能还给答掉的那张", async () => {
   const ai = new HandStartedClaude({ address: "t2", name: "claude-next-by-hand", pid: 160_045, recorded: false }, BUILD);
   await withObservedBoard([ai.spec], "", async (board) => {
-    await ai.stopNoticed(board);
-    await pullUntil(board, ai.agentId);
+    await readyToPress(board, [ai]);
     answerReadsAfter(board, [ai], ({ nth }) => (nth === 1 ? SLOW_MS : 0));
     const screenReads = vi.spyOn(board.server.boardService, "readTerminalScreen");
     await pullAllCards(board);
@@ -249,8 +320,7 @@ it.each([
 ])("在看板上答掉一题、herdr-core 记的停下时间没变就到了下一题，$when：再拉题不能还给答掉的那张", async ({ pressEarly, pid }) => {
   const ai = new HandStartedClaude({ address: "t2", name: "claude-next-call", pid, recorded: false }, BUILD);
   await withObservedBoard([ai.spec], "", async (board) => {
-    await ai.stopNoticed(board);
-    const card = await pullUntil(board, ai.agentId);
+    const card = await readyCard(board, ai);
     const reads = answerReadsAfter(board, [ai], ({ nth }) => (nth === 1 ? SLOW_MS : 0));
     const screenReads = vi.spyOn(board.server.boardService, "readTerminalScreen");
     const pull = pullAllCards(board);
@@ -291,6 +361,23 @@ it("推送提醒找题号的那次读屏丢了：没画完的批准框照样由�
   const ai = new HandStartedClaude({ address: "t2", name: "claude-lost-lookup-half", pid: 160_049, recorded: false }, BUILD);
   await withObservedBoard([ai.spec], "", async (board) => {
     await readyToPress(board, [ai]);
+    const page = await openBoard(board);
+    await loseOneRead(board, ai, lookUpQuestion);
+    answerWholeSlowlyAfterHalf(board, ai, 0);
+    expect((await page.refresh()).map((card) => card.approval?.["summary"])).toEqual(["unreadable"]);
+    await vi.waitFor(async () => {
+      expect((await page.refresh()).map((card) => card.answerableOnBoard)).toEqual([true]);
+    }, { timeout: 3_000, interval: 20 });
+  });
+});
+
+it("准备阶段连续两次读屏都慢过半秒：不把遗留的读屏和缓存带进后续的丢读屏和半截画面测试", async () => {
+  const ai = new HandStartedClaude({ address: "t7", name: "claude-slow-ready-half", pid: 160_050, recorded: false }, BUILD);
+  await withObservedBoard([ai.spec], "", async (board) => {
+    await ai.stopNoticed(board);
+    await settleStartupWatchdog(board, [ai]);
+    answerReadsAfter(board, [ai], ({ nth }) => (nth <= 2 ? SLOW_MS : 0));
+    await pullUntilSettled(board, ai.agentId);
     const page = await openBoard(board);
     await loseOneRead(board, ai, lookUpQuestion);
     answerWholeSlowlyAfterHalf(board, ai, 0);
