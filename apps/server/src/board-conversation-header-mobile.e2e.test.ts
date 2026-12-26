@@ -18,6 +18,8 @@ import { silentClaude } from "./testing/watchdog-parked-wait-test-fixture.ts";
 // - 字不许被切断又没有省略号；省略以后至少剩三个字；按钮能点的地方 >= 44×44。
 // - 「等手下（2 个）」「停住 1 小时 57 分钟」「额度已满」顶替状态词，不并排，读屏与悬停完整。
 // - 全部用编出来的名字。
+// - 永远成立（带上型号后，任何宽度、语言、状态、名字长短）：第二行不撑出页头；行首行尾没有孤零零的「·」；
+//   每个「·」两边一样宽；省略后至少剩三个字；手机上行数有上限。
 
 afterEach(stopStalledScenes);
 
@@ -35,7 +37,11 @@ const IDS = {
   quota: "m1:t5",
   normal: "m1:t6",
   remote: "m2:t1",
+  remoteStalled: "m2:t2",
+  shortRemote: "m3:t1",
+  errorLead: "m1:t7",
 } as const;
+const SHORT_MACHINE = "nas";
 
 const PHONE_390 = { width: 390, height: 844 } as const;
 const PHONE_320 = { width: 320, height: 568 } as const;
@@ -101,6 +107,33 @@ function buildTerminals(): readonly HerdrTerminal[] {
       status_ms: NOW - 2 * MIN,
       pid: null,
     }),
+    silentClaude(`${REMOTE_MACHINE}/t2`, null, 117, {
+      name: "remote-stalled-epsilon",
+      labels: { role: "worker" },
+      created_ms: NOW - 180 * MIN,
+    }),
+    terminal(`${SHORT_MACHINE}/t1`, {
+      name: "short-remote-zeta",
+      labels: { role: "worker" },
+      status: working("Building"),
+      status_ms: NOW - 2 * MIN,
+      pid: null,
+    }),
+    terminal("t7", {
+      name: "error-lead-eta",
+      labels: { role: "lead" },
+      status_ms: NOW - 5 * MIN,
+      status: { state: "error", app: "claude-code", msg: "Command failed with exit code 1" },
+      pid: null,
+    }),
+    terminal("t8", {
+      name: "helper-under-error-lead",
+      parent: "t7",
+      labels: { role: "worker" },
+      status: working("Checking"),
+      status_ms: NOW - 2 * MIN,
+      pid: null,
+    }),
   ];
 }
 
@@ -152,6 +185,10 @@ async function bootMobileHeaderScene(distDir: string): Promise<MobileHeaderScene
     version: "0.1.23",
     state: "connected",
   };
+  const shortMachine: HerdrMachineView = {
+    ...remoteMachine, name: SHORT_MACHINE, target: SHORT_MACHINE, id: "short-1611-id", host: SHORT_MACHINE, session: "short-1611-session",
+  };
+  const machines = [remoteMachine, shortMachine];
   const rig = await bootStalledScene({
     boardDistDir: distDir,
     terminals,
@@ -166,8 +203,8 @@ async function bootMobileHeaderScene(distDir: string): Promise<MobileHeaderScene
       );
       const sessionFile = writeModelSessionFile(join(orcaHome, ".."));
       Object.assign(scene.client, {
-        listTerminals: () => Promise.resolve({ terminals: [...terminals], hidden_finished: 0, machines: [remoteMachine] }),
-        listMachines: () => Promise.resolve([remoteMachine]),
+        listTerminals: () => Promise.resolve({ terminals: [...terminals], hidden_finished: 0, machines }),
+        listMachines: () => Promise.resolve(machines),
       });
       scene.core.clock.nowMs = NOW + CLOCK_LEAD_MS;
       const sessionLocator: SessionLocatorPort = {
@@ -405,5 +442,151 @@ it("#1611 电脑 1280×800：照旧写哪家 AI，本机不写电脑名、别的
     const remote = await readHeaderAudit(page);
     expect(remote.visibleMeta, "电脑宽度远端页头写电脑名").toContain(REMOTE_MACHINE);
     expect(remote.visibleMeta, "电脑宽度远端页头照旧写哪家 AI").toContain("Claude Code");
+  });
+});
+
+/** 真实手机上页头总带着型号；假会话记录只给一个终端（给多了会把停住判活），这里在会话接口上补。 */
+async function showModelEverywhere(page: Page): Promise<void> {
+  await page.route(/\/conversation\?/u, async (route) => {
+    const response = await route.fetch();
+    const body = parseJson(await response.text(), z.looseObject({}));
+    const telemetry = {
+      modelId: "claude-opus-5-6", modelShortName: "Opus 5.6", modelFullName: "Claude Opus 5.6", effort: null,
+      contextUsage: { usedTokens: 90_000, maxTokens: 1_000_000, usedPct: 9 },
+    };
+    await route.fulfill({ response, body: JSON.stringify({ ...body, telemetry }) });
+  });
+}
+
+const SubtitleLayoutSchema = z.object({
+  overflow: z.boolean(),
+  lines: z.array(z.string()),
+  problems: z.array(z.string()),
+});
+
+async function readSubtitleLayout(page: Page): Promise<z.infer<typeof SubtitleLayoutSchema>> {
+  const raw: unknown = await page.evaluate(`(() => {
+    const header = document.querySelector('[data-testid="conversation-view"] header');
+    const meta = header.querySelector('[data-testid="conversation-header-meta"]');
+    // 只量屏幕上真看得见的字和图标（被裁掉的不算），不管里面怎么分层、怎么写。
+    const clip = (node, rect) => {
+      let left = rect.left;
+      let right = rect.right;
+      for (let el = node; el !== meta.parentElement; el = el.parentElement) {
+        if (getComputedStyle(el).overflowX === "visible") continue;
+        const box = el.getBoundingClientRect();
+        left = Math.max(left, box.left);
+        right = Math.min(right, box.right);
+      }
+      return { left, right, mid: rect.top + rect.height / 2 };
+    };
+    const items = [];
+    const walker = document.createTreeWalker(meta, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const el = node.parentElement;
+        if (node.data.trim() === "" || el.closest(".sr-only, svg") !== null || el.getBoundingClientRect().height <= 1) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        items.push({ text: node.data.trim(), ...clip(el, range.getBoundingClientRect()) });
+      } else if (node.tagName.toLowerCase() === "svg" && node.getBoundingClientRect().width > 0) {
+        items.push({ text: "", ...clip(node.parentElement, node.parentElement.getBoundingClientRect()) });
+      }
+    }
+    const rows = [];
+    for (const item of items.filter((x) => x.right - x.left > 0.5)) {
+      const row = rows.find((r) => Math.abs(r[0].mid - item.mid) < 7);
+      if (row === undefined) rows.push([item]); else row.push(item);
+    }
+    const problems = [];
+    for (const row of rows) {
+      row.sort((a, b) => a.left - b.left);
+      row.forEach((item, i) => {
+        if (item.text !== "·") return;
+        if (i === 0 || i === row.length - 1) { problems.push("行首或行尾挂着「·」：" + row.map((x) => x.text).join(" ")); return; }
+        const before = item.left - row[i - 1].right;
+        const after = row[i + 1].left - item.right;
+        if (Math.abs(before - after) > 1.5) problems.push("「·」两边不一样宽：" + row[i - 1].text + " " + before.toFixed(1) + "px，" + row[i + 1].text + " " + after.toFixed(1) + "px");
+      });
+    }
+    const pen = document.createElement("canvas").getContext("2d");
+    for (const el of meta.querySelectorAll("span")) {
+      if (el.children.length > 0 || el.scrollWidth <= el.clientWidth + 1 || el.getBoundingClientRect().height <= 1) continue;
+      const cs = getComputedStyle(el);
+      pen.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+      const limit = el.getBoundingClientRect().left + el.clientWidth - pen.measureText("\u2026").width + 0.5;
+      const range = document.createRange();
+      let shown = 0;
+      for (let n = 0; n < el.firstChild.length; n += 1) {
+        range.setStart(el.firstChild, n);
+        range.setEnd(el.firstChild, n + 1);
+        if (range.getBoundingClientRect().right <= limit) shown += 1;
+      }
+      if (shown < ${String(MIN_REMAINING_CHARS)} || cs.textOverflow !== "ellipsis") problems.push("省略后只剩 " + String(shown) + " 个字或没有省略号：" + el.textContent);
+    }
+    const metaRight = meta.getBoundingClientRect().right;
+    return {
+      overflow: header.scrollWidth > header.clientWidth + 1 || items.some((x) => x.right > metaRight + 1),
+      lines: rows.map((row) => row.map((x) => x.text).filter((t) => t !== "").join(" ")),
+      problems,
+    };
+  })()`);
+  return SubtitleLayoutSchema.parse(raw);
+}
+
+/** 分两组跑，免得一条里开的对话太多、机器忙时超时。 */
+const LAYOUT_GROUPS = {
+  本机: [IDS.normal, IDS.lead, IDS.stalled, IDS.quota, IDS.errorLead],
+  别的电脑: [IDS.shortRemote, IDS.remote, IDS.remoteStalled],
+} as const;
+const FAR_IDS: ReadonlySet<string> = new Set([IDS.remote, IDS.remoteStalled]);
+
+/** 手机上第二行最多几行：320 宽放不下「停住 1 小时 57 分钟」时可以折到第二行；长电脑名要自己缩短，不许独占一行。 */
+function maxLines(width: number, locale: Locale, id: string): number {
+  if (width === PHONE_390.width && locale === "zh-CN" && id === IDS.remote) return 1;
+  return width === PHONE_320.width && FAR_IDS.has(id) ? 3 : 2;
+}
+
+describe.each([
+  ["390×844", PHONE_390],
+  ["320×568", PHONE_320],
+] as const)("#1611 打回 手机 %s", (vpLabel, viewport) => {
+  it.each([
+    ["zh-CN", "本机"], ["zh-CN", "别的电脑"], ["en", "本机"], ["en", "别的电脑"],
+  ] as const)("%s %s：带型号时第二行不挂孤零零的分隔点、分隔点两边一样宽、长电脑名缩短而不是独占一行", async (locale, group) => {
+    await withScene(async ({ open }) => {
+      const page = await open(viewport, locale, true);
+      await showModelEverywhere(page);
+      const found: string[] = [];
+      for (const id of LAYOUT_GROUPS[group]) {
+        await openConversation(page, id, true);
+        await expect.poll(async () => (await readSubtitleLayout(page)).lines.join(" "), WAIT).toContain("Opus 5.6");
+        const layout = await readSubtitleLayout(page);
+        const where = `${vpLabel} ${locale} ${id}`;
+        found.push(...layout.problems.map((p) => `${where}：${p}`));
+        if (layout.overflow) found.push(`${where}：撑出页头`);
+        if (layout.lines.length > maxLines(viewport.width, locale, id)) found.push(`${where}：第二行折成 ${JSON.stringify(layout.lines)}`);
+      }
+      expect(found).toEqual([]);
+    });
+  });
+});
+
+const LONG_WAIT = "等后台：pnpm run test --project e2e apps/server/src/board-conversation-header-mobile.e2e.test.ts，1 小时 57 分钟";
+
+it.each([1024, 1280] as const)("#1611 打回 电脑 %d 宽：分隔点两边一样宽；很长的等待文案省略在页头里，不撑出、不把哪家 AI 挤没", async (width) => {
+  await withScene(async ({ open }) => {
+    const page = await open({ width, height: 800 }, "zh-CN", false);
+    await showModelEverywhere(page);
+    await openConversation(page, IDS.shortRemote, false);
+    await expect.poll(async () => (await readSubtitleLayout(page)).lines.join(" "), WAIT).toContain("Opus 5.6");
+    expect((await readSubtitleLayout(page)).problems, "短电脑名").toEqual([]);
+
+    await openConversation(page, IDS.remoteStalled, false);
+    await expect.poll(async () => (await readSubtitleLayout(page)).lines.join(" "), WAIT).toContain("Opus 5.6");
+    await page.evaluate(`document.querySelector('[data-testid="conversation-header-waiting-or-anomaly"]').textContent = ${JSON.stringify(LONG_WAIT)}`);
+    const layout = await readSubtitleLayout(page);
+    expect({ overflow: layout.overflow, lines: layout.lines.length }, "长等待文案").toEqual({ overflow: false, lines: 1 });
+    expect(layout.problems, "长等待文案").toEqual([]);
   });
 });

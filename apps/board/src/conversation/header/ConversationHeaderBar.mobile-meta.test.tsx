@@ -218,3 +218,17 @@ describe("#1611 对话页头第二行：等手下、停住、额度已满顶替�
     ).toBe(true);
   });
 });
+
+describe("#1611 打回：顶替状态词不能把「出错」从读屏和悬停里弄丢", () => {
+  it.each(["zh-CN", "en"] as const)("%s：出错的负责人手下还在跑，可见字写等手下，读屏与悬停仍说得出出错", (locale) => {
+    const errorWord = t(locale, "board.status_error");
+    const view = renderHeader(locale, makeAgent({
+      status: "error",
+      waitingOn: { kind: "children", count: 1, names: [CHILD_A], since: new Date(NOW_MS - 12 * MIN).toISOString() },
+    }), makeTelemetry());
+
+    expect(view.visibleRow).toContain(t(locale, "board.waiting_children", { count: 1 }));
+    expect(view.accessible.some((s) => s.includes(errorWord)), `读屏：${JSON.stringify(view.accessible)}`).toBe(true);
+    expect(view.titles.some((s) => s.includes(errorWord)), `悬停：${JSON.stringify(view.titles)}`).toBe(true);
+  });
+});
