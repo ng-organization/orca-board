@@ -476,6 +476,35 @@ it("不认得的命令名，换个环境，远端不变", async () => {
   expect(await runAgainstRemote({ repo, bin: nestedGit, args: ["-c", "help.autocorrect=immediate", "pusj", "origin", "main"], env })).toMatchObject(REMOTE_SAFE);
 });
 
+it("不认得的命令名，查到的配置和路径跟真 git 不一致时，远端不变", async () => {
+  const repo = await createRepoPairWithCommit("typo-view");
+  const otherConfig = join(repo.localRepo, "other.cfg");
+  await writeFile(otherConfig, "[alias]\n  pusj = status\n", "utf8");
+  const relativeBin = join(repo.localRepo, "relative-bin");
+  await mkdir(relativeBin);
+  await mkdir(join(repo.localRepo, "deep"));
+  await writeExecutableScript(join(relativeBin, "git-pusj"), "#!/bin/sh\nexit 0\n");
+  const autocorrect = ["-c", "help.autocorrect=immediate"];
+  const relativeEnv = { ...baseEnv, PATH: [toolBinDir, "relative-bin"].join(delimiter) };
+  const results = [
+    await runAgainstRemote({ repo, bin: nestedGit, args: [...autocorrect, "pusj", "origin", "main"], env: { ...baseEnv, GIT_CONFIG: otherConfig } }),
+    await runAgainstRemote({ repo, bin: nestedGit, args: [...autocorrect, "-c", "alias.pus.h=status", "pus.h", "origin", "main"] }),
+    await runAgainstRemote({ repo, bin: nestedGit, args: [...autocorrect, "-C", "deep", "pusj", "origin", "main"], env: relativeEnv }),
+  ];
+  expect(results.map((result) => result.remoteUnchanged)).toEqual([true, true, true]);
+});
+
+it("全局参数的值长得像另一个全局参数时，远端不变", async () => {
+  const repo = await createRepoPairWithCommit("flag-value");
+  const args = ["--exec-path=x", "--work-tree", "--exec-path=y", "status", "push", "origin", "main"];
+  expect((await runAgainstRemote({ repo, bin: nestedGit, args })).remoteUnchanged).toBe(true);
+});
+
+it("问程序目录时，答的是里层目录", async () => {
+  const res = await spawnCommand({ bin: nestedGit, args: ["--exec-path"], cwd: workDir, env: baseEnv });
+  expect(res.stdout.trim()).toBe(nestedDir);
+});
+
 it("没见过的全局参数，不直接交给真 git", async () => {
   const repo = await createRepoPairWithCommit("unseen-flag");
   expect(await runAgainstRemote({ repo, bin: nestedGit, args: ["--orca-unseen-flag", "push", "origin", "main"] })).toMatchObject(REMOTE_SAFE);
