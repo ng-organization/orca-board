@@ -97,6 +97,7 @@ export const GIT_FAST_PATH_REV_PARSE_FLAGS: ReadonlySet<string> = new Set([
  */
 export const GIT_REMOTE_WRITE_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "send-pack",
+  "merge-index",
   "http-push",
   "fetch-pack",
   "upload-pack",
@@ -171,6 +172,35 @@ export const GIT_SAFE_SUBMODULE_ACTIONS: ReadonlySet<string> = new Set([
   "deinit",
   "sync",
   "absorbgitdirs",
+]);
+
+export const GIT_DISALLOWED_BISECT_ACTIONS: ReadonlySet<string> = new Set([
+  "run",
+  "view",
+  "visualize",
+]);
+
+export const GIT_BUILTIN_MERGE_STRATEGIES: ReadonlySet<string> = new Set([
+  "ort",
+  "recursive",
+  "resolve",
+  "octopus",
+  "ours",
+  "subtree",
+]);
+
+export const GIT_STRATEGY_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "merge",
+  "pull",
+  "rebase",
+  "cherry-pick",
+  "revert",
+]);
+
+export const GIT_SHORT_STRATEGY_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "merge",
+  "pull",
+  "rebase",
 ]);
 
 export const GIT_PUSH_VALUE_FLAGS: ReadonlySet<string> = new Set([
