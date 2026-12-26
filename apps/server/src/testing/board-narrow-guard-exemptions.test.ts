@@ -1,11 +1,14 @@
 import { expect, it } from "vitest";
 import {
+  CLIPPED_TEXT_EXCEPTIONS,
+  MAX_CLIPPED_TEXT_EXCEPTIONS,
   MAX_NARROW_GUARD_EXEMPTIONS,
   MAX_TINY_HIT_TARGET_EXCEPTIONS,
   NARROW_GUARD_EXEMPTIONS,
   TINY_HIT_TARGET_EXCEPTIONS,
   classifyNarrowDomSnapshot,
   computeExpandedHitBox,
+  partitionClippedTexts,
   partitionTinyHitTargets,
 } from "./board-narrow-guard-test-fixture.ts";
 
@@ -157,4 +160,24 @@ it("伪元素扩热区忽略 pointer-events: none 的装饰层", () => {
   );
   expect(expanded.width).toBe(20);
   expect(expanded.height).toBe(20);
+});
+
+it("硬裁切待修例外表只许变短，且每条都带真实 #数字 单号并按条消耗", () => {
+  expect(CLIPPED_TEXT_EXCEPTIONS.length).toBe(MAX_CLIPPED_TEXT_EXCEPTIONS);
+  for (const entry of CLIPPED_TEXT_EXCEPTIONS) {
+    expect(entry.reasonKind).toBe("pending_fix");
+    expect(entry.issue).toMatch(/^#\d+$/u);
+    expect(entry.reason.trim().length).toBeGreaterThan(0);
+  }
+  const matched = partitionClippedTexts("work_overview", ["In progress (61>58)"]);
+  expect(matched.unexpected).toEqual([]);
+  expect(matched.resolved).toEqual([]);
+  const duplicate = partitionClippedTexts("work_overview", [
+    "In progress (61>58)",
+    "In progress again (70>58)",
+  ]);
+  expect(duplicate.unexpected).toEqual(["In progress again (70>58)"]);
+  expect(duplicate.resolved).toEqual([]);
+  const stale = partitionClippedTexts("work_overview", []);
+  expect(stale.resolved).toHaveLength(1);
 });
