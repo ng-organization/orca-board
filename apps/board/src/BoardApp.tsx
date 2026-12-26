@@ -262,6 +262,7 @@ function useBoardNavWithAlerts(props: BoardRuntimeProps, state: ReturnType<typeo
     locale: props.locale, token: state.token, snapshot: state.snapshot, isWideViewport, activeMainPage: state.activeMainPage, selection: state.selection,
     apiBaseUrl: props.session.apiBaseUrl, apiBundle: props.session.apiBundle, boardStore: props.session.boardStore, deviceEnvironment: props.session.deviceEnvironment,
     locationTarget: props.session.locationTarget, onClearMainPage: () => { state.setActiveMainPage(null); },
+    onOverviewAlertLanding: clearLastBoardSelection,
     onSelectAgent: (agent) => { navRef.current?.selectAgent(agent); }, onSelectAgentById: (agentId) => { navRef.current?.selectAgentById(agentId); },
   });
   const nav = usePinnedDefaultNavigation(state, props.session.apiBundle, runtimeAlerts.hasInitialAlertTarget, runtimeAlerts.waitForAlertPickup);
