@@ -176,8 +176,8 @@ const TRUSTED_EDITOR_PREFIXES: readonly string[] = [
   "",
   "/bin/",
   "/usr/bin/",
-  "/usr/local/bin/",
-  "/opt/homebrew/bin/",
+  "/usr/local/bin/", // STOPGAP(#1705)
+  "/opt/homebrew/bin/", // STOPGAP(#1705)
 ];
 
 /**
