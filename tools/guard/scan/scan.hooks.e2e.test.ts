@@ -175,14 +175,16 @@ it("git 出毛病时照拦：找不到真 git 或失败就报出来，只吐警�
   expect(blockedBy("github-pat", await fx.runPrePush(pushLine(sha, fx.baseSha), withGitFrom(warnDir)))).toEqual(BLOCKED);
 });
 
-it("把 node、gitleaks、git 换成 /bin/true，或者没装 gitleaks，pre-commit 都不放行", async () => {
+it("把 node、gitleaks、git 换成什么都不做的程序，或者没装 gitleaks，pre-commit 都不放行", async () => {
+  const noopBin = join(fx.tempDir, "noop-true");
+  await writeExecutableScript(noopBin, "#!/usr/bin/env bash\nexit 0\n");
   await fx.stage({ "a.txt": `token=${TOKEN}\n` });
   for (const [envKey, reason] of [
     ["ORCA_BOARD_NODE_BIN", "github-pat"],
     ["ORCA_BOARD_GITLEAKS_BIN", "扫描失败"],
     ["ORCA_BOARD_REAL_GIT", "扫描失败"],
   ] as const) {
-    expect(blockedBy(reason, await fx.runPreCommit({ ...fx.baseEnv, [envKey]: "/bin/true" })), envKey).toEqual(BLOCKED);
+    expect(blockedBy(reason, await fx.runPreCommit({ ...fx.baseEnv, [envKey]: noopBin })), envKey).toEqual(BLOCKED);
   }
   await rm(join(fx.toolBinDir, "gitleaks"));
   expect(blockedBy("没装 gitleaks", await fx.runPreCommit())).toEqual(BLOCKED);
