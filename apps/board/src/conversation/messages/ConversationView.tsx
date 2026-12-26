@@ -71,14 +71,7 @@ interface StagePanelProps {
 function ConversationStageBody(props: StagePanelProps): ReactElement {
   const { viewProps, conv, stage } = props;
   const { locale, apiBundle, agentId, agent, onUnauthorized, onVersionMismatch } = viewProps;
-  const showTerminal = isTerminalScreenVisible({
-    manualTerminalMode: stage.showManualTerminal,
-    sessionsOpen: stage.showSessionsList,
-    mode: conv.snapshot.mode,
-    fallbackTerminalId: stage.fallbackTerminalId,
-  });
-
-  if (showTerminal && stage.fallbackTerminalId !== null) {
+  if (stage.isShowingTerminal && stage.fallbackTerminalId !== null) {
     const fallbackNotice = !stage.showManualTerminal && conv.snapshot.mode === "terminal_fallback" && conv.snapshot.fallbackReason !== null
       ? formatFallbackReasonLabel(locale, conv.snapshot.fallbackReason) : null;
     const titleName = agent !== null ? formatAgentDisplayName(locale, agent) : t(locale, "board.agent_exited_fallback_name");
@@ -141,13 +134,15 @@ export function isTerminalScreenVisible(state: TerminalScreenVisibilityInput): b
   return !showSessionsList && (showManualTerminal || state.mode === "terminal_fallback") && state.fallbackTerminalId !== null;
 }
 
-function resolveStateAfterShowLatest(params: {
+interface ShowLatestInput {
   readonly viewingSessionId: ConversationSessionId | null;
   readonly currentMode: ConversationViewMode;
   readonly currentFallbackTerminalId: TerminalId | null;
   readonly agentOrLastTerminalId: TerminalId | null;
   readonly cachedCurrentPage: GetConversationOutput | undefined;
-}): TerminalScreenVisibilityInput {
+}
+
+function resolveStateAfterShowLatest(params: ShowLatestInput): TerminalScreenVisibilityInput {
   if (params.viewingSessionId === null) {
     return {
       manualTerminalMode: false,
@@ -171,6 +166,20 @@ function resolveStateAfterShowLatest(params: {
     mode: cached.mode,
     fallbackTerminalId: cached.mode === "terminal_fallback" ? cached.terminalId : params.agentOrLastTerminalId,
   };
+}
+
+/**
+ * Showing the latest redraws twice: first with the conversation still on screen, then with the current one
+ * (the same state unless an old session was open). The terminal input survives only if both show the terminal.
+ */
+function keepsTerminalScreenOnShowLatest(params: ShowLatestInput): boolean {
+  const beforeSwitch: TerminalScreenVisibilityInput = {
+    manualTerminalMode: false,
+    sessionsOpen: false,
+    mode: params.currentMode,
+    fallbackTerminalId: params.currentFallbackTerminalId,
+  };
+  return isTerminalScreenVisible(beforeSwitch) && isTerminalScreenVisible(resolveStateAfterShowLatest(params));
 }
 
 function useStageLayoutState(agent: AgentSummary | null, conv: ReturnType<typeof useConversation>, manualTerminalMode: boolean) {
@@ -343,14 +352,14 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   useEffect(() => questionFocus.subscribeShowLatest((targetAgentId) => {
     if (targetAgentId !== agentId) return;
     const cachedCurrentPage = viewingSessionId !== null ? conversationCache?.get(agentId) : undefined;
-    const nextState = resolveStateAfterShowLatest({
+    const keepsTerminal = keepsTerminalScreenOnShowLatest({
       viewingSessionId,
       currentMode,
       currentFallbackTerminalId: fallbackTerminalId,
       agentOrLastTerminalId: agentTerminalId ?? lastTerminalId,
       cachedCurrentPage,
     });
-    if (!isTerminalScreenVisible(nextState)) discardHeldTerminalComposition();
+    if (!keepsTerminal) discardHeldTerminalComposition();
     setManualTerminalMode(false);
     if (viewingSessionId !== null) selectSession(null);
     else if (sessionsOpen) closeSessions();
