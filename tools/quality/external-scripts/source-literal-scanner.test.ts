@@ -66,6 +66,74 @@ describe("scanSourceCodeForHardcodedLocations", () => {
     ]);
   });
 
+  it("按 TS 字符串值解码转义后扫描，行号与列号仍指向源码原文", () => {
+    const source = [
+      String.raw`const A = "set -e\npython3 x.py";`,
+      String.raw`const B = "a\tpython3 x.py";`,
+      String.raw`const C = "# 说明\n exec python3 x.py";`,
+      String.raw`const D = "\u{1F600}\u0020python3 x.py";`,
+      "const E = \"a \\\npython3 x.py\";",
+      "const E2 = \"a\\\npython3 x.py\";",
+      String.raw`const F = "set -e\r\npython3 x.py";`,
+      "const G = `#!/usr/bin/env python3\nprint(1)`;",
+      "const H = `\n#! /usr/bin/env python3\nprint(1)`;",
+      String.raw`const I = "a\x20\v\fpython3";`,
+      String.raw`const J = "\${HOME}/.local/bin/sample-tool";`,
+    ].join("\n");
+    const hits = scanSourceCodeForHardcodedLocations("apps/server/src/sample.ts", source);
+    expect(hits.map((h) => [h.kind, h.line, h.column, h.raw])).toEqual([
+      ["bare-python3", 1, 20, "python3"],
+      ["bare-python3", 2, 15, "python3"],
+      ["bare-python3", 3, 24, "python3"],
+      ["bare-python3", 4, 27, "python3"],
+      ["bare-python3", 6, 1, "python3"],
+      ["bare-python3", 9, 22, "python3"],
+      ["bare-python3", 10, 27, "python3"],
+      ["bare-python3", 15, 21, "python3"],
+      ["local-bin", 16, 12, "${HOME}/.local/bin/sample-tool"],
+    ]);
+  });
+
+  it("双反斜杠 \\\\n 按字面反斜杠和 n 处理，不当换行拆分", () => {
+    const source = String.raw`const LITERAL = "foo\\npython3";`;
+    expect(scanSourceCodeForHardcodedLocations("apps/server/src/sample.ts", source)).toEqual([]);
+  });
+
+  it("new Set([...]) 只放行单独的 python3 字面量，整条命令照拦", () => {
+    const source = [
+      'const OK = new Set(["git", "sh", "python3", `python3`]);',
+      'const BAD1 = new Set(["python3 x.py"]);',
+      "const BAD2 = new Set([`python3 -V`]);",
+      'const BAD3 = new Set(["set -e\\npython3"]);',
+    ].join("\n");
+    const hits = scanSourceCodeForHardcodedLocations("apps/server/src/sample.ts", source);
+    expect(hits.map((h) => [h.line, h.raw])).toEqual([
+      [2, "python3"],
+      [3, "python3"],
+      [4, "python3"],
+    ]);
+  });
+
+  it("paths 和 i18n 放行 python3，但 i18n 里的默认目录和个人主目录仍照拦", () => {
+    expect(
+      scanSourceCodeForHardcodedLocations(
+        "packages/host-runtime/src/paths/sample.ts",
+        'export const found = findExecutableOnPath("python3", pathText);',
+      ),
+    ).toEqual([]);
+    expect(
+      scanSourceCodeForHardcodedLocations(
+        "packages/i18n/zh-CN/sample.ts",
+        'export const msg = { missing: "没装 python3" };',
+      ),
+    ).toEqual([]);
+    const badI18n = scanSourceCodeForHardcodedLocations(
+      "packages/i18n/zh-CN/sample.ts",
+      'export const msg = { dir: "/opt/homebrew/bin", home: "/home/demo-user/work" };',
+    );
+    expect(badI18n.map((h) => h.kind)).toEqual(["default-dir", "external-script"]);
+  });
+
   it("规则文件自身不因写出默认目录表、放行表或 python3 说明而误报", () => {
     expect(
       scanSourceCodeForHardcodedLocations(

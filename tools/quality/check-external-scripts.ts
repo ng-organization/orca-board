@@ -9,6 +9,7 @@ import {
   type StopgapViolation,
 } from "./check-stopgap.ts";
 import {
+  deduplicateHits,
   isAdrFile,
   isPathsModuleFile,
   isShellOrHookFile,
@@ -39,9 +40,11 @@ const EXPANDED_TEXT_PATTERNS: readonly RegExp[] = [
   /^\.githooks\//u,
 ];
 
-function classifyFileMode(file: string): "text" | "source" | null {
+type ScanMode = "text" | "source" | "charter-source";
+
+function classifyFileMode(file: string): ScanMode | null {
   if (TEXT_SCANNED_PATTERNS.some((pattern) => pattern.test(file))) {
-    if (file.startsWith("packages/charters/") && isSourceCodeFile(file)) return "source";
+    if (file.startsWith("packages/charters/") && isSourceCodeFile(file)) return "charter-source";
     return "text";
   }
   if (EXPANDED_TEXT_PATTERNS.some((pattern) => pattern.test(file))) return "text";
@@ -86,8 +89,7 @@ function groupHitsByLine(
     });
 }
 
-function scanTextFile(file: string, content: string): readonly FlaggedLine[] {
-  const lines = content.split(/\r?\n/u);
+function scanTextHits(file: string, lines: readonly string[]): readonly HardcodedLocationHit[] {
   const adrFile = isAdrFile(file);
   const allowDefaultDirs = isPathsModuleFile(file) || adrFile;
   const checkShellPython3 = isShellOrHookFile(file) || isTomlFile(file);
@@ -98,20 +100,20 @@ function scanTextFile(file: string, content: string): readonly FlaggedLine[] {
       allowDefaultDirs,
       allowLocalBin: adrFile,
       checkBarePython3: checkShellPython3,
+      preserveShebang: idx === 0,
     });
     allHits.push(...hits);
   }
-  return groupHitsByLine(file, lines, allHits);
+  return allHits;
 }
 
-function scanSourceFile(file: string, content: string): readonly FlaggedLine[] {
-  const allHits = scanSourceCodeForHardcodedLocations(file, content);
-  if (allHits.length === 0) return [];
-  return groupHitsByLine(file, content.split(/\r?\n/u), allHits);
-}
-
-function scanFile(file: string, content: string, mode: "text" | "source"): readonly FlaggedLine[] {
-  return mode === "source" ? scanSourceFile(file, content) : scanTextFile(file, content);
+function scanFile(file: string, content: string, mode: ScanMode): readonly FlaggedLine[] {
+  const lines = content.split(/\r?\n/u);
+  if (mode === "text") return groupHitsByLine(file, lines, scanTextHits(file, lines));
+  const sourceHits = scanSourceCodeForHardcodedLocations(file, content);
+  if (mode === "source") return sourceHits.length === 0 ? [] : groupHitsByLine(file, lines, sourceHits);
+  const combined = deduplicateHits([...scanTextHits(file, lines), ...sourceHits]);
+  return combined.length === 0 ? [] : groupHitsByLine(file, lines, combined);
 }
 
 function lineKey(place: { readonly file: string; readonly line: number }): string {

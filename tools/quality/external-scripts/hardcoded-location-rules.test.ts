@@ -54,12 +54,38 @@ describe("scanLineForHardcodedLocations", () => {
     expect(hits[0]?.column).toBe(8);
   });
 
-  it("shell 注释里的 python3 不误报，行内命令后的注释不影响前面命中", () => {
+  it("shell 注释里的 python3 不误报，第一行 #! 不当注释剥，行内命令后的注释不影响前面命中", () => {
     expect(findBarePython3InShellLine("# python3 -V", 1, 0)).toEqual([]);
     expect(findBarePython3InShellLine("echo ok # python3 -V", 1, 0)).toEqual([]);
+    expect(findBarePython3InShellLine("#!/usr/bin/env bash # python3", 1, 0, true)).toEqual([]);
+    expect(findBarePython3InShellLine("#!/usr/bin/env python3", 2, 0, false)).toEqual([]);
+
+    const shebangHits = findBarePython3InShellLine("#!/usr/bin/env python3", 1, 0, true);
+    expect(shebangHits.map((h) => [h.line, h.column, h.raw])).toEqual([[1, 16, "python3"]]);
 
     const hits = findBarePython3InShellLine("python3 -V # comment", 2, 0);
     expect(hits.map((h) => [h.line, h.column, h.raw])).toEqual([[2, 1, "python3"]]);
+  });
+
+  it("packages/charters/ 源码保留按行扫并叠加字符串里的 python3 检查，且不重复报同一处", async () => {
+    const { source } = createMemorySource({
+      files: {
+        "packages/charters/src/sample.ts": [
+          "// 说明里提到 python3 不误报",
+          "// 见 /home/demo-user/work/tool",
+          'export const PATH = "/home/demo-user/work/dup";',
+          'export const CMD = "set -e\\npython3 x.py";',
+        ].join("\n"),
+      },
+    });
+    const result = await runCheck(source);
+    expect(result.violations.map((v) => [v.line, v.column])).toEqual([
+      [2, 6],
+      [3, 22],
+      [4, 29],
+    ]);
+    expect(result.violations[2]?.message).toContain("packages/host-runtime/src/paths/");
+    expect(result.violations[2]?.message).toContain("packages/i18n/");
   });
 
   it("放行产品自己装的 ~/.local/bin/{orca,git,gh,orca-claude-statusline}，但拦前缀相似的名称和真实主目录绝对路径", () => {
