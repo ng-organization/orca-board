@@ -184,6 +184,19 @@ interface WorkingCountSceneOptions {
 
 const FAST_POLL_TOML = "[herdr]\nmachine_poll_interval_ms = 200\n";
 
+function createTestConfigOptions(root: string, homeDir: string, readFileText?: () => string) {
+  return {
+    env: {
+      ORCA_HOME: join(root, "orca-home"),
+      ORCA_PORT: "0",
+      XDG_RUNTIME_DIR: join(root, "xdg-run"),
+      XDG_DATA_HOME: join(root, "xdg-data"),
+    },
+    homeDir,
+    ...(readFileText !== undefined ? { readFileText } : {}),
+  };
+}
+
 async function bootWorkingCountRig(
   boardDistDir: string,
   terminals: readonly HerdrTerminal[],
@@ -200,15 +213,7 @@ async function bootWorkingCountRig(
   const server = await bootWithBoardClock(
     (now) =>
       startServer({
-        configOptions: {
-          env: {
-            ORCA_HOME: join(root, "orca-home"),
-            ORCA_PORT: "0",
-            XDG_RUNTIME_DIR: join(root, "xdg-run"),
-            XDG_DATA_HOME: join(root, "xdg-data"),
-          },
-          homeDir: join(root, "home"),
-        },
+        configOptions: createTestConfigOptions(root, join(root, "home")),
         herdrClient: scene.client,
         herdrDispatch: scene.dispatch,
         projectResolver: {
@@ -362,16 +367,7 @@ export async function withBackgroundCommandScene(
       const server = await bootWithBoardClock(
         (now) =>
           startServer({
-            configOptions: {
-              env: {
-                ORCA_HOME: join(root, "orca-home"),
-                ORCA_PORT: "0",
-                XDG_RUNTIME_DIR: join(root, "xdg-run"),
-                XDG_DATA_HOME: join(root, "xdg-data"),
-              },
-              homeDir,
-              readFileText: () => BG_FAST_TOML,
-            },
+            configOptions: createTestConfigOptions(root, homeDir, () => BG_FAST_TOML),
             herdrClient: core,
             projectResolver: {
               resolveProject: () => Promise.resolve(BG_PROJECT),
