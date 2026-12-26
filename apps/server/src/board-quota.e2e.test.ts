@@ -198,18 +198,18 @@ it("#771 验收 5（电脑 1280×800）：切到英文后额度页标题、分�
   try {
     await openBoardPage(handle.page, "quota", { entryMs: null });
     await waitForQuotaRows(handle);
-    expect.soft((await measureBottomNav(handle.page, NAV)).buttons.map((b) => b.text), "中文底行入口").toEqual(["工单", "更多"]);
+    expect.soft((await measureBottomNav(handle.page, NAV)).buttons.map((b) => b.text), "中文底行入口").toEqual(["总览", "工单", "更多"]);
     expect.soft(await readMoreMenu(handle.page), "中文「更多」里的入口").toEqual(ZH_MORE);
     await expect.poll(() => quotaRefreshButton(quotaRoot(handle.page, TITLE), /^刷新/u).isVisible(), { message: "中文刷新按钮", timeout: 3_000 }).toBe(true);
 
-    expect.soft(await switchLocale(handle, "Issues"), "英文底行入口").toEqual(["Issues", "More"]);
+    expect.soft(await switchLocale(handle, "Work"), "英文底行入口").toEqual(["Work", "Issues", "More"]);
     const english = await readMoreMenu(handle.page);
     const quotaEn = english[1] ?? "";
     expect.soft([english[0], english[2], english[3]], "英文「更多」里的入口").toEqual(["CI", "Devices", "Switch display language EN/ZH"]);
     expect(quotaEn.length > 0 && !HAN_OR_FULLWIDTH.test(quotaEn), `英文「额度」入口有字且不含中文（实际「${quotaEn}」）`).toBe(true);
     await expectEnglishQuotaPage(handle, quotaEn);
 
-    expect(await switchLocale(handle, "工单"), "切回中文后底行入口复原").toEqual(["工单", "更多"]);
+    expect(await switchLocale(handle, "总览"), "切回中文后底行入口复原").toEqual(["总览", "工单", "更多"]);
     expect(await readMoreMenu(handle.page), "切回中文后「更多」里的入口复原").toEqual(ZH_MORE);
     await quotaHeading(handle.page, TITLE).waitFor({ state: "visible", timeout: 5_000 });
   } finally {

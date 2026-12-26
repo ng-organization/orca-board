@@ -137,9 +137,13 @@ export async function measureBottomNav(page: Page, navName: RegExp): Promise<Nav
       while (node !== null) { if ((node.nodeValue ?? "").trim() !== "") { const range = document.createRange(); range.selectNodeContents(node); most = Math.max(most, range.getClientRects().length); } node = walker.nextNode(); }
       return most;
     };
+    const labelText = (el) => {
+      const badges = [...el.querySelectorAll('[data-testid$="-waiting-badge"]')].map((badge) => badge.innerText);
+      return strip(badges.reduce((text, badge) => text.replace(badge, ""), el.innerText));
+    };
     const buttons = [...nav.querySelectorAll('button, a, [role="button"]')].filter(shown).map((b) => {
       const box = b.getBoundingClientRect(); const cs = getComputedStyle(b);
-      return { text: strip(b.innerText), top: box.top, left: box.left, right: box.right, height: box.height, textLines: lines(b),
+      return { text: labelText(b), top: box.top, left: box.left, right: box.right, height: box.height, textLines: lines(b),
         scrollWidth: b.scrollWidth, clientWidth: b.clientWidth, pressed: b.getAttribute("aria-pressed"), current: b.getAttribute("aria-current"),
         look: [cs.color, cs.backgroundColor, cs.borderTopColor].join("|") };
     });

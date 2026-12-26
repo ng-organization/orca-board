@@ -202,8 +202,8 @@ async function pageText(page: Page, title: string): Promise<string> {
 async function switchToEnglish(page: Page): Promise<string> {
   const index = (await readMoreMenu(page)).indexOf(TITLE);
   await switchBoardLocale(page);
-  await expect.poll(async () => (await measureBottomNav(page, NAV)).buttons[0]?.text, { message: "切英文后底行第一个入口变成 Issues", timeout: 5_000 })
-    .toBe("Issues");
+  await expect.poll(async () => (await measureBottomNav(page, NAV)).buttons[0]?.text, { message: "切英文后底行第一个入口变成 Work", timeout: 5_000 })
+    .toBe("Work");
   const title = (await readMoreMenu(page))[index] ?? "";
   expect(title.length > 0 && !HAN_OR_FULLWIDTH.test(title), `英文「额度」入口有字且不含中文（实际「${title}」）`).toBe(true);
   await quotaHeading(page, title).waitFor({ state: "visible", timeout: 5_000 });
