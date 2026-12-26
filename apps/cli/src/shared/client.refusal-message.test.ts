@@ -19,13 +19,13 @@ async function printed(procedure: string, code: string, status: number, message:
   return res.ok ? "ok" : res.failure.envelope.error.message;
 }
 
-const PROCEDURES = ["workGroups.spawn", "workGroups.checkDevice", "slots.release"];
+const PROCEDURES = ["agents.launch", "workGroups.spawn", "workGroups.checkDevice", "slots.release"];
 
 it.each(PROCEDURES)("%s：拒绝说明原样显示", async (procedure) => {
   expect(await printed(procedure, "INVALID_INPUT", 400, REFUSAL)).toBe(REFUSAL);
 });
 
-it.each([...PROCEDURES, "agents.launch"])("%s：后台出故障时带的原文照旧不打", async (procedure) => {
+it.each(PROCEDURES)("%s：后台出故障时带的原文照旧不打", async (procedure) => {
   const raw = "ENOENT: no such file, open '/srv/private/notes'";
   expect(await printed(procedure, "BACKEND_UNAVAILABLE", 503, raw)).toBe(enMessages["errors.message.backend_unavailable"]);
 });

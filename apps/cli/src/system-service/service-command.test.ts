@@ -322,3 +322,10 @@ it("handles idempotent stop on uninstalled services and Linux stop timeout", asy
   expect(await runOrcaCli(["service", "stop", "--name", "orca-stop-edge"], macMissing.deps)).toBe(CLI_EXIT_CODES.OK);
   expect(parseJson(macMissing.getStdout(), stopSchema)).toMatchObject({ action: "stop", installed: false, running: false, previousPid: null, hints: ["not-installed"] });
 });
+
+it("keeps default service ready timeout below systemd's 90s default while covering slow starts", () => {
+  const parsed = parseServiceCommandArgs(["install"]);
+  const timeoutMs = parsed.ok && !parsed.help ? parsed.timeoutMs : -1;
+  expect(timeoutMs).toBeGreaterThanOrEqual(30_000);
+  expect(timeoutMs).toBeLessThan(90_000);
+});

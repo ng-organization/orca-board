@@ -192,6 +192,50 @@ it("reads [Service] Environment= overrides and uses installed logDir on not_read
   );
 });
 
+it("gives EnvironmentFile= precedence over Environment= for overlapping keys while keeping non-overlapping Environment= keys", async () => {
+  const unitPath = "/home/alice/.config/systemd/user/overlap-env.service";
+  const envFilePath = "/tmp/old-iso/state/overlap-env.env";
+  const harness = createTestHarness({
+    onCommand(bin, args) {
+      if (bin === "loginctl") return { exitCode: 0, stdout: "Linger=yes\n", stderr: "", timedOut: false, spawnErrorCode: null };
+      if (args[1] === "show") {
+        return { exitCode: 0, stdout: "LoadState=loaded\nActiveState=active\nSubState=running\nUnitFileState=enabled\nMainPID=8150\nExecMainStatus=0\n", stderr: "", timedOut: false, spawnErrorCode: null };
+      }
+      return { exitCode: 0, stdout: "", stderr: "", timedOut: false, spawnErrorCode: null };
+    },
+  });
+  harness.files.set(envFilePath, { content: 'ORCA_PORT="49223"\n', mode: 0o600 });
+  harness.files.set(unitPath, {
+    content: [
+      "[Unit]",
+      "Description=test",
+      "[Service]",
+      'Environment=ORCA_PORT=49222 "ORCA_LOG_DIR=/tmp/custom-logs"',
+      `EnvironmentFile=${envFilePath}`,
+      'ExecStart="/usr/bin/node" "/opt/server.js"',
+    ].join("\n"),
+    mode: 0o644,
+  });
+  harness.setHealthHandler((url) =>
+    url.includes(":49223/health")
+      ? Promise.resolve(new Response(JSON.stringify({ ok: true, shuttingDown: false, pid: 8150, contractVersion: "v1" }), { status: 200 }))
+      : Promise.reject(new Error("ECONNREFUSED")),
+  );
+
+  const statusRes = await runCli({
+    argv: ["service", "status", "--name", "overlap-env"],
+    env: { ORCA_LANG: "en" },
+    homeDir: "/home/alice",
+    adapter: harness.adapter,
+  });
+  expect(statusRes.exitCode).toBe(CLI_EXIT_CODES.OK);
+  expect(parseJson(statusRes.stdout, z.object({ port: z.number(), logDir: z.string(), healthy: z.boolean() }))).toEqual({
+    port: 49223,
+    logDir: "/tmp/custom-logs",
+    healthy: true,
+  });
+});
+
 it("does not fall back to stale .env when EnvironmentFile= was removed from unit", async () => {
   const unitPath = "/home/alice/.config/systemd/user/no-envfile.service";
   const staleEnvPath = "/home/alice/.local/state/orca-board/no-envfile.env";
