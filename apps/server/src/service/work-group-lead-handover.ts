@@ -218,8 +218,15 @@ export async function handOverLead(input: LeadHandover): Promise<HandoverResult>
     prompt = await takeoverPromptNow(input, roster, lead.address);
     // The same way a first lead gets its first message: past its opening dialogs, sent once it takes input, taken up.
     await deliverFirstMessage({
-      herdrClient: input.deps.herdrClient, herdrDispatch: input.deps.herdrDispatch, logger: input.deps.logger, address: lead.address,
-      prompt: prompt.text, program: input.program, place: { cwd: input.previous.cwd, machine: request.target?.hcMachineName ?? LOCAL_MACHINE_CODE },
+      herdrClient: input.deps.herdrClient, herdrDispatch: input.deps.herdrDispatch, logger: input.deps.logger,
+      ...(input.deps.projectResolver !== undefined ? { projectResolver: input.deps.projectResolver } : {}),
+      address: lead.address, prompt: prompt.text, program: input.program,
+      place: {
+        cwd: input.previous.cwd,
+        machine: request.target?.hcMachineName ?? LOCAL_MACHINE_CODE,
+        machineCode: request.target?.machineCode ?? LOCAL_MACHINE_CODE,
+        projectId: input.roster.projectId,
+      },
     });
   } catch (err: unknown) {
     return abandonReplacement(input, lead, err);

@@ -36,8 +36,8 @@ import { sameTerminalRef } from "./work-group-terminal-address.ts";
 const MAX_RETAINED_DEDUPE_KEYS = 5_000;
 const MS_PER_SECOND = 1_000;
 
-/** 继承的几样是巡检里关人和清理要用的：现查对话编号；正在起、还没送到任务的人不关；桌面工人注册表路径。 */
-export interface WorkGroupSupervisorOptions extends Pick<SupervisorScanDeps, "sessionLocator" | "activeSpawningAgentIds" | "desktopRegistryPath"> {
+/** 继承的几样是巡检里关人和清理及过信任框要用的：现查对话编号；正在起、还没送到任务的人不关；桌面工人注册表路径；查项目的解析器。 */
+export interface WorkGroupSupervisorOptions extends Pick<SupervisorScanDeps, "sessionLocator" | "activeSpawningAgentIds" | "desktopRegistryPath" | "projectResolver"> {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
   readonly boardService: Pick<BoardService, "listMachineStates"> & Partial<Pick<BoardService, "listAgents">>;
@@ -141,6 +141,7 @@ export class WorkGroupSupervisor {
       ...(options.quotaService !== undefined ? { quotaService: options.quotaService } : {}),
       ...(options.quoteSync !== undefined ? { quoteSync: options.quoteSync } : {}),
       ...(options.authService !== undefined ? { authService: options.authService } : {}),
+      ...(options.projectResolver !== undefined ? { projectResolver: options.projectResolver } : {}),
       ...(options.sessionLocator !== undefined ? { sessionLocator: options.sessionLocator } : {}),
       ...(options.activeSpawningAgentIds !== undefined ? { activeSpawningAgentIds: options.activeSpawningAgentIds } : {}),
       ...(options.desktopRegistryPath !== undefined ? { desktopRegistryPath: options.desktopRegistryPath } : {}),
