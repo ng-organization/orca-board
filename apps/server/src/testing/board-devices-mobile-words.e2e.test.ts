@@ -310,7 +310,6 @@ describe.each(VIEWPORTS)("#2023 手机浏览器 $label 触屏测量", (viewport)
 
   it("配对页身份失效（中文）：不横滚、不被切断、提示已收短、提交按钮热区到 44×44", LONG_TIMEOUT, async () => {
     await withMobileDevicesBoard(viewport, "zh-CN", async (page) => {
-      await openBoardPage(page, "devices", { press: tapEntry });
       await page.unroute("**/api/devices");
       await page.route("**/api/devices", (route) =>
         route.fulfill({
@@ -319,7 +318,20 @@ describe.each(VIEWPORTS)("#2023 手机浏览器 $label 触屏测量", (viewport)
           body: JSON.stringify({ defined: true, code: "UNAUTHORIZED", status: 401, message: "UNAUTHORIZED" }),
         }),
       );
-      await page.reload();
+      const drawer = page.getByTestId("mobile-drawer-content").filter({ visible: true }).first();
+      const more = page.getByTestId("more-open-button").filter({ visible: true });
+      const trigger = page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first();
+      await more.first().or(trigger).first().waitFor({ state: "visible", ...ACTION_TIMEOUT });
+      if ((await more.count()) === 0) {
+        await trigger.tap(ACTION_TIMEOUT);
+        await drawer.getByTestId("more-open-button").filter({ visible: true }).waitFor({ state: "visible", ...ACTION_TIMEOUT });
+      }
+      const scope = (await drawer.count()) > 0 ? drawer : page;
+      await scope.getByTestId("more-open-button").filter({ visible: true }).tap(ACTION_TIMEOUT);
+      const devicesEntry = page.getByTestId("more-menu-popup").getByTestId("devices-open-button").filter({ visible: true });
+      await devicesEntry.waitFor({ state: "visible", ...ACTION_TIMEOUT });
+      await devicesEntry.tap(ACTION_TIMEOUT);
+
       const alert = page.getByTestId("error-banner");
       await alert.waitFor({ state: "visible", ...ACTION_TIMEOUT });
 
