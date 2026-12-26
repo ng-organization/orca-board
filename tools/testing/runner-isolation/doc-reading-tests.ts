@@ -8,6 +8,7 @@
 // 引用只跟到夹具、helper 和 testing/ 目录下的文件，不进产品代码：公共包里提到文档路径，会把大半测试都算进来。
 // 产品代码里只认一样：按名字引进来的常量，值正好是文档路径（例如 ADR_RELATIVE_DIR）。
 // 因此经产品代码、经子进程读的，以及路径在运行时拼的，这里可能认不出，由 test-runner-isolation-docs-guard.ts 在跑测试时兜住。
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
@@ -16,6 +17,11 @@ import { isRealDocPath } from "./real-docs-paths.ts";
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const TEST_ROOTS = ["apps", "packages", "tools"] as const;
 const SKIPPED_DIRS: ReadonlySet<string> = new Set(["node_modules", ".git"]);
+const ROOT_DOC_GIT_SOURCES: readonly (readonly string[])[] = [
+  ["log", "--no-renames", "--diff-filter=D", "--name-only", "--format=", "-z", "--", "*.md"],
+  ["ls-tree", "--name-only", "-z", "HEAD", "--"],
+  ["ls-tree", "--name-only", "-z", "refs/remotes/origin/main", "--"],
+];
 
 const PROJECT_FILE_PATTERNS = {
   unit: /(?<!\.integration|\.e2e)\.test\.tsx?$/u,
@@ -106,12 +112,45 @@ function isExplicitDocPath(repoPath: string): boolean {
   return !HAS_EXTENSION.test(path) && isRealDocPath(`${path}/any.md`) && dirMayHaveRealDoc(path);
 }
 
+let historicalRootDocsCache: ReadonlySet<string> | undefined;
+
+function readGitNullList(args: readonly string[]): readonly string[] {
+  const result = spawnSync("git", args, {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  if (result.error !== undefined) {
+    if ("code" in result.error && result.error.code === "ENOENT") return [];
+    throw result.error;
+  }
+  if (result.status !== 0) return [];
+  return result.stdout.split("\0").filter((entry) => entry.length > 0);
+}
+
+function historicalRootDocs(): ReadonlySet<string> {
+  if (historicalRootDocsCache !== undefined) return historicalRootDocsCache;
+  const docs = new Set<string>();
+  if (!existsSync(join(REPO_ROOT, ".git"))) {
+    historicalRootDocsCache = docs;
+    return docs;
+  }
+  for (const args of ROOT_DOC_GIT_SOURCES) {
+    for (const entry of readGitNullList(args)) {
+      if (!entry.includes("/") && isRealDocPath(entry)) docs.add(entry);
+    }
+  }
+  historicalRootDocsCache = docs;
+  return docs;
+}
+
 /** 是真实文档，或者是会装着真实文档的目录。 */
 function isDocOrDocsDir(repoPath: string): boolean {
   const path = repoPath.replace(/\/$/u, "");
   if (path === "docs") return false;
   if (isRealDocPath(path)) {
-    return path.includes("/") || existsSync(join(REPO_ROOT, path));
+    return path.includes("/") || existsSync(join(REPO_ROOT, path)) || historicalRootDocs().has(path);
   }
   return !HAS_EXTENSION.test(path) && isRealDocPath(`${path}/any.md`) && dirMayHaveRealDoc(path);
 }
