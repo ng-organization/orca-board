@@ -18,10 +18,17 @@ function escapeSingleQuotedList(lines: readonly string[]): string {
   return lines.join("\n").replaceAll("'", "'\\''");
 }
 
+function envWithoutGitExecPath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const cleaned: NodeJS.ProcessEnv = { ...env };
+  delete cleaned["GIT_EXEC_PATH"];
+  return cleaned;
+}
+
 function renderNestedShimScript(params: {
   readonly template: string;
   readonly realGit: string;
   readonly realExecPath: string;
+  readonly nestedDir: string;
   readonly shim: string;
   readonly builtins: readonly string[];
   readonly execNames: readonly string[];
@@ -29,6 +36,7 @@ function renderNestedShimScript(params: {
   return params.template
     .replaceAll("@REAL_GIT@", () => shellSingleQuote(params.realGit))
     .replaceAll("@REAL_EXEC_PATH@", () => shellSingleQuote(params.realExecPath))
+    .replaceAll("@NESTED_DIR@", () => shellSingleQuote(params.nestedDir))
     .replaceAll("@SHIM@", () => shellSingleQuote(params.shim))
     .replaceAll("@BUILTINS@", () => escapeSingleQuotedList(params.builtins))
     .replaceAll("@EXEC_NAMES@", () => escapeSingleQuotedList(params.execNames));
@@ -42,7 +50,8 @@ async function queryRealGitInfo(
   readonly builtins: readonly string[];
   readonly execNames: readonly string[];
 }> {
-  const execPathRes = await captureCommand(realGit, ["--exec-path"], cwd, process.env);
+  const cleanEnv = envWithoutGitExecPath(process.env);
+  const execPathRes = await captureCommand(realGit, ["--exec-path"], cwd, cleanEnv);
   if (execPathRes.exitCode !== 0) {
     throw new Error(
       `查询真 git 程序目录失败（退出码 ${String(execPathRes.exitCode)}）：${execPathRes.stderr.trim()}`,
@@ -53,7 +62,7 @@ async function queryRealGitInfo(
     throw new Error("查询真 git 程序目录返回空值");
   }
 
-  const builtinsRes = await captureCommand(realGit, ["--list-cmds=builtins"], cwd, process.env);
+  const builtinsRes = await captureCommand(realGit, ["--list-cmds=builtins"], cwd, cleanEnv);
   if (builtinsRes.exitCode !== 0) {
     throw new Error(
       `查询真 git 自带命令列表失败（退出码 ${String(builtinsRes.exitCode)}）：${builtinsRes.stderr.trim()}`,
@@ -132,6 +141,7 @@ export async function buildNestedGitDir(params: {
     template,
     realGit: params.realGit,
     realExecPath,
+    nestedDir: params.targetDir,
     shim: params.shim,
     builtins,
     execNames,
