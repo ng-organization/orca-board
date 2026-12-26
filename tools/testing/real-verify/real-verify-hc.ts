@@ -184,6 +184,7 @@ export function resolveHcStopClose(
   };
 }
 
+// https://nodejs.org/api/process.html#processcwd
 function safeSpawnCwd(): string {
   try {
     const currentCwd = process.cwd();
