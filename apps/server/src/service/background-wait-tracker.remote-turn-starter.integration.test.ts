@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseJson, type AgentSummary } from "@orca-board/contract";
@@ -112,10 +112,13 @@ function createStatFaultPythonPath(targetFilePath: string, mode: "inode_changed"
     "  raise SystemExit(2)",
   ].join("\n");
   const shimPyPath = join(bin, "shim.py");
-  writeFileSync(shimPyPath, `${shimSource}\n`, "utf8");
+  const shimPyTmp = `${shimPyPath}.${String(process.pid)}.tmp`;
+  writeFileSync(shimPyTmp, `${shimSource}\n`, "utf8");
+  renameSync(shimPyTmp, shimPyPath);
   const shimPath = join(bin, "python3");
-  writeFileSync(shimPath, `#!/bin/sh\nexec "${realPython}" "${shimPyPath}" "$@"\n`, "utf8");
-  chmodSync(shimPath, 0o755);
+  const shimTmp = `${shimPath}.${String(process.pid)}.tmp`;
+  writeFileSync(shimTmp, `#!/bin/sh\nexec "${realPython}" "${shimPyPath}" "$@"\n`, { encoding: "utf8", mode: 0o755 });
+  renameSync(shimTmp, shimPath);
   return bin;
 }
 
