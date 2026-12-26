@@ -421,6 +421,8 @@ ruleTester.run("no-swallowed-error：第 1 种里层 try 吞掉 throw 与第 2 �
     "try { work(); } catch (err: unknown) { return err instanceof Error ? Promise.reject(err) : null; }",
     "run().catch((err: unknown) => (isEnoent(err) ? null : Promise.reject(err)));",
     "try { work(); } catch (err: unknown) { try { cleanup(); } catch (inner: unknown) { report(inner); } throw err; }",
+    "try { work(); } catch (err: unknown) { if (isEnoent(err)) { return null; } try { throw err; } finally { cleanup(); } }",
+    "try { work(); } catch { try { work(); } catch (inner: unknown) { report(inner); } finally { throw new Error('failed'); } }",
   ],
   invalid: [
     "try { work(); } catch (err: unknown) { try { throw err; } catch (inner: unknown) { report(inner); } return null; }",
