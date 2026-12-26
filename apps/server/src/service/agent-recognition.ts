@@ -246,7 +246,8 @@ function recognizeFromLabels(
     const parsed = AgentProviderSchema.safeParse(explicitProvider);
     return parsed.success ? parsed.data : "other";
   }
-  if (labels["orca.role"] !== undefined || labels["orca.agent"] !== undefined) {
+  const role = labels["orca.role"];
+  if ((role !== undefined && role !== "base") || labels["orca.agent"] !== undefined) {
     return "other";
   }
   return null;
