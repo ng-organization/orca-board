@@ -79,7 +79,8 @@ export function extractTsComments(
   while (stack.length > 0) {
     const node = stack.pop();
     if (node === undefined || shouldSkipNode(node)) continue;
-    const children = node.getChildren(sourceFile);
+    const children =
+      node.kind === ts.SyntaxKind.EndOfFileToken ? [] : node.getChildren(sourceFile);
     if (children.length > 0) {
       pushChildrenReversed(stack, children);
       continue;
