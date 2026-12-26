@@ -7,6 +7,7 @@ import { t, type Locale } from "@orca-board/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { BoardApp } from "../../BoardApp.tsx";
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
@@ -787,4 +788,46 @@ it("打回：AI 已经在等你之后问题才登记上来（只来 questions_ch
   board.push({ kind: "questions_changed", seq: 1, serverTime: NOW_ISO, pendingCount: 1, changeKind: "registered", questionId: "q:aaa111222333" });
 
   expect(await screen.findByText("晚一步登记的问题")).toBeTruthy();
+});
+
+it.each<{ readonly trigger: string; readonly fire: (board: MountedBoard) => Promise<void> }>([
+  { trigger: "切回前台", fire: () => { setDocumentVisibility("hidden"); setDocumentVisibility("visible"); return Promise.resolve(); } },
+  { trigger: "断线重连", fire: async (board) => { await board.reconnect([makeSeg3BoardSnapshot()]); } },
+])("打回：上一个查询卡着没回来（手机切网常见）时，$trigger 照样重查一遍，不干等它", async ({ fire }) => {
+  const board = mountBoard({
+    width: DESKTOP,
+    initialOverview: overview({ waiting: found([waiting("report/old", { question: "卡住之前的问题" })]) }),
+  });
+  board.push(makeSeg3BoardSnapshot());
+  await screen.findByTestId("sidebar-project-list");
+  await board.user.click(within(pageBar()).getByTestId("overview-open-button"));
+  await screen.findByText("卡住之前的问题");
+
+  const gate = board.holdNextOverview();
+  board.push(makeInboxChanged(1));
+  await gate.waitStarted;
+  board.setOverviewData(overview({ waiting: found([waiting("report/new", { question: "回来以后的新问题" })]) }));
+  await fire(board);
+
+  expect(await screen.findByText("回来以后的新问题", undefined, { timeout: 3_000 })).toBeTruthy();
+  gate.release();
+});
+
+it("打回：从总览点一张单再返回，工单页原来选的项目筛选还在", async () => {
+  const ref = issue(95, "样子图等你看", PROJECT_ID);
+  const board = mountBoard({ width: PHONE, initialOverview: overview({ waiting: found([review(ref, 30)]) }) });
+  board.push(makeSeg3BoardSnapshot());
+  await screen.findByTestId("project-list");
+  await board.user.click(within(pageBar()).getByTestId("issues-open-button"));
+  const filter = async (): Promise<HTMLSelectElement> => z.instanceof(HTMLSelectElement).parse(await screen.findByTestId("sidebar-project-filter"));
+  const chosen = (await filter()).options[1]?.value ?? "";
+  await board.user.selectOptions(await filter(), chosen);
+  expect((await filter()).value, "先选上一个项目").toBe(chosen);
+
+  await board.user.click(within(pageBar()).getByTestId("overview-open-button"));
+  await board.user.click(await screen.findByRole("button", { name: /样子图等你看/u }));
+  await board.user.click(await screen.findByTestId("issue-detail-close"));
+  await board.user.click(within(pageBar()).getByTestId("issues-open-button"));
+
+  expect((await filter()).value, "筛选没被清掉").toBe(chosen);
 });
