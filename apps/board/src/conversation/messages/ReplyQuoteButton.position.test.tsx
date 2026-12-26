@@ -186,6 +186,33 @@ it("floating quote button repositions when visualViewport shrinks for keyboard a
   expect([pill.style.top, pill.style.left]).toEqual(["432px", "208px"]);
 });
 
+it("floating quote button uses visualViewport before button layout is measured", () => {
+  stubPhoneWindow();
+  const vv = stubVisualViewport({ offsetLeft: 0, offsetTop: 10, width: 390, height: 500 });
+  const { scroller } = mountReplies("fine", [replyBlock("r-1", REPLY_TEXT)]);
+  const reply = replyElement("r-1");
+  placeSelection(scroller, { bottom: 520 });
+  changeSelection(() => { selectSpan(reply, "结论。"); }, 200);
+
+  let pill = getQuoteButton();
+  expect([pill.style.top, pill.style.left]).toEqual(["458px", "174px"]);
+
+  vv.update({ offsetTop: 0, height: 844 });
+  vv.emit("resize");
+  pill = getQuoteButton();
+  expect([pill.style.top, pill.style.left]).toEqual(["528px", "174px"]);
+
+  vv.update({ offsetTop: 10, height: 500 });
+  vv.emit("resize");
+  pill = getQuoteButton();
+  expect([pill.style.top, pill.style.left]).toEqual(["458px", "174px"]);
+
+  vv.update({ offsetLeft: 200, offsetTop: 200, width: 180, height: 300 });
+  vv.emit("scroll");
+  pill = getQuoteButton();
+  expect([pill.style.top, pill.style.left]).toEqual(["448px", "208px"]);
+});
+
 it("pressing floating quote button prevents default, keeps selected text intact, and holds quote through collapse", () => {
   stubPhoneWindow();
   stubVisualViewport({ offsetLeft: 0, offsetTop: 0, width: 390, height: 844 });
