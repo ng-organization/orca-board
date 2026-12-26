@@ -28,10 +28,10 @@ export const PLAIN_UTF8_TEXT = Buffer.from([
   0xaf, 0xb4, 0xe6, 0x98, 0x8e, 0xe6, 0x96, 0x87, 0xe5, 0xad, 0x97,
 ]).toString("utf8");
 export const GARBLED_LATIN1_TEXT = Buffer.from(PLAIN_UTF8_TEXT, "utf8").toString("latin1");
-export const GBK_ZHONGWEN_BYTES = Buffer.from([0xd6, 0xd0, 0xce, 0xc4]);
-export const GBK_MARKER_SUFFIX = " gbk-marker-1578\n";
+const GBK_ZHONGWEN_BYTES = Buffer.from([0xd6, 0xd0, 0xce, 0xc4]);
+const GBK_MARKER_SUFFIX = " gbk-marker-1578\n";
 export const GBK_DECODED_LINE = `${Buffer.from([0xe4, 0xb8, 0xad, 0xe6, 0x96, 0x87]).toString("utf8")} gbk-marker-1578`;
-export const DEFAULT_TEST_IDENTITY = "Test User <test@example.invalid>";
+const DEFAULT_TEST_IDENTITY = "Test User <test@example.invalid>";
 export const SECRET_AUTHOR_NAME = `Author ${FAKE_SECRETS.author}`;
 export const SECRET_AUTHOR_EMAIL = "author@example.invalid";
 
