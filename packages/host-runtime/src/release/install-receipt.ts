@@ -103,10 +103,10 @@ const EXTERNAL_PM_PREFIXES: readonly {
   readonly kind: Exclude<ExternalPackageManagerKind, "receipt">;
   readonly prefix: string;
 }[] = [
-  { kind: "homebrew", prefix: "/opt/homebrew/" },
-  { kind: "homebrew", prefix: "/usr/local/Cellar/" },
-  { kind: "homebrew", prefix: "/home/linuxbrew/" },
-  { kind: "nix", prefix: "/nix/store/" },
+  { kind: "homebrew", prefix: "/opt/homebrew/" }, // STOPGAP(#1707)
+  { kind: "homebrew", prefix: "/usr/local/Cellar/" }, // STOPGAP(#1707)
+  { kind: "homebrew", prefix: "/home/linuxbrew/" }, // STOPGAP(#1707)
+  { kind: "nix", prefix: "/nix/store/" }, // STOPGAP(#1707)
   { kind: "system", prefix: "/usr/bin/" },
   { kind: "system", prefix: "/usr/lib/" },
 ];

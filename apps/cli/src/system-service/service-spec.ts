@@ -177,9 +177,9 @@ export function buildServicePath(params: {
   }
   candidates.push(join(params.homeDir, ".local", "bin"));
   if (params.platform === "darwin") {
-    candidates.push("/opt/homebrew/bin", "/usr/local/bin");
+    candidates.push("/opt/homebrew/bin", "/usr/local/bin"); // STOPGAP(#1702)
   } else {
-    candidates.push("/usr/local/bin");
+    candidates.push("/usr/local/bin"); // STOPGAP(#1702)
   }
   candidates.push("/usr/bin", "/bin", "/usr/sbin", "/sbin");
   const seen = new Set<string>();

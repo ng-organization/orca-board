@@ -29,7 +29,7 @@
 1. 在 `orca-board` 仓库内执行一次 `pnpm install`（确保依赖就绪，Node 版本与 `.node-version` 一致）。
 2. 安装固定版本 `gitleaks`（`tools/install-gitleaks.sh`），确保 `gitleaks` 在 `PATH` 里（或安装时用 `--gitleaks-bin` 指定）。
 3. 按 [privacy-words.md](privacy-words.md) 在本机账号配置目录下准备好 `gitleaks-private.toml`（设了绝对路径的 `XDG_CONFIG_HOME` 时在 `$XDG_CONFIG_HOME/orca-board/`，否则在 `~/.config/orca-board/`；也可通过 `ORCA_BOARD_PRIVATE_GITLEAKS` / `--private-config` 指定）。
-4. 确认本机 `PATH` 中 `~/.local/bin` 排在真 `gh` 所在目录（Linux 常见 `/usr/bin`，macOS Apple Silicon 常见 `/opt/homebrew/bin`、Intel 常见 `/usr/local/bin`）前面。
+4. 确认本机 `PATH` 中 `~/.local/bin` 排在真 `gh` 所在目录（Linux 常见 `/usr/bin`，macOS Apple Silicon 常见 `/opt/homebrew/bin`、Intel 常见 `/usr/local/bin`）前面。 <!-- STOPGAP(#1705) -->
 
 ## 安装与升级替身
 
@@ -43,11 +43,11 @@ node tools/install-shims.ts
 
 ### macOS 与 Homebrew 目录放行条件
 
-macOS 上按同一条 `node tools/install-shims.ts` 命令安装即可，无需手工指定 `--real-gh` 或 `--real-git`（先确认 `~/.local/bin` 在 `PATH` 中排在 `/opt/homebrew/bin` 与 `/usr/bin` 前面）。
+macOS 上按同一条 `node tools/install-shims.ts` 命令安装即可，无需手工指定 `--real-gh` 或 `--real-git`（先确认 `~/.local/bin` 在 `PATH` 中排在 `/opt/homebrew/bin` 与 `/usr/bin` 前面）。 <!-- STOPGAP(#1705) -->
 
-Apple Silicon 上 Homebrew 的 `/opt/homebrew/bin` 默认权限为 `0775`、属组 `admin`。安装脚本保持「只放行只有 `root` 和当前账号能写的路径」这一边界，会经本机 `/usr/bin/dscl` 与 `/usr/bin/plutil` 核对目标组（含 `admin` 与 `gid=0` 的 `wheel`）的全部成员（含直接成员、`GroupMembers` UUID、主组与嵌套组，且校验实际生效的 `SearchPath` 与 `SearchPolicy` 仅为 `/Local/Default`、不含系统动态计算组）：
+Apple Silicon 上 Homebrew 的 `/opt/homebrew/bin` 默认权限为 `0775`、属组 `admin`。安装脚本保持「只放行只有 `root` 和当前账号能写的路径」这一边界，会经本机 `/usr/bin/dscl` 与 `/usr/bin/plutil` 核对目标组（含 `admin` 与 `gid=0` 的 `wheel`）的全部成员（含直接成员、`GroupMembers` UUID、主组与嵌套组，且校验实际生效的 `SearchPath` 与 `SearchPolicy` 仅为 `/Local/Default`、不含系统动态计算组）： <!-- STOPGAP(#1705) -->
 
-- `admin` 组内仅含 `root` 与当前账号时，自动放行 `/opt/homebrew/bin/gh`；
+- `admin` 组内仅含 `root` 与当前账号时，自动放行 `/opt/homebrew/bin/gh`； <!-- STOPGAP(#1705) -->
 - 组内存在其他账号（多管理员共用机器等）或无法查清组成员时，照旧拒绝并在报错中标明具体目录与组名（需用 `chmod g-w` 收紧权限，或改用 `--real-gh <绝对路径>` 显式指定可信路径）。详细说明见 [push-guard.md](push-guard.md#macos-安装说明与-homebrew-目录放行条件)。
 
 ### 从旧位置迁过来

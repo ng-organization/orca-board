@@ -9,10 +9,12 @@ import {
   type StopgapViolation,
 } from "./check-stopgap.ts";
 import {
+  isAdrFile,
   isPathsModuleFile,
   isShellOrHookFile,
   isSourceCodeFile,
   isTestFile,
+  isTestFixtureOrHelperFile,
   isTomlFile,
   scanLineForHardcodedLocations,
   type HardcodedLocationHit,
@@ -40,7 +42,7 @@ const EXPANDED_TEXT_PATTERNS: readonly RegExp[] = [
 function classifyFileMode(file: string): "text" | "source" | null {
   if (TEXT_SCANNED_PATTERNS.some((pattern) => pattern.test(file))) return "text";
   if (EXPANDED_TEXT_PATTERNS.some((pattern) => pattern.test(file))) return "text";
-  if (isSourceCodeFile(file) && !isTestFile(file)) return "source";
+  if (isSourceCodeFile(file) && !isTestFile(file) && !isTestFixtureOrHelperFile(file)) return "source";
   return null;
 }
 
@@ -83,13 +85,15 @@ function groupHitsByLine(
 
 function scanTextFile(file: string, content: string): readonly FlaggedLine[] {
   const lines = content.split(/\r?\n/u);
-  const allowDefaultDirs = isPathsModuleFile(file);
+  const adrFile = isAdrFile(file);
+  const allowDefaultDirs = isPathsModuleFile(file) || adrFile;
   const checkShellPython3 = isShellOrHookFile(file) || isTomlFile(file);
   const allHits: HardcodedLocationHit[] = [];
   for (let idx = 0; idx < lines.length; idx += 1) {
     const text = lines[idx] ?? "";
     const hits = scanLineForHardcodedLocations(text, idx + 1, {
       allowDefaultDirs,
+      allowLocalBin: adrFile,
       checkBarePython3: checkShellPython3,
       checkEmbeddedJs: false,
     });

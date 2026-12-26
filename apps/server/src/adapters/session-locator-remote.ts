@@ -271,7 +271,7 @@ export async function locateRemoteSession(params: {
         machineCode: target.machineCode,
         channel: "conversation",
         argv: [
-          "python3", "-c", REMOTE_LOCATE_PY, target.provider,
+          "python3", "-c", REMOTE_LOCATE_PY, target.provider, // STOPGAP(#1706)
           String(target.rootPid ?? 0), String(target.foregroundPid ?? 0), target.cwd,
         ],
         timeoutSeconds: params.timeoutSeconds,

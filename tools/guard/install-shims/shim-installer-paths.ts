@@ -27,8 +27,8 @@ import { resolveInstallLocationPlan } from "./shim-location-migration.ts";
 const SYSTEM_TRUSTED_BIN_DIRS: readonly string[] = [
   "/usr/bin",
   "/bin",
-  "/usr/local/bin",
-  "/opt/homebrew/bin",
+  "/usr/local/bin", // STOPGAP(#1705)
+  "/opt/homebrew/bin", // STOPGAP(#1705)
 ];
 
 export interface InstallShimsParams extends Omit<InstallShimsCliOptions, "showHelp"> {

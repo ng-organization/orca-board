@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createMemorySource, runCheck } from "./external-scripts.acceptance-test-fixture.ts";
 import {
   findBarePython3InShellLine,
   isPathsModuleFile,
@@ -64,6 +65,52 @@ describe("scanLineForHardcodedLocations", () => {
 
     const hits = findBarePython3InShellLine("python3 -V # comment", 2, 0);
     expect(hits.map((h) => [h.line, h.column, h.raw])).toEqual([[2, 1, "python3"]]);
+  });
+
+  it("放行产品自己装的 ~/.local/bin/{orca,git,gh,orca-claude-statusline}，但拦前缀相似的名称", () => {
+    expect(
+      scanLineForHardcodedLocations(
+        "运行 ~/.local/bin/orca ~/.local/bin/git ~/.local/bin/gh ~/.local/bin/orca-claude-statusline",
+        1,
+        { allowDefaultDirs: false, checkBarePython3: false, checkEmbeddedJs: false },
+      ),
+    ).toEqual([]);
+
+    const hits = scanLineForHardcodedLocations(
+      "运行 ~/.local/bin/git-custom && ~/.local/bin/gh-helper && ~/.local/bin/orca-claude-statusline-extra",
+      1,
+      { allowDefaultDirs: false, checkBarePython3: false, checkEmbeddedJs: false },
+    );
+    expect(hits.map((h) => [h.kind, h.raw])).toEqual([
+      ["local-bin", "~/.local/bin/git-custom"],
+      ["local-bin", "~/.local/bin/gh-helper"],
+      ["local-bin", "~/.local/bin/orca-claude-statusline-extra"],
+    ]);
+  });
+
+  it("非 charters/docs 的 *-fixture.ts 与 *-helper.ts 放行，packages/charters/ 夹具仍拦", async () => {
+    const { source } = createMemorySource({
+      files: {
+        "apps/server/src/sample-test-fixture.ts": 'export const DIR = "/home/demo-user/work";\n',
+        "apps/cli/src/sample.acceptance-helper.ts": 'export const BIN = ["python3", "-V"];\n',
+        "packages/charters/src/sample-test-fixture.ts": 'export const DIR = "/home/demo-user/work";\n',
+      },
+    });
+    const result = await runCheck(source);
+    expect(result.violations.map((v) => v.file)).toEqual(["packages/charters/src/sample-test-fixture.ts"]);
+  });
+
+  it("docs/adr/ 放行默认目录和 ~/.local/bin，但仍拦真实个人主目录", async () => {
+    const { source } = createMemorySource({
+      files: {
+        "docs/adr/9999-sample.md": [
+          "历史说明：/opt/homebrew/bin 和 /nix/store/ 以及 ~/.local/bin/custom-tool。",
+          "但个人路径 /home/demo-user/work 仍然要拦。",
+        ].join("\n"),
+      },
+    });
+    const result = await runCheck(source);
+    expect(result.violations.map((v) => [v.file, v.line])).toEqual([["docs/adr/9999-sample.md", 2]]);
   });
 
   it("POSIX 基础目录不误报", () => {

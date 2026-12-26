@@ -268,7 +268,7 @@ async function scanRemoteAgySlashCommands(options: ProbeAgySlashCommandsOptions)
       machineName: options.machineName ?? options.machineCode,
       ...(options.machineName === null ? { onLocalCore: true } : {}),
       machineCode: options.machineCode, dedicated: true,
-      argv: ["python3", "-c", REMOTE_AGY_SKILLS_PY, options.cwd], cwd: options.cwd, timeoutSeconds: options.timeoutSeconds,
+      argv: ["python3", "-c", REMOTE_AGY_SKILLS_PY, options.cwd], cwd: options.cwd, timeoutSeconds: options.timeoutSeconds, // STOPGAP(#1706)
     });
   } catch (err: unknown) {
     return mapRemoteExecThrow(err, options.machineCode, options.logger);

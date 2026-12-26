@@ -90,11 +90,14 @@ export const REMOTE_READ_PY = [
   "   sys.stdout.buffer.write(b);rem-=len(b)",
 ].join("\n");
 
-export const REMOTE_SHELL_DRIVER = `
-if command -v python3 >/dev/null 2>&1; then
-  exec python3 -c "$1" "$2" "$3" "$4" "$5"
-fi
-p="$2"; mode="$3"; off="$4"; maxb="$5"
+export const REMOTE_SHELL_DRIVER =
+  [
+    "",
+    "if command -v python3 >/dev/null 2>&1; then", // STOPGAP(#1706)
+    '  exec python3 -c "$1" "$2" "$3" "$4" "$5"', // STOPGAP(#1706)
+    "fi",
+    "",
+  ].join("\n") + `p="$2"; mode="$3"; off="$4"; maxb="$5"
 if [ "$mode" = "safe_read" ]; then
   if [ -L "$p" ] || [ ! -f "$p" ]; then printf 'MISSING\\n'; exit 0; fi
   rr=$(cd -P -- "$off" 2>/dev/null && pwd -P) || { printf 'MISSING\\n'; exit 0; }

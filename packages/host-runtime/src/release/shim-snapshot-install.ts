@@ -78,7 +78,7 @@ async function resolveRealSystemBinary(
   pathText?: string,
 ): Promise<string> {
   const normalizedSkip = resolve(skipDir);
-  const dirs = ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", ...(pathText ?? "").split(":")];
+  const dirs = ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", ...(pathText ?? "").split(":")]; // STOPGAP(#1705)
   for (const rawDir of dirs) {
     const trimmed = rawDir.trim();
     if (trimmed.length === 0 || resolve(trimmed) === normalizedSkip) continue;
@@ -89,7 +89,7 @@ async function resolveRealSystemBinary(
 }
 
 function resolveBashBinary(pathText?: string): string {
-  for (const candidate of ["/bin/bash", "/usr/bin/bash", "/opt/homebrew/bin/bash", "/usr/local/bin/bash"]) {
+  for (const candidate of ["/bin/bash", "/usr/bin/bash", "/opt/homebrew/bin/bash", "/usr/local/bin/bash"]) { // STOPGAP(#1705)
     if (existsSync(candidate)) return candidate;
   }
   for (const dir of (pathText ?? "").split(":")) {

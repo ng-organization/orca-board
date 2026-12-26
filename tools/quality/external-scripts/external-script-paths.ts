@@ -1,5 +1,9 @@
 import { posix } from "node:path";
 import {
+  CLAUDE_STATUSLINE_WRAPPER_BIN_NAME,
+  GH_SHIM_BIN_NAME,
+  GIT_SHIM_BIN_NAME,
+  LAUNCHER_BIN_NAME,
   resolveShimsInstallDir,
   resolveXdgCacheHome,
   resolveXdgConfigHome,
@@ -22,10 +26,18 @@ export interface ExternalPathHit {
 const HOME_STAND_IN = "/~";
 const STAND_IN_OPTIONS = { env: { HOME: HOME_STAND_IN } } as const;
 
+/** 产品自己装进 ~/.local/bin/ 的命令名，精确匹配放行。 */
+export const ALLOWED_LOCAL_BIN_NAMES: ReadonlySet<string> = new Set([
+  LAUNCHER_BIN_NAME,
+  GIT_SHIM_BIN_NAME,
+  GH_SHIM_BIN_NAME,
+  CLAUDE_STATUSLINE_WRAPPER_BIN_NAME,
+]);
+
 /** 放行名单：产品自己装的东西。以 / 结尾的放行整个目录，否则只放行这一个文件。 */
 const ALLOWED_LOCATIONS: readonly string[] = [
   `${resolveShimsInstallDir(STAND_IN_OPTIONS)}/`,
-  `${HOME_STAND_IN}/.local/bin/orca`,
+  ...[...ALLOWED_LOCAL_BIN_NAMES].map((name) => `${HOME_STAND_IN}/.local/bin/${name}`),
 ];
 
 const XDG_BASES: ReadonlyMap<string, string> = new Map([

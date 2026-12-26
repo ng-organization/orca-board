@@ -1,5 +1,6 @@
 import ts from "typescript";
 import {
+  RULES_DEFINITION_FILE,
   SOURCE_PREFILTER_RE,
   createBarePython3Hit,
   deduplicateHits,
@@ -139,7 +140,8 @@ export function scanSourceCodeForHardcodedLocations(
   content: string,
 ): readonly HardcodedLocationHit[] {
   if (!SOURCE_PREFILTER_RE.test(content)) return [];
-  const allowDefaultDirs = isPathsModuleFile(file);
+  // 规则定义文件本身必须写出默认目录前缀表，仍照常检查其中的个人主目录与裸调 python3。
+  const allowDefaultDirs = isPathsModuleFile(file) || file === RULES_DEFINITION_FILE;
   const sf = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true, resolveScriptKind(file));
   const hits: HardcodedLocationHit[] = [];
 
