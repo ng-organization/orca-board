@@ -61,6 +61,8 @@ for (const locale of NARROW_GUARD_LOCALES) {
         await page.getByTestId("overview-open-button").filter({ visible: true }).first().tap();
         const overviewName = locale === "zh-CN" ? "进度总览" : "Work overview";
         await page.getByRole("region", { name: overviewName }).first().waitFor({ state: "visible", timeout: 5_000 });
+        const jumpBarName = locale === "zh-CN" ? "跳到" : "Jump to";
+        await page.getByRole("navigation", { name: jumpBarName }).first().waitFor({ state: "visible", timeout: 5_000 });
         for (const viewport of NARROW_GUARD_VIEWPORTS) {
           await page.setViewportSize(viewport);
           const overview = await measureNarrowPageViolations(page);
