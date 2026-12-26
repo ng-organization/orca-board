@@ -33,15 +33,18 @@ export function parseTicketLabel(ticket: string | undefined): number | null {
   return Number.isSafeInteger(issueNumber) ? issueNumber : null;
 }
 
-/** The full report takes the place of what was known from the label; an answer given in the meantime stays. */
+/** The full report takes the place of what was known from the label; an answer or progress given in the meantime stays. */
 function fillPlaceholder(placeholder: WorkGroupInboxEntry, report: WorkGroupInboxEntry): WorkGroupInboxEntry {
-  const { answer, supersededBy } = placeholder;
+  const { answer, supersededBy, pending, unsent, check } = placeholder;
   return {
     ...report,
     recoveredFromLabel: false,
     ...(report.ask !== undefined ? { ask: { ...report.ask, since: placeholder.time } } : {}),
     ...(answer !== undefined ? { answer } : {}),
     ...(supersededBy !== undefined ? { supersededBy } : {}),
+    ...(pending !== undefined ? { pending } : {}),
+    ...(unsent !== undefined ? { unsent } : {}),
+    ...(check !== undefined ? { check } : {}),
   };
 }
 

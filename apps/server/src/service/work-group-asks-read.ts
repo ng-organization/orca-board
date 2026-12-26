@@ -31,7 +31,7 @@ export interface InboxView {
   readonly entries: readonly WorkGroupInboxEntry[];
 }
 
-interface UnreadableInboxDoc {
+export interface UnreadableInboxDoc {
   readonly groupId: InboxGroupId | null;
   readonly doc: "index" | "roster" | "inbox";
 }

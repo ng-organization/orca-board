@@ -1,36 +1,43 @@
 import {
-  DispatchInboxDocSchema,
+  DEFAULT_ORCHESTRATION_LIMITS,
   WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID,
-  WORK_GROUP_DISPATCH_INBOX_DOC_NAME,
-  WorkGroupInboxDocSchema,
-  workGroupInboxDocName,
   type ContractInputs,
   type ContractOutputs,
   type Identity,
-  type WorkGroupInboxEntry,
 } from "@orca-board/contract";
-import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
-import type { ServicePartDeps } from "./service-parts.ts";
 import { extractCallerDocGroupId, forbiddenError, type WorkGroupResult, type WorkGroupServiceError } from "./work-group-access.ts";
 import {
-  findLiaison, findRecipient, identifyAnswerer, projectOfAsk,
-  type AnswerCaller, type AnswerRecipient, type AskInInbox, type TerminalsNow,
-} from "./work-group-answer-target.ts";
+  composeCheckMessage, deliverDuePending, describeAnswerError, latestAskVersion,
+  readTerminalsNow, resolveAnswerTarget, sendThenRecord, unavailableError,
+  type AnswerDeliveryDeps, type OpenAsk,
+} from "./work-group-answer-deliver.ts";
+import { clearPending, writeCheck, writeNotFound, writePending, type InboxPending } from "./work-group-answer-store.ts";
+import { identifyAnswerer, projectOfAsk, type AnswerCaller, type AskInInbox, type TerminalsNow } from "./work-group-answer-target.ts";
+import { createPendingTimerScheduler } from "./work-group-answer-undo.ts";
 import { runInAskLane } from "./work-group-ask-lane.ts";
+import { describeAsk, isReportedByLead } from "./work-group-asks.ts";
 import { readAllInboxes, readInbox, type InboxGroupId, type InboxView } from "./work-group-asks-read.ts";
-import { casUpdateDoc } from "./work-group-doc-cas.ts";
 import { pushInboxChanged } from "./work-group-inbox-changes.ts";
-import { buildMachineLookupFromViews, resolveTerminalRef } from "./work-group-terminal-address.ts";
 
 const PROCEDURE = "workGroups.answer";
+const UNDO_PROCEDURE = "workGroups.undoAnswer";
+const CHECK_PROCEDURE = "workGroups.checkAnswer";
+const LIST_ASKS_PROCEDURE = "workGroups.listAsks";
 
-export type AnswerServiceDeps = Pick<ServicePartDeps, "herdrClient" | "herdrDispatch" | "boardService" | "store" | "eventBus" | "logger" | "now">;
+type UndoConfigSource = () =>
+  | { readonly limits: { readonly answerUndoSeconds: number } }
+  | Promise<{ readonly limits: { readonly answerUndoSeconds: number } }>;
+
+export type AnswerServiceDeps = AnswerDeliveryDeps & { readonly getOrchestration?: UndoConfigSource };
+
 type AnswerInput = ContractInputs["workGroups"]["answer"];
 type AnswerOutput = ContractOutputs["workGroups"]["answer"];
-type InboxAnswer = NonNullable<WorkGroupInboxEntry["answer"]>;
-type FoundRecipient = Extract<AnswerRecipient, { readonly status: "found" }>;
+type UndoAnswerInput = ContractInputs["workGroups"]["undoAnswer"];
+type UndoAnswerOutput = ContractOutputs["workGroups"]["undoAnswer"];
+type CheckAnswerInput = ContractInputs["workGroups"]["checkAnswer"];
+type CheckAnswerOutput = ContractOutputs["workGroups"]["checkAnswer"];
+type ListAsksOutput = ContractOutputs["workGroups"]["listAsks"];
 
-/** An answer that was let in and not sent yet. `deliverAnswer` checks everything again, because time may have passed. */
 interface AcceptedAnswer {
   readonly caller: AnswerCaller;
   readonly input: AnswerInput;
@@ -38,74 +45,44 @@ interface AcceptedAnswer {
 }
 
 export interface WorkGroupAnswerService {
-  /** Decides whether this answer may be given and could be delivered. Sends and writes nothing. */
   acceptAnswer(identity: Identity, input: AnswerInput, boundAgentId?: string | null): Promise<WorkGroupResult<AcceptedAnswer>>;
-  /** Sends it, then records it. A delay for taking an answer back would go before this call. */
   deliverAnswer(accepted: AcceptedAnswer): Promise<WorkGroupResult<AnswerOutput>>;
   answer(identity: Identity, input: AnswerInput, boundAgentId?: string | null): Promise<WorkGroupResult<AnswerOutput>>;
+  undoAnswer(identity: Identity, input: UndoAnswerInput): Promise<WorkGroupResult<UndoAnswerOutput>>;
+  checkAnswer(identity: Identity, input: CheckAnswerInput): Promise<WorkGroupResult<CheckAnswerOutput>>;
+  listAsks(identity: Identity): Promise<WorkGroupResult<ListAsksOutput>>;
+  start(): Promise<void>;
+  close(): void;
 }
 
-interface OpenAsk extends AskInInbox {
-  readonly now: TerminalsNow;
-  readonly by: InboxAnswer["by"];
-  /** `null` when the answer is only recorded. */
-  readonly recipient: FoundRecipient | null;
-}
-
-type Judged =
-  | { readonly status: "open"; readonly ask: OpenAsk }
-  | { readonly status: "settled"; readonly output: AnswerOutput };
-
-function unavailable(message: string): WorkGroupServiceError {
-  return { ok: false, code: "BACKEND_UNAVAILABLE", message };
-}
-
-function invalid(field: string, message: string): WorkGroupServiceError {
-  return { ok: false, code: "INVALID_INPUT", field, message };
-}
-
-/** Error messages may quote what was being sent or written, so only the kind of error goes into the log. */
-function describeError(err: unknown): { readonly errorName: string; readonly errorKind: string | null } {
-  return { errorName: err instanceof Error ? err.name : typeof err, errorKind: extractHerdrRpcErrorKind(err) ?? null };
-}
-
-async function readTerminalsNow(deps: AnswerServiceDeps): Promise<TerminalsNow> {
-  const listed = await deps.herdrClient.listTerminals(true);
-  const machineCtx = buildMachineLookupFromViews({
-    boardService: deps.boardService, store: deps.store, machines: listed.machines, nowIso: deps.now().toISOString(),
-  });
-  return { terminals: listed.terminals, machineCtx };
-}
+const invalid = (field: string, message: string): WorkGroupServiceError => ({ ok: false, code: "INVALID_INPUT", field, message });
+const notFoundErr = (entryId: string): WorkGroupServiceError => invalid("entryId", `No inbox entry "${entryId}".`);
 
 function pickEntry(inbox: InboxView, entryId: string): AskInInbox[] {
   const entry = inbox.entries.find((item) => item.id === entryId);
   return entry === undefined ? [] : [{ inbox, entry }];
 }
 
-const notFound = (entryId: string): WorkGroupServiceError => invalid("entryId", `No inbox entry "${entryId}".`);
-
 async function findInGroup(deps: AnswerServiceDeps, groupId: InboxGroupId, entryId: string): Promise<WorkGroupResult<AskInInbox>> {
   const read = await readInbox(deps, groupId);
   if (read.status === "no_group") return invalid("groupId", `Work group "${groupId}" does not exist.`);
-  if (read.status === "unreadable") return unavailable(`The ${read.missing.doc} of ${groupId} could not be read.`);
+  if (read.status === "unreadable") return unavailableError(`The ${read.missing.doc} of ${groupId} could not be read.`);
   const [ask] = pickEntry(read.inbox, entryId);
-  return ask === undefined ? notFound(entryId) : { ok: true, output: ask };
+  return ask === undefined ? notFoundErr(entryId) : { ok: true, output: ask };
 }
 
 async function findAnywhere(deps: AnswerServiceDeps, now: TerminalsNow, caller: AnswerCaller, entryId: string): Promise<WorkGroupResult<AskInInbox>> {
   const { inboxes, unreadable } = await readAllInboxes(deps);
   const all = inboxes.flatMap((inbox) => pickEntry(inbox, entryId));
-  // `received` lets the most callers through; the exact check comes once the entry is known.
   const [ask, ...others] = all.filter((item) => identifyAnswerer(now, caller, item, true) !== null);
   if (ask === undefined) {
     if (all.length > 0) return forbiddenError(caller.identity, PROCEDURE);
-    return unreadable.length > 0 ? unavailable("Some inboxes could not be read, so the entry may still exist. Name its group with groupId.") : notFound(entryId);
+    return unreadable.length > 0 ? unavailableError("Some inboxes could not be read, so the entry may still exist. Name its group with groupId.") : notFoundErr(entryId);
   }
   if (others.length === 0) return { ok: true, output: ask };
   return invalid("groupId", `Entry "${entryId}" is in several inboxes; name one with groupId: ${[ask, ...others].map(({ inbox }) => inbox.groupId).join(", ")}.`);
 }
 
-/** A group role is held to its own group, whether it names one or not. */
 function findAsk(deps: AnswerServiceDeps, now: TerminalsNow, caller: AnswerCaller, input: AnswerInput): Promise<WorkGroupResult<AskInInbox>> {
   const ownGroupId = extractCallerDocGroupId(caller.identity);
   const groupId = input.groupId ?? ownGroupId ?? undefined;
@@ -113,131 +90,47 @@ function findAsk(deps: AnswerServiceDeps, now: TerminalsNow, caller: AnswerCalle
   return groupId === undefined ? findAnywhere(deps, now, caller, input.entryId) : findInGroup(deps, groupId, input.entryId);
 }
 
-function latestVersion({ inbox, entry }: AskInInbox): WorkGroupInboxEntry {
-  const seen = new Set<string>();
-  let latest = entry;
-  while (latest.supersededBy !== undefined && !seen.has(latest.id)) {
-    seen.add(latest.id);
-    const next = inbox.entries.find((item) => item.id === latest.supersededBy);
-    if (next === undefined) break;
-    latest = next;
-  }
-  return latest;
-}
-
 function settledOutput(ask: AskInInbox, version: number | undefined): AnswerOutput | null {
-  if (ask.entry.supersededBy !== undefined) return { status: "superseded", entry: latestVersion(ask) };
+  if (ask.entry.supersededBy !== undefined) return { status: "superseded", entry: latestAskVersion(ask) };
   if (ask.entry.answer !== undefined) return { status: "already_answered", entry: ask.entry };
   return version !== undefined && version !== (ask.entry.ask?.version ?? 1) ? { status: "superseded", entry: ask.entry } : null;
 }
 
-/** Everything that decides whether an answer may be given, from the documents and terminals as they are now. */
+function checkAnswerFlags(identity: Identity, input: AnswerInput): WorkGroupServiceError | null {
+  const undoable = input.undoable === true;
+  const received = input.received === true;
+  const notFound = input.notFound === true;
+  const toLiaison = input.toLiaison === true;
+  if (undoable && received) return invalid("undoable", "undoable and received cannot be used together.");
+  if (undoable && notFound) return invalid("undoable", "undoable and notFound cannot be used together.");
+  if (notFound && received) return invalid("notFound", "notFound and received cannot be used together.");
+  if (notFound && toLiaison) return invalid("notFound", "notFound and toLiaison cannot be used together.");
+  if (identity.kind !== "owner" && (undoable || toLiaison)) return forbiddenError(identity, PROCEDURE);
+  return null;
+}
+
+type Judged = { readonly status: "open"; readonly ask: OpenAsk } | { readonly status: "settled"; readonly output: AnswerOutput };
+
 async function judge(deps: AnswerServiceDeps, caller: AnswerCaller, input: AnswerInput): Promise<WorkGroupResult<Judged & { readonly groupId: InboxGroupId }>> {
+  const flagError = checkAnswerFlags(caller.identity, input);
+  if (flagError !== null) return flagError;
+  const received = input.received === true;
+  const notFound = input.notFound === true;
+  const toLiaison = input.toLiaison === true;
   const now = await readTerminalsNow(deps);
   const found = await findAsk(deps, now, caller, input);
   if (!found.ok) return found;
   const ask = found.output;
-  const { groupId } = ask.inbox;
-  const received = input.received === true;
-  const by = identifyAnswerer(now, caller, ask, received);
+  const by = identifyAnswerer(now, caller, ask, received || notFound);
   if (by === null) return forbiddenError(caller.identity, PROCEDURE);
-  if (ask.entry.kind !== "decide") {
-    return invalid("entryId", `Entry "${input.entryId}" is a ${ask.entry.kind} report and does not wait for an answer; send a normal message instead.`);
-  }
-  const output = settledOutput(ask, input.version);
-  if (output !== null) return { ok: true, output: { status: "settled", output, groupId } };
-  if (received) return { ok: true, output: { status: "open", ask: { ...ask, now, by, recipient: null }, groupId } };
-  const recipient = findRecipient(now, ask);
-  if (recipient.status === "machine_offline") return unavailable("The machine of the AI that asked cannot be reached. The entry still counts as unanswered.");
-  if (recipient.status === "nobody") return unavailable("The AI that asked has closed and no lead or liaison is left to pass the answer on. The entry still counts as unanswered.");
-  return { ok: true, output: { status: "open", ask: { ...ask, now, by, recipient }, groupId } };
-}
-
-function describeQuestion({ inbox, entry }: AskInInbox, answer: string): string {
-  return [`[orca:answer] [${inbox.groupId}] ${entry.id}`, `Question: ${entry.ask?.question ?? entry.summary}`, `Answer: ${answer}`].join("\n");
-}
-
-function composeAnswer(ask: OpenAsk, recipient: FoundRecipient, text: string): string {
-  const message = describeQuestion(ask, text);
-  if (!recipient.askerClosed) return message;
-  const asker = resolveTerminalRef(ask.entry.from, ask.now.machineCtx).terminalId;
-  return `${message}\nThe AI that asked this (${asker}) has closed, so the answer comes to you instead. Please take it from here.`;
-}
-
-/** Marks the entry. Retries only repeat the write; `null` when the entry is gone. */
-function recordAnswer(deps: AnswerServiceDeps, groupId: InboxGroupId, entryId: string, answer: InboxAnswer): Promise<WorkGroupInboxEntry | null> {
-  const { herdrClient, herdrDispatch } = deps;
-  const mark = <Doc extends { readonly entries: readonly WorkGroupInboxEntry[] }>(current: Doc | null, withEntries: (doc: Doc, entries: WorkGroupInboxEntry[]) => Doc) => {
-    const entry = current?.entries.find((item) => item.id === entryId);
-    if (current === null || entry === undefined) return { nextDoc: current, shouldWrite: false, result: null };
-    const answered: WorkGroupInboxEntry = { ...entry, answer };
-    return { nextDoc: withEntries(current, current.entries.map((item) => (item === entry ? answered : item))), shouldWrite: true, result: answered };
-  };
-  if (groupId === WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID) {
-    return casUpdateDoc({
-      herdrClient, herdrDispatch, docName: WORK_GROUP_DISPATCH_INBOX_DOC_NAME, parseDoc: (raw) => DispatchInboxDocSchema.parse(raw),
-      mutate: (current) => mark(current, (doc, entries) => ({ ...doc, entries })),
-    });
-  }
-  return casUpdateDoc({
-    herdrClient, herdrDispatch, docName: workGroupInboxDocName(groupId), parseDoc: (raw) => WorkGroupInboxDocSchema.parse(raw),
-    mutate: (current) => mark(current, (doc, entries) => ({ ...doc, entries })),
-  });
-}
-
-/** The owner's answers are copied to the liaison, who would otherwise not know. Failing to do so changes nothing else. */
-async function copyToLiaison(deps: AnswerServiceDeps, ask: OpenAsk, text: string): Promise<void> {
-  if (ask.by.kind !== "owner" || ask.recipient === null) return;
-  const liaison = findLiaison(ask.now, projectOfAsk(ask));
-  if (liaison === null || liaison.address === ask.recipient.address) return;
-  try {
-    await deps.herdrDispatch.sendToTerminal({
-      terminal: liaison.address,
-      text: `${describeQuestion(ask, text)}\nFor your information: the owner answered this and ${ask.recipient.terminalId} has received it.`,
-    });
-  } catch (err: unknown) {
-    deps.logger.warn("work_group_answer_copy_failed", { groupId: ask.inbox.groupId, terminal: liaison.address, ...describeError(err) });
-  }
-}
-
-/** First sent, then recorded: dying in between means the answer is given twice, never that it is lost. */
-async function sendThenRecord(deps: AnswerServiceDeps, ask: OpenAsk, input: AnswerInput): Promise<WorkGroupResult<AnswerOutput>> {
-  const { inbox: { groupId }, entry, recipient } = ask;
-  if (recipient !== null) {
-    try {
-      await deps.herdrDispatch.sendToTerminal({ terminal: recipient.address, text: composeAnswer(ask, recipient, input.text) });
-    } catch (err: unknown) {
-      deps.logger.warn("work_group_answer_send_failed", { groupId, entryId: entry.id, terminal: recipient.address, ...describeError(err) });
-      return unavailable(`The answer could not be delivered to ${recipient.terminalId}. The entry still counts as unanswered.`);
-    }
-  }
-  const notRecorded = unavailable(recipient === null
-    ? "The answer could not be recorded. The entry still counts as unanswered."
-    : `The answer reached ${recipient.terminalId} but could not be recorded, so the entry still counts as unanswered. Answering again sends it a second time.`);
-  try {
-    const answered = await recordAnswer(deps, groupId, entry.id, {
-      at: deps.now().toISOString(), by: ask.by, text: input.text,
-      ...(recipient === null ? { via: "received", deliveredTo: null } : { via: "sent", deliveredTo: recipient.terminalId }),
-    });
-    return answered === null ? notRecorded : { ok: true, output: { status: "answered", entry: answered } };
-  } catch (err: unknown) {
-    deps.logger.warn("work_group_answer_record_failed", { groupId, entryId: entry.id, ...describeError(err) });
-    return notRecorded;
-  }
-}
-
-async function deliver(deps: AnswerServiceDeps, { caller, input, groupId }: AcceptedAnswer): Promise<WorkGroupResult<AnswerOutput>> {
-  const done = await runInAskLane(deps.herdrClient, groupId, input.entryId, async () => {
-    const judged = await judge(deps, caller, { ...input, groupId });
-    if (!judged.ok) return { result: judged, ask: null };
-    if (judged.output.status === "settled") return { result: { ok: true, output: judged.output.output } as const, ask: null };
-    return { result: await sendThenRecord(deps, judged.output.ask, input), ask: judged.output.ask };
-  });
-  if (done.ask !== null && done.result.ok) {
-    pushInboxChanged(deps, { projectId: projectOfAsk(done.ask), groupId });
-    await copyToLiaison(deps, done.ask, input.text);
-  }
-  return done.result;
+  if (ask.entry.kind !== "decide") return invalid("entryId", `Entry "${input.entryId}" is a ${ask.entry.kind} report and does not wait for an answer.`);
+  const settled = settledOutput(ask, input.version);
+  if (settled !== null) return { ok: true, output: { status: "settled", output: settled, groupId: ask.inbox.groupId } };
+  if (received || notFound) return { ok: true, output: { status: "open", ask: { ...ask, now, by, recipient: null }, groupId: ask.inbox.groupId } };
+  const target = resolveAnswerTarget(now, ask, toLiaison);
+  if (target.status === "machine_offline") return unavailableError("The machine of the AI that asked cannot be reached. The entry still counts as unanswered.");
+  if (target.status === "nobody") return unavailableError(toLiaison ? "No live liaison is available for this project." : "The AI that asked has closed and no lead or liaison is left to pass the answer on. The entry still counts as unanswered.");
+  return { ok: true, output: { status: "open", ask: { ...ask, now, by, recipient: target.recipient }, groupId: ask.inbox.groupId } };
 }
 
 export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroupAnswerService {
@@ -245,22 +138,129 @@ export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroup
     try {
       return await step();
     } catch (err: unknown) {
-      deps.logger.warn("work_group_answer_failed", describeError(err));
-      return unavailable("The work group documents or terminals could not be read. Nothing was sent or recorded.");
+      deps.logger.warn("work_group_answer_failed", describeAnswerError(err));
+      return unavailableError("The work group documents or terminals could not be read. Nothing was sent or recorded.");
     }
   };
+  const recover = async (): Promise<void> => {
+    try {
+      const { inboxes, unreadable } = await readAllInboxes(deps);
+      for (const inbox of inboxes) {
+        for (const entry of inbox.entries) {
+          if (entry.pending !== undefined) scheduler.schedule(inbox.groupId, entry.id, entry.pending.sendAt);
+        }
+      }
+      if (unreadable.length > 0) scheduler.scheduleRecoveryRetry();
+    } catch (err: unknown) {
+      deps.logger.warn("work_group_answer_recover_failed", describeAnswerError(err));
+      scheduler.scheduleRecoveryRetry();
+    }
+  };
+  const scheduler = createPendingTimerScheduler({
+    now: deps.now,
+    onDue: (groupId, entryId) => deliverDuePending(deps, groupId, entryId, () => scheduler.scheduleRetry(groupId, entryId)),
+    onRecover: recover,
+  });
+
   const acceptAnswer: WorkGroupAnswerService["acceptAnswer"] = (identity, input, boundAgentId = null) => guard(async () => {
     const caller: AnswerCaller = { identity, agentId: boundAgentId };
     const judged = await judge(deps, caller, input);
     return judged.ok ? { ok: true, output: { caller, input, groupId: judged.output.groupId } } : judged;
   });
-  const deliverAnswer: WorkGroupAnswerService["deliverAnswer"] = (accepted) => guard(() => deliver(deps, accepted));
+
+  const deliverAnswer: WorkGroupAnswerService["deliverAnswer"] = (accepted) => guard(async () => {
+    const { caller, input, groupId } = accepted;
+    return runInAskLane(deps.herdrClient, groupId, input.entryId, async (): Promise<WorkGroupResult<AnswerOutput>> => {
+      const judged = await judge(deps, caller, { ...input, groupId });
+      if (!judged.ok) return judged;
+      if (judged.output.status === "settled") return { ok: true, output: judged.output.output };
+      const open = judged.output.ask;
+      if (input.notFound === true) {
+        if (open.entry.check === undefined) return invalid("notFound", "No check was requested for this entry.");
+        const updated = await writeNotFound(deps, groupId, open.entry.id, deps.now().toISOString(), input.text);
+        if (updated === null) return notFoundErr(open.entry.id);
+        pushInboxChanged(deps, { projectId: projectOfAsk(open), groupId });
+        return { ok: true, output: { status: "not_found", entry: updated } };
+      }
+      if (input.undoable === true) {
+        if (open.entry.pending !== undefined) return { ok: true, output: { status: "pending", entry: open.entry } };
+        const undoSeconds = (await deps.getOrchestration?.())?.limits.answerUndoSeconds ?? DEFAULT_ORCHESTRATION_LIMITS.answerUndoSeconds;
+        const acceptedAtMs = deps.now().getTime();
+        const pending: InboxPending = {
+          text: input.text, by: open.by, version: open.entry.ask?.version ?? 1,
+          acceptedAt: new Date(acceptedAtMs).toISOString(), sendAt: new Date(acceptedAtMs + undoSeconds * 1000).toISOString(), toLiaison: input.toLiaison === true,
+        };
+        const updated = await writePending(deps, groupId, open.entry.id, pending);
+        if (updated === null) return notFoundErr(open.entry.id);
+        scheduler.schedule(groupId, open.entry.id, pending.sendAt);
+        pushInboxChanged(deps, { projectId: projectOfAsk(open), groupId });
+        return { ok: true, output: { status: "pending", entry: updated } };
+      }
+      scheduler.cancel(groupId, open.entry.id);
+      const sent = await sendThenRecord(deps, open, input.text);
+      if (sent.ok) pushInboxChanged(deps, { projectId: projectOfAsk(open), groupId });
+      return sent;
+    });
+  });
+
+  const undoAnswer: WorkGroupAnswerService["undoAnswer"] = (identity, input) => guard(async () => {
+    if (identity.kind !== "owner") return forbiddenError(identity, UNDO_PROCEDURE);
+    return runInAskLane(deps.herdrClient, input.groupId, input.entryId, async (): Promise<WorkGroupResult<UndoAnswerOutput>> => {
+      const found = await findInGroup(deps, input.groupId, input.entryId);
+      if (!found.ok) return found;
+      const ask = found.output;
+      if (ask.entry.answer !== undefined) return { ok: true, output: { status: "already_answered", entry: ask.entry } };
+      if (ask.entry.pending === undefined) return { ok: true, output: { status: "nothing_pending", entry: ask.entry } };
+      const updated = await clearPending(deps, input.groupId, input.entryId);
+      scheduler.cancel(input.groupId, input.entryId);
+      if (updated === null) return notFoundErr(input.entryId);
+      pushInboxChanged(deps, { projectId: projectOfAsk(ask), groupId: input.groupId });
+      return { ok: true, output: { status: "undone", entry: updated } };
+    });
+  });
+
+  const checkAnswer: WorkGroupAnswerService["checkAnswer"] = (identity, input) => guard(async () => {
+    if (identity.kind !== "owner") return forbiddenError(identity, CHECK_PROCEDURE);
+    return runInAskLane(deps.herdrClient, input.groupId, input.entryId, async (): Promise<WorkGroupResult<CheckAnswerOutput>> => {
+      const [now, found] = await Promise.all([readTerminalsNow(deps), findInGroup(deps, input.groupId, input.entryId)]);
+      if (!found.ok) return found;
+      const ask = found.output;
+      if (ask.entry.supersededBy !== undefined) return { ok: true, output: { entry: latestAskVersion(ask) } };
+      if (ask.entry.answer !== undefined) return { ok: true, output: { entry: ask.entry } };
+      if (ask.entry.pending !== undefined) return invalid("entryId", "Undo the pending answer before requesting a check.");
+      const target = resolveAnswerTarget(now, ask, false);
+      if (target.status !== "found") return unavailableError("No live AI is available to check this entry.");
+      try {
+        await deps.herdrDispatch.sendToTerminal({ terminal: target.recipient.address, text: composeCheckMessage(ask) });
+      } catch (err: unknown) {
+        deps.logger.warn("work_group_answer_check_failed", { groupId: input.groupId, entryId: input.entryId, ...describeAnswerError(err) });
+        return unavailableError("Could not send the check request.");
+      }
+      const updated = await writeCheck(deps, input.groupId, input.entryId, { askedAt: deps.now().toISOString(), notFoundAt: null, notFoundText: null });
+      if (updated === null) return notFoundErr(input.entryId);
+      pushInboxChanged(deps, { projectId: projectOfAsk(ask), groupId: input.groupId });
+      return { ok: true, output: { entry: updated } };
+    });
+  });
+
+  const listAsks: WorkGroupAnswerService["listAsks"] = (identity) => guard(async () => {
+    if (identity.kind !== "owner") return forbiddenError(identity, LIST_ASKS_PROCEDURE);
+    const { inboxes, unreadable } = await readAllInboxes(deps);
+    const items = inboxes.flatMap((inbox) => inbox.entries
+      .filter((entry) => (isReportedByLead(entry) || inbox.groupId === WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID) && describeAsk(entry, inbox.roster) === "waiting")
+      .map((entry) => ({ groupId: inbox.groupId, projectId: projectOfAsk({ inbox, entry }), entry })))
+      .toSorted((left, right) => Date.parse(left.entry.ask?.since ?? left.entry.time) - Date.parse(right.entry.ask?.since ?? right.entry.time));
+    return { ok: true, output: { now: deps.now().toISOString(), items, unreadable: [...unreadable] } };
+  });
+
   return {
-    acceptAnswer,
-    deliverAnswer,
+    acceptAnswer, deliverAnswer,
     async answer(identity, input, boundAgentId) {
       const accepted = await acceptAnswer(identity, input, boundAgentId);
       return accepted.ok ? deliverAnswer(accepted.output) : accepted;
     },
+    undoAnswer, checkAnswer, listAsks,
+    start: recover,
+    close: () => scheduler.close(),
   };
 }

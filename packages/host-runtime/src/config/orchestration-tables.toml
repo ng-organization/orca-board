@@ -306,3 +306,5 @@ claim_max_files = 60
 # A computer counts as busy above this load per CPU core, or below this percentage of available memory.
 machine_max_load_per_core = 1.5
 machine_min_available_mem_pct = 15
+# How many seconds a board answer waits before being sent, so it can be undone.
+answer_undo_seconds = 10
