@@ -3,7 +3,7 @@ export interface PlainTextSegment {
   readonly value: string;
 }
 
-export interface PlainTextUrlSegment {
+interface PlainTextUrlSegment {
   readonly kind: "text" | "http" | "www";
   readonly value: string;
 }
@@ -207,7 +207,7 @@ function resolveMatchedUrl(
 }
 
 /** Splits plain text into literal text and validated http/https (and optionally www) URL segments. */
-export function splitPlainTextUrls(
+function splitPlainTextUrls(
   text: string,
   options: { readonly allowWww: boolean; readonly wrapOffsets?: readonly number[] | undefined },
 ): readonly PlainTextUrlSegment[] {
