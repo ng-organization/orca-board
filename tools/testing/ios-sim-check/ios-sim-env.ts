@@ -73,10 +73,6 @@ function resolveDefaultOutDir(env: Readonly<Record<string, string | undefined>>,
   return join(resolveXdgCacheHome({ env }), REPORTS_CACHE_SUBDIR, ts);
 }
 
-/**
- * Resolves the canonical path using `realpathSync.native` so case-insensitive
- * filesystems (macOS APFS) cannot bypass containment checks by changing casing.
- */
 function realpathNativeNearest(targetPath: string): string {
   let current = resolve(targetPath);
   const suffixParts: string[] = [];

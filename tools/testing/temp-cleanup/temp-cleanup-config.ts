@@ -129,11 +129,6 @@ function resolveAbsoluteDirEnv(
   return resolve(trimmed);
 }
 
-/**
- * 隔离运行里沿用外层已经定好的编译缓存目录：嵌套子 vitest 的环境是用例从零拼的，按它的 XDG_CACHE_HOME 重算
- * 会落进用例最后要删的目录（#1729）。只在隔离运行里沿用：启动时会按大小上限清这个目录，开发者自己
- * shell 里设的缓存目录不能拿来清。
- */
 function resolveFallbackCompileCacheDir(
   env: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform | undefined,

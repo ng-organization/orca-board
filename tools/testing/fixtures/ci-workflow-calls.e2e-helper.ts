@@ -1,5 +1,3 @@
-// #617 验收测试用：把替身记下的 pnpm / node 调用按 package.json scripts 展开（pnpm run a 里再 pnpm run b 也算），
-// 认出其中的 vitest 运行与分片参数，并用仓库自己的 vitest（vitest list --filesOnly）算出每次运行实际会跑哪些测试文件。
 import { spawnSync } from "node:child_process";
 import { globSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -40,9 +38,7 @@ interface ScriptCall {
 }
 
 interface ExpandedCall {
-  /** 途经的 package.json 脚本（pnpm run <name> 及其参数），外层在前。 */
   readonly scripts: readonly ScriptCall[];
-  /** 展开到底后真正执行的命令。 */
   readonly leaves: readonly (readonly string[])[];
 }
 
@@ -64,7 +60,6 @@ function pnpmScript(call: readonly string[]): ScriptCall | null {
   return PNPM_BUILTINS.has(word) || !(word in packageScripts()) ? null : { name: word, args: call.slice(head + 1) };
 }
 
-/** pnpm run <脚本> 按 package.json 展开（&& 串起来的每段分别展开，额外参数接在最后一段后面，与 pnpm 一致）。 */
 export function expandCall(call: readonly string[], depth = 0): ExpandedCall {
   const script = call[0] === "pnpm" && depth < MAX_DEPTH ? pnpmScript(call) : null;
   const command = script === null ? undefined : packageScripts()[script.name];
@@ -75,7 +70,6 @@ export function expandCall(call: readonly string[], depth = 0): ExpandedCall {
   return { scripts: [script, ...parts.flatMap((p) => p.scripts)], leaves: parts.flatMap((p) => p.leaves) };
 }
 
-/** 是 vitest 运行（vitest run / 不带子命令）就返回 run 之后的参数，否则返回 null。 */
 export function vitestRunArgs(leaf: readonly string[]): readonly string[] | null {
   const at = leaf.findIndex((token) => VITEST_BIN_RE.test(token));
   if (at < 0) return null;
@@ -89,12 +83,10 @@ function optionPart(args: readonly string[]): readonly string[] {
   return end < 0 ? args : args.slice(0, end);
 }
 
-/** 会放松测试的 vitest 参数（按名字筛、重试、放宽超时、换配置等）；`--` 之后的参数 vitest 不认，不算。 */
 export function looseningFlags(args: readonly string[]): readonly string[] {
   return optionPart(args).filter((token) => LOOSENING_FLAG_RE.test(token));
 }
 
-/** --shard i/N（`--` 之后的不算，vitest 不认）。 */
 function shardOf(args: readonly string[]): { readonly index: number; readonly count: number } | null {
   const opts = optionPart(args);
   const at = opts.findIndex((token) => token === "--shard" || token.startsWith("--shard="));
@@ -106,12 +98,10 @@ function shardOf(args: readonly string[]): { readonly index: number; readonly co
 }
 
 export interface ListedFiles {
-  /** 「project 名:相对路径」 */
   readonly files: readonly string[];
   readonly error: string | null;
 }
 
-/** 用仓库自己的 vitest 列出这组参数实际会跑的测试文件（不跑测试本身）。 */
 export function vitestListFiles(args: readonly string[]): ListedFiles {
   const work = mkdtempSync(join(tmpdir(), "orca-acceptance-617-list-"));
   try {
@@ -134,7 +124,6 @@ export function vitestListFiles(args: readonly string[]): ListedFiles {
   }
 }
 
-/** 仓库里 apps/ packages/ tools/ 下全部 *.test.ts(x) 文件（不含 node_modules），相对路径。 */
 export function allTestFilesOnDisk(): readonly string[] {
   return globSync("{apps,packages,tools}/**/*.test.{ts,tsx}", {
     cwd: REPO_ROOT,
@@ -146,7 +135,6 @@ export function label(run: JobRun): string {
   return run.hasMatrix ? `job ${run.jobId}（矩阵 ${JSON.stringify(run.matrix)}）` : `job ${run.jobId}`;
 }
 
-/** 某个 job（矩阵组合）里某一步调的一条命令，及其按 package.json 展开的结果。 */
 export interface Call {
   readonly run: JobRun;
   readonly step: StepRecord;
@@ -154,7 +142,6 @@ export interface Call {
   readonly expanded: ExpandedCall;
 }
 
-/** 一个 job（矩阵组合）里各激活步骤的调用；usableOnly 时只留没 continue-on-error、退出码 0 的。 */
 export function callsOf(run: JobRun, usableOnly: boolean): readonly Call[] {
   if (!run.active || (usableOnly && run.continueOnError)) return [];
   return run.steps
@@ -167,7 +154,6 @@ export const vitestRunsOf = (c: Call): readonly (readonly string[])[] =>
   c.expanded.leaves.map(vitestRunArgs).filter((args): args is readonly string[] => args !== null);
 export const hasToken = (call: readonly string[], suffix: string): boolean => call.some((t) => t.endsWith(suffix));
 
-/** 取 --flag value 或 --flag=value 的值。 */
 export function flagValue(args: readonly string[], flag: string): string | null {
   const eq = args.find((a) => a.startsWith(`${flag}=`));
   if (eq !== undefined) return eq.slice(flag.length + 1);
@@ -184,7 +170,6 @@ function selectedProjects(args: readonly string[]): string {
   return picked.length === 0 ? "全部" : [...new Set(picked)].sort().join(",");
 }
 
-/** 同一个矩阵 job 里、选同一批 project、同一个 N 的 --shard i/N 运行：哪片在哪个组合里跑。 */
 interface ShardGroup {
   readonly count: number;
   readonly maxParallel: unknown;
@@ -196,7 +181,6 @@ function addTo(map: Map<number, Set<number>>, key: number, value: number): void 
   map.set(key, (map.get(key) ?? new Set<number>()).add(value));
 }
 
-/** 把矩阵 job 里跑到 e2e 文件的分片运行按（job、project、N）归组。 */
 export function groupE2eShards(
   calls: readonly Call[],
   listed: (args: readonly string[]) => ListedFiles,
@@ -221,7 +205,6 @@ export function groupE2eShards(
   return groups;
 }
 
-/** N ≥ 3、1..N 片都有、每个矩阵组合只跑一片、max-parallel 不少于 N。 */
 export function isParallelCompleteShardSet(g: ShardGroup): boolean {
   const indices = [...Array(g.count).keys()].map((i) => i + 1);
   const parallelOk = g.maxParallel === undefined || Number(g.maxParallel) >= g.count;

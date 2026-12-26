@@ -1,5 +1,3 @@
-// 共用夹具的三条绕路（#1838 验收打回）：真仓库规则写「没查到来历」、教的写法只藏在注释里、
-// 同目录放一个假夹具。另守一句：插件里注册的每条规则都要在扫描结果里。
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -18,7 +16,6 @@ afterEach(() => {
   fixtureDirs.clear();
 });
 
-/** 把 RuleTester 的框架钩子临时换成立即执行，好在单条 it 里看夹具放过还是抛错。 */
 function withSyncHooks(action: () => void): void {
   const previous = { describe: RuleTester.describe, it: RuleTester.it, afterAll: RuleTester.afterAll };
   RuleTester.describe = (title, callback) => {

@@ -51,10 +51,6 @@ afterAll(async () => {
   await removeReadOnlyTree(toolRoot, SANDBOX_PREFIX);
 });
 
-/**
- * 每条测试拿一份刚加载的模块和一个只属于自己的系统临时目录：
- * 「第一次建仓库」和「清理后不留东西」才不受别的测试先后影响。
- */
 beforeEach(async () => {
   sandbox = await mkdtemp(join(toolRoot, SANDBOX_PREFIX));
   tempBase = join(sandbox, "tmp");
@@ -85,7 +81,6 @@ async function expectUntouchedPair(pair: RepoPair, baseSha: string): Promise<voi
   expect(await git(pair.remoteRepo, ["for-each-ref", "--format=%(objectname)"])).toBe(baseSha);
 }
 
-/** 真 git 外面包一层：照常执行，另把会新建仓库内容的子命令各记一行。 */
 async function writeCountingGit(): Promise<{
   readonly gitPath: string;
   readonly readBuildCalls: () => Promise<readonly string[]>;

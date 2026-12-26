@@ -1,10 +1,3 @@
-// #752 验收测试（集成：起 node 子进程跑公开入口 tools/testing/ios-sim-check/ios-sim-check.ts）。
-// 只测外面看得到的行为：退出码、终端输出、--json 输出和 --out-dir 里的 JSON 报告。
-// 绝不起真实模拟器、不编 WebDriverAgent、不碰在用的看板：
-// - 判红绿和跳过的用例把 PATH 换成临时目录，里面只有 node 和一律退出 1 的假 xcrun / xcodebuild / appium / open；
-// - 「缺 Appium」那条要用本机真 Xcode，PATH 前面垫一层守卫：只放行 simctl list 和 xcodebuild -version 这类只读查询，
-//   开模拟器、编 WebDriverAgent、open 一律拒绝。
-// 标准 4 的 7 条关键路径要真模拟器才跑得出截图，审单时实跑核对；这里只测其中可自动判的「真机 / 人工截图核对项」清单。
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,7 +26,6 @@ interface QuoteMenuCheckSample {
 interface Sample { readonly zoomCheck: ZoomCheckSample; readonly quoteMenuCheck: QuoteMenuCheckSample }
 interface CliRun { readonly status: number | null; readonly stdout: string; readonly output: string; readonly elapsedMs: number }
 
-/** 工单约定的 sample.json 原样：两项都该判 pass。 */
 const GOOD_SAMPLE: Sample = {
   zoomCheck: {
     fontSizePx: 16, visualViewportScale: 1, keyboardVisible: true,
@@ -72,7 +64,6 @@ function findOnPath(name: string): string | undefined {
     .find((candidate) => existsSync(candidate));
 }
 
-/** PATH 用的临时目录：只有 node，加上「记一笔然后退出 1」的假工具（模拟没装或装坏的 Xcode / Appium）。 */
 function makeIsolatedBin(failingTools: readonly string[], log: string): string {
   const dir = makeTempDir("bin");
   symlinkSync(process.execPath, join(dir, "node"));
@@ -82,7 +73,6 @@ function makeIsolatedBin(failingTools: readonly string[], log: string): string {
   return dir;
 }
 
-/** 垫在真 PATH 前面的守卫：本机真 Xcode 照常回答只读查询，但开模拟器、编 WebDriverAgent、open 一律拒绝。 */
 function makeGuardBin(): string {
   const dir = makeTempDir("guard");
   const refuse = (tool: string): string => `echo "${tool} $*: refused by #752 acceptance test guard" >&2; exit 1`;
@@ -140,7 +130,6 @@ function parseJsonOrNull(text: string): unknown {
   }
 }
 
-/** --json 的 stdout 和 --out-dir 里的每个 .json 文件，凡是能解析的都算报告。 */
 function collectReports(stdout: string, outDir: string): unknown[] {
   const texts = [stdout.trim(), ...listFiles(outDir).filter((name) => name.endsWith(".json")).map((name) => readFileSync(join(outDir, name), "utf8"))];
   return texts.map(parseJsonOrNull).filter((value) => value !== null);
@@ -152,7 +141,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 interface LabeledNode { readonly label: string; readonly node: Record<string, unknown> }
 
-/** 把报告里所有对象摊平，每个对象的标签 = 它所在的键名 + 它自己的 id / name / key / check / title / label。 */
 function flatten(value: unknown, parentKey: string, out: LabeledNode[]): LabeledNode[] {
   if (Array.isArray(value)) {
     for (const item of value) flatten(item, parentKey, out);
@@ -165,7 +153,6 @@ function flatten(value: unknown, parentKey: string, out: LabeledNode[]): Labeled
   return out;
 }
 
-/** 标签对得上的检查项给出的 pass / fail（核对项的 manual、跳过的 skipped 不算判红绿）。 */
 function verdicts(reports: readonly unknown[], pattern: RegExp): string[] {
   const nodes = reports.flatMap((report) => flatten(report, "", []));
   const statuses = nodes.filter((n) => pattern.test(n.label)).map((n) => n.node["status"]);
@@ -205,7 +192,6 @@ const HONEST_SKIP = {
   reportStatus: "skipped", reportReasonGiven: true, reportHasNoPassStatus: true,
 };
 
-/** 没有 Xcode 时原因该说 Xcode / xcodebuild / 模拟器；不在 macOS 上可以说平台不对。 */
 const NO_XCODE_REASON = /xcode|simctl|simulator|模拟器|mac|darwin/iu;
 
 function hostHasXcodeAndIosSimulator(): boolean {

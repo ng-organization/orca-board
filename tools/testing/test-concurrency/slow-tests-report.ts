@@ -1,4 +1,3 @@
-// 把认出的用时分快慢机器、挑出贴线的、写成给人看的文字（#1679）。纯计算，不读写任何东西。
 import type { LoggedFile } from "./slow-tests-log.ts";
 
 export interface Settings {
@@ -55,7 +54,6 @@ interface Samples {
 
 const fileKey = (entry: LoggedFile): string => JSON.stringify([entry.project, entry.file]);
 
-/** 每个文件的基准：它在全部任务里的用时排序后靠下四分位那个。 */
 function baselines(jobs: readonly LoggedJob[]): Map<string, number> {
   const seen = new Map<string, number[]>();
   for (const entry of jobs.flatMap((job) => job.files)) {

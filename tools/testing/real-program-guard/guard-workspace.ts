@@ -36,7 +36,6 @@ const REMOTE_DIR_NAME = "remote.git";
 const LOCAL_DIR_NAME = "local-repo";
 const TEMPLATE_PREFIX = "orca-guard-template-";
 
-/** 提交方看 maintenance.auto 和 gc.auto，接收推送的裸仓另看 receive.autogc。 */
 const NO_AUTO_MAINTENANCE_CONFIG = [
   "[maintenance]",
   "\tauto = false",
@@ -47,7 +46,6 @@ const NO_AUTO_MAINTENANCE_CONFIG = [
   "",
 ].join("\n");
 
-/** 登记过的临时目录 → 建它时用的前缀（删除时核对目录名）。 */
 const registeredDirs = new Map<string, string>();
 let repoTemplate: Promise<RepoTemplate> | null = null;
 
@@ -57,7 +55,6 @@ export async function createGuardTempDir(prefix: string): Promise<string> {
   return dir;
 }
 
-/** 只删自己那一个，不动同一进程里别的夹具还在用的目录。 */
 export async function removeGuardTempDir(dir: string): Promise<void> {
   const prefix = registeredDirs.get(dir);
   if (prefix === undefined) {
@@ -125,10 +122,6 @@ async function writeTree(dir: string, entries: readonly TreeEntry[]): Promise<vo
   );
 }
 
-/**
- * 建模板时关掉 git 的自动维护：它会留在后台占着锁文件，读模板时可能抄进去，或者读到一半消失。
- * 设置放在仓库外的全局配置里，不会跟着复制出去；不用 `-c`，因为本地推送时它传不到裸仓那一头。
- */
 async function buildRepoTemplate(params: Omit<RepoPairParams, "dir">): Promise<RepoTemplate> {
   const dir = await createGuardTempDir(TEMPLATE_PREFIX);
   try {
@@ -147,10 +140,6 @@ async function buildRepoTemplate(params: Omit<RepoPairParams, "dir">): Promise<R
   }
 }
 
-/**
- * 模板读进内存后，盘上那份当场删掉：进程里不留要等到最后才清的目录，
- * 只清自己那份目录的夹具也不会漏下模板。
- */
 async function loadRepoTemplate(params: Omit<RepoPairParams, "dir">): Promise<RepoTemplate> {
   repoTemplate ??= buildRepoTemplate(params);
   try {
@@ -167,7 +156,6 @@ export async function createGuardRepoPair(params: RepoPairParams): Promise<Guard
   await writeTree(dir, template.tree);
   const remoteRepo = join(dir, REMOTE_DIR_NAME);
   const localRepo = join(dir, LOCAL_DIR_NAME);
-  // 索引里记着模板文件的 inode 和时间，复制后要刷新，免得只比对这些的 git 命令误报有改动。
   await Promise.all([
     runRealGit(realGitPath, localRepo, ["remote", "set-url", "origin", remoteRepo], env),
     runRealGit(realGitPath, localRepo, ["update-index", "-q", "--refresh"], env),
@@ -179,11 +167,6 @@ function quoteForShell(text: string): string {
   return `'${text.replaceAll("'", `'\\''`)}'`;
 }
 
-/**
- * 日志格式：每次调用先写参数个数，再逐个写参数，每项以 NUL 结尾
- * （命令行参数里不可能有 NUL，所以换行和空字符串都不会混淆）。
- * `--version` 是守卫用来认 gh 的探测，只回答、不记。
- */
 export async function writeRecordingGh(params: {
   readonly path: string;
   readonly logPath: string;

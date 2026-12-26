@@ -1,27 +1,3 @@
-// #1838 验收预写：自写 ESLint 规则测试必须通过共用夹具 tools/testing/fixtures/rule-tester.ts 核对来历与报错教的写法。
-//
-// 约定的共用夹具接口（实现照这个来，全部从 tools/testing/fixtures/rule-tester.ts 导出）：
-// 1. runOrcaRuleTest<MessageIds extends string, Options extends readonly unknown[] = []>(spec: OrcaRuleTestSpec<MessageIds, Options>): void
-//    - spec.ruleName: 非空规则名（如 "no-direct-json-parse"）；若 spec.rule.meta.docs?.url 含 "#<片段>"，片段须与 ruleName 一致。
-//    - spec.rule: createOrcaRule 产出的 TSESLint.RuleModule<MessageIds, Options>。
-//    - spec.origin: 规则来历。只接受两种：
-//      (a) 含具体工单号 `#<正整数>` 的非空字符串（匹配 /(?:^|[^A-Za-z0-9_])#[1-9]\d*(?![0-9])/u，可附带出过什么事的说明）；
-//      (b) 精确等于 `"没查到来历"`。
-//      空串、纯空白、不含 `#<正整数>` 的普通文字（如 "ADR 0012"）、"#0" 一律同步抛错。
-//    - spec.taught: Readonly<Record<MessageIds, readonly TaughtPattern[]>>，按 rule.meta.messages 的每个 messageId 登记报错教的写法：
-//      * 键集合必须与 Object.keys(spec.rule.meta.messages) 完全一致（不漏、不多，且规则至少有 1 个 messageId）；
-//      * 每个 messageId 对应的数组至少有 1 项，且同一 messageId 下不得重复登记完全相同的 (inMessage, inValid)；
-//      * TaughtPattern.inMessage: trim 后非空，且作为子串原样出现在 spec.rule.meta.messages[messageId] 中；
-//      * TaughtPattern.inValid: trim 后非空，且作为子串出现在至少一条 spec.valid 用例的文本（string 用例取自身，对象用例若带 filename 取 `${filename}\n${code}`，否则取 code）中。
-//    - spec.valid / spec.invalid: 均须非空；校验通过后交给 new RuleTester(spec.ruleTesterConfig).run(spec.ruleName, spec.rule, { valid, invalid }) 真跑。
-//    - spec.ruleTesterConfig?: 可选的 RuleTesterConfig（供需要类型服务的规则传入 languageOptions 等配置）。
-// 2. checkOrcaRuleTests(eslintRulesDir?: string): OrcaRuleAuditResult
-//    - 默认扫描仓库 tools/eslint-rules 目录；
-//    - discoveredRules: 非测试 .ts 文件中 createOrcaRule({ name: "<规则名>", ... }) 的静态规则名，并上根 index.ts 中 rules 对象字面量登记的键名（去重后按码元顺序排）；
-//    - rawRuleTesterFiles: 目录下任何 *.test.ts 直接出现 `new RuleTester(...)` 的相对路径（相对于 eslintRulesDir，按码元顺序排）；
-//    - unmanagedRules: discoveredRules 中未在任何 *.test.ts 模块顶层语句直接调用（从 rule-tester.ts 导入的，支持别名导入，不认藏在函数/分支里的未执行调用或本文件自造同名函数）
-//      `runOrcaRuleTest({ ruleName: "<规则名>" | TOP_LEVEL_CONST, ... })` 的规则名（按码元顺序排）。
-// 3. 保留原有 createRuleTester() 导出，供同一测试文件内补充额外的不变量反例批次使用。
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -204,11 +180,6 @@ function withSyncRuleTesterHooks(action: () => void): void {
   }
 }
 
-/**
- * 在单条 it(...) 内把 RuleTester 的框架钩子临时切为同步立即执行，
- * 以便直接验证 runOrcaRuleTest 对正反规格的放行与抛错；未实现导出时退回旧 createRuleTester().run，
- * 使负面断言落在具体的业务 expect(...).toThrow() 上而非准备阶段崩掉。
- */
 function runSyncWithFixture<MessageIds extends string>(
   spec: OrcaRuleTestSpec<MessageIds>,
 ): void {

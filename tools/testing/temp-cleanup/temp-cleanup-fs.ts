@@ -13,10 +13,6 @@ export function isMissingOrGone(err: unknown): boolean {
   return isErrnoCode(err, "ENOENT") || isErrnoCode(err, "ENOTDIR");
 }
 
-/**
- * Checks whether a process with the given PID still exists.
- * Returns `false` only on `ESRCH` (no such process); `EPERM` means it exists.
- */
 export function isPidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) {
     return false;
@@ -114,10 +110,6 @@ async function readDirEntriesOrEmpty(dir: string): Promise<string[] | null> {
   }
 }
 
-/**
- * Computes the latest modification time (mtimeMs) across the entire tree
- * without following symlinks. Returns `null` if the root no longer exists.
- */
 export async function getTreeLatestMtimeMs(path: string): Promise<number | null> {
   let info;
   try {
@@ -245,8 +237,6 @@ export async function pruneCompileCacheDir(
     return { beforeBytes, afterBytes: beforeBytes, removedFiles: 0 };
   }
 
-  // Trigger at maxBytes and evict down to half capacity so subsequent writes
-  // in the same run have headroom and avoid thrashing on every startup.
   const targetBytes = Math.floor(maxBytes * EVICTION_LOW_WATERMARK_RATIO);
   const evicted = await evictOldestFiles(files, beforeBytes, targetBytes);
   await removeEmptySubdirs(subdirs);

@@ -1,10 +1,3 @@
-// 验收测试：最近几遍里夹着纯文档的检查（只跑读文档的测试，别的分片很快成功结束），慢测试清单照样出得来。
-// 标准：①夹一遍纯文档的，清单出得来、遍数往前多取补足、跳过的写明原因；②分片成功、没跑 vitest、又不是纯文档就报错点名；
-// ③「没跑的一律跳过」「纯文档那遍算进遍数」两种错法各有测试变红。
-//
-// 假数据照 GitHub 上真的纯文档运行抄，认纯文档用得上的两样都给了，用哪样都行：
-//   日志里装依赖之前那行 `scope=docs：…` / `scope=full：…`；listJobs 返回的 steps（步骤名和结论）。
-// 纯文档时只有第 1 片（没分片的任务就是它自己）跑读文档的测试，别的片本来就不跑。
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
@@ -41,7 +34,6 @@ const SCOPE_LINES: Readonly<Record<Scope, string>> = {
 
 const stepsByJob = new Map<number, { name: string; status: string; conclusion: string; number: number }[]>();
 
-/** 在日志前面接上判范围那一步打的几行。 */
 function scoped(scope: Scope, log: string): string {
   const head = [
     `##[group]Run node tools/testing/runner-isolation/decide-test-scope.ts --base "$BASE_SHA" --head "$HEAD_SHA"`,
@@ -54,15 +46,12 @@ function scoped(scope: Scope, log: string): string {
 interface ShardSpec {
   readonly scope: Scope;
   readonly project: Project;
-  /** null = 这一类没分片。 */
   readonly shard: number | null;
-  /** 不给就照 ci.yml：跑全套时都跑，纯文档时只有第 1 片跑。 */
   readonly ran?: boolean;
   readonly speed?: number;
   readonly tests?: readonly FakeTest[];
 }
 
-/** 一个成功结束的测试任务。 */
 function shardJob(spec: ShardSpec): FakeJob {
   const { scope, project, shard, speed = 1, tests } = spec;
   const firstShard = shard === null || shard === 1;
@@ -85,7 +74,6 @@ function shardJob(spec: ShardSpec): FakeJob {
   return made;
 }
 
-/** 一遍正式 PR 的全部测试任务；split = 单元、集成各拆两片。 */
 function ciRun(scope: Scope, split: boolean, speed = 1, tests: readonly FakeTest[] = []): FakeRun {
   const halves = split ? [1, 2] : [null];
   return run([
@@ -97,7 +85,6 @@ function ciRun(scope: Scope, split: boolean, speed = 1, tests: readonly FakeTest
 
 const OVER: readonly FakeTest[] = [{ name: "贴线的那条", ms: 1600 }];
 
-/** 三遍要数的（中间那遍在慢机器上）加一遍更旧的。 */
 function codeRuns(split: boolean, tests: readonly FakeTest[] = OVER): [FakeRun, FakeRun, FakeRun, FakeRun] {
   return [
     ciRun("full", split, 1.0, tests),
@@ -167,7 +154,6 @@ describe("标准 1：夹一遍纯文档的检查，清单照样出得来", () =>
 
     expect(result.runsUsed).toEqual([first.id, second.id, third.id]);
     expect(notRun).toHaveLength((E2E_SHARD_COUNT - 1) + (split ? 2 : 0));
-    // 原因只核写没写明「纯文档」，整句怎么写随实现。
     const skipped = result.skippedJobs.map((entry) => ({ ...entry, reason: entry.reason.includes("纯文档") ? "纯文档" : entry.reason }));
     expect(skipped).toEqual(expect.arrayContaining(notRun.map(({ id, name }) => ({ runId: docs.id, jobId: id, name, reason: "纯文档" }))));
     expect(result.skippedJobs.filter((entry) => entry.runId !== docs.id)).toEqual([]);
@@ -197,7 +183,6 @@ describe("标准 1：夹一遍纯文档的检查，清单照样出得来", () =>
   });
 });
 
-/** 停下报错的样子；named 点到了那个任务就是它的号，否则是整段报错。 */
 async function stoppedAt(runs: readonly FakeRun[], bad: FakeJob): Promise<{ failed: boolean; out: string; named: number | string }> {
   const result = await invoke(sourceOf(runs));
   return { failed: result.code !== 0, out: result.out, named: result.err.includes(String(bad.id)) ? bad.id : result.err };

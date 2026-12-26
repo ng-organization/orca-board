@@ -1,11 +1,3 @@
-// #617 验收测试用：在某种触发下把 ci.yml 里汇总 job（检查名 check）以外的每个 job、每个矩阵组合逐步走一遍，
-// 记下哪些步骤会跑、跑时调了哪些 pnpm / node 命令；以及按给定的上游结果真跑汇总 job，看它判红还是判绿。
-// 约定：只认直接写在 ci.yml job steps 里的 run 步骤（不展开本地 composite action、可复用工作流）；
-//   steps.<id>.outputs 只模拟 tools/check-pr-guard.ts evaluate-local 写出的 mode / is_bug / base_sha /
-//   merge_base_sha / head_sha，以及 tools/testing/runner-isolation/decide-test-scope.ts 写出的 scope（由测试指定，不指定就没有这个输出）；
-//   汇总 job 里则用步骤真写进 $GITHUB_OUTPUT 的值。
-// 状态函数照 GitHub 的规则：job 级 success() 要全部上游（含上游的上游）都是 success，有一个被跳过就为假；
-//   failure() 是上游有失败；cancelled() 只指整遍运行被取消，单个上游任务的结果是 cancelled 不算。
 import { z } from "zod";
 import {
   ALL_OK,
@@ -36,9 +28,7 @@ export interface StepRecord {
   readonly name: string;
   readonly active: boolean;
   readonly continueOnError: boolean;
-  /** 按当时上下文展开 ${{ }} 后的 run 文本；未激活或不是 run 步骤时为空。 */
   readonly runText: string;
-  /** 真跑过才有：替身记下的调用；没跑（不含 pnpm / node / npx / vitest）时为空。 */
   readonly calls: readonly (readonly string[])[];
   readonly exitCode: number | null;
   readonly stderr: string;
@@ -57,17 +47,13 @@ export interface JobRun {
 }
 
 interface SimulatedJob {
-  /** 自己和全部上游（含上游的上游）的结果，供下游求 success() / failure()。 */
   readonly chain: readonly NeedResult[];
-  /** 上游结果：job 的 if 判假、一个组合都没跑时为 skipped，否则 success（模拟里上游都算成功跑完）。 */
   readonly result: NeedResult;
   readonly runs: readonly JobRun[];
   readonly outputs: Readonly<Record<string, unknown>>;
 }
 
-/** 一遍模拟里可以指定的外部结果。 */
 interface SimulationOptions {
-  /** 判范围那一步写进 $GITHUB_OUTPUT 的 scope；不给就是没写出来。 */
   readonly scopeOutput?: string;
   readonly replies?: readonly StubReply[];
 }
@@ -78,7 +64,6 @@ const DECIDE_SCOPE_RE = /tools\/testing\/runner-isolation\/decide-test-scope\.ts
 
 const RecordSchema = z.record(z.string(), z.unknown());
 
-/** strategy.matrix 展开出的一个组合，以及 GitHub 给它的 strategy 上下文。 */
 interface MatrixCombo {
   readonly matrix: Readonly<Record<string, unknown>>;
   readonly strategy: Readonly<Record<string, unknown>>;
@@ -97,7 +82,6 @@ function cartesian(keys: readonly string[], spec: Readonly<Record<string, unknow
   return combos;
 }
 
-/** include 只往原始组合上加（不改原始键的值，可改前面 include 加的值）；一个都加不上才另成新组合。 */
 function applyIncludes(base: Record<string, unknown>[], keys: readonly string[], includes: readonly unknown[]): void {
   const originals = [...base];
   for (const raw of includes) {
@@ -108,7 +92,6 @@ function applyIncludes(base: Record<string, unknown>[], keys: readonly string[],
   }
 }
 
-/** 按 GitHub 规则展开 strategy.matrix（含 include / exclude）；没有矩阵时是一个空组合。 */
 function expandMatrix(job: CiJob, scope: Scope): readonly MatrixCombo[] {
   const rawMatrix = job.strategy?.matrix;
   const value = typeof rawMatrix === "string" ? evaluateIn(unwrap(rawMatrix), scope) : rawMatrix;
@@ -149,7 +132,6 @@ interface PlannedStep {
   readonly exec: BashStep | null;
 }
 
-/** 先按上下文算出每步是否激活、展开后的 run 文本（PR 守卫的 outputs 用模拟值），再把含 pnpm / node 的步骤一次交给 bash 跑。 */
 function simulateSteps(
   ci: CiWorkflow,
   job: CiJob,
@@ -231,7 +213,6 @@ function simulateJob(
   };
 }
 
-/** 在某种触发下（上游全部成功）走一遍检查名 check 以外的全部 job；needs.<id>.outputs 取上游 job 的 outputs 求值结果。 */
 export function simulateWorkflow(ci: CiWorkflow, scenario: ScenarioName, options: SimulationOptions = {}): readonly JobRun[] {
   const memo = new Map<string, SimulatedJob>();
   const visit = (jobId: string, trail: readonly string[]): SimulatedJob => {
@@ -253,12 +234,9 @@ export function simulateWorkflow(ci: CiWorkflow, scenario: ScenarioName, options
 export type NeedResult = "success" | "failure" | "cancelled" | "skipped";
 
 export interface GateOutcome {
-  /** 汇总 job 的 if 判真、真跑了。 */
   readonly ran: boolean;
-  /** 汇总 job 结论是失败（有步骤非 0 退出且没被 continue-on-error 放过）。 */
   readonly red: boolean;
   readonly trace: readonly string[];
-  /** 汇总 job 各步骤印出的全部文字（stdout 加 stderr）。 */
   readonly output: string;
 }
 
@@ -268,7 +246,6 @@ function gateBaseScope(
   guardOutputsOverride: Readonly<Record<string, string>> | undefined,
   runCancelled: boolean,
 ): Scope {
-  // pr-guard 只有结果为 success（真跑过 evaluate-local）时才有输出；PR 触发下取模拟值（is_bug 为 true），check 的事件感知核对要读它（#1107）。
   const guardOutputs = results["pr-guard"] === "success" ? (guardOutputsOverride ?? prGuardOutputs(scenario) ?? {}) : {};
   const needs = Object.fromEntries(
     Object.entries(results).map(([n, result]) => [n, { result, outputs: n === "pr-guard" ? guardOutputs : {} }]),
@@ -284,7 +261,6 @@ export interface StepResult {
   readonly output: string;
 }
 
-/** 照 GitHub 的规则推进一步：判 if、跑 run、记 steps.<id> 和任务是否已经失败；脚本怎么跑由 exec 定。 */
 export function runStep(
   ci: CiWorkflow,
   job: CiJob,
@@ -318,7 +294,6 @@ function runOne(bash: BashStep, scenario: ScenarioName): BashRun {
   return run;
 }
 
-/** 按给定的上游结果真跑汇总 job（node 用真的，pnpm 等仍是替身），逐步按 if / continue-on-error 推进。 */
 export function runGate(
   ci: CiWorkflow,
   scenario: ScenarioName,
@@ -330,7 +305,6 @@ export function runGate(
   if (job === undefined) return { ran: false, red: false, trace: ["ci.yml 没有检查名为 check 的 job"], output: "" };
   const base = gateBaseScope(scenario, results, guardOutputsOverride, runCancelled);
   if (!isActive(job.if, base)) return { ran: false, red: false, trace: ["check 的 if 判假，整个 job 被跳过"], output: "" };
-  // 整遍被取消后，写了 always() 的任务照样起、步骤照常跑，所以步骤这一级不受 runCancelled 影响。
   let state: StepResult = { failed: false, steps: {}, line: null, output: "" };
   const trace: string[] = [];
   const output: string[] = [];

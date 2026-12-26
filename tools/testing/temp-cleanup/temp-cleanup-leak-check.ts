@@ -11,16 +11,13 @@ export interface OrcaEntriesSnapshot {
 }
 
 export interface LeakCheckOptions {
-  /** 本次运行的账：自己建过的条目，解开符号链接后的完整路径。 */
   readonly ownPaths: ReadonlySet<string>;
   readonly currentPid?: number;
   readonly checkPidAlive?: (pid: number) => boolean;
 }
 
 export interface LeakCheckResult {
-  /** 自己漏的；没有就是 null。 */
   readonly leakMessage: string | null;
-  /** 证明不了是谁的，一条一行，只提示。 */
   readonly hints: readonly string[];
 }
 
@@ -59,7 +56,6 @@ export async function takeOrcaEntriesSnapshot(
   };
 }
 
-/** 别人的条目可能连元数据都读不了（别的用户的目录等），那也只是认不出，不能让收尾因此失败。 */
 async function readOwner(path: string): Promise<{ readonly pid: number | null; readonly problem: string | null }> {
   try {
     return { pid: (await resolveEntryOwnerPid(path)).ownerPid, problem: null };
@@ -78,13 +74,11 @@ function unprovenReason(pid: number | null, problem: string | null): string {
     : `its owner process ${String(pid)} has exited`;
 }
 
-/** 在自己账上、或写明主人就是当前进程的，算自己漏的；主人是别的活进程的不提；其余只提示。 */
 async function judgeEntry(path: string, context: JudgeContext): Promise<"own" | "ignored" | { readonly hint: string }> {
   if (context.ownPaths.has(path)) return "own";
   const { pid, problem } = await readOwner(path);
   if (pid === context.currentPid) return "own";
   if (pid !== null && context.checkPidAlive(pid)) return "ignored";
-  // 别的运行正在收尾，列名单时还在、现在已经清掉的，不用提。
   if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return "ignored";
   return {
     hint: `Note: leftover ${path} is not counted as a leak of this run: it is not in this run's temp ledger and ${unprovenReason(pid, problem)}.`,
@@ -103,7 +97,6 @@ async function inspectDir(dir: string, before: ReadonlySet<string>, context: Jud
   return { own, hints };
 }
 
-/** 系统临时目录就是外层那次活着的运行的 tmp：里面别的条目都是外层自己的，不必逐个提示。 */
 async function isLiveParentRunTmpDir(dirPath: string, context: JudgeContext): Promise<boolean> {
   const parentDir = dirname(dirPath);
   if (basename(dirPath) !== "tmp" || !basename(parentDir).startsWith(RUN_ROOT_PREFIX)) {

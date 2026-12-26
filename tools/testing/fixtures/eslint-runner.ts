@@ -20,11 +20,6 @@ function isFlatConfigList(value: unknown): value is readonly Linter.Config[] {
   return Array.isArray(value) && value.every(isFlatConfigObject);
 }
 
-/**
- * 通过 Node 26 原生模块加载器（内置 TypeScript 类型擦除 + require(esm)）单次加载仓库 eslint.config.ts，
- * 并在同一进程内复用配置数组，避免 ESLint 默认走 jiti（moduleCache: false + $TMPDIR/jiti 冷缓存）
- * 把 eslint.config.ts 传递依赖的 120+ 个 .ts 文件经 Babel 从头转译落盘。
- */
 function getRepoEslintBaseConfig(): readonly Linter.Config[] {
   if (cachedRepoBaseConfig !== undefined) {
     return cachedRepoBaseConfig;
@@ -63,16 +58,6 @@ const FORCE_DISABLE_TYPE_SERVICE_CONFIG: Linter.Config = {
   },
 };
 
-/**
- * 模块私有底层构造器：基于进程内已加载的仓库真实 eslint.config.ts 构造受控 ESLint 实例
- * （`overrideConfigFile: true` + `baseConfig`，跳过 `findUp` 与 `jiti` 冷转译）。
- *
- * 注意 `basePath` 语义：ESLint 的 `ConfigLoader` 在 `overrideConfigFile: true`（不查找磁盘配置文件）时，
- * 会将 `FlatConfigArray` 的 `basePath` 直接绑定为传入的 `cwd`（而非 `dirname(configFilePath)`）。
- * 因此针对仓库路径做检查必须传 `REPO_ROOT`，针对隔离临时工作区做最小类型检查（`runMinimalTypedLint`）必须传该临时目录根路径，
- * 且调用方必须显式传入已关闭整仓 `projectService` 的 `overrideConfig`。本函数不对外导出，防止外部漏传类型服务关闭项而绕过
- * `orca/no-unbounded-test-compile` 守卫，或传入子目录 `cwd` 导致 `eslint.config.ts` 中相对仓库根的 `files` / `ignores` 失效。
- */
 function createRepoEslint(options: {
   readonly cwd: string;
   readonly overrideConfig: Linter.Config[];
@@ -87,13 +72,6 @@ function createRepoEslint(options: {
   });
 }
 
-/**
- * 加载仓库真实的 eslint.config.ts，锁定 `cwd: REPO_ROOT` 并强制关闭整仓 TypeScript 类型服务。
- * 默认同时关闭依赖类型信息的 `orca/no-hardcoded-jsx-text`，用于测纯 AST 规则、测试规则、体积/复杂度规则和 React hooks 规则，
- * 避免冷启动整仓 TypeScript Program；如需保留 `orca/no-hardcoded-jsx-text`（例如验证缺失类型服务时的拦截报错）或追加语法级覆盖配置，
- * 可传 `disableHardcodedJsxText: false` 或 `extraOverrideConfig`（末尾仍强制锁死 `projectService: false` 与 `project: false`）。
- * 只想跑其中几条规则时传 `onlyRuleIds`：配置照旧，其余规则不执行。
- */
 export function createSyntaxOnlyRepoEslint(options?: {
   readonly disableHardcodedJsxText?: boolean;
   readonly extraOverrideConfig?: readonly Linter.Config[];
@@ -114,10 +92,6 @@ export function createSyntaxOnlyRepoEslint(options?: {
   });
 }
 
-/**
- * 在 beforeAll 中预先完成 FlatConfigArray 归一化与解析器热身，
- * 避免首次配置归一化与解析器初始化耗时记入第一条测试用例的计时窗口。
- */
 export async function warmRepoEslint(eslint: ESLint): Promise<void> {
   await lintRepoSnippetSyntaxOnly(
     eslint,
@@ -225,13 +199,6 @@ async function runMinimalTypedLint(params: {
   return filePaths.map((p) => byPath.get(p) ?? []);
 }
 
-/**
- * 加载仓库真实的 eslint.config.ts，但只对临时目录里的最小 tsconfig 启用类型检查
- * （types: [] + lib: ["ES5"]），避免加载整仓 100+ 文件与全部 @types。
- *
- * 每个样例写入独立真实文件并用 lintFiles 检查：CI=true 下 @typescript-eslint/typescript-estree
- * 会自动切到 single-run 模式（读磁盘文件而非 lintText 内存文本），写实文件可保证本地与 CI 行为完全一致。
- */
 export async function lintMinimalTypedSamples(
   samples: readonly string[],
 ): Promise<readonly (readonly string[])[]> {
@@ -252,11 +219,6 @@ export async function lintMinimalTypedSamples(
   }
 }
 
-/**
- * 加载仓库真实的 eslint.config.ts，在最小隔离目录中对指定 `.tsx` 文件
- * 启用完整类型检查（带仓库真实的 `packages/i18n/src/types.ts`），用于验证
- * `orca/no-hardcoded-jsx-text` 的 `LocalizedText` 类型区分、展开属性与防伪造检查。
- */
 export async function lintMinimalTypedJsxSamples(
   samples: readonly (string | TypedJsxSampleInput)[],
 ): Promise<readonly (readonly TypedJsxLintMessage[])[]> {

@@ -1,4 +1,3 @@
-// 挡法的判断逻辑：哪些算真的、环境怎么改、调用拦不拦、收尾认不认账。只算和读写临时文件，不起进程。
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -82,7 +81,6 @@ it("guards a child PATH only as far as it reaches a real one", () => {
   expect(own).toEqual(["/mine", expect.stringContaining(ctx.standIns.touchesDir), quietDir, notFoundDir, dirname(real)]);
 });
 
-// 只装了 macOS 应用、PATH 里没有 tailscale 的电脑。产品代码的平台用参数传成 darwin。
 it("app-only Mac: a child never resolves to the app, whatever variables the test passed", () => {
   const ctx = contextFor({ PATH: "/nowhere" });
   for (const app of [undefined, "", MACOS_TAILSCALE_APP_BIN]) {
@@ -98,7 +96,6 @@ it("app-only Mac: the product's own fallback to the app counts as not installed"
   expect(guardCall("execFile", [MACOS_TAILSCALE_APP_BIN, ["status"], { env }], ctx)).toMatchObject({ args: [ctx.standIns.quietBin, ["status"], {}] });
 });
 
-// 上一条要三个条件都在才放成「没装」，缺任何一个都当成测试自己去起真的。
 it.each([
   { missing: "the fixed app path", bin: "other", env: { TAILSCALE_BE_CLI: "1" } },
   { missing: "the variable only the product adds", bin: "app", env: {} },
@@ -190,7 +187,6 @@ it.each<{ method: ChildProcessMethod; args: readonly unknown[]; shape: readonly 
   const call = guardCall(method, withEnv, ctx);
   if (call.blockedPath !== null) throw new Error("unexpectedly blocked");
   const guarded = call.args.map((arg) => (typeof arg === "object" && arg !== null && !Array.isArray(arg) ? "options" : arg));
-  // 没给选项、环境又不用改时，选项那一格可以没有。
   expect(guarded).toEqual(guarded.includes("options") ? shape : shape.filter((part) => part !== "options"));
 });
 

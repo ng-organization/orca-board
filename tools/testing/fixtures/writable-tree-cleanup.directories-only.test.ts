@@ -7,7 +7,6 @@ import { makeTreeWritable, removeReadOnlyTree } from "./writable-tree-cleanup.ts
 
 const TEST_PREFIX = "orca-writable-tree-dirs-test-";
 
-/** 在被测代码动某个目录之前，先由「别人」把它删掉。 */
 const vanish = vi.hoisted(() => ({ beforeChmod: "", beforeReaddir: "" }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {

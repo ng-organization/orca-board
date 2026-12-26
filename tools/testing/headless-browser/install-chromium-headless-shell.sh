@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# 装固定版本的 Playwright chromium-headless-shell，校验 zip、可执行文件及整目录树 sha256，不对就不装。本机和 CI 用的是同一份。
-# 用法：tools/testing/headless-browser/install-chromium-headless-shell.sh [ms-playwright 缓存目录]
-# 升级：对照 playwright-core/browsers.json 同步改 REVISION、VERSION 和下面四组 zip_sum / bin_sum / tree_sum。
 set -euo pipefail
 
 REVISION=1255

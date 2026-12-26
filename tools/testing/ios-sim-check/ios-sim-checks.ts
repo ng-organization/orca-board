@@ -117,7 +117,6 @@ export function rectsIntersect(a: Rect, b: Rect): boolean {
   return overlapWidth > 0 && overlapHeight > 0;
 }
 
-/** Sample-mode zoom verdict (compares composerRect against keyboardRect directly). */
 export function evaluateZoomCheck(sample: ZoomCheckSample): CheckVerdict {
   const reasons: string[] = [];
   if (sample.fontSizePx < MIN_COMPOSER_FONT_SIZE_PX) {
@@ -163,11 +162,6 @@ export function isComposerVisibleInViewport(input: ViewportBoundsInput): boolean
   );
 }
 
-/**
- * Live-mode zoom verdict: compares composerRect strictly in web CSS pixels
- * against `visualViewport.offsetTop + visualViewport.height` (never mixing
- * DOM coordinates with NATIVE_APP screen points).
- */
 export function evaluateLiveZoomCheck(input: LiveZoomInput): CheckVerdict {
   const reasons: string[] = [];
   if (input.fontSizePx < MIN_COMPOSER_FONT_SIZE_PX) {

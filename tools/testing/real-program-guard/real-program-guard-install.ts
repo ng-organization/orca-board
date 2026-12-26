@@ -1,4 +1,3 @@
-// 测试进程这一半：包住 child_process（包在 runner-isolation 那层外面），当场拦、落盘、afterEach 报。
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { promisify } from "node:util";
@@ -26,9 +25,7 @@ function currentTestLocation(): string {
 export class RealProgramReporter {
   readonly #standIns: StandIns;
   readonly #locate: () => string;
-  /** 还没报过的违规。 */
   readonly #pending = new Set<string>();
-  /** 报错文字 → 替身目录；同一条测试碰同一个路径只放一个。 */
   readonly #touchDirs = new Map<string, string>();
 
   constructor(standIns: StandIns, locate: () => string) {
@@ -54,7 +51,6 @@ export class RealProgramReporter {
     return blockedError([message]);
   };
 
-  /** 磁盘上的记录不删：收尾那次核对还要看。 */
   readonly flush = (): void => {
     const messages = [...this.#pending];
     this.#pending.clear();
@@ -84,7 +80,6 @@ function wrapMethod(method: ChildProcessMethod, ctx: RealProgramGuardContext, bl
   const wrapped = function guardedChildProcessMethod(this: unknown, ...args: readonly unknown[]): unknown {
     return Reflect.apply(original, this ?? childProcess, guarded(args));
   };
-  // exec、execFile 的 promisify 写法走里层自己那份，返回值上的 child 才不会丢。
   const promisified: unknown = Reflect.get(original, promisify.custom);
   if (isFunction(promisified)) {
     Object.defineProperty(wrapped, promisify.custom, {
@@ -101,7 +96,6 @@ function wrapMethod(method: ChildProcessMethod, ctx: RealProgramGuardContext, bl
   Object.defineProperty(childProcess, method, { configurable: true, writable: true, enumerable: true, value: wrapped });
 }
 
-/** 每个测试进程只装一次；同一进程里再来的测试文件拿到同一个。 */
 export function installRealProgramGuard(list: RealProgramList, standIns: StandIns): RealProgramReporter {
   const holder: typeof globalThis & { [INSTALLED_KEY]?: RealProgramReporter } = globalThis;
   const existing = holder[INSTALLED_KEY];

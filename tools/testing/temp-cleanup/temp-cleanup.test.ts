@@ -232,7 +232,6 @@ const judgedAs = (...ownPaths: readonly string[]): Parameters<typeof checkNoNewO
 });
 const CLEAN = { leakMessage: null, hints: [] };
 
-/** 路径先解开符号链接：账上和名单上的路径都按真实路径比。 */
 async function makeLeakSandbox(): Promise<LeakSandbox> {
   const work = await realpath(await makeTempWork());
   const dirs = { sys: join(work, "sys"), shortBase: join(work, "short") };

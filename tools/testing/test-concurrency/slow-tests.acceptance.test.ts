@@ -1,72 +1,3 @@
-// #1679 验收测试（要做的第 1、4 条）：从最近若干遍检查的日志里取每条测试的用时，按机器快慢分开，
-// 列出慢机器上用掉时限一半以上的；清单能重复生成。经真命令和假 gh 的部分在 slow-tests.acceptance.integration.test.ts。
-//
-// ── 接口（实现照这里做）────────────────────────────────────────────────────
-//
-// 程序：tools/testing/test-concurrency/slow-tests.ts
-// 命令：node tools/testing/test-concurrency/slow-tests.ts [--json] [--config <toml>] [--vitest-config <文件>]
-//   --config 不给就读程序旁边的 slow-tests.toml；--vitest-config 不给就读仓库根的 vitest.config.ts。
-//   报告打到标准输出，退出码 0。任何取不到、认不出、读不出：退出码非 0，原因打到标准错误，标准输出不打半份报告。
-//
-// 导出（本文件只用这一个）：
-//   main(argv: readonly string[], io: {
-//     source?: CheckSource;               // 不给就用 gh
-//     stdout: (text: string) => void;
-//     stderr: (text: string) => void;
-//   }): Promise<number>                   // 退出码；不许自己 process.exit
-//   CheckSource = {
-//     listRuns(page): Promise<{ id, event, conclusion }[]>   // ci.yml 的运行，从新到旧，page 从 1 起，空数组 = 没有更多
-//     listJobs(runId): Promise<{ id, name, conclusion }[]>
-//     jobLog(jobId): Promise<string>                         // 整份任务日志原文
-//   }
-// gh 版的取法（只读；用 `gh api`，{owner}/{repo} 原样写让 gh 自己填；不用 --jq、--paginate，页码写在网址里）：
-//   repos/{owner}/{repo}/actions/workflows/ci.yml/runs?status=completed&per_page=100&page=N
-//   repos/{owner}/{repo}/actions/runs/<id>/jobs?per_page=100
-//   repos/{owner}/{repo}/actions/jobs/<id>/logs        必须带 --allow-escape-sequences，不带 gh 会拒绝打印
-//
-// 配置 slow-tests.toml，四个键都必填，缺键、多键、值不对就停下报出是哪个键；每个键上面用注释写明为什么是这个数：
-//   runs = 20              取最近几遍（工单）
-//   limit_ratio = 0.5      用掉时限的几成算贴线（工单：一半）。严格大于才列，正好一半不列
-//   slow_factor = 1.2      快慢两档的界，见下。必须大于 1
-//   baseline_floor_ms = 200  认快慢时，基准用时低于它的文件不算（几毫秒的文件全是抖动）
-//
-// 取哪些运行：从新到旧，跳过 event 是 push 的、结论不是 success / failure 的（取消的日志是半截的）。
-//   一遍里只看名字以 "test-" 开头、结论是 success / failure 的任务；至少解析出一个任务，这一遍才算数。
-//   凑够 runs 遍就停，不再取更旧的日志。不足 runs 遍就用现有的；一遍都没有就报错。
-//   结论 failure、日志里根本没有 vitest 开跑那行（装依赖就挂了）：记进 skippedJobs，不算错。
-//
-// 认日志：去掉 BOM、每行开头的时间戳、颜色码后——
-//   只认 ` RUN  v…` 到 ` Test Files  …(N)` 之间；缺任何一头就是认不出，报错（带任务号）。
-//   文件行 ` ✓|❯|×|↓  unit|integration|e2e  <路径> (…)[ 123ms]`；认出的文件行数必须等于汇总的 N，对不上就报错。
-//   紧跟着文件行、缩进至少 3 格的是它的内容：`✓ 组名 (3)` 是 describe（缩进定层级），`✓|× 名字 123ms` 是一条测试；
-//   缩进像、但不带用时也不带 (n) 的行和没缩进的行是混进来的输出，略过；遇到空行、下一个文件行、stdout | / stderr | 开头，
-//   这个文件就结束了。之后归不到文件的测试用时行：控制台块里的、空行后自成一段的不算；前面混着别的行、或紧接着文件行的，报错。
-//   超时失败（×）的测试照样算。一条测试的身份 = (project, 文件, "组名 > … > 名字")。
-//
-// 快慢分档（按任务分，可从输出核对）：
-//   基准 = 同一 (project, 文件) 在取到的全部任务里的文件行用时，排序后取下标 floor(0.25 × (n-1)) 那个。
-//   一个任务的倍数 factor = 它各文件「用时 ÷ 基准」的中位数（只算基准 ≥ baseline_floor_ms 的文件）。
-//   factor ≥ slow_factor 是慢机器（slow），否则 fast。一个任务一个可算的文件都没有，报错。
-//   一个 slow 任务都没有：报错说「分不出慢机器」，不许当成没有慢测试。
-//   考虑过的做法：按整个任务几分钟分——e2e 各分片装的文件不同、测试越加越长，写死的分钟数很快失效。
-//   按 12-23 的 22 遍真日志，倍数过 1.2 的 test-unit 任务整项 7.5–8.7 分钟（工单的慢档 7.4–8.7），没过的 5.5–6.9。
-//
-// 时限：import() 那份 vitest 配置，取 default.test.projects[].test 的 name、testTimeout。
-//   文件读不出、日志里出现的 project 在配置里没有、或没写正数 testTimeout：报错并点名。程序里不许抄时限的数。
-//   单条自己改时限：本仓库由 ESLint 规则 orca/no-test-timeout-override 挡住，所以只按分类的时限算。
-//   钩子：日志里没有单独的钩子用时（单条用时含 beforeEach / afterEach，不含 beforeAll / afterAll），本清单不查 hookTimeout。
-//
-// --json 的输出（一个 JSON 对象）：
-//   runsUsed: number[]                      从新到旧
-//   jobs: { runId, jobId, name, factor, tier: "slow" | "fast" }[]     按 runsUsed 的顺序，同一遍内按 jobId 升序；factor 留两位小数
-//   skippedJobs: { runId, jobId, name, reason }[]
-//   slowTests: { project, file, test, limitMs, slowMaxMs, slowSamples, overSamples, fastMaxMs }[]
-//     收进来的条件：slowMaxMs > limitMs × limit_ratio。slowSamples = 慢机器上量到几次，overSamples = 其中几次过线，
-//     fastMaxMs = 快机器上最长一次（没量到是 null）。按 slowMaxMs / limitMs 从大到小，再按 project、file、test 升序。
-//     日志只在超过 slowTestThreshold 时打单条用时，所以样本数只数打出来的。
-// 不带 --json 时打给人看的文字：每条一行，带 project、文件、测试名、slowMaxMs、limitMs；另写明用了几遍、
-//   快慢任务各几个；一条都没有时明说「没有」。同样的输入，两次输出逐字节相同（不写生成时间）。
-// ───────────────────────────────────────────────────────────────────────
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
@@ -157,7 +88,6 @@ function withTests(project: Project, tests: readonly FakeTest[]): FakeFile[] {
   return [{ file: FILE[project], baseMs: 3000, tests }];
 }
 
-/** 两遍快机器、两遍慢机器的单元测试；tests 按机器快慢给。 */
 function unitRuns(fast: readonly FakeTest[], slow: readonly FakeTest[]): FakeRun[] {
   return [1.0, 1.45, 1.02, 1.5].map((speed) =>
     run([job({ project: "unit", speed, files: withTests("unit", speed > 1.2 ? slow : fast) })]),
@@ -314,7 +244,6 @@ describe("#1679 给人看的和给程序看的输出", () => {
   });
 });
 
-/** 停下报错的样子：退出码非 0、标准输出一个字没有、标准错误里点到了该点的。 */
 const STOPPED = { failed: true, out: "", unmentioned: [] };
 
 async function outcome(

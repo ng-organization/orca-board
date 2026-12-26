@@ -86,7 +86,6 @@ async function stopTrackedChild(entry: TrackedChild): Promise<void> {
   await waitForExit(entry, SIGTERM_GRACE_MS);
 }
 
-/** 停掉 cwd 或 HOME 落在 `dir` 里、且仍未退出的子进程组：先发 SIGTERM，超时未退再发 SIGKILL。 */
 export async function stopGuardProcesses(dir: string): Promise<void> {
   const targets = [...activeChildren].filter(
     (entry) => belongsToDir(dir, entry.cwd) || belongsToDir(dir, entry.home),
@@ -153,9 +152,6 @@ export async function createWarningGitDir(
   return warnGit;
 }
 
-/**
- * 运行时拼装假 GitHub PAT，避免测试源码本身命中仓库的 gitleaks 扫描。
- */
 export function buildFakeGitHubToken(): string {
   return [
     "ghp",
@@ -167,9 +163,6 @@ export function buildFakeGitHubToken(): string {
   ].join("");
 }
 
-/**
- * 运行时拼装假 Stripe 密钥（代表 gitleaks 151/221 条受尾随标点影响的内置规则）。
- */
 export function buildFakeStripeKey(): string {
   return ["sk", "_live_", "FakeStripeKey1234567890AbCdEf"].join("");
 }
@@ -259,7 +252,6 @@ export function spawnCommand(params: {
     });
     if (params.stdin !== undefined && child.stdin !== null) {
       child.stdin.on("error", () => {
-        // 子进程提前退出时忽略 EPIPE
       });
       child.stdin.end(params.stdin);
     }
@@ -278,10 +270,6 @@ async function findExecutableInPath(
   return null;
 }
 
-/**
- * 构造隔离的工具目录，只符号链接测试显式需要的可执行文件（不继承本机 PATH，
- * 避免本机 ~/.local/bin 里的 git/gh 替身或系统 gh 混入测试环境）。
- */
 export async function createIsolatedToolBin(params: {
   readonly dir: string;
   readonly hostEnv: Readonly<Record<string, string | undefined>>;

@@ -1,7 +1,3 @@
-// #617 验收测试用：按 push(main)、普通 PR、检查调整 PR、合并队列 merge_group 四种触发读 .github/workflows/ci.yml，
-// 求值 if / ${{ }}（含 needs、matrix、strategy 与 success()/failure()/cancelled()），展开 strategy.matrix，
-// 并在 bash 里真跑一步的 run 脚本（pnpm / npx / git / gh / curl / wget 换成只记参数的替身，node 视情况换）。
-// 只认 GitHub 公开的事件字段和工作流语法，不依赖工人尚未写出的 job 名、文件名或函数名。
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,11 +27,9 @@ export const ALL_OK: StatusFlags = { success: true, failure: false, cancelled: f
 
 export type ScenarioName =
   | "push-main" | "pr-normal" | "pr-check-adjustment" | "merge-group" | "pr-draft" | "pr-ready"
-  // #1654：目标分支不是默认分支（含只差大小写）、pr-guard 现查到的头已经不是事件里的头。
   | "pr-other-base" | "pr-base-case" | "pr-head-moved";
 export const SCENARIOS: readonly ScenarioName[] = ["push-main", "pr-normal", "pr-check-adjustment", "merge-group"];
 
-/** PR 触发的事件字段：event.action、pull_request.draft、PR 守卫判出的 mode；不是 PR 的触发没有这一格。 */
 interface PullRequestFacts {
   readonly action: string;
   readonly draft: boolean;
@@ -96,7 +90,6 @@ export function needsOf(job: CiJob | undefined): readonly string[] {
   return typeof needs === "string" ? [needs] : needs;
 }
 
-/** 普通 PR / 检查调整 PR 下 tools/check-pr-guard.ts evaluate-local 写进 $GITHUB_OUTPUT 的值（其余触发为 null）。 */
 export function prGuardOutputs(scenario: ScenarioName): Readonly<Record<string, string>> | null {
   const pr = SCENARIO_FACTS[scenario].pr;
   if (pr === undefined) return null;
@@ -134,7 +127,6 @@ function githubContext(scenario: ScenarioName): Readonly<Record<string, unknown>
   return { ...common, ref, ref_name: "4242/merge", base_ref: pullRequest.base.ref, head_ref: "feat/4242", event };
 }
 
-/** 求值所需的上下文：哪种触发、needs / matrix / strategy / steps / env，以及状态函数的取值。 */
 export interface Scope {
   readonly scenario: ScenarioName;
   readonly needs: Readonly<Record<string, unknown>>;
@@ -143,7 +135,6 @@ export interface Scope {
   readonly steps: Readonly<Record<string, unknown>>;
   readonly env: Readonly<Record<string, string>>;
   readonly status: StatusFlags;
-  /** runner.temp 取值；整个任务共用一个真目录时给。 */
   readonly runnerTemp?: string;
 }
 
@@ -170,7 +161,6 @@ export function interpolateIn(text: string, scope: Scope): string {
 
 const STATUS_FN_RE = /\b(?:success|failure|cancelled|always)\s*\(/iu;
 
-/** job / step 的 if：没写状态函数时按 GitHub 规则隐含 success() &&。 */
 export function isActive(cond: Cond, scope: Scope): boolean {
   if (cond === undefined) return scope.status.success;
   if (typeof cond !== "string") return isTruthy(cond);
@@ -179,7 +169,6 @@ export function isActive(cond: Cond, scope: Scope): boolean {
   return STATUS_FN_RE.test(expr) ? value : scope.status.success && value;
 }
 
-/** continue-on-error 这类开关：未写为假。 */
 export function isOn(cond: Cond, scope: Scope): boolean {
   if (cond === undefined) return false;
   return typeof cond === "string" ? isTruthy(evaluateIn(unwrap(cond), scope)) : isTruthy(cond);
@@ -204,7 +193,6 @@ const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 const STUBBED = ["pnpm", "npx", "git", "gh", "curl", "wget"] as const;
 const ENV_KEY_RE = /^[A-Za-z_]\w*$/u;
 
-/** 替身默认只记参数、退出码 0；参数里含 when 这段文字的调用改为印出 stdout 并按 exitCode 退出。 */
 export interface StubReply {
   readonly when: string;
   readonly stdout: string;
@@ -217,7 +205,6 @@ function stubBody(name: string, replies: readonly StubReply[]): string {
   return ["#!/bin/sh", record, ...cases, ""].join("\n");
 }
 
-/** 要在 bash 里跑的一步：展开好的 run 文本、这一步的 env、shell。 */
 export interface BashStep {
   readonly script: string;
   readonly env: Readonly<Record<string, string>>;
@@ -228,9 +215,7 @@ export interface BashRun {
   readonly exitCode: number | null;
   readonly stdout: string;
   readonly stderr: string;
-  /** 每次调用替身记一条：[命令名, ...参数]。 */
   readonly calls: readonly (readonly string[])[];
-  /** 这一步写进 $GITHUB_OUTPUT 的值（支持 k=v 与 k<<EOF 两种写法）。 */
   readonly outputs: Readonly<Record<string, string>>;
 }
 
@@ -262,7 +247,6 @@ function shellArgs(shell: string | undefined, scriptPath: string): readonly stri
   throw new Error(`验收测试只会跑 bash / sh 写的步骤，不认识 shell: ${shell}`);
 }
 
-/** 驱动脚本里的一行：在子 shell 里带上这一步的 env 跑它，记下退出码与 stderr。 */
 function driverLine(step: BashStep, dir: string): string {
   const exports = Object.entries(step.env)
     .filter(([key]) => ENV_KEY_RE.test(key))
@@ -283,17 +267,12 @@ function collect(dir: string): BashRun {
   return { exitCode: code === "" ? null : Number(code), stdout, stderr, calls, outputs };
 }
 
-/**
- * 按给定触发在 bash 里依次真跑几步（一个 bash 驱动、每步一个子 shell，彼此不传 env）；
- * realNode 为真时 node 用真的（汇总 job 的判红逻辑要真跑），否则 node 也换成替身。
- */
 export function runBashSteps(
   steps: readonly BashStep[],
   opts: {
     readonly scenario: ScenarioName;
     readonly realNode: boolean;
     readonly replies?: readonly StubReply[];
-    /** 给了就把 RUNNER_TEMP、GITHUB_ENV 等放这里，几次调用之间保留；由调用方清理。 */
     readonly jobDir?: string;
   },
 ): readonly BashRun[] {

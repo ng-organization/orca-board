@@ -53,16 +53,11 @@ function getActiveProcessLease(): ActiveProcessLease | null {
   return null;
 }
 
-/**
- * 这次要跑几个测试文件：vitest 在跑 globalSetup 之前已把筛完（项目、目录、文件名、分片）的清单记进 `state`。
- * 监视模式的文件数会变、清单是空的，都按不设限算。
- */
 function countFilesToRun(vitest: WorkerLimitContextLike["vitest"]): number {
   const fileCount = vitest.config.watch ? 0 : vitest.state.getPaths().length;
   return fileCount > 0 ? fileCount : Number.POSITIVE_INFINITY;
 }
 
-/** 定这次要几个名额，并把根和每个项目的 `maxWorkers` 压到同一个数（同一组里各项目的 maxWorkers 不一样，vitest 会报错）。 */
 export function resolveAndClampRequestedSlots(
   project: WorkerLimitContextLike,
   defaultSlots: number,

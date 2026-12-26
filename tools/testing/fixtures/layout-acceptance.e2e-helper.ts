@@ -196,7 +196,6 @@ export async function createSmallLayoutRepo(params: {
   const hostFiles = params.includeHostRuntime === true ? await listHostRuntimeFiles() : [];
   const stubPkgDirs = pkgDirs.filter((dir) => !(params.includeHostRuntime === true && dir === "packages/host-runtime"));
   await copyFilesBetween(REPO_ROOT, repo, [...REAL_CHECK_FILES, ...hostFiles, ...stubPkgDirs.map((d) => `${d}/package.json`)]);
-  // 拷进来的 host-runtime 里有带单号的存量测试：小仓库也要有自己的清单，检查照常拦清单以外的。
   const numberedList = `${JSON.stringify(hostFiles.filter(isNumberedTestFile), null, 2)}\n`;
   await writeFiles(repo, {
     ...(await collectExportStubEntries(stubPkgDirs)), [NUMBERED_TEST_LIST]: numberedList, ...(params.extraStubs ?? {}),

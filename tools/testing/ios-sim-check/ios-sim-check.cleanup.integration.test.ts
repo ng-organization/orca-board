@@ -1,11 +1,3 @@
-// #887 验收测试（集成：真起子进程，走公开入口 startSafariSession，清理走 session.close() 或 createCleanupCoordinator().runAll()）。
-// 只看外面看得到的东西：假 WDA 孙进程 / 假 Appium 的真实 PID 还活不活，假 xcrun 被调了什么、被调时谁还活着。
-// 不管工人怎么杀进程（进程组、进程树、按 UDID 找……）都能用同一组用例判。
-// 绝不起真实模拟器、不编 WebDriverAgent、不碰在用的看板：假环境见 ios-sim-check.cleanup.integration-helper.ts。
-// 标准 3（本机实跑 verify:ios 后 ps 和 simctl list devices booted 不留东西）要真模拟器，留给工人和判单阶段实跑核对。
-// 注意：集成测试每条 5 秒（仓库规矩不许改超时），所以忽略 SIGTERM 的孙进程得在约 3 秒内被补一刀 SIGKILL。
-// 「DELETE /session 一直不回（超时）」这条没写成自动用例：现在 DELETE 要等 15 秒，超出 5 秒预算；
-// 掐断连接（reset）和返回 500 两种失败已覆盖，超时走的是同一个出错分支，判单时实跑或读代码核对。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startSafariSession } from "./appium-safari-session.ts";
 import {
@@ -54,7 +46,6 @@ const STD1_CASES = STD1_PATHS.flatMap((path) =>
   GRANDCHILD_MODES.map((g) => ({ name: `${path.label}，${g.label}`, path, grandchild: g.mode })),
 );
 
-/** 模拟器原本没开（本次拉起）：checksWda=false 的那条是 Appium 自己崩了，只要求 Appium 已停、shutdown 照叫。 */
 const STD2_BOOTED_BY_US: readonly (CleanupPath & { readonly checksWda: boolean })[] = [
   { label: "正常跑完后 cleanup.runAll()", post: "ok", del: "ok", trigger: "runAll", checksWda: true },
   { label: "正常跑完后 session.close()", post: "ok", del: "ok", trigger: "close", checksWda: true },
@@ -73,7 +64,6 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** 照 verify:ios 的样子跑一遍：识别（假）环境 → startSafariSession → 按 trigger 清理。返回 startSafariSession 的报错（没报错为 null）。 */
 async function runScenario(world: FakeIosWorld, scenario: Scenario): Promise<string | null> {
   vi.stubEnv("PATH", world.env["PATH"] ?? "");
   const readyEnv = detectIosSimEnvironment(world.env, world.udid, "darwin");

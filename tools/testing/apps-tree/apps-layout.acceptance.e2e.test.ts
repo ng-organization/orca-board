@@ -1,8 +1,3 @@
-// #229 验收预写：第 6 条（#568 提速：不复制整仓 1333 个文件 7 遍）。
-// 五条目录检查（check:layout、check:deps 里的目录与命名规则）对 apps/board、apps/cli 打开、零报错；
-// 两边各放一个 components/ 文件夹、一个 x-utils.ts、src/ 根上一个没登记的文件，各变红并点名。
-// 全绿基线直接在真仓库上只读执行 package.json 里那两行脚本；6 条违反用例在带仓库真实规则配置的最小骨架临时仓库里，
-// 照旧不经 pnpm、直接执行 package.json 里 check:layout 与 check:deps 那两行脚本。
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -21,14 +16,11 @@ const MOD = "export const VALUE = 1;\n";
 const OPENED_BLOCKS_FILE = "tools/layout/opened-blocks.ts";
 const BLOCKS = ["apps/board", "apps/cli"] as const;
 
-// 跟 tools/layout 的验收夹具用同一份名单；tools/layout/ 下的文件由 buildMinimalRepoPlan 整个目录列出来，这里不重复。
 const BASE_REAL_CHECK_FILES: readonly string[] = [
   ...REAL_CHECK_FILES.filter((file) => !file.startsWith("tools/layout/")),
   "packages/contract/src/api-definition/parse-json.ts",
 ];
 
-// 单子第 6 条点名的三种违反，两边各一次。x-utils.ts 放进单子定下的功能文件夹（看板 agents/、命令工具现有的 agents/），
-// 免得被当成「根上没登记的文件」报出来而不是因为「说不清职责的词」。components/ 报的是文件夹本身。
 const VIOLATIONS = [
   { label: "看板放 components/ 文件夹", file: "apps/board/src/components/ExtraPanel.tsx", named: "apps/board/src/components" },
   { label: "看板功能文件夹里放 x-utils.ts", file: "apps/board/src/agents/x-utils.ts", named: "apps/board/src/agents/x-utils.ts" },
@@ -126,8 +118,6 @@ async function linkMinimalNodeModules(repo: string, plan: MinimalRepoPlan): Prom
   ]);
 }
 
-// 最小真配置骨架仓库：拷入真实 package.json / tsconfig / .dependency-cruiser.mjs / tools/layout 全部规则与各子包 package.json，
-// 子包只放合法最小入口空壳，apps/board 与 apps/cli 各放一个合法功能文件夹（使 src/ 根「已有子文件夹时严查未登记散文件」照常生效）。
 async function makeMinimalRepoCopy(
   extraFiles: Readonly<Record<string, string>> = {},
 ): Promise<{ readonly repo: string; readonly isolatedDir: string }> {
@@ -170,7 +160,6 @@ function checkEnv(cwd: string, isolatedDir: string): NodeJS.ProcessEnv {
   };
 }
 
-// 不经 pnpm：在临时目录里跑 pnpm 会自动装依赖、顺着 node_modules 链接改坏本仓库。
 async function executePackageCheckScripts(
   repo: string,
   isolatedDir: string,
@@ -198,7 +187,6 @@ async function runMinimalRepoChecks(
   return executePackageCheckScripts(repo, isolatedDir);
 }
 
-// 已打开块的清单就是 tools/layout/opened-blocks.ts（#210 验收已认定）；照里面 "packages/host-runtime" 那一行的写法认一块一行。
 const LIST_ANCHOR = "packages/host-runtime";
 
 interface ListLine {

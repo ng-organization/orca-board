@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-// 界面测试跑在 happy-dom 里：全局的 URL 等会被换掉，记账照样要装得上、认得出路径。
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";

@@ -1,5 +1,3 @@
-// #1679 验收测试：经真命令跑 slow-tests.ts，取数用 PATH 上的假 gh，时限读仓库真实的 vitest.config.ts。
-// 接口和取法写在 slow-tests.acceptance.test.ts 头部。
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -21,7 +19,6 @@ afterEach(() => {
   configs.dispose();
 });
 
-/** 只认接口里写的那三种网址；取日志不带 --allow-escape-sequences 时照真 gh 那样拒绝。 */
 function writeFakeGh(runs: readonly FakeRun[], options: { brokenLogs?: boolean } = {}): string {
   const bin = join(configs.dir, "bin");
   mkdirSync(bin, { recursive: true });
@@ -84,7 +81,6 @@ const reportSchema = z.object({
   slowTests: z.array(z.object({ test: z.string(), limitMs: z.number(), slowMaxMs: z.number() })),
 });
 
-// 运行时载入：tools/ 里不准静态引根上的配置（依赖检查）。
 async function unitTimeout(): Promise<number> {
   const loaded: unknown = await import(pathToFileURL(join(import.meta.dirname, "../../../vitest.config.ts")).href);
   const { projects } = z.object({ default: configSchema }).parse(loaded).default.test;

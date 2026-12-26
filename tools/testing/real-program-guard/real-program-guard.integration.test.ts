@@ -1,5 +1,3 @@
-// 替身脚本真跑起来是什么样，以及包过的 child_process 用起来跟原来一样。
-// 这里的「真的」是本文件写的假程序，被执行就留下记号。
 import { execFile, exec, fork, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -70,7 +68,6 @@ it("guards the environment of fork as well", async () => {
   expect(existsSync(String(seen))).toBe(false);
 });
 
-// vitest 被停掉、或测试留下脱离的子进程时，运行目录先没了，子进程还在按时叫 tailscale。
 it.each(["copied from the test process", "built by the test with the real directory on it"])(
   "a child that outlives the run directory still finds tailscale not installed, PATH %s",
   async (how) => {
@@ -98,7 +95,6 @@ it.each(["copied from the test process", "built by the test with the real direct
     let seen = "";
     child.stdout.on("data", (chunk: Buffer) => { seen += chunk.toString("utf8"); });
     await once(child, "close");
-    // 替身的解释器故意不存在：Linux 的 sh 会接着往后找，落到下一个替身退 127；Mac 的 sh（bash 3.2）当场停下退 126。
     expect(seen).toMatch(/^\{"product":"ENOENT","shell":12[67]\}$/u);
     expect(existsSync(ranMarker)).toBe(false);
   },
