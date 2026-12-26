@@ -307,10 +307,13 @@ function classifyTerminal(
     return { kind: "liaison", scripted: isScriptedTerminal(terminal), ambiguous: liaisonInfo.ambiguous };
   }
   if (isScriptedTerminal(terminal)) return { kind: "ignore" };
-  if (productRegistry.refs.has(key)) {
-    return { kind: "product", project: productRegistry.projectByRef.get(key) ?? liaisonProjectOf(terminal) };
-  }
   const chain = walkParentChain(terminal, byAddress, deps, maps);
+  if (productRegistry.refs.has(key)) {
+    const project = productRegistry.projectByRef.get(key) ?? liaisonProjectOf(terminal);
+    return chain.nearestLiveAi !== null
+      ? { kind: "helper_of_product", parent: chain.nearestLiveAi, project }
+      : { kind: "product", project };
+  }
   const productAncestor = findProductProjectInAncestors(chain.allAiAncestors, productRegistry, activeLiaisons, maps);
   if (productAncestor.isProduct) {
     return chain.nearestLiveAi !== null
@@ -474,12 +477,13 @@ function findWakeableLiaisonForProject(
   project: string | null,
   activeLiaisons: ReadonlyMap<string, ActiveLiaisonInfo>,
 ): HerdrTerminal | null {
+  let unscoped: HerdrTerminal | null = null;
   for (const info of activeLiaisons.values()) {
     if (info.terminal.state !== "live" || isScriptedTerminal(info.terminal)) continue;
     if (project !== null && info.project === project) return info.terminal;
-    if (project === null && info.project === null) return info.terminal;
+    if (info.project === null) unscoped ??= info.terminal;
   }
-  return null;
+  return unscoped;
 }
 
 function isLoginDialog(terminal: HerdrTerminal): boolean {
@@ -619,6 +623,43 @@ interface PatrolCandidate {
   readonly snapshot: WatchdogTerminalSnapshot;
 }
 
+function toPatrolCandidate(params: {
+  readonly deps: WatchdogPatrolDeps;
+  readonly terminal: HerdrTerminal;
+  readonly byAddress: ReadonlyMap<string, HerdrTerminal>;
+  readonly productRegistry: ProductRegistry;
+  readonly activeLiaisons: ReadonlyMap<string, ActiveLiaisonInfo>;
+  readonly boardAgents: ReadonlyMap<TerminalId, AgentSummary>;
+  readonly maps: MachineMaps;
+}): PatrolCandidate | null {
+  const { deps, terminal, byAddress, productRegistry, activeLiaisons, boardAgents, maps } = params;
+  if (terminal.status?.state === "working") {
+    deps.sessionEndStore?.clear(terminal.address);
+  }
+  const { hcMachineName, rawLocalId } = parseHerdrAddress(terminal.address);
+  const machineCode = hcMachineName === null ? LOCAL_MACHINE_CODE : (maps.codeByName.get(hcMachineName) ?? null);
+  const scoped = machineCode !== null ? buildScopedIds(machineCode, rawLocalId) : null;
+  const persistedProvider = scoped !== null ? (deps.store?.getAgentRecord?.(scoped.agentId)?.provider ?? null) : null;
+  const provider = recognizeAgentProvider({
+    terminal,
+    persistedProvider,
+    ...(deps.knownCommands !== undefined ? { extraCommands: deps.knownCommands } : {}),
+  });
+  if (provider === null) return null;
+  const ownership = classifyTerminal(terminal, byAddress, productRegistry, activeLiaisons, deps, maps);
+  if (ownership.kind === "ignore") return null;
+  if (ownership.kind === "helper_of_product" && scoped !== null) {
+    deps.state.suppressedHelperTerminalIds.add(scoped.terminalId);
+  }
+  const agent = scoped !== null ? boardAgents.get(scoped.terminalId) : undefined;
+  const sessionEndReason = deps.sessionEndStore?.get(terminal.address) ?? null;
+  return {
+    terminal,
+    ownership,
+    snapshot: buildAiTerminalSnapshot({ terminal, provider, machineCode, agent, sessionEndReason }),
+  };
+}
+
 function collectPatrolCandidates(
   deps: WatchdogPatrolDeps,
   terminals: readonly HerdrTerminal[],
@@ -631,32 +672,8 @@ function collectPatrolCandidates(
   const candidates: PatrolCandidate[] = [];
   deps.state.suppressedHelperTerminalIds.clear();
   for (const terminal of terminals) {
-    if (terminal.status?.state === "working") {
-      deps.sessionEndStore?.clear(terminal.address);
-    }
-    const { hcMachineName, rawLocalId } = parseHerdrAddress(terminal.address);
-    const machineCode = hcMachineName === null ? LOCAL_MACHINE_CODE : (maps.codeByName.get(hcMachineName) ?? null);
-    if (machineCode === null) continue;
-    const scoped = buildScopedIds(machineCode, rawLocalId);
-    const persistedProvider = deps.store?.getAgentRecord?.(scoped.agentId)?.provider ?? null;
-    const provider = recognizeAgentProvider({
-      terminal,
-      persistedProvider,
-      ...(deps.knownCommands !== undefined ? { extraCommands: deps.knownCommands } : {}),
-    });
-    if (provider === null) continue;
-    const ownership = classifyTerminal(terminal, byAddress, productRegistry, activeLiaisons, deps, maps);
-    if (ownership.kind === "ignore") continue;
-    if (ownership.kind === "helper_of_product") {
-      deps.state.suppressedHelperTerminalIds.add(scoped.terminalId);
-    }
-    const agent = boardAgents.get(scoped.terminalId);
-    const sessionEndReason = deps.sessionEndStore?.get(terminal.address) ?? null;
-    candidates.push({
-      terminal,
-      ownership,
-      snapshot: buildAiTerminalSnapshot({ terminal, provider, machineCode, agent, sessionEndReason }),
-    });
+    const candidate = toPatrolCandidate({ deps, terminal, byAddress, productRegistry, activeLiaisons, boardAgents, maps });
+    if (candidate !== null) candidates.push(candidate);
   }
   return candidates;
 }

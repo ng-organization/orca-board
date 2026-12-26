@@ -287,7 +287,6 @@ export function createAlertRuleEngine(options: AlertRuleEngineOptions): AlertRul
       },
       onItemsFlushed: (items) => {
         markItemsPushed(tracked, items);
-        options.onAlertPushed?.(items);
       },
       isPushSuppressed: (nowMs) =>
         options.presenceTracker.getSuppressionState(nowMs).pushSuppressed,
@@ -306,6 +305,7 @@ export function createAlertRuleEngine(options: AlertRuleEngineOptions): AlertRul
               agentCount: unsuppressed.length,
               merged: unsuppressed.length > 1,
             };
+        options.onAlertPushed?.(unsuppressed);
         options.sendWebPush(filteredDraft);
       },
     },
