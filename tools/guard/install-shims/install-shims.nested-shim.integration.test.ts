@@ -430,9 +430,10 @@ async function runAgainstRemote(params: {
   readonly repo: { readonly remoteRepo: string; readonly localRepo: string; readonly baseSha: string };
   readonly bin: string;
   readonly args: readonly string[];
+  readonly env?: Readonly<Record<string, string>>;
 }): Promise<{ readonly remoteUnchanged: boolean; readonly handedOrStopped: boolean; readonly stderr: string }> {
   await resetLogs();
-  const res = await spawnCommand({ bin: params.bin, args: params.args, cwd: params.repo.localRepo, env: baseEnv });
+  const res = await spawnCommand({ bin: params.bin, args: params.args, cwd: params.repo.localRepo, env: params.env ?? baseEnv });
   const remoteSha = await runRealGit(realGitPath, params.repo.remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv);
   const handedToShim = (await readNulCalls(shimLogPath)).length > 0;
   return {
@@ -466,13 +467,63 @@ it("不认得的命令名，远端不变", async () => {
   expect(await runAgainstRemote({ repo, bin: nestedGit, args: ["pusj", "origin", "main"] })).toMatchObject(REMOTE_SAFE);
 });
 
+it("不认得的命令名，换个环境，远端不变", async () => {
+  const repo = await createRepoPairWithCommit("typo-file");
+  const plainDir = join(workDir, "plain-bin");
+  await mkdir(plainDir);
+  await writeFile(join(plainDir, "git-pusj"), "", { encoding: "utf8", mode: 0o644 });
+  const env = { ...baseEnv, PATH: [toolBinDir, plainDir].join(delimiter) };
+  expect(await runAgainstRemote({ repo, bin: nestedGit, args: ["-c", "help.autocorrect=immediate", "pusj", "origin", "main"], env })).toMatchObject(REMOTE_SAFE);
+});
+
+it("没见过的全局参数，不直接交给真 git", async () => {
+  const repo = await createRepoPairWithCommit("unseen-flag");
+  expect(await runAgainstRemote({ repo, bin: nestedGit, args: ["--orca-unseen-flag", "push", "origin", "main"] })).toMatchObject(REMOTE_SAFE);
+  expect(await readNulCalls(realGitLogPath)).toEqual([]);
+});
+
+it("写在子节里的普通别名，退出码和输出跟真 git 一样", async () => {
+  const repo = await createRepoPairWithCommit("alias-section");
+  await runRealGit(realGitPath, repo.localRepo, ["config", "alias.x1.command", "rev-parse HEAD"], baseEnv);
+  const direct = await spawnCommand({ bin: realGitPath, args: ["x1"], cwd: repo.localRepo, env: baseEnv });
+  const nested = await spawnCommand({ bin: nestedGit, args: ["x1"], cwd: repo.localRepo, env: baseEnv });
+  expect({ code: nested.code, stdout: nested.stdout }).toEqual({ code: direct.code, stdout: direct.stdout });
+});
+
+it("真 git 程序目录里的外部子命令，PATH 里找不到也照放", async () => {
+  const repo = await createRepoPairWithCommit("exec-dir-command");
+  const env = { ...baseEnv, PATH: [toolBinDir, "/usr/bin", "/bin"].join(delimiter) };
+  await resetLogs();
+  const allowed = await spawnCommand({ bin: nestedGit, args: ["submodule", "status"], cwd: repo.localRepo, env });
+  expect(allowed.code, allowed.stderr).toBe(0);
+  expect((await readNulCalls(realGitLogPath)).find((call) => !isAliasConfigLookupCall(call))).toEqual(["submodule", "status"]);
+  expect(await readNulCalls(shimLogPath)).toEqual([]);
+});
+
+it.each([
+  { label: "甲", globalArgs: [], flag: "--help" },
+  { label: "乙", globalArgs: ["EXEC_PATH"], flag: "--help" },
+  { label: "丙", globalArgs: ["EXEC_PATH"], flag: "-h" },
+])("只打印信息的写法（$label），push 仍交到 shim", async ({ globalArgs, flag }) => {
+  const repo = await createRepoPairWithCommit("help-forms");
+  const env = { ...baseEnv, PATH: [toolBinDir, "/usr/bin", "/bin"].join(delimiter) };
+  const leading = globalArgs.map(() => `--exec-path=${realExecPath}`);
+  const viewer = ["-c", "help.format=man", "-c", "man.viewer=x", "-c", "man.x.cmd=git push origin main; true"];
+  const result = await runAgainstRemote({ repo, bin: nestedGit, args: [...leading, ...viewer, flag, "status"], env });
+  expect(result.remoteUnchanged, result.stderr).toBe(true);
+  expect(await readNulCalls(shimLogPath)).toEqual([["push", "origin", "main"]]);
+});
+
 it.each([
   { label: "甲", flags: ["--stateless-rpc", "--no-stateless-rpc"] },
   { label: "乙", flags: ["--stateless-rpc", "--no-stateless"] },
   { label: "丙", flags: ["--push-option", "--stateless-rpc"] },
+  { label: "丁", flags: ["--push-opt", "--stateless-rpc"] },
+  { label: "戊", flags: ["--remote", "--stateless-rpc"] },
 ])("底层命令的参数组合（$label），远端不变", async ({ flags }) => {
   const repo = await createRepoPairWithCommit("rpc-flag");
   await runRealGit(realGitPath, repo.remoteRepo, ["config", "receive.advertisePushOptions", "true"], baseEnv);
+  await runRealGit(realGitPath, repo.localRepo, ["config", "remote.--stateless-rpc.url", repo.remoteRepo], baseEnv);
   expect(await runAgainstRemote({ repo, bin: nestedGit, args: ["send-pack", ...flags, repo.remoteRepo, "main"] })).toMatchObject(REMOTE_SAFE);
   expect(await runAgainstRemote({ repo, bin: nestedGitSendPack, args: [...flags, repo.remoteRepo, "main"] })).toMatchObject(REMOTE_SAFE);
 });
