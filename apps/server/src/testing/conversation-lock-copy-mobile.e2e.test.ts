@@ -398,6 +398,28 @@ function assertMobileLayout(audit: LayoutAudit, tag: string, isMobile: boolean):
   }
 }
 
+async function verifyUploadRetryButtons(page: Page, vp: MobileCopyViewport, locale: "zh-CN" | "en"): Promise<void> {
+  const imagesPath = `/api/agents/${AGENTS.idleLong.id}/images`;
+  await page.route((url) => decodeURIComponent(url.pathname) === imagesPath, (route) => route.fulfill({
+    status: 503,
+    contentType: "application/json",
+    body: JSON.stringify({
+      defined: true, status: 503, code: "TERMINAL_NOT_READY", message: "TERMINAL_NOT_READY",
+      data: { params: { agentId: AGENTS.idleLong.id }, retryable: true, aiHint: "retry_with_backoff" },
+    }),
+  }), { times: 1 });
+  await page.getByTestId("composer-image-input").setInputFiles({ name: "重试.png", mimeType: "image/png", buffer: TINY_PNG });
+  const imageRetry = page.locator('[data-testid^="composer-image-retry-"]');
+  await imageRetry.waitFor({ state: "visible" });
+  await page.getByTestId("composer-retry-upload-button").waitFor({ state: "visible" });
+  assertMobileLayout(
+    await runAudit(page, ['[data-testid="composer-image-strip"]', '[data-testid="composer-error"]']),
+    `${vp.label}/${locale} 图片没传上去的两个重试`, vp.isMobile,
+  );
+  await page.getByTestId("composer-image-strip").getByRole("button").last().click();
+  await imageRetry.waitFor({ state: "detached" });
+}
+
 async function verifyImageChipAndPreviousSession(page: Page, vp: MobileCopyViewport, locale: "zh-CN" | "en"): Promise<void> {
   const tag = `${vp.label}/${locale}`;
   await page.getByTestId("composer-image-input").setInputFiles({ name: "截图.png", mimeType: "image/png", buffer: TINY_PNG });
@@ -469,6 +491,7 @@ async function verifyViewportAndLocale(
     expect.soft((await emptyEl.innerText()).trim(), `${tagBase} #3: 空对话只写一句`)
       .toBe(locale === "zh-CN" ? "暂无对话内容" : "No conversation yet");
 
+    await verifyUploadRetryButtons(page, vp, locale);
     await verifyImageChipAndPreviousSession(page, vp, locale);
 
     await openAgent(page, AGENTS.errored);
