@@ -12,7 +12,6 @@ import {
 } from "@orca-board/contract";
 import { z } from "zod";
 import {
-  DEFAULT_LONG_WAIT_GRACE_MS,
   extractMergeTargetParams,
   fetchWithHeadersTimeout,
   isLongWaitMergeRequest,
@@ -43,8 +42,6 @@ export interface OrcaClientOptions {
   readonly contractVersion?: string;
   readonly fetchImpl?: CliFetchFn;
   readonly translator?: CliTranslator;
-  readonly longRequestGraceMs?: number;
-  readonly defaultHeadersTimeoutMs?: number;
 }
 
 const ContractErrorDataSchema = z.strictObject({
@@ -250,14 +247,9 @@ function selectProcedureFetch(
   input: unknown,
 ): CliFetchFn | undefined {
   if (options.fetchImpl !== undefined) return options.fetchImpl;
-  const graceMs = options.longRequestGraceMs ?? DEFAULT_LONG_WAIT_GRACE_MS;
-  const longWaitTimeoutMs = resolveLongWaitTimeoutMs(pathSegments, input, graceMs);
+  const longWaitTimeoutMs = resolveLongWaitTimeoutMs(pathSegments, input);
   if (longWaitTimeoutMs !== null) {
-    return (request, init) => fetchWithHeadersTimeout(request, init, longWaitTimeoutMs, Math.max(graceMs, 30_000));
-  }
-  if (options.defaultHeadersTimeoutMs !== undefined) {
-    const defaultTimeoutMs = options.defaultHeadersTimeoutMs;
-    return (request, init) => fetchWithHeadersTimeout(request, init, defaultTimeoutMs, defaultTimeoutMs);
+    return (request, init) => fetchWithHeadersTimeout(request, init, longWaitTimeoutMs);
   }
   return undefined;
 }
@@ -281,7 +273,7 @@ export async function callContractProcedure(
           code: "BACKEND_UNAVAILABLE",
           params: { endpoint: options.apiBaseUrl, groupId: target.groupId, pr: target.pr },
           retryable: false,
-          aiHint: "retry_with_backoff",
+          aiHint: "report_internal_error",
           detailKey: CLI_DETAIL_I18N_KEYS.MERGE_CONNECTION_LOST,
           ...(options.translator !== undefined ? { translator: options.translator } : {}),
         }),

@@ -171,7 +171,11 @@ it("thin-cli prints verification commands and criteria on mid-flight merge disco
   expect.soft(dropped.code).not.toBe(0);
   expect.soft(dropped.stderr).toContain(`orca work-group get --group-id ${GROUP}`);
   expect.soft(dropped.stderr).toContain("gh pr view 42 --json state,autoMergeRequest");
+  expect.soft(dropped.stderr).toContain("-R <owner/repo>");
+  expect.soft(dropped.stderr).toContain("gh api graphql");
+  expect.soft(dropped.stderr).toContain("isInMergeQueue");
   expect.soft(dropped.stderr).toContain("orca:merge");
+  expect.soft(dropped.stderr).not.toMatch(/PR page|already accepted/iu);
   expect.soft(dropped.stderr).toMatch(/MERGED.*autoMergeRequest.*merge queue.*OPEN/iu);
 
   const closedPort = await new Promise<number>((resolve, reject) => {
@@ -189,6 +193,47 @@ it("thin-cli prints verification commands and criteria on mid-flight merge disco
   const down = await runThinWithPreload(`http://127.0.0.1:${String(closedPort)}/api`, ["work-group", "merge", "--group-id", GROUP, "--pr", "42"], "");
   expect.soft(down.code).not.toBe(0);
   expect.soft(down.stderr).not.toMatch(/already accepted/iu);
+});
+
+it("thin-cli exits on response body stall and on clean FIN truncation instead of hanging", async () => {
+  const stalled = await startCustomStub((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.write('{"partial"');
+      cleanups.push(() => { res.destroy(); });
+    });
+  });
+  const shrinkBodyTimeoutPreload = [
+    "const real = globalThis.setTimeout;",
+    "globalThis.setTimeout = (fn, ms, ...rest) => real(fn, ms === 30000 ? 80 : ms, ...rest);",
+  ].join("\n");
+  const stallRes = await runThinWithPreload(
+    stalled.apiUrl,
+    ["work-group", "merge", "--group-id", GROUP, "--pr", "42", "--wait-minutes", "1"],
+    shrinkBodyTimeoutPreload,
+  );
+  expect.soft(stallRes.code).not.toBe(0);
+  expect.soft(stallRes.stderr).toContain("cannot confirm whether");
+
+  const truncated = await startCustomStub((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "content-type": "application/json", "content-length": "100" });
+      res.write("abc");
+      res.flushHeaders();
+      res.socket?.end();
+    });
+  });
+  const startedAt = Date.now();
+  const truncRes = await runThinWithPreload(
+    truncated.apiUrl,
+    ["work-group", "merge", "--group-id", GROUP, "--pr", "42", "--wait-minutes", "1"],
+    "",
+  );
+  expect.soft(truncRes.code).not.toBe(0);
+  expect.soft(truncRes.stderr).toContain("cannot confirm whether");
+  expect.soft(Date.now() - startedAt).toBeLessThan(1_500);
 });
 
 

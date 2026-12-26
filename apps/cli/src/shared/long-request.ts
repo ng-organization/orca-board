@@ -3,11 +3,17 @@ import { request as httpsRequest } from "node:https";
 import { extractPortFromUrl } from "@orca-board/host-runtime";
 import { assertOwnerCopyAllowed } from "./owner-copy-guard.ts";
 
-export const DEFAULT_LONG_WAIT_GRACE_MS = 30_000;
+export const DEFAULT_FETCH_HEADERS_TIMEOUT_MS = 300_000;
+/** Matches OrchestrationMergeConfigSchema.pollIntervalSeconds maximum (600s). */
+export const MAX_MERGE_POLL_INTERVAL_MS = 600_000;
+export const DEFAULT_LONG_WAIT_GRACE_MS = 60_000;
+export const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
+export const DEFAULT_BODY_TIMEOUT_MS = 30_000;
 export const MAX_MERGE_WAIT_MINUTES = 1_440;
 const DEFAULT_WAIT_ALL_TIMEOUT_SECONDS = 30;
 const MAX_WAIT_ALL_TIMEOUT_SECONDS = 3_600;
-const MIN_BODY_TIMEOUT_MS = 30_000;
+
+const preConnectErrors = new WeakSet<object>();
 
 const CONNECT_FAILED_ERROR_CODES = new Set([
   "ECONNREFUSED",
@@ -59,17 +65,20 @@ export function resolveLongWaitTimeoutMs(
   graceMs: number = DEFAULT_LONG_WAIT_GRACE_MS,
 ): number | null {
   const procedure = pathSegments.join(".");
-  const safeGraceMs = Number.isFinite(graceMs) && graceMs > 0 ? graceMs : 0;
+  const safeGraceMs = Number.isFinite(graceMs) && graceMs > 0 ? Math.ceil(graceMs) : 0;
   if (procedure === "workGroups.merge") {
     if (readRecordField(input, "wait") === false) return null;
     const requested = readPositiveFiniteNumber(readRecordField(input, "waitMinutes"));
     const minutes = requested === null ? MAX_MERGE_WAIT_MINUTES : Math.min(requested, MAX_MERGE_WAIT_MINUTES);
-    return Math.ceil(minutes * 60_000) + safeGraceMs;
+    return Math.max(
+      DEFAULT_FETCH_HEADERS_TIMEOUT_MS,
+      Math.ceil(minutes * 60_000) + MAX_MERGE_POLL_INTERVAL_MS + safeGraceMs,
+    );
   }
   if (procedure === "workGroups.waitAll") {
     const requested = readPositiveFiniteNumber(readRecordField(input, "timeoutSeconds"));
     const seconds = requested === null ? DEFAULT_WAIT_ALL_TIMEOUT_SECONDS : Math.min(requested, MAX_WAIT_ALL_TIMEOUT_SECONDS);
-    return Math.ceil(seconds * 1_000) + safeGraceMs;
+    return Math.max(DEFAULT_FETCH_HEADERS_TIMEOUT_MS, Math.ceil(seconds * 1_000) + safeGraceMs);
   }
   return null;
 }
@@ -83,6 +92,10 @@ export function extractMergeTargetParams(input: unknown): { readonly groupId: st
 }
 
 export function isMidFlightDisconnectError(err: unknown): boolean {
+  if (typeof err === "object" && err !== null && preConnectErrors.has(err)) return false;
+  const directSyscall = readRecordField(err, "syscall");
+  const causeSyscall = err instanceof Error ? readRecordField(err.cause, "syscall") : undefined;
+  if (causeSyscall === "connect" || directSyscall === "connect") return false;
   const directCode = readErrorCode(err);
   const causeCode = err instanceof Error ? readErrorCode(err.cause) : null;
   const code = causeCode ?? directCode;
@@ -90,6 +103,21 @@ export function isMidFlightDisconnectError(err: unknown): boolean {
   if (code !== null && MID_FLIGHT_DISCONNECT_CODES.has(code)) return true;
   if (directCode !== null && MID_FLIGHT_DISCONNECT_CODES.has(directCode)) return true;
   return false;
+}
+
+function wrapFetchError(err: Error, preConnect: boolean): TypeError {
+  const wrapped = new TypeError("fetch failed", { cause: err });
+  if (preConnect) preConnectErrors.add(wrapped);
+  return wrapped;
+}
+
+function makeConnectTimeoutError(): TypeError {
+  const cause = Object.assign(new Error("Connect Timeout Error"), {
+    name: "ConnectTimeoutError",
+    code: "UND_ERR_CONNECT_TIMEOUT",
+    syscall: "connect",
+  });
+  return wrapFetchError(cause, true);
 }
 
 function makeHeadersTimeoutError(): TypeError {
@@ -138,13 +166,22 @@ function isBodylessStatus(status: number, method: string): boolean {
   return method === "HEAD" || status === 204 || status === 205 || status === 304;
 }
 
-function readResponse(
-  res: IncomingMessage,
-  method: string,
-  bodyTimeoutMs: number,
-  rejectOnce: (err: Error) => void,
-  resolveOnce: (response: Response) => void,
-): void {
+function clearTimer(timer: ReturnType<typeof setTimeout> | undefined): undefined {
+  if (timer !== undefined) clearTimeout(timer);
+  return undefined;
+}
+
+interface ResponseReadHandlers {
+  readonly res: IncomingMessage;
+  readonly method: string;
+  readonly bodyTimeoutMs: number;
+  readonly setBodyTimer: (timer: ReturnType<typeof setTimeout> | undefined) => void;
+  readonly rejectOnce: (err: Error) => void;
+  readonly resolveOnce: (response: Response) => void;
+}
+
+function readResponse(handlers: ResponseReadHandlers): void {
+  const { res, method, bodyTimeoutMs, setBodyTimer, rejectOnce, resolveOnce } = handlers;
   const status = res.statusCode ?? 500;
   const statusText = res.statusMessage ?? "";
   const headers = toWebHeaders(res.headers);
@@ -152,19 +189,18 @@ function readResponse(
   let finished = false;
   let bodyTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const clearBodyTimer = (): void => {
-    if (bodyTimer !== undefined) {
-      clearTimeout(bodyTimer);
-      bodyTimer = undefined;
-    }
+  const stopBodyTimer = (): void => {
+    bodyTimer = clearTimer(bodyTimer);
+    setBodyTimer(undefined);
   };
   const armBodyTimer = (): void => {
-    clearBodyTimer();
+    bodyTimer = clearTimer(bodyTimer);
     bodyTimer = setTimeout(() => {
       const err = makeBodyTimeoutError();
       res.destroy(err);
       rejectOnce(err);
     }, bodyTimeoutMs);
+    setBodyTimer(bodyTimer);
   };
 
   armBodyTimer();
@@ -173,16 +209,20 @@ function readResponse(
     chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
   });
   res.on("error", (err: Error) => {
-    clearBodyTimer();
-    rejectOnce(new TypeError("fetch failed", { cause: err }));
+    stopBodyTimer();
+    rejectOnce(wrapFetchError(err, false));
+  });
+  res.on("close", () => {
+    stopBodyTimer();
+    if (!finished) rejectOnce(makeSocketResetError("Response closed before completion"));
   });
   res.on("aborted", () => {
-    clearBodyTimer();
+    stopBodyTimer();
     if (!finished) rejectOnce(makeSocketResetError("Response aborted before completion"));
   });
   res.on("end", () => {
     finished = true;
-    clearBodyTimer();
+    stopBodyTimer();
     const body = isBodylessStatus(status, method) ? null : Buffer.concat(chunks);
     resolveOnce(new Response(body, { status, statusText, headers }));
   });
@@ -193,22 +233,32 @@ function sendNodeRequest(params: {
   readonly method: string;
   readonly headers: Record<string, string>;
   readonly body: Buffer | null;
-  readonly signal: AbortSignal | undefined;
+  readonly signal: AbortSignal;
+  readonly connectTimeoutMs: number;
   readonly headersTimeoutMs: number;
   readonly bodyTimeoutMs: number;
 }): Promise<Response> {
-  const requestFn = params.url.protocol === "https:" ? httpsRequest : httpRequest;
+  const isHttps = params.url.protocol === "https:";
+  const requestFn = isHttps ? httpsRequest : httpRequest;
   return new Promise<Response>((resolve, reject) => {
     let settled = false;
+    let connected = false;
+    let connectTimer: ReturnType<typeof setTimeout> | undefined;
     let headersTimer: ReturnType<typeof setTimeout> | undefined;
+    let bodyTimer: ReturnType<typeof setTimeout> | undefined;
+    let activeRes: IncomingMessage | undefined;
     const reqHolder: { current?: ClientRequest } = {};
 
     const cleanup = (): void => {
-      if (headersTimer !== undefined) {
-        clearTimeout(headersTimer);
-        headersTimer = undefined;
-      }
-      if (params.signal !== undefined) params.signal.removeEventListener("abort", onAbort);
+      connectTimer = clearTimer(connectTimer);
+      headersTimer = clearTimer(headersTimer);
+      bodyTimer = clearTimer(bodyTimer);
+      params.signal.removeEventListener("abort", onAbort);
+    };
+    const markConnected = (): void => {
+      if (connected) return;
+      connected = true;
+      connectTimer = clearTimer(connectTimer);
     };
     const rejectOnce = (err: Error): void => {
       if (settled) return;
@@ -223,37 +273,52 @@ function sendNodeRequest(params: {
       resolve(response);
     };
     const onAbort = (): void => {
-      const reason: unknown = params.signal?.reason;
+      const reason: unknown = params.signal.reason;
       const err = reason instanceof Error ? reason : new DOMException("The operation was aborted.", "AbortError");
+      activeRes?.destroy(err);
       reqHolder.current?.destroy(err);
       rejectOnce(err);
     };
 
-    if (params.signal?.aborted === true) {
+    if (params.signal.aborted) {
       onAbort();
       return;
     }
-    if (params.signal !== undefined) params.signal.addEventListener("abort", onAbort, { once: true });
+    params.signal.addEventListener("abort", onAbort, { once: true });
 
-    // Disable Node's agent idle timeout (globalAgent defaults to 5000ms) and manage wait time explicitly.
-    const req = requestFn(
-      params.url,
-      { method: params.method, headers: params.headers, agent: false },
-      (res) => {
-        if (headersTimer !== undefined) {
-          clearTimeout(headersTimer);
-          headersTimer = undefined;
-        }
-        readResponse(res, params.method, params.bodyTimeoutMs, rejectOnce, resolveOnce);
-      },
-    );
+    // Keep the default globalAgent so NODE_USE_ENV_PROXY / setGlobalProxyFromEnv stay honored,
+    // while clearing the agent socket idle timeout and sending Connection: close per request.
+    const req = requestFn(params.url, { method: params.method, headers: params.headers }, (res) => {
+      markConnected();
+      headersTimer = clearTimer(headersTimer);
+      activeRes = res;
+      readResponse({
+        res,
+        method: params.method,
+        bodyTimeoutMs: params.bodyTimeoutMs,
+        setBodyTimer: (timer) => { bodyTimer = timer; },
+        rejectOnce,
+        resolveOnce,
+      });
+    });
     reqHolder.current = req;
     req.on("socket", (socket) => {
       socket.setTimeout(0);
+      if (!socket.connecting && socket.remoteAddress !== undefined) {
+        markConnected();
+      } else {
+        socket.once(isHttps ? "secureConnect" : "connect", markConnected);
+      }
     });
     req.on("error", (err: Error) => {
-      rejectOnce(new TypeError("fetch failed", { cause: err }));
+      rejectOnce(wrapFetchError(err, !connected));
     });
+    connectTimer = setTimeout(() => {
+      if (connected) return;
+      const err = makeConnectTimeoutError();
+      req.destroy(err);
+      rejectOnce(err);
+    }, params.connectTimeoutMs);
     headersTimer = setTimeout(() => {
       const err = makeHeadersTimeoutError();
       req.destroy(err);
@@ -275,7 +340,8 @@ export async function fetchWithHeadersTimeout(
   request: Request,
   init: RequestInit | undefined,
   headersTimeoutMs: number,
-  bodyTimeoutMs: number = MIN_BODY_TIMEOUT_MS,
+  bodyTimeoutMs: number = DEFAULT_BODY_TIMEOUT_MS,
+  connectTimeoutMs: number = DEFAULT_CONNECT_TIMEOUT_MS,
 ): Promise<Response> {
   const effective = init !== undefined ? new Request(request, init) : request;
   const port = extractPortFromUrl(effective.url);
@@ -286,18 +352,21 @@ export async function fetchWithHeadersTimeout(
   const method = effective.method.toUpperCase();
   const body = await readRequestBody(effective, method);
   const headers = toNodeHeaders(effective.headers);
+  headers.connection ??= "close";
+  headers["accept-encoding"] = "identity";
   if (body !== null && headers["content-length"] === undefined) {
     headers["content-length"] = String(body.byteLength);
+  } else if (body === null && (method === "POST" || method === "PUT" || method === "PATCH") && headers["content-length"] === undefined) {
+    headers["content-length"] = "0";
   }
-  const safeHeadersTimeoutMs = Math.max(1, Math.ceil(headersTimeoutMs));
-  const safeBodyTimeoutMs = Math.max(1, Math.ceil(bodyTimeoutMs));
   return sendNodeRequest({
     url,
     method,
     headers,
     body,
-    signal: init?.signal ?? request.signal,
-    headersTimeoutMs: safeHeadersTimeoutMs,
-    bodyTimeoutMs: safeBodyTimeoutMs,
+    signal: effective.signal,
+    connectTimeoutMs: Math.max(1, Math.ceil(connectTimeoutMs)),
+    headersTimeoutMs: Math.max(1, Math.ceil(headersTimeoutMs)),
+    bodyTimeoutMs: Math.max(1, Math.ceil(bodyTimeoutMs)),
   });
 }
