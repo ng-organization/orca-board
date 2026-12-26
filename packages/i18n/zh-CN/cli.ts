@@ -240,6 +240,7 @@ export const zhCnCli = {
   "cli.help.command.questions.cancel": "撤回自己登记的待答问题",
   "cli.help.command.alerts.rotate_vapid": "轮换 VAPID 密钥并作废全部旧推送订阅",
   "cli.error.backend_not_running": "无法连接后台（{endpoint}），请先在 herdr-core 终端外运行 {startCommand} 启动后台。",
+  "cli.error.merge_connection_lost": "连接中途断开（{endpoint}）；若合并请求已收下，后台仍在盯。先运行 orca work-groups get --group-id {groupId} 和 gh pr view {pr} --json state,autoMergeRequest 核查：inbox 里已有 from 为 orca:merge 且针对 PR #{pr} 的记录，或 state 为 MERGED、autoMergeRequest 非空、或 PR 页面显示已在合并队列中，说明已收下，不要重送；只有 state 仍为 OPEN、autoMergeRequest 为空、不在合并队列中，且没有已收下记录（或已提示移出队列、未入队、等待超时）时，再决定是否重送。",
   "cli.error.report_label_preserved": "本机标签已保留（orca.report={kind}，orca.report.seq={seq}），但后台上报失败（{endpoint}）。请勿清除标签，可重试或等待重连对账。",
   "cli.error.report_label_failed": "写入本机汇报标签失败（{detail}）。未向后台发送汇报，请检查 herdr-core 状态后重试。",
   "cli.error.credential_missing": "未找到交办人凭证文件，请先运行 orca serve 初始化或通过环境变量传入凭证。",

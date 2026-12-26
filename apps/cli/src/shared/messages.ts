@@ -87,6 +87,7 @@ export const CLI_DETAIL_I18N_KEYS = {
   COMMAND_WATCHDOG_FEEDBACK_SUMMARY: "cli_watchdog.help.command.feedback",
   COMMAND_WATCHDOG_STATS_SUMMARY: "cli_watchdog.help.command.stats",
   BACKEND_NOT_RUNNING: "cli.error.backend_not_running",
+  MERGE_CONNECTION_LOST: "cli.error.merge_connection_lost",
   CREDENTIAL_MISSING: "cli.error.credential_missing",
   CREDENTIAL_INVALID: "cli.error.credential_invalid",
   CREDENTIAL_UNREADABLE: "cli.error.credential_unreadable",

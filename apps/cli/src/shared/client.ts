@@ -12,6 +12,14 @@ import {
 } from "@orca-board/contract";
 import { z } from "zod";
 import {
+  DEFAULT_LONG_WAIT_GRACE_MS,
+  extractMergeTargetParams,
+  fetchWithHeadersTimeout,
+  isLongWaitMergeRequest,
+  isMidFlightDisconnectError,
+  resolveLongWaitTimeoutMs,
+} from "./long-request.ts";
+import {
   CLI_DETAIL_I18N_KEYS,
   buildCliFailure,
   type CliFailure,
@@ -35,6 +43,8 @@ export interface OrcaClientOptions {
   readonly contractVersion?: string;
   readonly fetchImpl?: CliFetchFn;
   readonly translator?: CliTranslator;
+  readonly longRequestGraceMs?: number;
+  readonly defaultHeadersTimeoutMs?: number;
 }
 
 const ContractErrorDataSchema = z.strictObject({
@@ -234,16 +244,49 @@ function withServerMessage(failure: CliFailure, err: unknown): CliFailure {
   return { ...failure, envelope: { error: { ...error, message: err.message } } };
 }
 
+function selectProcedureFetch(
+  options: OrcaClientOptions,
+  pathSegments: readonly string[],
+  input: unknown,
+): CliFetchFn | undefined {
+  if (options.fetchImpl !== undefined) return options.fetchImpl;
+  const graceMs = options.longRequestGraceMs ?? DEFAULT_LONG_WAIT_GRACE_MS;
+  const longWaitTimeoutMs = resolveLongWaitTimeoutMs(pathSegments, input, graceMs);
+  if (longWaitTimeoutMs !== null) {
+    return (request, init) => fetchWithHeadersTimeout(request, init, longWaitTimeoutMs, Math.max(graceMs, 30_000));
+  }
+  if (options.defaultHeadersTimeoutMs !== undefined) {
+    const defaultTimeoutMs = options.defaultHeadersTimeoutMs;
+    return (request, init) => fetchWithHeadersTimeout(request, init, defaultTimeoutMs, defaultTimeoutMs);
+  }
+  return undefined;
+}
+
 export async function callContractProcedure(
   options: OrcaClientOptions,
   pathSegments: readonly string[],
   input: unknown,
 ): Promise<RpcCallResult<unknown>> {
-  const link = createOrcaOpenApiLink(options);
+  const fetchImpl = selectProcedureFetch(options, pathSegments, input);
+  const link = createOrcaOpenApiLink(fetchImpl !== undefined ? { ...options, fetchImpl } : options);
   try {
     const data = await link.call(pathSegments, input, { context: {} });
     return { ok: true, data };
   } catch (err: unknown) {
+    if (isLongWaitMergeRequest(pathSegments, input) && isMidFlightDisconnectError(err)) {
+      const target = extractMergeTargetParams(input);
+      return {
+        ok: false,
+        failure: buildCliFailure({
+          code: "BACKEND_UNAVAILABLE",
+          params: { endpoint: options.apiBaseUrl, groupId: target.groupId, pr: target.pr },
+          retryable: false,
+          aiHint: "retry_with_backoff",
+          detailKey: CLI_DETAIL_I18N_KEYS.MERGE_CONNECTION_LOST,
+          ...(options.translator !== undefined ? { translator: options.translator } : {}),
+        }),
+      };
+    }
     const failure = normalizeTransportError(err, options.apiBaseUrl, options.translator);
     const showMessage = hasExplainedMessage(err) || wordsFailuresForPeople(pathSegments, input, failure.envelope.error.code);
     return { ok: false, failure: showMessage ? withServerMessage(failure, err) : failure };
