@@ -1294,3 +1294,41 @@ describe("防反复刷新记号状态矩阵（是否连上 × 之后查到的版
     },
   );
 });
+
+const RELOAD_LOOP_STEPS: readonly { readonly label: string; readonly connects: boolean; readonly version: string | null }[] = [
+  { label: "连得上、查不到版本", connects: true, version: null },
+  { label: "连得上、查到 v2", connects: true, version: "contract-v2" },
+  { label: "连得上、查到 v3", connects: true, version: "contract-v3" },
+  { label: "连不上、查不到版本", connects: false, version: null },
+  { label: "连不上、查到 v2", connects: false, version: "contract-v2" },
+  { label: "连不上、查到 v3", connects: false, version: "contract-v3" },
+];
+
+describe("一直换不过来时，不管每次重开连不连得上、查到什么版本，自动刷新都要停得下来", () => {
+  it.each(
+    RELOAD_LOOP_STEPS.flatMap((first) => RELOAD_LOOP_STEPS.map((second) => ({
+      label: `${first.label} ⇄ ${second.label}`,
+      steps: [first, second],
+    }))),
+  )("$label", async ({ steps }) => {
+    enterView(DESKTOP_VIEW);
+    const scene = mountReloadableScene({ view: DESKTOP_VIEW });
+    await flushAsync();
+    scene.backend.questionsMismatch = true;
+    const reloadCounts: number[] = [];
+    for (let round = 0; round < 6; round += 1) {
+      for (const step of steps) {
+        scene.health.reply = step.version === null
+          ? { kind: "status", status: 503 }
+          : versionHealthReply(step.version, "b2");
+        scene.reloadPage({ streamMismatchOnConnect: !step.connects, mismatchServerVersion: step.version });
+        await flushAsync();
+        reloadCounts.push(scene.reloadSpy.mock.calls.length);
+      }
+    }
+    expect(reloadCounts[0], "第一次对不上时要自动刷新").toBe(1);
+    expect(reloadCounts.at(-1), `重开 12 次，后 4 次不许再刷：${reloadCounts.join(",")}`).toBe(reloadCounts[7]);
+    expect(findVisibleBanners().map((el) => el.textContent).join("\n")).not.toMatch(ZH_HOLD_COPY.reloading);
+    expect(screen.getByRole("button", { name: "刷新看板" })).toBeTruthy();
+  });
+});
