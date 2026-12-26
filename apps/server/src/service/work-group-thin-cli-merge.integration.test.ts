@@ -93,6 +93,7 @@ function runThinWithPreload(
   apiUrl: string,
   args: readonly string[],
   preloadSource: string,
+  extraEnv: Readonly<Record<string, string>> = {},
 ): Promise<{ readonly code: number; readonly stdout: string; readonly stderr: string }> {
   const dir = mkdtempSync(join(tmpdir(), "orca-thin-merge-"));
   cleanups.push(() => { rmSync(dir, { recursive: true, force: true }); });
@@ -106,7 +107,7 @@ function runThinWithPreload(
   renameSync(preloadTmp, preload);
   const tokenFile = join(dir, "token.json");
   writeFileSync(tokenFile, JSON.stringify({ token: "tok", backendUrl: apiUrl }), { mode: 0o600 });
-  const env = { PATH: "/usr/bin:/bin", HOME: dir, ORCA_TOKEN_FILE: tokenFile, ORCA_API_URL: apiUrl, ORCA_WORK_GROUP_ID: OTHER_GROUP };
+  const env = { PATH: "/usr/bin:/bin", HOME: dir, ORCA_TOKEN_FILE: tokenFile, ORCA_API_URL: apiUrl, ORCA_WORK_GROUP_ID: OTHER_GROUP, ...extraEnv };
   return new Promise((done) => {
     execFile(process.execPath, ["--require", preload, script, ...args], { env, timeout: 4_000 }, (err, stdout, stderr) => {
       done({ code: err === null ? 0 : typeof err.code === "number" ? err.code : 1, stdout, stderr });
@@ -190,3 +191,55 @@ it("thin-cli prints verification commands and criteria on mid-flight merge disco
   expect.soft(down.stderr).not.toMatch(/already accepted/iu);
 });
 
+
+const MERGED_BODY = JSON.stringify({
+  groupId: GROUP, prNumber: 42, prUrl: "https://github.com/acme/widgets/pull/42", repoSlug: "acme/widgets",
+  headCommit: "1f0e2d3c4b5a69788796a5b4c3d2e1f00a1b2c3d", method: "merge_queue", status: "merged", enqueued: true,
+  inboxSeq: 1, failedChecks: [], summary: "PR #42 merged",
+});
+
+it("验收：thin-cli --wait-minutes 10，命令端的时限不短于后台最晚的回话时间（等待时长加最长轮询间隔）", async () => {
+  // 后台只在轮询时判超时，间隔最多可配 600 秒；这里记下薄命令行挂了哪些一分钟以上的计时器。
+  const preload = [
+    "const real = globalThis.setTimeout;",
+    "globalThis.setTimeout = (fn, ms, ...rest) => { if (ms >= 60000) process.stderr.write(`long-timer:${ms}\\n`); return real(fn, ms, ...rest); };",
+  ].join("\n");
+  const { apiUrl } = await startCustomStub((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(MERGED_BODY);
+    });
+  });
+  const merged = await runThinWithPreload(apiUrl, ["work-group", "merge", "--group-id", GROUP, "--pr", "42", "--wait-minutes", "10"], preload);
+  expect(merged.code, merged.stderr).toBe(0);
+  const timers = [...merged.stderr.matchAll(/long-timer:(\d+)/gu)].map((match) => Number(match[1]));
+  expect(timers.filter((ms) => ms < (10 * 60 + 600) * 1_000)).toEqual([]);
+});
+
+it("验收：thin-cli 中途断线的话说清不知道收没收下，断线前的旧合并记录不算已收下", async () => {
+  const { apiUrl } = await startCustomStub((req) => {
+    req.resume();
+    req.on("end", () => { req.socket.destroy(); });
+  });
+  const dropped = await runThinWithPreload(apiUrl, ["work-group", "merge", "--group-id", GROUP, "--pr", "42"], "");
+  expect.soft(dropped.stderr).toMatch(/unknown|not known|cannot (tell|confirm|know)|whether/iu);
+  expect.soft(dropped.stderr).toMatch(/\b(after|since|newer)\b/iu);
+});
+
+it("验收：thin-cli 设了 NODE_USE_ENV_PROXY 时，等合并的请求跟原来的 fetch 一样走代理", async () => {
+  const proxied: string[] = [];
+  const proxy = await startCustomStub((req, res) => {
+    proxied.push(req.url ?? "");
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(MERGED_BODY);
+    });
+  });
+  const direct = await startCustomStub((req, res) => { req.resume(); res.writeHead(500); res.end(); });
+  const env = { NODE_USE_ENV_PROXY: "1", HTTP_PROXY: new URL(proxy.apiUrl).origin, NO_PROXY: "" };
+  const merged = await runThinWithPreload(direct.apiUrl, ["work-group", "merge", "--group-id", GROUP, "--pr", "42"], "", env);
+  expect.soft(proxied).toEqual([`${direct.apiUrl}/work-groups/${GROUP}/merge`]);
+  expect.soft(merged.code, merged.stderr).toBe(0);
+});
