@@ -29,8 +29,8 @@ export {
 };
 
 export const MAX_WRAPPER_DEPTH = 4;
-/** 全历史密钥扫描（scan-git --all）单次 gitleaks 调用的时限（15 分钟）；推送前与提交前仍用 DEFAULT_GIT_GITLEAKS_TIMEOUT_MS（60 秒）。 */
-export const DEFAULT_FULL_HISTORY_GITLEAKS_TIMEOUT_MS = 15 * 60_000;
+/** 全历史密钥扫描（scan-git --all）单次 gitleaks 调用的时限（4 分钟），留出整项 20 分钟内取内容与装依赖的余量；推送前与提交前仍用 DEFAULT_GIT_GITLEAKS_TIMEOUT_MS（60 秒）。 */
+export const DEFAULT_FULL_HISTORY_GITLEAKS_TIMEOUT_MS = 4 * 60_000;
 export const ArgvSchema = z.array(z.string());
 
 export type LinesScanResult =
