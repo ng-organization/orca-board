@@ -44,7 +44,6 @@ function barFillClass(level: QuotaUsageLevel): string {
   }
 }
 
-/** 重置时刻和还剩多久，额度页和对话面板共用；外层用 flex-wrap，放不下时只在「·」后面折行。 */
 export function QuotaResetText(props: {
   readonly locale: Locale;
   readonly window: QuotaMeasuredWindow;

@@ -148,11 +148,9 @@ it("promotes in-flight silent refresh triggered by expired cache instead of abor
 
     const nextManualRefreshAt = computeNextManualRefreshAt(nowMs);
     if (input.refresh === true && nextManualRefreshAt !== null) {
-      // Mirror quota-service.ts: manual refresh during cooldown returns old cache + 60s lock
       return Promise.resolve({ ...cachedSnapshot, nextManualRefreshAt });
     }
 
-    // Mirror quota-service.ts: expired cache silent read starts real refresh & records attempt time
     lastRefreshAttemptMs = nowMs;
     return silentRefreshDeferred.promise.then((snapshot) => {
       cachedSnapshot = snapshot;

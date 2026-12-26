@@ -49,7 +49,6 @@ function isStuckQueuedCiRun(
   );
 }
 
-/** Splits queued CI runs into normal queued runs and runs stuck > 24h without any started job. */
 export function partitionQueuedCiRuns(
   runs: readonly CiActiveRun[],
   referenceNowMs: number,
@@ -70,7 +69,6 @@ function runnerPriority(runner: CiRunner): number {
   return (runner.online ? 2 : 0) + (runner.busy ? 1 : 0);
 }
 
-/** Deduplicates self-hosted runners across visible CI projects by runner name, preferring online/busy state. */
 export function aggregateCiRunners(
   projects: readonly CiProject[],
 ): AggregatedCiRunners {
@@ -131,12 +129,10 @@ export function formatCiBranchLabel(
   };
 }
 
-/** Wraps a dynamic CI identifier or name as LocalizedText via the dictionary. */
 export function formatCiTextValue(locale: Locale, value: string): LocalizedText {
   return t(locale, "board.ci_text_value", { value });
 }
 
-/** Formats a workflow name, falling back to the localized placeholder when null or blank. */
 export function formatWorkflowName(
   locale: Locale,
   workflowName: string | null,
@@ -150,7 +146,6 @@ export function formatWorkflowName(
     : t(locale, "board.ci_workflow_unnamed");
 }
 
-/** Formats how long ago a workflow run started relative to `referenceNowMs`. */
 export function formatCiStartedAgo(
   locale: Locale,
   startedAtIso: string,
@@ -169,7 +164,6 @@ export function formatCiStartedAgo(
   });
 }
 
-/** Formats a completed workflow run conclusion into localized text. */
 export function formatCiConclusionLabel(
   locale: Locale,
   conclusion: CiRunConclusion,
@@ -186,7 +180,6 @@ export function formatCiConclusionLabel(
   }
 }
 
-/** Formats a job runner kind into localized text. */
 export function formatRunnerKindLabel(
   locale: Locale,
   runnerKind: CiRunnerKind,
@@ -203,7 +196,6 @@ export function formatRunnerKindLabel(
   }
 }
 
-/** Formats a job's runner kind together with its assigned runner name when present. */
 export function formatJobRunnerLabel(
   locale: Locale,
   runnerKind: CiRunnerKind,
@@ -225,7 +217,6 @@ export function formatJobRunnerLabel(
   }
 }
 
-/** Formats a GitHub unavailable reason using the shared `errors.github.*` dictionary keys. */
 export function formatGithubErrorLabel(
   locale: Locale,
   reason: GithubUnavailableReason,

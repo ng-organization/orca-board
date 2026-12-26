@@ -254,7 +254,6 @@ function CiProjectRuns(props: {
   );
 }
 
-/** Renders one GitHub project's CI runs grouped into queued, in progress, recently completed, and stuck. */
 export function CiProjectCard(props: {
   readonly locale: Locale;
   readonly project: CiProject;

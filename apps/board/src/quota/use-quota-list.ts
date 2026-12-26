@@ -204,7 +204,6 @@ function startQuotaRequest(req: QuotaLoadRequest, deps: QuotaRequestDeps): void 
   const current = deps.inFlightRef.current;
   if (current !== null) {
     if (req.manualRefresh && !current.manualRefresh) {
-      // Promote in-flight silent read instead of aborting it into server-side cooldown
       current.manualRefresh = true;
       current.silent = false;
       current.promotedToManual = true;

@@ -14,7 +14,6 @@ import {
 } from "../../testing/board-alerts/board-alerts-service-worker-test-fixture.ts";
 import { SHELL_CACHE_PREFIX } from "./shell-assets.ts";
 
-// service-worker.ts 在全局里接上推送、点开提醒、主屏幕独立应用（navigator.standalone === true）与未发草稿状态持久记忆、以及前台自动换新版。
 
 resetBoardBetweenTests();
 
@@ -51,7 +50,6 @@ function makePushPayload(item: { readonly agentId: string; readonly focus: strin
   };
 }
 
-/** 打开一次 `device` 设备的看板，让页面与 Service Worker #1 完成握手，随后把页面与 SW #1 都关掉，只留下持久的 CacheStorage 与 IndexedDB。 */
 async function recordDeviceSessionThenKillSw(device: DeviceKind): Promise<{ readonly caches: CacheStorage; readonly indexedDb: FakeIndexedDb }> {
   setHappyDomOrigin(BOARD_ORIGIN);
   const caches = createFakeCacheStorage(BOARD_ORIGIN);

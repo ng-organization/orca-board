@@ -295,10 +295,6 @@ function resolveScrollTarget(target: EventTarget | null, doc: Document): HTMLEle
   return target instanceof HTMLElement ? target : null;
 }
 
-/**
- * Binds a single capture/passive scroll listener on `doc` that marks active scroll containers
- * with `data-scrolling="true"` and removes the attribute after `idleMs` of inactivity.
- */
 function bindScrollbarActivity(doc: Document, idleMs = SCROLLBAR_ACTIVITY_IDLE_MS): () => void {
   const timers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
 
@@ -322,7 +318,6 @@ function bindScrollbarActivity(doc: Document, idleMs = SCROLLBAR_ACTIVITY_IDLE_M
   };
 }
 
-/** React hook wrapper around `bindScrollbarActivity` for the document root. */
 export function useScrollbarActivity(idleMs = SCROLLBAR_ACTIVITY_IDLE_MS): void {
   useEffect(() => {
     if (typeof document === "undefined") return;

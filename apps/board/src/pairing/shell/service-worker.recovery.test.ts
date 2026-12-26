@@ -2,14 +2,10 @@ import { expect, it } from "vitest";
 import { registerBoardServiceWorker, type ServiceWorkerContainerLike } from "./register-service-worker.ts";
 import { createBoardServiceWorkerController, type ServiceWorkerHost } from "./service-worker.ts";
 
-// 验收 #816：标准 1（默认注册固定无哈希的 /service-worker.js）、标准 2（SW 缓存原子性、坏壳拒绝退回）、
-// 标准 5（SW 自己给出的错误页带 width=device-width 视口，手机上字不会缩成一团）。
-// 只看外面看得到的：register() 收到的地址与参数、CacheStorage 里留下了什么、导航拿到的响应。
 
 const TEST_ORIGIN = ["http:", "", "board.local"].join("/");
 const SCRIPT_PATHNAME = "/service-worker.js";
 const VERSION = "2026-12-19";
-/** 不该出现在任何页面上的 Tailscale 主机名（仓库日志里也要打码）。 */
 const SECRET_HOST = ["m1", "tailnet-816", "ts", "net"].join(".");
 const SAFARI_NAV_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
@@ -49,7 +45,6 @@ class FakeCacheStorage implements CacheStorage {
 interface Route { readonly status: number; readonly body: string; readonly type: string }
 type Backend = "up" | 403 | 503 | "network-error";
 
-/** 后台：up 时照 routes 回；403/503 时照 #816 标准 4 的新后台回（导航要 HTML 给错误页，其余给 JSON）；或整条网络断。 */
 function createHost(routes: Map<string, Route>): { readonly host: ServiceWorkerHost; readonly caches: FakeCacheStorage; setBackend(next: Backend): void } {
   const caches = new FakeCacheStorage();
   let backend: Backend = "up";
@@ -82,7 +77,6 @@ function shellHtml(tag: string): string {
   ].join("");
 }
 
-/** 把 tag 这一版放上后台：首页 200，CSS 200，入口 JS 回 jsStatus（升级、重启夹在 HTML 与 JS 之间时会是 403/404/503）。 */
 function putVersion(routes: Map<string, Route>, tag: string, jsStatus = 200): void {
   routes.set("/", { status: 200, body: shellHtml(tag), type: "text/html" });
   routes.set(`/assets/index-${tag}.css`, { status: 200, body: `body{--v:${tag}}`, type: "text/css" });
@@ -100,7 +94,6 @@ async function fetchThroughWorker(controller: Controller, path: string, backgrou
   return res;
 }
 
-/** 找到存着首页的那个缓存桶（不假设桶名怎么拼）。 */
 async function shellBucket(caches: FakeCacheStorage): Promise<Cache> {
   for (const name of await caches.keys()) {
     const bucket = await caches.open(name);
@@ -150,7 +143,6 @@ it("标准 2：连续三次升级都卡在入口 JS（403/404/503）后，共享
   expect(cachedAssets.filter((p) => !referenced.has(p)), "共享缓存桶里没被缓存首页引用的 /assets/*（孤儿）").toEqual([]);
 });
 
-/** 缓存里留下升级竞态的坏壳：首页指向 v4，v4 的 CSS 在，v4 的入口 JS 不在。 */
 async function seedBrokenShell(env: ReturnType<typeof createHost>): Promise<void> {
   const bucket = await shellBucket(env.caches);
   await bucket.put(`${TEST_ORIGIN}/`, new Response(shellHtml("v4"), { headers: { "content-type": "text/html" } }));
@@ -163,7 +155,6 @@ function hasInlineScript(html: string): boolean {
     .some((m) => !/\bsrc=/iu.test(m[1] ?? "") || (m[2] ?? "").trim() !== "");
 }
 
-/** 每条：页面若「有这个毛病」则为 true。 */
 const ERROR_PAGE_PROBLEMS: ReadonlyArray<readonly [string, (html: string, contentType: string) => boolean]> = [
   ["content-type 不是 HTML", (...[, type]) => !type.toLowerCase().includes("text/html")],
   ["退回了缺入口 JS 的残缺首页（注定全黑）", (html) => html.includes("index-v4.js") || html.includes("orca-board-v4")],

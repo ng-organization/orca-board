@@ -174,7 +174,6 @@ function renderNarrowChrome(props: BoardMainViewProps, navHandlers: SidebarChrom
   );
 }
 
-/** 不带左栏和右边内容区的满屏页：配对、读取中、没有 AI、手机上的对话列表。都不是就返回 null。 */
 function renderFullScreenView(props: BoardMainViewProps, navHandlers: SidebarChromeNavHandlers, listProps: Omit<BoardProjectListProps, "isSidebar">): ReactElement | null {
   if (!props.isAuthenticated) return props.pairingView;
   const activeDevicesView = props.devicesView ?? null;
@@ -190,7 +189,6 @@ function renderFullScreenView(props: BoardMainViewProps, navHandlers: SidebarChr
   return renderNarrowChrome(props, navHandlers, props.snapshot.projects.length === 0 ? <BoardEmptyState locale={props.locale} /> : <BoardProjectList {...listProps} isSidebar={false} />);
 }
 
-/** 手机上除了对话页（含它的子页）和普通终端页，每一页都有底栏。 */
 function hasPhoneBottomBar(props: BoardMainViewProps, isFullScreenView: boolean): boolean {
   if (props.isWideViewport || !props.isAuthenticated) return false;
   return isFullScreenView || props.activeMainPage !== null || (props.devicesView ?? null) !== null;

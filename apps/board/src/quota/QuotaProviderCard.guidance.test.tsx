@@ -1,8 +1,5 @@
 // @vitest-environment happy-dom
 /// <reference types="vite/client" />
-// 验收测试：#1021（#1014 子单 3）额度页卡片的缺工具提示，管验收标准 AC1–AC4 的组件部分与 AC2 的防写死源码校验。
-// 只看渲染出来的文字：推荐工具一律用假的工具名与安装命令（不是 claude-swap），卡片写出什么全看后台给的 recommendedTool；
-// 源码校验扫 packages/i18n/ 与 apps/board/src/quota/ 的非测试源码，确认没有写死默认工具名或安装命令。
 import type { QuotaAccount, QuotaProviderGroup, QuotaRecommendedTool } from "@orca-board/contract";
 import type { Locale } from "@orca-board/i18n";
 import { cleanup, render } from "@testing-library/react";
@@ -40,7 +37,6 @@ function cardText(locale: Locale, group: QuotaProviderGroup): string {
   return text;
 }
 
-/** 工具名在安装命令以外单独出现（不只是安装命令里顺带的那一段）。 */
 function outsideCommand(text: string, tool: QuotaRecommendedTool): string {
   return text.replaceAll(tool.installCommand, "");
 }
@@ -127,10 +123,8 @@ describe("#1021 AC4 已配置时正常有数", () => {
   });
 });
 
-// ───────── AC2 防写死：词典与额度页源码里没有默认工具名或安装命令 ─────────
 const HARDCODED = [/claude-swap/u, /uv\s+tool\s+install/u];
 
-// 照 Vite 的 glob 原样读源码文字（看板这一块不引 Node 内置模块）；测试文件本身会写这些字样，不算。
 const SOURCES = import.meta.glob<string>(
   [
     "../../../../packages/i18n/**/*.{ts,tsx}",

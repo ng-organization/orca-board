@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-// 过了重置点的窗口不再算用满，也不再露出旧百分比：不跟旁边的「已重置 · 待刷新」打架。
 import type { QuotaAccount, QuotaWindow } from "@orca-board/contract";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";

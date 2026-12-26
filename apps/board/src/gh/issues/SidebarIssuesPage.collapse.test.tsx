@@ -10,8 +10,6 @@ import {
   storageSnapshot, toggleOf, visibleText, waitForSummary, type CollapseSpec, type Counts,
 } from "./issues-collapse-test-fixture.tsx";
 
-// #930 验收测试（照决定第 104 条）组件层：「全部项目」视图下每个项目默认折起，标题行带各组单数。
-// 三个项目：订单中心 等你定 2 · 在做 1 · 已开 PR 0 · 没开始 3 · 最近 7 天关掉 1；文档站 五组全 0；同步服务 只有已开 PR 2。
 
 function spec(id: string, name: string, counts: Counts, base: number): CollapseSpec {
   return {

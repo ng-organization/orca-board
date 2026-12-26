@@ -8,17 +8,6 @@ import { build } from "vite";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { createBoardServiceWorkerController } from "./service-worker.ts";
 
-// 验收 #958：分清「根本连不上电脑（比如手机上的 Tailscale 断了）」「连上了电脑但慢网还在下载」「连上了电脑但脚本或后台出错」。
-// 照发布方式用 vite 打包 apps/board，在 happy-dom 里先跑产物里的兜底脚本，再插入主脚本标签：HTML 插入的脚本 happy-dom 不会去加载，
-// 它就一直不发 load / error，等于还在下载。到电脑通不通只由替身回答同源 /health：请求直接失败（抛 TypeError）、回 HTTP 状态码、
-// 或一直不回（慢网，直到请求被中止）；离线时把 navigator.onLine 改成 false。
-// 只看外面看得到的东西：页面文字、按钮、手指点按后的缓存和刷新、SW 给的导航页；不假设兜底脚本的内部函数名、词条 key 名和探测时机。
-//
-// 真机核对项（这里测不了，交真机或 iOS 模拟器看）：
-// - iPhone 主屏幕看板 App 真把 Tailscale 断开后打开：出现「先看手机上的 Tailscale」提示；连上 Tailscale 后用手指点「重新载入」，看板正常出来；
-// - 断连提示在主屏幕独立窗口里铺满不留空、不压状态栏、刘海和底部横条只让一次（iphone-pitfalls #2、#3 的实际样子）；
-// - 状态栏保持不透明黑色的实际观感（#8，这里只核对 meta 没改）；
-// - Tailscale 正常、真实限速（100 kbps、500 ms 延迟）下超过 10 秒仍在下载时，只看到「正在加载看板…」，不误报断连。
 
 const BOARD_DIR = resolve(import.meta.dirname, "../../..");
 const TOKEN_KEY = "orca-board.owner-token";
@@ -47,7 +36,6 @@ const fromDist = (dir: string, href: string): string => readFileSync(join(dir, h
 beforeAll(async () => {
   const dir = mkdtempSync(join(tmpdir(), "orca-board-958-dist-"));
   await build({ root: BOARD_DIR, logLevel: "silent", build: { outDir: dir, emptyOutDir: true } });
-  // 解析产物 index.html 时 happy-dom 会为 <link rel="stylesheet"> 打 NotSupportedError，不影响测试
   const page = new DOMParser().parseFromString(fromDist(dir, "/index.html"), "text/html");
   const main = page.querySelector("script[src^='/assets/index-']");
   const hrefs = [...page.querySelectorAll("link[rel~='stylesheet']")].map((l) => l.getAttribute("href") ?? "").filter((h) => !h.startsWith("/assets/"));
@@ -62,15 +50,12 @@ function requireBuilt(): Built {
   return built;
 }
 
-// —— 页面替身：/health、离线、缓存、刷新、监听清理 ——
 
-/** 同源 /health 的回答：请求直接失败、回某个 HTTP 状态码、或一直不回（直到请求被中止）。 */
 type Health = "network-error" | "no-answer" | 200 | 403 | 503;
 const undo: Array<() => void> = [];
 const reloads: Array<readonly string[]> = [];
 let cacheNames = new Set<string>();
 
-/** 页面里 AbortSignal.timeout(ms) 发出的信号和到点时刻（按假时钟）。 */
 const timeoutSignals: Array<{ readonly at: number; readonly controller: AbortController }> = [];
 
 function answerHealth(health: Health): void {
@@ -86,7 +71,6 @@ function answerHealth(health: Health): void {
       else signal?.addEventListener("abort", abort);
     });
   });
-  // happy-dom 的 AbortSignal.timeout 走真时钟、不跟假时钟；记下到点时刻，由 elapse() 推进假时钟时按时中止，和浏览器里一样
   vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
     const controller = new AbortController();
     timeoutSignals.push({ at: Date.now() + ms, controller });
@@ -94,7 +78,6 @@ function answerHealth(health: Health): void {
   });
 }
 
-/** 推进假时钟；每 250 毫秒让到点的 AbortSignal.timeout 信号中止一次。 */
 async function elapse(ms: number): Promise<void> {
   for (let done = 0; done < ms; done += 250) {
     await vi.advanceTimersByTimeAsync(Math.min(250, ms - done));
@@ -117,7 +100,6 @@ function fakeCachesAndReload(): void {
   undo.push(() => { for (const method of methods) Reflect.deleteProperty(location, method); });
 }
 
-/** 兜底脚本每条测试都重跑；它加的监听和 MutationObserver 测完拆掉，免得串到下一条。 */
 function removePageListenersAfterTest(): void {
   const listen = vi.spyOn(EventTarget.prototype, "addEventListener");
   const observe = vi.spyOn(MutationObserver.prototype, "observe");
@@ -143,7 +125,6 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-/** 打开构建出的页面：兜底脚本先跑，主脚本标签随后出现并一直在下载（不发 load / error、页面不 load）。 */
 function openPage(lang: Lang, health: Health, offline = false): HTMLScriptElement {
   const b = requireBuilt();
   vi.useFakeTimers();
@@ -167,7 +148,6 @@ function openPage(lang: Lang, health: Health, offline = false): HTMLScriptElemen
   return mainScript;
 }
 
-// —— 只看看板根节点之外、看得见的东西 ——
 
 const styleHides = (node: Element): boolean => getComputedStyle(node).display === "none" || getComputedStyle(node).visibility === "hidden";
 function visible(el: Element): boolean {
@@ -185,7 +165,6 @@ function controlsNamed(name: RegExp): HTMLElement[] {
     .filter((el) => notBoard(el) && visible(el) && name.test(`${el.textContent} ${el.getAttribute("aria-label") ?? ""}`));
 }
 
-/** 断连提示的文字都在、且不是慢网提示；返回看得见的「重新载入」按钮（没有就是 undefined）。 */
 function readUnreachableNotice(lang: Lang): HTMLElement | undefined {
   const text = pageText();
   for (const pattern of COPY[lang].unreachable) expect(text, `断连提示要有 ${String(pattern)}`).toMatch(pattern);
@@ -210,7 +189,6 @@ const UNREACHABLE_WAYS = [
 ] as const;
 const byLang = <T extends object>(rows: readonly T[]): Array<T & { readonly lang: Lang }> => rows.flatMap((row) => LANGS.map((lang) => ({ ...row, lang })));
 
-// —— 标准 1 ——
 
 it.each(byLang(UNREACHABLE_WAYS))(
   "标准 1 场景 A：主脚本触发 error、$way：显示连不上电脑、先看手机上的 Tailscale 是否已连接的提示和「重新载入」；手指点按钮先清 orca-board-shell:* 再刷新、保留配对凭证（$lang）",
@@ -237,7 +215,6 @@ it.each(byLang(UNREACHABLE_WAYS))(
   },
 );
 
-// —— 标准 2 ——
 
 it.each(byLang([
   { answer: "回 HTTP 200", health: 200, ms: 11_000 }, { answer: "回 HTTP 200", health: 200, ms: 40_000 },
@@ -251,7 +228,6 @@ it.each(byLang([
   expect(text, "不误报未完成加载").not.toMatch(COPY[lang].failed);
   expect(controlsNamed(ANY_RELOAD).map((el) => el.outerHTML), "看得见的「重新载入」/「Reload」").toEqual([]);
 
-  // 主脚本下载完、执行：照 index.ts 把看板挂进 #orca-board-root（兜底脚本只看得到根节点下多了内容）
   document.getElementById("orca-board-root")?.append(Object.assign(document.createElement("main"), { textContent: "board" }));
   await elapse(100);
   expect(pageText(), "挂载后慢网提示已撤掉").not.toMatch(COPY[lang].slow);
@@ -260,7 +236,6 @@ it.each(byLang([
   expect(controlsNamed(ANY_RELOAD).map((el) => el.outerHTML)).toEqual([]);
 });
 
-// —— 标准 3 ——
 
 it.each(byLang([{ health: 200 }, { health: 403 }, { health: 503 }] as const))(
   "标准 3：主脚本触发 error、/health 回 HTTP $health（电脑连得上）：显示「看板未完成加载」+「重新载入」，不误指 Tailscale 断开（$lang）",
@@ -277,14 +252,12 @@ it.each(byLang([{ health: 200 }, { health: 403 }, { health: 503 }] as const))(
   },
 );
 
-// —— 标准 4 ——
 
 function px(value: string, fontPx: number): number | null {
   const m = /^(\d*\.?\d+)(px|rem|em)$/u.exec(value.trim());
   return m === null ? null : Number(m[1]) * (m[2] === "px" ? 1 : m[2] === "rem" ? 16 : fontPx);
 }
 
-/** 没有排版引擎：按声明估算手指能点到的高度，取 min-height / height 与「行高 + 上下 padding + 上下边框」里较大的。 */
 function fingerHeight(el: Element): number {
   const s = getComputedStyle(el);
   const font = px(s.fontSize, 16) ?? 16;
@@ -297,7 +270,6 @@ const tooSmall = (): string[] => textHolders().filter((el) => (px(getComputedSty
 const cssRules = (css: string): Array<{ readonly selector: string; readonly body: string }> =>
   [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map((m) => ({ selector: (m[1] ?? "").trim(), body: m[2] ?? "" })).filter((r) => !r.selector.startsWith("@"));
 
-/** 从每个看得见的文字元素往上到 <html>，数有几层元素吃到了 env(safe-area-inset-<边>)（同一层多条规则只算一次，伪元素不算）。 */
 function safeAreaLayers(css: string, edge: string): number {
   const eating = cssRules(css).filter((r) => !r.selector.includes("::") && r.body.split(";").some((d) => !d.trim().startsWith("--") && d.includes(`safe-area-inset-${edge}`)));
   const layers = (el: Element): number => {
@@ -331,7 +303,6 @@ it.each(byLang([{ notice: "Tailscale 断连提示", health: "network-error" }, {
 );
 
 const none = <T>(value: T): Promise<T> => Promise.resolve(value);
-/** SW 手里什么旧壳都没有：每个桶都是空的。 */
 class EmptyCaches implements CacheStorage {
   keys(): Promise<string[]> { return none([]); }
   has(): Promise<boolean> { return none(false); }

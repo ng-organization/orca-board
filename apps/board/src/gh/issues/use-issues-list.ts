@@ -253,10 +253,6 @@ export interface IssuesListController {
   readonly retryProject: (projectId: ProjectId) => void;
 }
 
-/**
- * Loads grouped GitHub issues per `remote_repo` project on mount, on project
- * filter changes, on full refresh, and on per-project retry.
- */
 export function useIssuesList(params: UseIssuesListParams): IssuesListController {
   const { apiBundle, projects, selectedProjectId, onUnauthorized, onVersionMismatch } = params;
   const targetProjects = useMemo(
