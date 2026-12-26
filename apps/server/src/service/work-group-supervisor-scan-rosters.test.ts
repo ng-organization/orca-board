@@ -6,12 +6,12 @@ import {
   workGroupRosterDocName,
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
+import { createMemoryBoard } from "../testing/work-group-memory-board-test-fixture.ts";
 import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
-import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
 import { BackgroundWaitTracker } from "./background-wait-tracker.ts";
 import { createWorktreeReapGate } from "./work-group-gc-sweep.ts";
@@ -76,19 +76,19 @@ function buildDeps(core: FakeWorkGroupCore, revoked: string[], removed: string[]
       return Promise.resolve(fakeHcExecResult());
     },
   };
-  const authService = {
-    revokeCredentialsForAgent: (agentId: string) => {
-      revoked.push(agentId);
-      return 1;
-    },
-  } as unknown as AuthService;
+  const board = createMemoryBoard(herdrClient, NOOP_LOGGER);
+  onTestFinished(() => board.close());
+  vi.spyOn(board.authService, "revokeCredentialsForAgent").mockImplementation((agentId) => {
+    revoked.push(agentId);
+    return 1;
+  });
 
   return {
     herdrClient,
     herdrDispatch: core.dispatch,
     boardService: STUB_BOARD,
     store: STUB_STORE,
-    authService,
+    authService: board.authService,
     roles: [],
     aiPrograms: [],
     accountBindings: [],

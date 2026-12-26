@@ -152,6 +152,38 @@ function timingForLeadNotice(
   return { statusMs: rawStatusMs, statusState, lastOutputMs: rawStatusMs };
 }
 
+function resolveLeadNoticeRef(notice: SupervisorNotice): string | undefined {
+  const previousLead = notice.kind === "quota_relaunch_failed" && typeof notice.meta?.["previousLead"] === "string"
+    ? notice.meta["previousLead"]
+    : undefined;
+  return previousLead ?? notice.terminal;
+}
+
+function buildLeadNotificationRecord(
+  notice: SupervisorNotice,
+  outcome: SupervisorScanOutput,
+  nowMs: number,
+  matchesRef: ((address: string, ref: string) => boolean) | undefined,
+): Parameters<WatchdogNotificationLedger["markReported"]>[0] | null {
+  const classified = classifyLeadNotice(notice.kind);
+  const ref = resolveLeadNoticeRef(notice);
+  if (classified === null || ref === undefined || ref.length === 0) return null;
+  const terminalId = outcome.machineCtx !== undefined ? resolveTerminalRef(ref, outcome.machineCtx).terminalId : ref;
+  const terminal = findLeadTerminal(outcome.terminals, ref, matchesRef);
+  const timing = timingForLeadNotice(notice, terminal);
+  if (timing.statusMs === null && timing.lastOutputMs === null) return null;
+  return {
+    terminalId,
+    statusMs: timing.statusMs,
+    audience: "supervisor",
+    category: classified.category,
+    statusState: timing.statusState,
+    reasonKind: classified.reasonKind,
+    reportedAtMs: nowMs,
+    lastOutputMsAtReport: timing.lastOutputMs,
+  };
+}
+
 export class WorkGroupSupervisor {
   private readonly scanDeps: SupervisorScanDeps;
   private readonly store: WorkGroupSupervisorOptions["store"];
@@ -290,26 +322,8 @@ export class WorkGroupSupervisor {
       ? (address: string, ref: string) => sameTerminalRef(address, ref, machineCtx)
       : undefined;
     for (const notice of notices) {
-      const classified = classifyLeadNotice(notice.kind);
-      const previousLead = notice.kind === "quota_relaunch_failed" && typeof notice.meta?.["previousLead"] === "string"
-        ? notice.meta["previousLead"]
-        : undefined;
-      const ref = previousLead ?? notice.terminal;
-      if (classified === null || ref === undefined || ref.length === 0) continue;
-      const terminalId = machineCtx !== undefined ? resolveTerminalRef(ref, machineCtx).terminalId : ref;
-      const terminal = findLeadTerminal(outcome.terminals, ref, matchesRef);
-      const timing = timingForLeadNotice(notice, terminal);
-      if (timing.statusMs === null && timing.lastOutputMs === null) continue;
-      this.notificationLedger.markReported({
-        terminalId,
-        statusMs: timing.statusMs,
-        audience: "supervisor",
-        category: classified.category,
-        statusState: timing.statusState,
-        reasonKind: classified.reasonKind,
-        reportedAtMs: nowMs,
-        lastOutputMsAtReport: timing.lastOutputMs,
-      });
+      const record = buildLeadNotificationRecord(notice, outcome, nowMs, matchesRef);
+      if (record !== null) this.notificationLedger.markReported(record);
     }
   }
 
