@@ -315,6 +315,17 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
     }, { approvalCount: 2 });
   });
 
+  it("页尾的数不算要登录的 AI，点了打开等批准的那个 AI 的对话", async () => {
+    await withAskPageBoard([], async ({ withPage, press }) => {
+      await withPage(IPHONE_DEVICE, async (page) => {
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(0));
+        await press(page.getByRole("button", { name: "1 个 AI 等你批准" }).filter({ visible: true }).first(), IPHONE_DEVICE);
+        await page.getByText(approvalAiName).filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
+        expect(await page.getByText("暂无等你定的事").filter({ visible: true }).count()).toBe(0);
+      });
+    }, { approvalCount: 1, hasLoginAi: true });
+  });
+
   it("不做的东西（延后、已处理、更改、一键全答）页面上没有这些按钮、没有空位", async () => {
     const item = makeAskItem("t1#1", { question: "核对不做的按钮", options: ["好", "不好"], recommendation: "好" });
     await withAskPageBoard([item], async ({ withPage, press }) => {
@@ -369,6 +380,59 @@ describe("#1844 英文与 320px 小屏适配", () => {
           expect(textOverflow.scrollWidth, `按钮 ${String(i)} 英文不被截断`).toBeLessThanOrEqual(textOverflow.clientWidth + 1);
         }
       }, { locale: "en" });
+    });
+  });
+
+  it("320px 宽英文：三种风险都有的选项在确认时，卡片区也不能横着滚", async () => {
+    const item = makeAskItem("t1#1", {
+      question: "Which plan should we take?",
+      options: ["Upgrade the billing plan", "Stay on this plan"],
+      recommendation: "Stay on this plan",
+      optionEffects: [{ costsMoney: true, sendsOut: true, irreversible: true }, EFFECTS.safe],
+    });
+    await withAskPageBoard([item], async ({ withPage, press }) => {
+      await withPage(SMALL_PHONE_DEVICE, async (page) => {
+        await openAskPageFromOverview(page, SMALL_PHONE_DEVICE, press, viewAllName(1));
+        await press(page.getByRole("button", { name: /Upgrade the billing plan/u }).filter({ visible: true }).first(), SMALL_PHONE_DEVICE);
+        await page.getByRole("button", { name: /Confirm:/u }).filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
+        const scroller = await readElementOverflow(page.locator(".main-subpage-scroll"));
+        expect(scroller.scrollWidth).toBeLessThanOrEqual(scroller.clientWidth);
+      }, { locale: "en" });
+    });
+  });
+});
+
+describe("#1844 等着发送的那一行看得清要送什么、卡片看得清谁在等", () => {
+  it.each([
+    { name: "320px 手机", device: SMALL_PHONE_DEVICE },
+    { name: "1280px 电脑", device: DESKTOP_DEVICE },
+  ])("$name：英文答案在 10 秒倒计时那行不被截断", async ({ device }) => {
+    const answer = "Wait for the quiet window tonight";
+    const item = makeAskItem("t1#1", {
+      question: "Which deployment window should we take for the database migration tonight?",
+      options: [answer, "Migrate right away"],
+      recommendation: answer,
+    });
+    await withAskPageBoard([item], async ({ withPage, press }) => {
+      await withPage(device, async (page) => {
+        await openAskPageFromOverview(page, device, press, viewAllName(1));
+        await press(page.getByRole("button", { name: new RegExp(answer, "u") }).filter({ visible: true }).first(), device);
+        const text = page.getByTestId("ask-card-pending").getByText(answer);
+        await text.waitFor({ state: "visible", ...WAIT });
+        const overflow = await readElementOverflow(text);
+        expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
+      }, { locale: "en" });
+    });
+  });
+
+  it("卡片写的是提问的 AI 的名字，不是终端编号", async () => {
+    await withAskPageBoard([makeAskItem("t1#1", { from: "m1:t1", fromLead: true })], async ({ withPage, press }) => {
+      await withPage(IPHONE_DEVICE, async (page) => {
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(1));
+        const card = page.getByTestId("ask-card").filter({ visible: true }).first();
+        await card.waitFor({ state: "visible", ...WAIT });
+        expect(await card.innerText()).toContain("lead-t1");
+      });
     });
   });
 });

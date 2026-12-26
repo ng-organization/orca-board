@@ -145,4 +145,34 @@ describe("#1844 等你定页真实后台浏览器用例（不拦接口）", () =
       await expect.poll(() => page.getByTestId("ask-card-delivered").count(), WAIT).toBe(0);
     });
   });
+
+  it("没送出的原因照实写：AI 关了写已关闭，后台一时读不到终端不写已关闭", async () => {
+    const { h, server, groupId } = await bootRealAskServer();
+    h.core.writeDocDirect(workGroupInboxDocName(groupId), {
+      groupId,
+      entries: [makeAskEntry("t1#1", "原因测试问题", ["照做", "先不做"], "照做")],
+    });
+
+    await withBoardBrowserContext(IPHONE_DEVICE.context, async (context) => {
+      const page = await context.newPage();
+      const press = (target: Parameters<typeof openAskPageFromOverview>[2] extends (t: infer T, d: never) => unknown ? T : never) => target.tap();
+      await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
+      await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"], [data-testid="board-empty"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+      await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(1));
+      const card = page.getByTestId("ask-card").filter({ visible: true }).first();
+      const option = card.getByRole("button", { name: /照做/u }).first();
+
+      const unreadable = vi.spyOn(h.core.client, "listTerminals").mockRejectedValue(new Error("terminals unreadable"));
+      await press(option);
+      await card.getByText(/你的回答：「照做」/u).waitFor({ state: "visible", ...WAIT });
+      const whileUnreadable = await card.innerText();
+      unreadable.mockRestore();
+
+      await h.core.remove("t1");
+      await press(card.getByRole("button", { name: "重试发送" }));
+      await card.getByText(/这个 AI 已关闭/u).waitFor({ state: "visible", ...WAIT });
+      expect(whileUnreadable).not.toContain("已关闭");
+      expect(h.core.sendsTo("m1:t1").filter((send) => send.text.includes("Answer:"))).toHaveLength(0);
+    });
+  });
 });

@@ -422,7 +422,7 @@ const RESOLVER = {
   clearCache: (): void => undefined,
 };
 
-function makeTerminals(approvalCount: number): HerdrTerminal[] {
+function makeTerminals(approvalCount: number, hasLoginAi: boolean): HerdrTerminal[] {
   const working: HerdrStatus = { state: "working", app: "claude-code", msg: "Running checks" };
   const permission: HerdrStatus = { state: "blocked", app: "claude-code", kind: "permission", msg: "Allow rm -rf?" };
   const choice: HerdrStatus = { state: "blocked", app: "claude-code", kind: "question", msg: "Which option?" };
@@ -430,6 +430,10 @@ function makeTerminals(approvalCount: number): HerdrTerminal[] {
     terminal("t1", { name: "lead-t1", cwd: "/work/lead", pid: 8101, status: working, status_ms: SERVER_START_MS - 60_000 }),
     terminal("t8", { name: "liaison-t8", cwd: "/work/liaison", pid: 8108, status: working, status_ms: SERVER_START_MS - 60_000 }),
   ];
+  if (hasLoginAi) {
+    const login: HerdrStatus = { state: "blocked", app: "claude-code", kind: "auth", msg: "Sign in" };
+    list.push(terminal("tl", { name: "login-ai", cwd: "/work/login", pid: 8300, status: login, status_ms: SERVER_START_MS - 30_000 }));
+  }
   for (let i = 0; i < approvalCount; i += 1) {
     list.push(terminal(`ta${String(i + 1)}`, {
       name: `${APPROVAL_TERMINAL_PREFIX}${String(i + 1)}`, cwd: `/work/approval-${String(i + 1)}`, pid: 8200 + i,
@@ -464,10 +468,10 @@ async function prepareBoardPage(page: Page, server: RunningServer, backend: Fake
 export async function withAskPageBoard(
   initialItems: readonly FakeAskItem[],
   body: (env: AskPageEnv) => Promise<void>,
-  options: { readonly approvalCount?: number } = {},
+  options: { readonly approvalCount?: number; readonly hasLoginAi?: boolean } = {},
 ): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "orca-ask-page-"));
-  const core = new SceneCore(makeTerminals(options.approvalCount ?? 0));
+  const core = new SceneCore(makeTerminals(options.approvalCount ?? 0, options.hasLoginAi ?? false));
   const envVars = {
     ORCA_HOME: join(root, "orca-home"), ORCA_PORT: "0", ORCA_TAILSCALE_BIN: join(root, "no-tailscale"),
     XDG_RUNTIME_DIR: join(root, "xdg-run"), XDG_DATA_HOME: join(root, "xdg-data"),
