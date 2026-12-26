@@ -9,6 +9,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { parseJson } from "@orca-board/contract";
+import { vi } from "vitest";
 import { z } from "zod";
 
 export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -49,19 +50,67 @@ export interface RunningChild {
   readonly line: (tag: string) => Promise<string>;
 }
 
+const GROUP_WAIT_TIMEOUT_MS = 5_000;
+const GROUP_WAIT_POLL_MS = 20;
+
+function errorCode(err: unknown): unknown {
+  return err instanceof Error && "code" in err ? err.code : undefined;
+}
+
 function isGone(err: unknown): boolean {
-  return err instanceof Error && "code" in err && (err.code === "ESRCH" || err.code === "ENOENT");
+  const code = errorCode(err);
+  return code === "ESRCH" || code === "ENOENT";
+}
+
+function isPerm(err: unknown): boolean {
+  return errorCode(err) === "EPERM";
+}
+
+function isGroupAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 1) return false;
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (err: unknown) {
+    if (isGone(err)) return false;
+    // macOS 上组里只剩退了还没收走的进程时发信号会报 EPERM，等它彻底退出才算空。
+    if (isPerm(err)) return true;
+    throw err;
+  }
 }
 
 /** 整个进程组 SIGKILL（等同 kill -9 -<pgid>）；已经没了就算了。 */
 export function killGroup(run: RunningChild): void {
   const pid = run.child.pid;
-  if (pid === undefined) return;
+  if (pid === undefined || !Number.isInteger(pid) || pid <= 1) return;
   try {
     process.kill(-pid, "SIGKILL");
   } catch (err: unknown) {
-    if (!isGone(err)) throw err;
+    if (!isGone(err) && !isPerm(err)) throw err;
   }
+}
+
+async function waitForGroupEmpty(pid: number, timeoutMs = GROUP_WAIT_TIMEOUT_MS): Promise<void> {
+  await vi.waitFor(
+    () => {
+      if (isGroupAlive(pid)) {
+        throw new Error(`process group ${String(pid)} still alive after ${String(timeoutMs)}ms`);
+      }
+    },
+    { timeout: timeoutMs, interval: GROUP_WAIT_POLL_MS },
+  );
+}
+
+async function disposeRun(run: RunningChild): Promise<void> {
+  const pid = run.child.pid;
+  const stillRunning = run.child.exitCode === null && run.child.signalCode === null;
+  if (stillRunning || (pid !== undefined && isGroupAlive(pid))) {
+    killGroup(run);
+  }
+  if (pid !== undefined) {
+    await waitForGroupEmpty(pid);
+  }
+  await run.closed;
 }
 
 async function unlockTree(dir: string): Promise<void> {
@@ -78,7 +127,7 @@ async function forceRemove(dir: string): Promise<void> {
   await rm(dir, { recursive: true, force: true });
 }
 
-/** 一组沙盒和子 vitest 的收尾范围：dispose 时整组杀掉还活着的子 vitest，再删沙盒。 */
+/** 一组沙盒和子 vitest 的收尾范围：dispose 时整组杀掉并等进程组清空，再删沙盒。 */
 export class Scope {
   private readonly dirs: string[] = [];
   private readonly runs: RunningChild[] = [];
@@ -100,9 +149,17 @@ export class Scope {
   }
 
   async dispose(): Promise<void> {
+    const errors: unknown[] = [];
     for (const run of this.runs.splice(0)) {
-      if (run.child.exitCode === null && run.child.signalCode === null) killGroup(run);
-      await run.closed;
+      try {
+        await disposeRun(run);
+      } catch (err: unknown) {
+        errors.push(err);
+      }
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) {
+      throw new AggregateError(errors, `failed to dispose ${String(errors.length)} process group(s)`);
     }
     for (const dir of this.dirs.splice(0).reverse()) await forceRemove(dir);
   }

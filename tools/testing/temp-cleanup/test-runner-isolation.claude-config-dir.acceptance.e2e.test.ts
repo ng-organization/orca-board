@@ -12,11 +12,11 @@
 //   失败输出里的沙盒、仓库、家目录都换成占位符。
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   REPO, Scope, isInside, killGroup, lit, probe, tail, writeChildRoot, type ChildResult, type RunningChild, type Sandbox,
@@ -252,5 +252,103 @@ describe("#1363 外面设的 CLAUDE_CONFIG_DIR 不漏进 unit、integration、e2
     expect(inEach(scene, (r) => ({
       ledgerOutside: r.outsideStateFiles.some((text) => namesThisRun.test(text)), stateHomeIsTemporary: isInside(r.stateHome, scene.sb.sys),
     }))).toEqual(everywhere({ ledgerOutside: true, stateHomeIsTemporary: true }));
+  });
+});
+
+// ---- #1894 回归：主进程退出后，同组不占管道的子进程还在往沙盒编译缓存目录写，Scope.dispose 必须先收净进程组再删目录 ----
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err: unknown) {
+    if (err instanceof Error && "code" in err && err.code === "ESRCH") return false;
+    if (err instanceof Error && "code" in err && err.code === "EPERM") return true;
+    throw err;
+  }
+}
+
+function forceKillPid(pid: number): void {
+  if (!isPidAlive(pid)) return;
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (err: unknown) {
+    if (!(err instanceof Error && "code" in err && err.code === "ESRCH")) throw err;
+  }
+}
+
+describe("#1894 Scope.dispose 删沙盒前先停净同组晚退进程", () => {
+  const strayPids: number[] = [];
+  const strayDirs: string[] = [];
+
+  afterEach(async () => {
+    for (const pid of strayPids.splice(0)) {
+      forceKillPid(pid);
+      await expect.poll(() => !isPidAlive(pid), { timeout: 3_000, interval: 10 }).toBe(true);
+    }
+    for (const dir of strayDirs.splice(0)) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("主进程退出码 0 后，同组不占 stdout/stderr 的子进程还在往 ccache 写入并改名时，dispose 应先停掉它再删干净沙盒", async () => {
+    const scope = new Scope();
+    const sb = await scope.createSandbox();
+    strayDirs.push(sb.work, sb.shortBase);
+    const cacheBucket = join(sb.cacheDir, "v-late-writer");
+    const pidFile = join(sb.signals, "grandchild.pid");
+    const readyFile = join(sb.signals, "grandchild.ready");
+
+    // 模拟 vitest-watchdog：同一进程组、stdio 全 ignore、不随主进程退出而终止，持续往 ccache 子目录建临时文件并改名。
+    const grandchildCode = [
+      'const fs = require("node:fs");',
+      'const path = require("node:path");',
+      `const dir = ${lit(cacheBucket)};`,
+      `fs.mkdirSync(dir, { recursive: true });`,
+      `fs.writeFileSync(${lit(pidFile)}, String(process.pid));`,
+      "let seq = 0;",
+      "const tick = () => {",
+      "  try {",
+      "    fs.mkdirSync(dir, { recursive: true });",
+      '    const tmp = path.join(dir, `entry.tmp.${seq}`);',
+      '    const dst = path.join(dir, `entry.${seq}`);',
+      '    fs.writeFileSync(tmp, "x");',
+      "    fs.renameSync(tmp, dst);",
+      "    seq += 1;",
+      `    if (seq === 1) fs.writeFileSync(${lit(readyFile)}, "ok");`,
+      "  } catch {}",
+      "};",
+      "tick();",
+      "setInterval(tick, 1);",
+    ].join("\n");
+    const mainCode = [
+      'const { spawn } = require("node:child_process");',
+      'const fs = require("node:fs");',
+      `spawn(process.execPath, ["-e", ${lit(grandchildCode)}], { stdio: "ignore" });`,
+      `const timer = setInterval(() => { if (fs.existsSync(${lit(readyFile)})) { clearInterval(timer); process.exit(0); } }, 5);`,
+    ].join("\n");
+
+    const child = spawn(process.execPath, ["-e", mainCode], {
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 5_000,
+      killSignal: "SIGKILL",
+    });
+    const closed = new Promise<ChildResult>((done, fail) => {
+      child.once("error", fail);
+      child.once("close", (code, signal) => { done({ code, signal, output: "" }); });
+    });
+    scope.track({ child, closed, line: () => Promise.reject(new Error("unused")) });
+
+    expect(await closed).toMatchObject({ code: 0, signal: null });
+    const grandchildPid = Number((await readFile(pidFile, "utf8")).trim());
+    strayPids.push(grandchildPid);
+    expect(isPidAlive(grandchildPid), "dispose 前同组晚退子进程应仍在运行").toBe(true);
+
+    await scope.dispose();
+
+    expect(isPidAlive(grandchildPid), "dispose 返回后同组晚退子进程应已退出").toBe(false);
+    expect(existsSync(sb.work), "dispose 返回后沙盒目录应已删干净").toBe(false);
+    expect(existsSync(sb.shortBase), "dispose 返回后短目录应已删干净").toBe(false);
   });
 });
