@@ -132,6 +132,18 @@ export interface ResolvedHeaderReplacementMeta {
   readonly dotPaused: boolean;
 }
 
+function prependStatusToAccessibleLabel(
+  locale: Locale,
+  agent: AgentSummary,
+  label: LocalizedText,
+): LocalizedText {
+  if (agent.status !== "error" && agent.status !== "new_reply") return label;
+  return t(locale, "board.sidebar_title", {
+    family: formatNonWaitingAgentStatusLabel(locale, agent.status),
+    status: label,
+  });
+}
+
 export function resolveHeaderWaitingOrAnomaly(
   locale: Locale,
   agent: AgentSummary,
@@ -150,17 +162,32 @@ export function resolveHeaderWaitingOrAnomaly(
   };
   if (anomaly !== null) {
     const label = formatAnomalyLabel(locale, agent, anomaly, nowMs);
-    return { ...base, visibleLabel: label, fullLabel: label, anomalyKind: anomaly.kind };
+    return {
+      ...base,
+      visibleLabel: label,
+      fullLabel: prependStatusToAccessibleLabel(locale, agent, label),
+      anomalyKind: anomaly.kind,
+    };
   }
   const waitingOn = agent.waitingOn ?? null;
   if (waitingOn !== null && waitingOn.kind === "children") {
     const shortLabel = t(locale, "board.waiting_children", { count: waitingOn.count });
     const fullLabel = resolveRowWaitingText(locale, agent, null, nowMs) ?? shortLabel;
-    return { ...base, visibleLabel: shortLabel, fullLabel, anomalyKind: undefined };
+    return {
+      ...base,
+      visibleLabel: shortLabel,
+      fullLabel: prependStatusToAccessibleLabel(locale, agent, fullLabel),
+      anomalyKind: undefined,
+    };
   }
   const waitingLabel = resolveRowWaitingText(locale, agent, null, nowMs);
   if (waitingLabel === null) return null;
-  return { ...base, visibleLabel: waitingLabel, fullLabel: waitingLabel, anomalyKind: undefined };
+  return {
+    ...base,
+    visibleLabel: waitingLabel,
+    fullLabel: prependStatusToAccessibleLabel(locale, agent, waitingLabel),
+    anomalyKind: undefined,
+  };
 }
 
 export function HeaderWaitingOrAnomalyMeta(props: {
@@ -172,7 +199,7 @@ export function HeaderWaitingOrAnomalyMeta(props: {
       role="group"
       aria-label={meta.fullLabel}
       title={meta.fullLabel}
-      className="inline-flex max-w-full shrink-0 items-center gap-0.5 lg:gap-1"
+      className="inline-flex min-w-0 max-w-full items-center gap-0.5 overflow-hidden lg:gap-1"
     >
       <span
         aria-hidden="true"
