@@ -249,6 +249,36 @@ function measureScreenBoxElement(
   return evaluateSpanVisibility(cmdEl, clip, bodyTop, bodyBottom, lh);
 }
 
+function findFieldsBoxBodySpan(
+  boxEl: HTMLElement,
+): { readonly firstValueEl: Element; readonly lastValueEl: Element } | null {
+  const fieldEls = [...boxEl.querySelectorAll<HTMLElement>(":scope > [data-field-key]")];
+  const bodyFieldEls = fieldEls.filter((el) => el.getAttribute("data-field-key") !== "file_path");
+  const firstField = bodyFieldEls[0];
+  const lastField = bodyFieldEls.at(-1);
+  if (firstField === undefined || lastField === undefined) return null;
+  const firstValueEl = firstField.querySelector("[data-field-value='true']");
+  const lastValueEl = lastField.querySelector("[data-field-value='true']");
+  if (firstValueEl === null || lastValueEl === null) return null;
+  return { firstValueEl, lastValueEl };
+}
+
+function measureFieldsBoxElement(
+  boxEl: HTMLElement,
+  cardEl: HTMLElement,
+  boundaryEl: HTMLElement | null,
+  initialTop: number,
+  initialBottom: number,
+): BlockVisibilityOutcome {
+  const span = findFieldsBoxBodySpan(boxEl);
+  if (span === null) return measurePreElement(boxEl, cardEl, boundaryEl, initialTop, initialBottom);
+  const lh = readLineHeightPx(span.firstValueEl);
+  const clip = computeBoxContentClip(boxEl, cardEl, boundaryEl, initialTop, initialBottom);
+  const bodyTop = span.firstValueEl.getBoundingClientRect().top + boxEl.scrollTop + clip.ancScrollSum;
+  const bodyBottom = span.lastValueEl.getBoundingClientRect().bottom + boxEl.scrollTop + clip.ancScrollSum;
+  return evaluateSpanVisibility(boxEl, clip, bodyTop, bodyBottom, lh);
+}
+
 function isHiddenWithinCard(el: HTMLElement, cardEl: HTMLElement): boolean {
   for (let cur: HTMLElement | null = el; cur !== null && cur !== cardEl; cur = cur.parentElement) {
     if (cur.hasAttribute("hidden") || cur.getAttribute("aria-hidden") === "true") return true;
@@ -272,10 +302,21 @@ function computeBoxRequiredOuterHeight(boxEl: HTMLElement): number {
   const borderBottom = boxSt !== null ? parseCssPx(boxSt.borderBottomWidth) : 0;
   const padTop = boxSt !== null ? parseCssPx(boxSt.paddingTop) : 0;
   const padBottom = boxSt !== null ? parseCssPx(boxSt.paddingBottom) : 0;
-  const lh = readLineHeightPx(boxEl);
   const boxRect = boxEl.getBoundingClientRect();
   const paddingBoxH = Math.max(0, boxRect.height - borderTop - borderBottom);
   const horizScrollbarH = paddingBoxH - boxEl.clientHeight > 1 ? paddingBoxH - boxEl.clientHeight : 0;
+  const fieldsSpan = boxEl.getAttribute("data-fields-box") === "true" ? findFieldsBoxBodySpan(boxEl) : null;
+  if (fieldsSpan !== null) {
+    const bodyLh = readLineHeightPx(fieldsSpan.firstValueEl);
+    const boxContentTop = boxRect.top + borderTop + padTop;
+    const bodyTop = fieldsSpan.firstValueEl.getBoundingClientRect().top + boxEl.scrollTop;
+    const bodyBottom = fieldsSpan.lastValueEl.getBoundingClientRect().bottom + boxEl.scrollTop;
+    const headerOffsetH = Math.max(0, bodyTop - boxContentTop);
+    const totalH = Math.max(0, bodyBottom - bodyTop);
+    const requiredContentH = headerOffsetH + Math.min(totalH, REQUIRED_BODY_LINES * bodyLh);
+    return requiredContentH + borderTop + borderBottom + padTop + padBottom + horizScrollbarH;
+  }
+  const lh = readLineHeightPx(boxEl);
   const totalH = Math.max(0, boxEl.scrollHeight - padTop - padBottom);
   const requiredContentH = Math.min(totalH, REQUIRED_BODY_LINES * lh);
   return requiredContentH + borderTop + borderBottom + padTop + padBottom + horizScrollbarH;
@@ -314,11 +355,13 @@ function measureCardBodyBlocks(
     return { hasBodyBoxes: false, meetsThreshold: true, canFitAtMaxBoxHeight: true };
   }
   syncBodyBoxMinHeights(boxes);
-  const outcomes = boxes.map((box) =>
-    box.tagName === "PRE" || box.getAttribute("data-fields-box") === "true"
-      ? measurePreElement(box, cardEl, boundaryEl, initialTop, initialBottom)
-      : measureScreenBoxElement(box, cardEl, boundaryEl, initialTop, initialBottom),
-  );
+  const outcomes = boxes.map((box) => {
+    if (box.tagName === "PRE") return measurePreElement(box, cardEl, boundaryEl, initialTop, initialBottom);
+    if (box.getAttribute("data-fields-box") === "true") {
+      return measureFieldsBoxElement(box, cardEl, boundaryEl, initialTop, initialBottom);
+    }
+    return measureScreenBoxElement(box, cardEl, boundaryEl, initialTop, initialBottom);
+  });
   return {
     hasBodyBoxes: true,
     meetsThreshold: outcomes.every((o) => o.meetsThreshold),

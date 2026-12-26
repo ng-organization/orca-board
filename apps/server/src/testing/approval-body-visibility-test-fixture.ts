@@ -640,11 +640,23 @@ const INSPECT_APPROVAL_DOCK_JS = String.raw`(({ questionId, noticeTestId }) => {
       ),
     ].filter(isShown);
     for (const pre of preList) {
-      const lh = Number.parseFloat(getComputedStyle(pre).lineHeight) || 20.8;
       const clip = contentClipFor(pre);
-      const totalH = Math.max(0, pre.scrollHeight - clip.padTop - clip.padBottom);
-      const bodyTop = clip.boxContentTop;
-      const bodyBottom = bodyTop + totalH;
+      let lh = Number.parseFloat(getComputedStyle(pre).lineHeight) || 20.8;
+      let bodyTop = clip.boxContentTop;
+      let bodyBottom = bodyTop + Math.max(0, pre.scrollHeight - clip.padTop - clip.padBottom);
+      if (pre.getAttribute("data-fields-box") === "true") {
+        const bodyFields = [...pre.querySelectorAll(":scope > [data-field-key]")].filter(
+          (el) => el.getAttribute("data-field-key") !== "file_path",
+        );
+        const firstVal = bodyFields[0]?.querySelector("[data-field-value='true']") ?? null;
+        const lastVal = bodyFields[bodyFields.length - 1]?.querySelector("[data-field-value='true']") ?? null;
+        if (firstVal && lastVal) {
+          lh = Number.parseFloat(getComputedStyle(firstVal).lineHeight) || 20.8;
+          bodyTop = firstVal.getBoundingClientRect().top + pre.scrollTop + clip.ancScrollSum;
+          bodyBottom = lastVal.getBoundingClientRect().bottom + pre.scrollTop + clip.ancScrollSum;
+        }
+      }
+      const totalH = Math.max(0, bodyBottom - bodyTop);
       const visH = Math.max(0, Math.min(bodyBottom, clip.clipBottom) - Math.max(bodyTop, clip.clipTop));
       blocks.push({
         testId: pre.getAttribute("data-testid") || "question-command-text",
