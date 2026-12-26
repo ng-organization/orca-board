@@ -205,8 +205,8 @@ export async function startLiaison(
     await vi.waitFor(async () => {
       await board.pollMachinesOnce();
       expect(reads.started).toBeGreaterThan(before);
-    });
-    await vi.waitFor(() => { expect(reads.inFlight).toBe(0); });
+    }, { interval: 2 });
+    await vi.waitFor(() => { expect(reads.inFlight).toBe(0); }, { interval: 2 });
   };
   await readTranscript();
   return {
