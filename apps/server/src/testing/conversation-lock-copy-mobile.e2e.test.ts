@@ -47,6 +47,7 @@ const LONG_AGENT_NAME = "修复设备页在手机上按钮错位的问题";
 const LONG_MACHINE_NAME = "工作站开发机-长电脑名-01";
 const SESSION_ID = "sess-1612-current";
 const OLD_SESSION_ID = "sess-1612-old-1";
+const TINY_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const BORN_MS = Date.parse("2026-12-25T08:00:00.000Z");
 
 const AGENTS = {
@@ -86,6 +87,12 @@ const AGENTS = {
     name: "终端批准验收-长标题",
     status: { state: "blocked", kind: "approval", app: "claude-code" },
   },
+  boardApproval: {
+    id: "m1:t7",
+    address: "t7",
+    name: "看板批准验收-长标题",
+    status: { state: "blocked", kind: "approval", app: "claude-code" },
+  },
   offlineRemote: {
     id: "m2:t1",
     address: "offline-box/t1",
@@ -114,6 +121,24 @@ const AUDIT_SCRIPT = `(selectors) => {
     return s.display !== "none" && s.visibility !== "hidden";
   };
   const norm = (s) => (s ?? "").replace(/\\s+/g, " ").trim();
+  const isMainHeaderMeta = (el) =>
+    el.closest('[data-testid="conversation-header-meta"]') !== null &&
+    document.querySelector('[data-testid="conversation-subpage-back"]') === null;
+  const visibleChars = (el) => {
+    const node = el.firstChild;
+    if (node === null || node.nodeType !== 3) return Infinity;
+    const box = el.getBoundingClientRect();
+    const room = box.left + el.clientWidth - parseFloat(getComputedStyle(el).fontSize);
+    const range = document.createRange();
+    let count = 0;
+    for (let i = 1; i <= node.length; i += 1) {
+      range.setStart(node, 0);
+      range.setEnd(node, i);
+      if (range.getBoundingClientRect().right > room) break;
+      count = i;
+    }
+    return count;
+  };
   const clippedWithoutEllipsis = [];
   const shortTruncated = [];
   const undersizedButtons = [];
@@ -130,7 +155,7 @@ const AUDIT_SCRIPT = `(selectors) => {
         const s = getComputedStyle(el);
         if (s.textOverflow !== "ellipsis" || s.overflowX !== "hidden") {
           clippedWithoutEllipsis.push(text.slice(0, 24));
-        } else if (Array.from(text).length < 3) {
+        } else if (!isMainHeaderMeta(el) && visibleChars(el) < 3) {
           shortTruncated.push(text);
         }
       }
@@ -203,6 +228,28 @@ function makeObservedApprovalQuestion(): PendingQuestion {
   };
 }
 
+function makeBoardApprovalQuestion(): PendingQuestion {
+  return {
+    ...makeObservedApprovalQuestion(),
+    id: "q:1612_board_approval",
+    questionNumber: 3,
+    source: "hook",
+    answerableOnBoard: true,
+    agentId: AGENTS.boardApproval.id,
+    agentName: AGENTS.boardApproval.name,
+    approval: {
+      toolName: "Bash",
+      summary: "检查手机端样式",
+      command: "pnpm build",
+      inputPreview: null,
+      suggestions: [{
+        index: 0, label: "Bash(pnpm build)", destination: "session",
+        payload: { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "pnpm build" }], behavior: "allow", destination: "session" },
+      }],
+    },
+  };
+}
+
 function makeLoginQuestion(): PendingQuestion {
   return {
     id: "q:1612_login_agent",
@@ -244,11 +291,19 @@ async function installMockRoutes(page: Page): Promise<void> {
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
-          ...latest,
+          agentId: AGENTS.idleLong.id,
+          serverTime: latest["serverTime"],
+          conversationSeq: latest["conversationSeq"],
+          mode: "conversation",
           sessionId: OLD_SESSION_ID,
           isCurrentSession: false,
           hasPreviousSessions: true,
-          blocks: [],
+          olderCursor: null,
+          hasMoreOlder: false,
+          blocks: [{
+            id: "old-r1", sessionId: OLD_SESSION_ID, timestamp: "2026-03-04T09:20:00.000Z",
+            kind: "assistant_reply", text: "**结论。**旧对话的回复。", isError: false, truncated: false, outputId: null,
+          }],
         }),
       });
       return;
@@ -256,7 +311,15 @@ async function installMockRoutes(page: Page): Promise<void> {
     const resp = await route.fetch();
     const json = parseJson(await resp.text(), SnapSchema);
     latest = json;
-    await route.fulfill({ status: resp.status(), headers: resp.headers(), body: JSON.stringify(json) });
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        agentId: AGENTS.idleLong.id, serverTime: json["serverTime"], conversationSeq: json["conversationSeq"],
+        mode: "empty", emptyReason: "no_messages", sessionId: null, isCurrentSession: true, hasPreviousSessions: true,
+        blocks: [], olderCursor: null, hasMoreOlder: false,
+      }),
+    });
   });
 
   await page.route((url) => decodeURIComponent(url.pathname) === `${idlePath}/sessions`, (route) =>
@@ -299,7 +362,7 @@ async function installMockRoutes(page: Page): Promise<void> {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify(replaceQuestions(parsed, [makeObservedApprovalQuestion(), makeLoginQuestion()])),
+      body: JSON.stringify(replaceQuestions(parsed, [makeObservedApprovalQuestion(), makeLoginQuestion(), makeBoardApprovalQuestion()])),
     });
   });
 }
@@ -335,6 +398,31 @@ function assertMobileLayout(audit: LayoutAudit, tag: string, isMobile: boolean):
   }
 }
 
+async function verifyImageChipAndPreviousSession(page: Page, vp: MobileCopyViewport, locale: "zh-CN" | "en"): Promise<void> {
+  const tag = `${vp.label}/${locale}`;
+  await page.getByTestId("composer-image-input").setInputFiles({ name: "截图.png", mimeType: "image/png", buffer: TINY_PNG });
+  await page.getByTestId("composer-image-strip").waitFor({ state: "visible" });
+  assertMobileLayout(await runAudit(page, ['[data-testid="composer-image-strip"]']), `${tag} 发话框里的图片`, vp.isMobile);
+
+  await page.getByTestId("conversation-menu-trigger").click();
+  await page.getByTestId("conversation-menu-sessions").click();
+  await page.getByTestId(`session-item-${OLD_SESSION_ID}`).click();
+  const backButton = page.getByTestId("back-to-current-session-button");
+  await backButton.waitFor({ state: "visible" });
+  const meta = (await page.getByTestId("conversation-header-meta").innerText()).replace(/\s+/gu, "");
+  const expected = locale === "zh-CN" ? /^第1次对话·3月4日09:15·只读$/u : /^Conversation#1·Mar4,?09:15(?:AM)?·Read-only$/iu;
+  expect.soft(meta, `${tag} #3: 旧对话标题写第几次、开始时间、只读`).toMatch(expected);
+  const footer = (await page.getByTestId("composer-lock-banner").innerText()).trim();
+  expect.soft(footer, `${tag} #3: 旧对话底部只留按钮`).toBe(locale === "zh-CN" ? "回到当前对话" : "Back to current conversation");
+  assertMobileLayout(
+    await runAudit(page, ['[data-testid="conversation-view"] header', '[data-testid="composer-lock-banner"]']),
+    `${tag} #3 旧对话`, vp.isMobile,
+  );
+  if (vp.isMobile) await backButton.tap();
+  else await backButton.click();
+  await page.getByTestId("composer-textarea").waitFor({ state: "visible" });
+}
+
 async function verifyViewportAndLocale(
   browser: Browser,
   server: RunningServer,
@@ -345,6 +433,7 @@ async function verifyViewportAndLocale(
     viewport: { width: vp.width, height: vp.height },
     locale,
     timezoneId: "UTC",
+    hasTouch: vp.isMobile,
   });
   const page = await ctx.newPage();
   page.setDefaultTimeout(7_000);
@@ -376,13 +465,11 @@ async function verifyViewportAndLocale(
 
     // #3:空对话与已退出
     const emptyEl = page.getByTestId("conversation-empty");
-    if ((await emptyEl.count()) > 0) {
-      const emptyText = (await emptyEl.innerText()).trim();
-      if (locale === "zh-CN") {
-        expect.soft(emptyText, `${tagBase} #3: 空对话标题改为暂无对话内容`).toContain("暂无对话内容");
-        expect.soft(emptyText, `${tagBase} #3: 删除刚启动还没说过话正文`).not.toContain("刚启动还没说过话");
-      }
-    }
+    await emptyEl.waitFor({ state: "visible" });
+    expect.soft((await emptyEl.innerText()).trim(), `${tagBase} #3: 空对话只写一句`)
+      .toBe(locale === "zh-CN" ? "暂无对话内容" : "No conversation yet");
+
+    await verifyImageChipAndPreviousSession(page, vp, locale);
 
     await openAgent(page, AGENTS.errored);
     const errBanner = (await page.getByTestId("composer-lock-banner").innerText()).trim();
@@ -425,9 +512,17 @@ async function verifyViewportAndLocale(
     }
     assertMobileLayout(await runAudit(page, ['[data-testid="approval-dock"]']), `${tagBase} #5`, vp.isMobile);
 
+    await openAgent(page, AGENTS.boardApproval);
+    await page.getByTestId("question-allow-once-q:1612_board_approval").waitFor({ state: "visible" });
+    assertMobileLayout(await runAudit(page, ['[data-testid="approval-dock"]']), `${tagBase} 能在看板批的批准卡`, vp.isMobile);
+
     // #20:叫停确认框
     await openAgent(page, AGENTS.workingLong);
-    await page.getByTestId("stop-agent-button").click();
+    const stopButton = page.getByTestId("stop-agent-button");
+    await stopButton.waitFor({ state: "visible" });
+    assertMobileLayout(await runAudit(page, ['[data-testid="composer-input-bar"]']), `${tagBase} 叫停键`, vp.isMobile);
+    if (vp.isMobile) await stopButton.tap();
+    else await stopButton.click();
     const dialog = page.getByRole("alertdialog");
     await dialog.waitFor({ state: "visible", timeout: 5_000 });
     const dlgText = (await dialog.innerText()).trim();

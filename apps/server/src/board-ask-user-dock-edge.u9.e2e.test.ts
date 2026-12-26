@@ -18,7 +18,7 @@ import { openAgentConversation } from "./board-conversation-u5-test-fixture.ts";
 import { registerSeg5Question, waitSeg5QuestionOnce } from "./board-seg5-test-fixture.ts";
 
 // #646 U9 验收测试（单选「其他」自由输入互斥提交 + 手机 390×844 键盘弹起时「其他」输入框可见；
-// 手动起的 AI answerableOnBoard: false 只读题目与选项、无提交按钮、显示「请回终端答」与「看终端画面」切入只读终端）。
+// 手动起的 AI answerableOnBoard: false 只读题目与选项、无提交按钮、显示去终端回答的提示与「看终端画面」切入只读终端）。
 const MOBILE = { width: 390, height: 844 } as const;
 const SAFE_TOP_PX = 59;
 const SAFE_BOTTOM_PX = 34;
@@ -243,7 +243,7 @@ async function assertManualOptionsReadOnly(page: Page, view: Locator): Promise<v
   expect(recState.hasRecommended, "手动 AI 推荐项照样显示「推荐」小标").toBe(true);
 }
 
-it("#646 U9 验收 4（手动起的 AI answerableOnBoard: false：底部答题区照显题目与选项但不可选、无提交按钮、显示「请回终端答」与「看终端画面」切入只读终端）", async () => {
+it("#646 U9 验收 4（手动起的 AI answerableOnBoard: false：底部答题区照显题目与选项但不可选、无提交按钮、显示去终端回答的提示与「看终端画面」切入只读终端）", async () => {
   await withQuestionsBoard("zh-CN", () => Promise.resolve(), async ({ page }) => {
     const posts = recordAnswerPosts(page);
     await page.route((url) => url.pathname === "/api/questions", async (route) => {
@@ -271,7 +271,7 @@ it("#646 U9 验收 4（手动起的 AI answerableOnBoard: false：底部答题�
     await assertManualOptionsReadOnly(page, view);
     expect(await view.locator('input[type="text"]:enabled, input:not([type]):enabled, textarea:enabled').filter({ visible: true }).count(), "手动 AI 不提供可编辑自由输入框").toBe(0);
     expect(await view.getByRole("button", { name: /^(?:提交(?:回答)?|下一题)$/u }).count(), "手动 AI 不显示提交作答按钮").toBe(0);
-    expect(await view.getByText(/请在终端批准或拒绝/u).isVisible(), "手动 AI 显示含「请在终端批准或拒绝」的提示").toBe(true);
+    expect(await view.getByText(/终端.*回答/u).isVisible(), "手动 AI 的提问卡叫人去终端回答，不写批准或拒绝").toBe(true);
 
     const terminalBtn = view.getByRole("button", { name: "看终端画面" });
     expect(await terminalBtn.isVisible(), "手动 AI 显示「看终端画面」按钮").toBe(true);
