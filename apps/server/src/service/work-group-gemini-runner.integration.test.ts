@@ -8,7 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  writeFileSync,
+  renameSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -120,7 +120,9 @@ function makeSandbox(opts?: {
   for (const dir of [roleDir, projectDir, homeDir, binDir]) mkdirSync(dir, { recursive: true });
 
   const runnerPath = join(roleDir, GEMINI_APP_RUNNER_FILENAME);
-  writeFileSync(runnerPath, buildGeminiAppRunnerScript(), { mode: 0o700 });
+  const runnerTmp = `${runnerPath}.${String(process.pid)}.tmp`;
+  writeFileSync(runnerTmp, buildGeminiAppRunnerScript(), { mode: 0o700 });
+  renameSync(runnerTmp, runnerPath);
   const orcaLog = join(root, "orca-calls.jsonl");
   const ctlLog = join(root, "ctl-calls.jsonl");
   writeStubBinaries({ roleDir, binDir, orcaLog, orcaExit: opts?.orcaExitCode ?? 0 });
@@ -128,7 +130,10 @@ function makeSandbox(opts?: {
   if (opts?.ctlBody !== undefined) {
     const ctlDir = join(homeDir, ".agents", "skills", "gemini-task-worker", "scripts");
     mkdirSync(ctlDir, { recursive: true });
-    writeFileSync(join(ctlDir, "gemini_ctl.py"), buildStubCtl(ctlLog, opts.ctlBody), { mode: 0o755 });
+    const ctlPath = join(ctlDir, "gemini_ctl.py");
+    const ctlTmp = `${ctlPath}.${String(process.pid)}.tmp`;
+    writeFileSync(ctlTmp, buildStubCtl(ctlLog, opts.ctlBody), { mode: 0o755 });
+    renameSync(ctlTmp, ctlPath);
   }
   const blankFile = join(roleDir, "blank.md");
   writeFileSync(blankFile, "   \n  ");
