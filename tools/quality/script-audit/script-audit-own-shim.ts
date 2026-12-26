@@ -26,7 +26,7 @@ export interface OwnShimVerifierOptions {
   readonly homeDir: string;
 }
 
-export type OwnShimCheckResult =
+type OwnShimCheckResult =
   | { readonly kind: "not_shim" }
   | { readonly kind: "valid" }
   | { readonly kind: "tampered"; readonly detail: string };
