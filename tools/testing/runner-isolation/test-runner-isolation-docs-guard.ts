@@ -8,6 +8,7 @@ export const DOC_READS_DIR_NAME = "doc-reads";
 
 const STATE_KEY = Symbol.for("orca-board.test-runner-isolation.docs-guard-state");
 const VITEST_WORKER_KEY = "__vitest_worker__";
+// https://nodejs.org/api/cli.html#--disable-warningcode-or-type
 const REPORT_DIR_OPTION = "--disable-warning=orca-doc-reads:";
 const REPORT_DIRS_IN_OPTIONS = /--disable-warning=orca-doc-reads:([^\s"]+)/gu;
 const TEST_FILE_NOTE = "test-file";
@@ -170,6 +171,8 @@ export function installDocsGuard(reportsBase: string): void {
   state.childReportDir = null;
 }
 
+// https://nodejs.org/api/cli.html#--importmodule
+// https://nodejs.org/api/cli.html#node_optionsoptions
 function preloadOption(): string {
   const option = `--require=${import.meta.filename}`;
   return /[\s"\\]/u.test(option) ? `"${option.replaceAll(/["\\]/gu, "\\$&")}"` : option;

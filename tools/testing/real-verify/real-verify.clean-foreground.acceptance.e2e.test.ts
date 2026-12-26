@@ -11,6 +11,7 @@ import { createSandbox, exists, freePort, runEntry, type RunResult, type Sandbox
 const ENTRY = resolve(import.meta.dirname, "real-verify.ts");
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const READY = { timeout: 10_000, interval: 50 };
+// https://man7.org/linux/man-pages/man1/ps.1.html
 const START_TIME_GAP_MS = 2_000;
 const MetaSchema = z.object({ server: z.number().int().positive(), cli: z.number().int().positive(), port: z.number().int().positive() });
 const ServerPidSchema = z.object({ serverPid: z.number().int().positive() });

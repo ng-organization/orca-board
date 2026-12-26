@@ -11,6 +11,7 @@ vi.mock("node:path", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:path")>();
   return {
     ...actual,
+    // https://nodejs.org/api/path.html#pathmatchesglobpath-pattern
     matchesGlob: (path: string, pattern: string): boolean => {
       globCalls.count += 1;
       return actual.matchesGlob(path, pattern);
