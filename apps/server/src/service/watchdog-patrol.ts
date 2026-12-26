@@ -46,7 +46,7 @@ export interface WatchdogPatrolDeps {
   readonly limits: Pick<OrchestrationLimits, "stallMinutes" | "backgroundWaitMinutes" | "liaisonWaitMinutes">;
   readonly state: WatchdogPatrolState;
   readonly sessionEndStore?: WatchdogSessionEndStore;
-  readonly pushOwner?: (notice: WatchdogPushNotice) => Promise<void>;
+  readonly pushOwner?: (notice: WatchdogPushNotice) => Promise<boolean>;
   readonly logger: ServerLogger;
   readonly nowMs: number;
 }
@@ -324,17 +324,19 @@ async function sendWakeOnce(params: {
   readonly eventKey: string;
   readonly text: string;
   readonly deps: WatchdogPatrolDeps;
-}): Promise<void> {
-  if (params.deps.state.wokenKeys.has(params.eventKey)) return;
+}): Promise<{ readonly kind: "sent" } | { readonly kind: "failed"; readonly reason: "wake_failed" }> {
+  if (params.deps.state.wokenKeys.has(params.eventKey)) return { kind: "sent" };
   try {
     await params.deps.herdrDispatch.sendToTerminal({ terminal: params.target.address, text: params.text });
     params.deps.state.wokenKeys.add(params.eventKey);
+    return { kind: "sent" };
   } catch (err: unknown) {
     params.deps.logger.warn("watchdog_patrol_wake_failed", {
       terminal: params.target.address,
       eventKey: params.eventKey,
       error: err instanceof Error ? err.message : String(err),
     });
+    return { kind: "failed", reason: "wake_failed" };
   }
 }
 
@@ -346,8 +348,10 @@ async function pushOwnerOnce(params: {
 }): Promise<void> {
   if (params.deps.pushOwner === undefined || params.deps.state.pushedKeys.has(params.eventKey)) return;
   try {
-    await params.deps.pushOwner({ title: "orca-board", body: params.body, tag: params.tag });
-    params.deps.state.pushedKeys.add(params.eventKey);
+    const delivered = await params.deps.pushOwner({ title: "orca-board", body: params.body, tag: params.tag });
+    if (delivered) {
+      params.deps.state.pushedKeys.add(params.eventKey);
+    }
   } catch (err: unknown) {
     params.deps.logger.warn("watchdog_patrol_push_failed", {
       eventKey: params.eventKey,
@@ -393,12 +397,13 @@ async function handleLiaisonFinding(params: {
   const wakeAt = deps.state.liaisonWakeAtMs.get(eventKey);
   if (wakeAt === undefined) {
     if (!scripted) {
-      await sendWakeOnce({
+      const wake = await sendWakeOnce({
         target: terminal,
         eventKey,
         text: formatWakeMessage(terminal, finding, deps.nowMs),
         deps,
       });
+      if (wake.kind !== "sent") return;
     }
     deps.state.liaisonWakeAtMs.set(eventKey, deps.nowMs);
     return;

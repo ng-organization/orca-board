@@ -79,6 +79,6 @@ export interface WorkGroupService {
   handleHerdrSnapshot(snapshot: HerdrSnapshotPayload): Promise<void>;
   handleHerdrFactEvent(event: HerdrFactEvent): Promise<void>;
   recordSessionEnd?(terminalId: string, reason: WatchdogSessionEndReason): void;
-  setOwnerPush?(push: (notice: WatchdogPushNotice) => Promise<void>): void;
+  setOwnerPush?(push: (notice: WatchdogPushNotice) => Promise<boolean>): void;
   close(): void;
 }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   ALLOWED_PUSH_ENDPOINT_HOSTS, isAllowedPushEndpointUrl,
   type BoardLocale, type ContractInputs, type ContractOutputs, type DeviceId, type DevicePushStatus,
@@ -64,7 +65,7 @@ export interface AlertsService {
   reportPresence(deviceId: DeviceId | null, input: ReportPresenceInput): ReportPresenceOutput;
   reportOpened(deviceId: DeviceId | null, input: ContractInputs["alerts"]["reportOpened"]): ContractOutputs["alerts"]["reportOpened"];
   getDevicePushStatus(deviceId: DeviceId): DevicePushStatus;
-  sendWatchdogPush?(notice: { readonly title: string; readonly body: string; readonly tag: string }): Promise<void>;
+  sendWatchdogPush?(notice: { readonly title: string; readonly body: string; readonly tag: string }): Promise<boolean>;
   close(): void;
 }
 
@@ -83,6 +84,10 @@ function isSameActiveSubscription(
     previous.clientKind === clientKind &&
     previous.vapidPublicKey === vapidPublicKey
   );
+}
+
+function toWebPushTopic(tag: string): string {
+  return createHash("sha256").update(tag).digest("base64url").slice(0, 32);
 }
 
 class AlertsServiceImpl implements AlertsService {
@@ -284,10 +289,10 @@ class AlertsServiceImpl implements AlertsService {
     return computeDevicePushStatus(this.options.store.getPushSubscription(deviceId), this.currentVapid.publicKey, this.now().getTime());
   }
 
-  async sendWatchdogPush(notice: { readonly title: string; readonly body: string; readonly tag: string }): Promise<void> {
-    if (this.closed) return;
+  async sendWatchdogPush(notice: { readonly title: string; readonly body: string; readonly tag: string }): Promise<boolean> {
+    if (this.closed) return false;
     const targets = selectEligibleMobileSubscriptions(this.options.store, this.currentVapid.publicKey);
-    if (targets.length === 0) return;
+    if (targets.length === 0) return false;
     const serialized = JSON.stringify({
       title: notice.title,
       body: notice.body,
@@ -296,7 +301,8 @@ class AlertsServiceImpl implements AlertsService {
       unreadCounts: { total: 1, waiting: 1, error: 0, newReply: 0 },
     });
     const sender = this.buildSender(this.currentVapid);
-    await Promise.allSettled(
+    const topic = toWebPushTopic(notice.tag);
+    const results = await Promise.allSettled(
       targets.map((target) =>
         sender.deliver({
           deviceId: target.deviceId,
@@ -304,10 +310,11 @@ class AlertsServiceImpl implements AlertsService {
           keys: target.keys,
           payload: serialized,
           urgency: "high",
-          topic: notice.tag,
+          topic,
         }),
       ),
     );
+    return results.some((result) => result.status === "fulfilled" && result.value.status === "ok");
   }
 
   close(): void {

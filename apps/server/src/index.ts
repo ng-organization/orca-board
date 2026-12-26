@@ -142,7 +142,7 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
   });
   boardRef.current = boardService;
   const agentServices = createRuntimeAgentAndAlertsServices({ config, orchestration, getOrchestration, herdrClient, herdrDispatch, remoteQueue, sessionLocator, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, ...(options !== undefined ? { options } : {}) });
-  workGroupService.setOwnerPush?.((notice) => agentServices.alertsService.sendWatchdogPush?.(notice) ?? Promise.resolve());
+  workGroupService.setOwnerPush?.((notice) => agentServices.alertsService.sendWatchdogPush?.(notice) ?? Promise.resolve(false));
   const { githubCliAdapter, ciService, issuesService } = createGithubCiRuntime({
     boardService, projectResolver, herdrClient, logger, ...(options?.createGithubCliAdapter !== undefined ? { createGithubCliAdapter: options.createGithubCliAdapter } : {}),
     ...(options?.githubCliTimeoutMs !== undefined ? { githubCliTimeoutMs: options.githubCliTimeoutMs } : {}), ...nowOpt,
