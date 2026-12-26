@@ -43,7 +43,7 @@ export interface WorkGroupSupervisorOptions extends Pick<SupervisorScanDeps, "se
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
   readonly boardService: Pick<BoardService, "listMachineStates"> & Partial<Pick<BoardService, "listAgents">>;
-  readonly store: Pick<StoragePort, "ensureMachineCode">;
+  readonly store: Pick<StoragePort, "ensureMachineCode"> & Partial<Pick<StoragePort, "getAgentRecord">>;
   readonly roles: readonly RoleEntry[];
   readonly aiPrograms: readonly AiProgramEntry[];
   readonly accountBindings: readonly AccountBindingEntry[];
@@ -112,6 +112,7 @@ function noticeMatchesFilter(notice: SupervisorNotice, filter: WaitAllNoticeFilt
 
 export class WorkGroupSupervisor {
   private readonly scanDeps: SupervisorScanDeps;
+  private readonly store: WorkGroupSupervisorOptions["store"];
   private readonly getOrchestration: WorkGroupSupervisorOptions["getOrchestration"];
   private readonly logger: ServerLogger;
   private readonly marks: DeliveredReportMarks;
@@ -134,6 +135,7 @@ export class WorkGroupSupervisor {
     const limits = options.limits ?? DEFAULT_ORCHESTRATION_LIMITS;
     const now = options.now ?? (() => new Date());
     this.logger = options.logger;
+    this.store = options.store;
     this.getOrchestration = options.getOrchestration;
     this.scanDeps = {
       herdrClient: options.herdrClient,
@@ -242,6 +244,8 @@ export class WorkGroupSupervisor {
         {
           herdrClient: this.scanDeps.herdrClient,
           herdrDispatch: this.scanDeps.herdrDispatch,
+          boardService: this.scanDeps.boardService,
+          store: this.store,
           limits: this.scanDeps.limits,
           state: this.patrolState,
           sessionEndStore: this.sessionEndStore,

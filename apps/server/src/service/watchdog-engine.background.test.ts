@@ -84,7 +84,24 @@ it("#1168 上限可以由调用方给；别的电脑上量不到 CPU 时，后�
   const remote = silentFor(45, { address: "box/t1", records: BACKGROUND_TASK }, { onThisMachine: false });
   expect((await judge(remote)).verdict).toBe("healthy");
   expect((await judge(remote, { backgroundWaitMinutes: 45 })).verdict).toBe("stuck");
-  expect((await judge(silentFor(45, { address: "box/t1" }, { onThisMachine: false }))).verdict, "没有记录的照旧").toBe("stuck");
+  expect((await judge(silentFor(45, { address: "box/t1" }, { onThisMachine: false }))).verdict, "没有记录的 45 分钟判健康").toBe("healthy");
+  expect((await judge(silentFor(60, { address: "box/t1" }, { onThisMachine: false }))).verdict, "没有记录的满 60 分钟判卡住").toBe("stuck");
+});
+
+it("量得到 CPU 的（本机）没在跑东西时照旧 20 分钟算卡住", async () => {
+  expect((await judge(silentFor(19))).verdict).toBe("healthy");
+  expect((await judge(silentFor(20))).verdict).toBe("stuck");
+});
+
+it("别的电脑上出错、意外退出、停在弹框和问题上的照旧马上算", async () => {
+  expect(await judge(silentFor(1, { address: "box/t-err", status: { state: "error", app: "claude-code" } }, { onThisMachine: false })))
+    .toMatchObject({ verdict: "stuck", reasonKind: "terminal_error" });
+  expect(await judge(silentFor(1, { address: "box/t-exit", state: "finished", exit_code: 1, status: null }, { onThisMachine: false })))
+    .toMatchObject({ verdict: "stuck", reasonKind: "unexpected_exit" });
+  expect(await judge(silentFor(1, { address: "box/t-prompt" }, { onThisMachine: false }), { screen: claudeBashApproval("ls") }))
+    .toMatchObject({ verdict: "stuck", reasonKind: "approval_prompt" });
+  expect(await judge(silentFor(1, { address: "box/t-trust", created_ms: NOW - MIN }, { onThisMachine: false }), { screen: CLAUDE_TRUST }))
+    .toMatchObject({ verdict: "stuck", reasonKind: "trust_prompt" });
 });
 
 it("#1168 只认 Claude 报的、还在 working 的后台记录；别的状态、别的程序报的不当成有命令在跑", async () => {
