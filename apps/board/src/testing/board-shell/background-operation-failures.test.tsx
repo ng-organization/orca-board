@@ -54,7 +54,7 @@ function stringifyConsoleArg(item: unknown): string {
     try {
       return {
         ok: true,
-        text: JSON.stringify(item, (_key, val: unknown) =>
+        text: JSON.stringify(item, (...[, val]: [string, unknown]) =>
           val instanceof Error ? formatErrorForSpy(val) : val,
         ),
       };
