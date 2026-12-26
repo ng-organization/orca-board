@@ -1,4 +1,6 @@
 import type { I18nViolation, ParsedMessageEntry } from "./ast-inspect.ts";
+import { checkForbiddenProgramNames } from "./ui-copy-program-names.ts";
+import { checkSlotLengthLimits } from "./ui-copy-slot-limits.ts";
 
 interface ForbiddenTermRule {
   readonly pattern: RegExp;
@@ -153,9 +155,6 @@ function checkEnEntry(entry: ParsedMessageEntry, violations: I18nViolation[]): v
   }
 }
 
-/**
- * 对同一功能模块的中英双语词条（含复数各分支）执行 `docs/ui-copy.md` 自动检查。
- */
 export function checkPairedUiCopyEntries(
   zhEntries: ReadonlyMap<string, ParsedMessageEntry>,
   enEntries: ReadonlyMap<string, ParsedMessageEntry>,
@@ -167,4 +166,6 @@ export function checkPairedUiCopyEntries(
   for (const enEntry of enEntries.values()) {
     checkEnEntry(enEntry, violations);
   }
+  checkSlotLengthLimits(zhEntries, enEntries, violations);
+  checkForbiddenProgramNames(zhEntries, enEntries, violations);
 }
