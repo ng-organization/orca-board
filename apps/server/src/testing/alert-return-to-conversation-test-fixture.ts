@@ -53,6 +53,8 @@ export type ReturnSubSurface = "terminal" | "old_session" | "session_list";
 
 export interface ReturnAi extends PhoneAi {
   readonly previousConversation?: readonly ClaudeRecord[];
+  /** Runs a bare shell, so the board lists it as a plain terminal. */
+  readonly plainShell?: true;
 }
 
 export interface ReturnSceneOptions {
@@ -159,6 +161,7 @@ function createMultiSessionLocator(root: string, ais: readonly ReturnAi[]): Sess
 
 function seedStoredSessions(server: RunningServer, clock: TestClock, root: string, ais: readonly ReturnAi[]): void {
   for (const ai of ais) {
+    if (ai.plainShell === true) continue;
     const agentId = AgentIdSchema.parse(ai.id);
     if (ai.previousConversation !== undefined) {
       server.store.upsertConversationSession({
@@ -191,18 +194,18 @@ function buildTerminalSpecs(ais: readonly ReturnAi[], nowMs: number): readonly F
   return ais.map((ai, index) => {
     const pid = FIRST_PID + index;
     const cwd = `/work/social-factory-${ai.address}`;
+    const program = ai.plainShell === true ? "zsh" : "claude";
     return {
       address: ai.address,
       name: ai.name,
       cwd,
       pid,
-      argv: ["claude"],
-      foreground: { pid, name: "claude", argv: ["claude"], cwd },
+      argv: [program],
+      foreground: { pid, name: program, argv: [program], cwd },
       createdMs: nowMs - 120_000,
       statusMs: nowMs - 60_000,
       turn: 1,
-      reported: true,
-      status: WORKING_STATUS,
+      ...(ai.plainShell === true ? {} : { reported: true, status: WORKING_STATUS }),
       cols: 80,
       rows: 24,
     };
