@@ -232,6 +232,8 @@ it.each(UNCONVERTIBLE_NARROW_ENCODINGS)("设成 $encoding：本机转不出时�
   const person = `${source} <${source.slice(0, 3)}>`;
   const root = writeCommit({ message: source, author: person, committer: person });
   expect(await findInBothPaths(root, source)).toEqual(SHOWN);
+  // 说明里也有 source，名字要连着邮箱一起找，才知道名字没漏。
+  expect(await findInBothPaths(root, person)).toEqual(SHOWN);
 });
 
 it("git log 读到的和对象里读到的各算一份，不拼在一起", async () => {
