@@ -13,6 +13,7 @@ import {
   createQueueFakeGithub,
   prState,
   runMergeCleanups,
+  wrapGh,
   type QueueFakeGithub,
   type QueueScript,
 } from "./work-group-merge-fake-github-test-fixture.ts";
@@ -204,22 +205,6 @@ describe("真插队跟平常送合并守一样的规矩", () => {
   });
 });
 
-/** 真 gh 外面套一层：`body` 里拿得到 args 和 run()（照原样跑假 gh），自己决定回什么。 */
-function wrapGh(github: QueueFakeGithub, body: readonly string[]): string {
-  const command = `${github.command}-wrapped`;
-  writeFileSync(command, [
-    `#!${process.execPath}`,
-    `const { spawnSync } = require("node:child_process");`,
-    `const fs = require("node:fs");`,
-    `const args = process.argv.slice(2);`,
-    `const run = () => spawnSync(${JSON.stringify(github.command)}, args, { encoding: "utf8" });`,
-    `const answer = (res) => { process.stdout.write(res.stdout); process.stderr.write(res.stderr); process.exitCode = res.status; };`,
-    `const seen = (name) => { const file = ${JSON.stringify(command)} + "." + name; const n = fs.existsSync(file) ? Number(fs.readFileSync(file, "utf8")) : 0; fs.writeFileSync(file, String(n + 1)); return n; };`,
-    ...body,
-  ].join("\n"), { encoding: "utf8", mode: 0o755 });
-  return command;
-}
-
 describe("往前排不等于合入了", () => {
   it("排成了但还没合入：收件箱里不能有「做完」，这张单登记的隔离会话也不能停", async () => {
     const { h, github, server, groupId } = await bootQueueGroup({ entries: RUNNING_THEN_QUEUED });
@@ -251,7 +236,7 @@ describe("看不清的时候不乱说", () => {
       `const res = run();`,
       `const moved = ${JSON.stringify(`${github.command}-moved`)};`,
       `if (fs.existsSync(moved)) res.stdout = res.stdout.replaceAll(${JSON.stringify(HEAD_SHA)}, ${JSON.stringify(STALE_SHA)});`,
-      `if (args.some((arg) => arg.includes("dequeuePullRequest"))) fs.writeFileSync(moved, "");`,
+      `if (args.some((arg) => arg.includes("dequeuePullRequest"))) fs.appendFileSync(moved, "");`,
       `answer(res);`,
     ]);
     const adapter = createGithubMergeAdapter({ ghCommand: command, timeoutMs: 4_000, sleep: () => Promise.resolve() });
