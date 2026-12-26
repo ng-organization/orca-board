@@ -27,7 +27,7 @@ const TOML_FILE_RE = /\.toml$/u;
 
 export const RULES_DEFINITION_FILE = "tools/quality/external-scripts/hardcoded-location-rules.ts";
 export const LOCAL_BIN_ALLOWLIST_FILE = "tools/quality/external-scripts/external-script-paths.ts";
-export const PYTHON3_RULES_FILES: ReadonlySet<string> = new Set([
+const PYTHON3_RULES_FILES: ReadonlySet<string> = new Set([
   RULES_DEFINITION_FILE,
   "tools/quality/external-scripts/source-literal-scanner.ts",
 ]);
@@ -117,7 +117,7 @@ export function isPathsModuleFile(file: string): boolean {
   return PATHS_MODULE_RE.test(file);
 }
 
-export function isI18nFile(file: string): boolean {
+function isI18nFile(file: string): boolean {
   return I18N_FILE_RE.test(file);
 }
 
