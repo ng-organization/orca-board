@@ -1,7 +1,3 @@
-// #1844（「等你定」页先做能答的）浏览器验收夹具。
-// 后台 #1537 还没合入，这里用真实看板 + 真实配对 + Playwright route 拦截 /work-overview、/work-groups/asks、
-// /work-groups/answer、/work-groups/answer/undo、/work-groups/answer/check，按接口口径在内存里模拟：
-// 收下隔 10 秒才送、撤回、版本更新不送、AI 关闭送不到、核对对话、以及每条实际送出记录。
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,6 +37,11 @@ export interface AskDevice {
 export const IPHONE_DEVICE: AskDevice = {
   touch: true,
   context: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true, locale: "zh-CN" },
+};
+
+export const SMALL_PHONE_DEVICE: AskDevice = {
+  touch: true,
+  context: { viewport: { width: 320, height: 568 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: "en" },
 };
 
 export const DESKTOP_DEVICE: AskDevice = {
@@ -202,7 +203,8 @@ const EntryRefBodySchema = z.object({ groupId: z.string(), entryId: z.string() }
 class FakeAskBackend {
   nowMs = SERVER_START_MS;
   items: FakeAskItem[];
-  unreadable: string[] = [];
+  unreadable: (string | { readonly groupId: string | null; readonly doc: "inbox" | "roster" | "index" })[] = [];
+  overviewWaitingMode: "ok" | "gaps" | "unavailable" = "ok";
   asksReadError = false;
   readonly aliveTerminals = new Set<string>(["t1", "t2", "t8", "t9"]);
   failNextSend = false;
@@ -285,7 +287,7 @@ class FakeAskBackend {
     return ListAsksOutputSchema.parse({
       now: this.nowIso(),
       items: waiting,
-      unreadable: this.unreadable.map((groupId) => ({ groupId, doc: "inbox" as const })),
+      unreadable: this.unreadable.map((entry) => (typeof entry === "string" ? { groupId: entry, doc: "inbox" as const } : entry)),
     });
   }
 
@@ -303,9 +305,18 @@ class FakeAskBackend {
       target: { type: "agent" as const, agentId: `m1:${item.entry.from}` },
     }));
     const emptyBlock = { status: "ok" as const, items: [], gaps: [], unrecordedCount: 0 };
+    const waiting = this.overviewWaitingMode === "unavailable"
+      ? { status: "unavailable" as const, reason: "github_failed" as const }
+      : {
+          status: "ok" as const,
+          items: waitingItems,
+          gaps: this.overviewWaitingMode === "gaps" ? [{ source: "inboxes" as const, reason: "unreadable" as const }] : [],
+          unrecordedCount: 0,
+          beforeUpdate: [],
+        };
     return WorkOverviewSchema.parse({
       generatedAt: this.nowIso(),
-      waiting: { status: "ok" as const, items: waitingItems, gaps: [], unrecordedCount: 0, beforeUpdate: [] },
+      waiting,
       inProgress: emptyBlock, queued: emptyBlock, justMerged: emptyBlock,
     });
   }
@@ -495,7 +506,6 @@ export async function withAskPageBoard(
 
 const HorizontalOverflowSchema = z.object({ scrollWidth: z.number(), clientWidth: z.number() });
 
-/** 从总览入口走进「等你定」页。找不到入口时按业务断言失败（红在入口/页面不存在）。 */
 export async function openAskPageFromOverview(page: Page, device: AskDevice, press: (t: Locator, d: AskDevice) => Promise<void>, viewAllName: RegExp): Promise<void> {
   const overviewBtn = page.getByRole("button", { name: /进度总览|总览|Work overview/u }).filter({ visible: true }).first();
   await overviewBtn.waitFor({ state: "visible", timeout: 5_000 });
@@ -508,6 +518,14 @@ export async function openAskPageFromOverview(page: Page, device: AskDevice, pre
 
 export async function readHorizontalOverflow(page: Page): Promise<{ readonly scrollWidth: number; readonly clientWidth: number }> {
   const raw: unknown = await page.evaluate("({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth })");
+  return HorizontalOverflowSchema.parse(raw);
+}
+
+export async function readElementOverflow(locator: Locator): Promise<{ readonly scrollWidth: number; readonly clientWidth: number }> {
+  const raw: unknown = await locator.evaluate((el: { readonly scrollWidth: number; readonly clientWidth: number }) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
   return HorizontalOverflowSchema.parse(raw);
 }
 

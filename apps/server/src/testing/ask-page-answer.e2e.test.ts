@@ -7,22 +7,20 @@ import {
   GROUP_A,
   IPHONE_DEVICE,
   SERVER_START_MS,
+  SMALL_PHONE_DEVICE,
   UNDO_SECONDS,
   makeAskItem,
   openAskPageFromOverview,
+  readElementOverflow,
   readHorizontalOverflow,
   readInputFontSizePx,
   readTouchTargetMinPx,
   withAskPageBoard,
 } from "./ask-page-answer-test-fixture.ts";
 
-// #1844（「等你定」页先做能答的）浏览器验收测试。
-// 全程使用真实看板 + Playwright route 拦截假后台数据；
-// iPhone 竖屏 390×844 开启 hasTouch/isMobile，全程 .tap()；另加 1280×800 鼠标对照。
-// 不测也不放延后、已处理、更改、一键全答，并断言页面上不存在这些按钮和空位。
-
 const WAIT = { timeout: 5_000, interval: 100 } as const;
 const viewAllName = (count: number): RegExp => new RegExp(`查看全部\\s*${String(count)}\\s*件|View all\\s*${String(count)}`, "u");
+const entryFallbackName = /^(?:等你定|Waiting on you)$/u;
 const approvalAiName = new RegExp(APPROVAL_TERMINAL_PREFIX, "u");
 
 describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
@@ -77,7 +75,7 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
     });
   });
 
-  it("点安全选项直接答、10 秒内能撤回；计时用后台 now，答完收成一行留在原处", async () => {
+  it("点安全选项直接答、10 秒内能撤回；计时用后台 now，答完收成一行留在原处，离开这页才收走", async () => {
     const item = makeAskItem("t1#1", {
       question: "日志级别先开哪档？",
       options: ["info", "debug"],
@@ -99,17 +97,24 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
 
         await press(undoBtn, IPHONE_DEVICE);
         await expect.poll(() => undoBtn.count(), WAIT).toBe(0);
-        await page.clock.fastForward(UNDO_SECONDS * 1_000 + 500);
         backend.advance(UNDO_SECONDS * 1_000 + 500);
+        await page.clock.fastForward(UNDO_SECONDS * 1_000 + 500);
         expect(backend.sentDeliveries.length, "撤回后到点也不送出").toBe(0);
 
         await press(page.getByRole("button", { name: /info/u }).filter({ visible: true }).first(), IPHONE_DEVICE);
-        await page.getByRole("button", { name: "撤回" }).filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
-        await page.clock.fastForward(UNDO_SECONDS * 1_000 + 500);
+        await page.getByTestId("ask-card-pending").waitFor({ state: "visible", ...WAIT });
         backend.advance(UNDO_SECONDS * 1_000 + 500);
+        await page.clock.fastForward(UNDO_SECONDS * 1_000 + 500);
         await expect.poll(() => backend.sentDeliveries.length, WAIT).toBe(1);
         expect(backend.sentDeliveries[0]?.text).toBe("info");
-        expect(await page.getByText("日志级别先开哪档？").count(), "答完收成一行留在原处").toBeGreaterThan(0);
+
+        const deliveredRow = page.getByTestId("ask-card-delivered").filter({ visible: true }).first();
+        await deliveredRow.waitFor({ state: "visible", ...WAIT });
+        expect(await deliveredRow.innerText()).toContain("日志级别先开哪档？");
+        expect(await deliveredRow.innerText()).toContain("已送达");
+
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(0));
+        expect(await page.getByTestId("ask-card-delivered").count(), "离开这页再回来应已收走").toBe(0);
       }, { installClock: true });
     });
   });
@@ -155,7 +160,46 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
     });
   });
 
-  it("「标为已回答」只请 AI 去核，显示正在核对对话，仍算没答", async () => {
+  it("「要操作」卡片点「标为已完成」和「反馈异常」提交对应答复", async () => {
+    const doneItem = makeAskItem("t1#1", {
+      question: "在手机上确认登录态",
+      needs: "act",
+      steps: ["打开设置", "检查账号"],
+      device: "phone",
+      time: "2026-12-25T09:40:00.000Z",
+    });
+    const reportItem = makeAskItem("t1#2", {
+      question: "在电脑上重启服务",
+      needs: "act",
+      steps: ["点重启"],
+      device: "computer",
+      time: "2026-12-25T09:45:00.000Z",
+    });
+    await withAskPageBoard([doneItem, reportItem], async ({ backend, withPage, press }) => {
+      await withPage(IPHONE_DEVICE, async (page) => {
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(2));
+        const cards = page.getByTestId("ask-card").filter({ visible: true });
+        await press(cards.nth(0).getByRole("button", { name: "标为已完成" }), IPHONE_DEVICE);
+        await page.getByTestId("ask-card-pending").waitFor({ state: "visible", ...WAIT });
+        expect(backend.requests.filter((r) => r.path === "/work-groups/answer").at(-1)?.body).toMatchObject({
+          entryId: "t1#1", text: "标为已完成", undoable: true,
+        });
+
+        const secondCard = page.getByTestId("ask-card").filter({ visible: true }).first();
+        await press(secondCard.getByRole("button", { name: "反馈异常" }), IPHONE_DEVICE);
+        const reportInput = secondCard.getByPlaceholder("输入异常情况…");
+        await reportInput.waitFor({ state: "visible", ...WAIT });
+        await reportInput.fill("端口被占用");
+        await press(secondCard.getByRole("button", { name: "提交" }), IPHONE_DEVICE);
+        await expect.poll(() => backend.requests.filter((r) => r.path === "/work-groups/answer").length, WAIT).toBe(2);
+        expect(backend.requests.filter((r) => r.path === "/work-groups/answer").at(-1)?.body).toMatchObject({
+          entryId: "t1#2", text: "异常：端口被占用", undoable: true,
+        });
+      });
+    });
+  });
+
+  it("「标为已回答」只请 AI 去核，显示正在核对对话；AI 回没找到时照实说明", async () => {
     const item = makeAskItem("t1#1", { question: "是否保留兼容字段？", options: ["保留", "删除"], recommendation: "保留" });
     await withAskPageBoard([item], async ({ backend, withPage, press }) => {
       await withPage(IPHONE_DEVICE, async (page) => {
@@ -165,30 +209,47 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
         await page.getByText("正在核对对话…").filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
         expect(backend.requests.some((r) => r.path === "/work-groups/answer/check")).toBe(true);
         expect(backend.sentDeliveries.length, "核对不会送出新回答").toBe(0);
+
+        const target = backend.items[0];
+        if (target === undefined) throw new Error("missing item");
+        target.entry.check = {
+          askedAt: new Date(SERVER_START_MS).toISOString(),
+          notFoundAt: new Date(SERVER_START_MS + 5_000).toISOString(),
+          notFoundText: "对话里没找到你的回答",
+        };
+        await page.reload();
+        await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"], [data-testid="board-empty"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(1));
+        await page.getByText("对话里没找到你的回答").filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
       });
     });
   });
 
-  it("刚收起的 0.35 秒内不认下一次点选项，免得连点误答下一张", async () => {
+  it("刚收起的 0.35 秒内不认下一次点选项，过期后恢复响应", async () => {
     const first = makeAskItem("t1#1", { question: "第一题", options: ["选甲", "选乙"], recommendation: "选甲", time: "2026-12-25T09:40:00.000Z" });
     const second = makeAskItem("t1#2", { question: "第二题", options: ["选丙", "选丁"], recommendation: "选丙", time: "2026-12-25T09:45:00.000Z" });
     await withAskPageBoard([first, second], async ({ backend, withPage, press }) => {
       await withPage(IPHONE_DEVICE, async (page) => {
         await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(2));
         await press(page.getByRole("button", { name: /选甲/u }).filter({ visible: true }).first(), IPHONE_DEVICE);
+        await page.getByTestId("ask-card-pending").waitFor({ state: "visible", ...WAIT });
         await page.clock.fastForward(100);
         await press(page.getByRole("button", { name: /选丙/u }).filter({ visible: true }).first(), IPHONE_DEVICE);
-        const answerCalls = backend.requests.filter((r) => r.path === "/work-groups/answer");
-        expect(answerCalls.length, "0.35 秒保护期内第二次点击不应误答下一张").toBe(1);
+        expect(backend.requests.filter((r) => r.path === "/work-groups/answer").length, "0.35 秒保护期内第二次点击不应误答下一张").toBe(1);
+
+        await page.clock.fastForward(300);
+        await press(page.getByRole("button", { name: /选丙/u }).filter({ visible: true }).first(), IPHONE_DEVICE);
+        await expect.poll(() => backend.requests.filter((r) => r.path === "/work-groups/answer").length, WAIT).toBe(2);
       }, { installClock: true });
     });
   });
 
-  it("送不出去（question_changed 与 nobody_left）显示原因，提供重试发送和转交对接", async () => {
+  it("question_changed 不给重试发送和转交对接；nobody_left 给这两个按钮", async () => {
     const updated = makeAskItem("t1#2", {
       question: "新版问题：还继续部署吗？",
       options: ["继续", "暂停"],
       recommendation: "暂停",
+      time: "2026-12-25T09:40:00.000Z",
       entryFields: { unsent: { text: "旧回答", acceptedAt: new Date(SERVER_START_MS - 30_000).toISOString(), reason: "question_changed" } },
     });
     const closedAi = makeAskItem("t2#1", {
@@ -196,29 +257,31 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
       question: "旧负责人已关闭",
       options: ["已知道", "转交"],
       recommendation: "转交",
+      time: "2026-12-25T09:45:00.000Z",
       entryFields: { unsent: { text: "我的答复", acceptedAt: new Date(SERVER_START_MS - 20_000).toISOString(), reason: "nobody_left" } },
     });
     await withAskPageBoard([updated, closedAi], async ({ backend, withPage, press }) => {
       backend.aliveTerminals.delete("t2");
       await withPage(IPHONE_DEVICE, async (page) => {
         await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(2));
-        const updatedNotice = page.getByText("问题已更新").filter({ visible: true }).first();
-        const unsentNotice = page.getByText(/未送出/u).filter({ visible: true }).first();
-        const retryBtn = page.getByRole("button", { name: "重试发送" }).filter({ visible: true }).first();
-        const forwardBtn = page.getByRole("button", { name: "转交对接" }).filter({ visible: true }).first();
-        await updatedNotice.waitFor({ state: "visible", ...WAIT });
-        await unsentNotice.waitFor({ state: "visible", ...WAIT });
-        await retryBtn.waitFor({ state: "visible", ...WAIT });
-        await forwardBtn.waitFor({ state: "visible", ...WAIT });
-        expect(await updatedNotice.isVisible()).toBe(true);
-        expect(await unsentNotice.isVisible()).toBe(true);
-        expect(await retryBtn.isVisible()).toBe(true);
-        expect(await forwardBtn.isVisible()).toBe(true);
+        const cards = page.getByTestId("ask-card").filter({ visible: true });
+        await cards.nth(1).waitFor({ state: "visible", ...WAIT });
+
+        const updatedCard = cards.nth(0);
+        expect(await updatedCard.innerText()).toContain("问题已更新");
+        expect(await updatedCard.innerText()).toContain("未送出");
+        expect(await updatedCard.getByRole("button", { name: "重试发送" }).count()).toBe(0);
+        expect(await updatedCard.getByRole("button", { name: "转交对接" }).count()).toBe(0);
+
+        const closedCard = cards.nth(1);
+        expect(await closedCard.innerText()).toContain("未送出");
+        expect(await closedCard.getByRole("button", { name: "重试发送" }).isVisible()).toBe(true);
+        expect(await closedCard.getByRole("button", { name: "转交对接" }).isVisible()).toBe(true);
       });
     });
   });
 
-  it("页尾写 N 个 AI 等你批准（不和卡片数合并），真的没有和读不出来分开写", async () => {
+  it("页尾写 N 个 AI 等你批准（不合并），读不出来时总览入口写「等你定」且页面不写暂无", async () => {
     await withAskPageBoard([], async ({ backend, withPage, press }) => {
       await withPage(IPHONE_DEVICE, async (page) => {
         await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(0));
@@ -226,11 +289,19 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
         await page.getByText("2 个 AI 等你批准").filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
         expect(await page.getByText(approvalAiName).count(), "停在批准框/选择题上的 AI 不进这页卡片").toBe(0);
 
-        backend.unreadable = [GROUP_A];
+        backend.overviewWaitingMode = "gaps";
+        backend.unreadable = [{ groupId: GROUP_A, doc: "inbox" }];
         await page.reload();
         await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"], [data-testid="board-empty"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
-        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(0));
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, entryFallbackName);
         expect(await page.getByText("暂无等你定的事").count(), "unreadable 不为空时不许写暂无").toBe(0);
+        expect(await page.getByRole("alert").count()).toBeGreaterThan(0);
+
+        backend.overviewWaitingMode = "unavailable";
+        await page.reload();
+        await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"], [data-testid="board-empty"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, entryFallbackName);
+        expect(await page.getByText("暂无等你定的事").count()).toBe(0);
       });
     }, { approvalCount: 2 });
   });
@@ -244,6 +315,50 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
           expect(await page.getByRole("button", { name: forbidden }).count(), `不应存在按钮 ${String(forbidden)}`).toBe(0);
         }
       });
+    });
+  });
+});
+
+describe("#1844 英文与 320px 小屏适配", () => {
+  it("320px 宽英文无横向滚动、按钮点按区 >= 44px、英文不被截断", async () => {
+    const items = [
+      makeAskItem("t1#1", {
+        question: "Choose deployment window",
+        options: ["Upgrade billing plan", "Deploy tonight"],
+        recommendation: "Deploy tonight",
+        ifUndecided: "Release stays paused",
+        needs: "decide",
+        optionEffects: [EFFECTS.cost, EFFECTS.safe],
+        time: "2026-12-25T09:40:00.000Z",
+      }),
+      makeAskItem("t1#2", {
+        question: "Verify mobile sign-in",
+        needs: "act",
+        steps: ["Open settings", "Check account"],
+        device: "phone",
+        time: "2026-12-25T09:45:00.000Z",
+      }),
+    ];
+    await withAskPageBoard(items, async ({ withPage, press }) => {
+      await withPage(SMALL_PHONE_DEVICE, async (page) => {
+        await openAskPageFromOverview(page, SMALL_PHONE_DEVICE, press, viewAllName(2));
+        await page.getByRole("heading", { name: "Answer" }).filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
+        await page.getByRole("heading", { name: "Action" }).filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
+
+        const overflow = await readHorizontalOverflow(page);
+        expect(overflow.scrollWidth, "320px 宽英文无横向滚动").toBeLessThanOrEqual(overflow.clientWidth + 1);
+
+        const buttons = page.getByTestId("ask-card").getByRole("button").filter({ visible: true });
+        const count = await buttons.count();
+        expect(count).toBeGreaterThanOrEqual(4);
+        for (let i = 0; i < count; i += 1) {
+          const btn = buttons.nth(i);
+          const size = await readTouchTargetMinPx(btn);
+          expect(size.height, `按钮 ${String(i)} 高度 >= 44px`).toBeGreaterThanOrEqual(44);
+          const textOverflow = await readElementOverflow(btn);
+          expect(textOverflow.scrollWidth, `按钮 ${String(i)} 英文不被截断`).toBeLessThanOrEqual(textOverflow.clientWidth + 1);
+        }
+      }, { locale: "en" });
     });
   });
 });
@@ -270,22 +385,22 @@ describe("#1844 电脑宽屏 1280×800 鼠标对照", () => {
 });
 
 describe("#1844 永远成立：一次点击最多送出一句，只送给卡片上的问题和 AI，撤回的一句不送", () => {
-  it("连点同一选项最多收下并送出一句", async () => {
+  it("连点同一选项收下并正好送出一句", async () => {
     const item = makeAskItem("t1#1", { groupId: DISPATCH_GROUP, from: "t9", question: "防连点", options: ["执行", "取消"], recommendation: "执行" });
     await withAskPageBoard([item], async ({ backend, withPage, press }) => {
       await withPage(IPHONE_DEVICE, async (page) => {
         await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(1));
         const btn = page.getByRole("button", { name: /执行/u }).filter({ visible: true }).first();
         await Promise.all([press(btn, IPHONE_DEVICE), press(btn, IPHONE_DEVICE)]);
+        await page.getByTestId("ask-card-pending").waitFor({ state: "visible", ...WAIT });
         backend.advance(UNDO_SECONDS * 1_000 + 500);
-        expect(backend.sentDeliveries.length, "连点最多送出一句").toBeLessThanOrEqual(1);
-        const deliveredTargets = backend.sentDeliveries.map((d) => ({ entryId: d.entryId, to: d.to }));
-        expect(deliveredTargets).toEqual(backend.sentDeliveries.map(() => ({ entryId: "t1#1", to: "m1:t9" })));
+        expect(backend.sentDeliveries.length).toBe(1);
+        expect(backend.sentDeliveries[0]).toMatchObject({ entryId: "t1#1", to: "m1:t9", text: "执行" });
       });
     });
   });
 
-  it("两台设备同时点同一张卡，总共最多送出一句", async () => {
+  it("两台设备同时点同一张卡，总共正好送出一句", async () => {
     const item = makeAskItem("t1#1", { question: "双设备并发", options: ["选项一", "选项二"], recommendation: "选项一" });
     await withAskPageBoard([item], async ({ backend, withTwoPages, press }) => {
       await withTwoPages(IPHONE_DEVICE, async (first, second) => {
@@ -295,25 +410,30 @@ describe("#1844 永远成立：一次点击最多送出一句，只送给卡片�
           press(first.getByRole("button", { name: /选项一/u }).filter({ visible: true }).first(), IPHONE_DEVICE),
           press(second.getByRole("button", { name: /选项二/u }).filter({ visible: true }).first(), IPHONE_DEVICE),
         ]);
+        await expect.poll(() => backend.requests.filter((r) => r.path === "/work-groups/answer").length, WAIT).toBeGreaterThanOrEqual(1);
+        await expect.poll(() => backend.items[0]?.entry.pending !== undefined, WAIT).toBe(true);
         backend.advance(UNDO_SECONDS * 1_000 + 500);
-        expect(backend.sentDeliveries.length, "两台设备同时点最多送出一句").toBeLessThanOrEqual(1);
+        expect(backend.sentDeliveries.length).toBe(1);
       });
     });
   });
 
-  it("问题更新或 AI 关闭后，等着的回答一句都不送", async () => {
-    const updating = makeAskItem("t1#1", { question: "旧版问题", options: ["A", "B"], recommendation: "A" });
-    const closing = makeAskItem("t2#1", { from: "t2", question: "即将关闭的 AI", options: ["C", "D"], recommendation: "C" });
+  it("两张卡先后收下后遇到问题更新和 AI 关闭，一句都不送", async () => {
+    const updating = makeAskItem("t1#1", { question: "旧版问题", options: ["A", "B"], recommendation: "A", time: "2026-12-25T09:40:00.000Z" });
+    const closing = makeAskItem("t2#1", { from: "t2", question: "即将关闭的 AI", options: ["C", "D"], recommendation: "C", time: "2026-12-25T09:45:00.000Z" });
     await withAskPageBoard([updating, closing], async ({ backend, withPage, press }) => {
       await withPage(IPHONE_DEVICE, async (page) => {
         await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(2));
         await press(page.getByRole("button", { name: /A/u }).filter({ visible: true }).first(), IPHONE_DEVICE);
+        await page.getByTestId("ask-card-pending").first().waitFor({ state: "visible", ...WAIT });
+        await page.clock.fastForward(400);
         await press(page.getByRole("button", { name: /C/u }).filter({ visible: true }).first(), IPHONE_DEVICE);
+        await expect.poll(() => backend.requests.filter((r) => r.path === "/work-groups/answer").length, WAIT).toBe(2);
         backend.supersede("t1#1", makeAskItem("t1#2", { question: "新版问题", options: ["A", "B"], recommendation: "B", version: 2 }));
         backend.aliveTerminals.delete("t2");
         backend.advance(UNDO_SECONDS * 1_000 + 500);
-        expect(backend.sentDeliveries.length, "问题更新和 AI 关闭的一句都不送").toBe(0);
-      });
+        expect(backend.sentDeliveries.length).toBe(0);
+      }, { installClock: true });
     });
   });
 });

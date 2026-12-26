@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-// #1844 「等你定」页数据层单元测试（使用假接口）。
 import type { ContractOutputs, WorkGroupInboxEntry } from "@orca-board/contract";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -175,8 +174,9 @@ describe("#1844 useAskPage / AskPageConnected 数据层测试", () => {
     await screen.findByTestId("ask-card-pending");
   });
 
-  it("回答时问题已更新（superseded），显示新问题和未送出提示", async () => {
+  it("回答时问题已更新（superseded），删掉旧卡并保留新卡未送出提示不被刷新冲掉", async () => {
     const updatedEntry = makeEntry({
+      id: "t1#2",
       ask: {
         question: "更新后的问题",
         options: ["新 A", "新 B"],
@@ -193,7 +193,6 @@ describe("#1844 useAskPage / AskPageConnected 数据层测试", () => {
         issueNumber: 1844,
         projectId: PROJECT_ID,
       },
-      unsent: { text: "方案 B", acceptedAt: SERVER_NOW, reason: "question_changed" },
     });
     const listAsks = vi
       .fn<AskPageApi["listAsks"]>()
@@ -221,8 +220,93 @@ describe("#1844 useAskPage / AskPageConnected 数据层测试", () => {
     fireEvent.click(btn);
 
     await screen.findByText("问题已更新");
+    expect(screen.getAllByTestId("ask-card")).toHaveLength(1);
     expect(screen.getByText("更新后的问题")).toBeTruthy();
-    expect(screen.getByText(/回答「方案 B」未送出/u)).toBeTruthy();
+    expect(screen.queryByText("默认问题")).toBeNull();
+    expect(screen.getByText(/的回答「方案 B」未送出/u)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "重试发送" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "转交对接" })).toBeNull();
+  });
+
+  it("本机发起的 pending 到点送出后收成已送达一行留在原处", async () => {
+    let listener: (() => void) | undefined;
+    const subscribeInbox = (cb: () => void): (() => void) => {
+      listener = cb;
+      return () => { listener = undefined; };
+    };
+    const listAsks = vi
+      .fn<AskPageApi["listAsks"]>()
+      .mockResolvedValueOnce(makeListResponse())
+      .mockResolvedValueOnce(makeListResponse({ now: "2026-12-25T10:00:11.000Z", items: [] }));
+    const mocks = makeFakeMocks({ listAsks });
+
+    render(
+      <AskPageConnected
+        locale="zh-CN"
+        api={mocks.api}
+        subscribeInboxChanged={subscribeInbox}
+        approvalsCount={0}
+        onOpenApprovals={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /方案 B/u }));
+    await screen.findByTestId("ask-card-pending");
+
+    act(() => { listener?.(); });
+    const delivered = await screen.findByTestId("ask-card-delivered");
+    expect(delivered.textContent).toContain("默认问题");
+    expect(delivered.textContent).toContain("已送达");
+  });
+
+  it("收下时返回 BACKEND_UNAVAILABLE（503），卡片内显示未送出原因和转交对接", async () => {
+    const mocks = makeFakeMocks({
+      answer: () => Promise.reject(Object.assign(new Error("nobody left"), { code: "BACKEND_UNAVAILABLE" })),
+    });
+
+    render(
+      <AskPageConnected
+        locale="zh-CN"
+        api={mocks.api}
+        approvalsCount={0}
+        onOpenApprovals={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /方案 B/u }));
+    await screen.findByRole("button", { name: "转交对接" });
+    expect(screen.getByRole("button", { name: "重试发送" })).toBeTruthy();
+    expect(screen.getByText(/这个 AI 已关闭/u)).toBeTruthy();
+  });
+
+  it("核对对话返回未找到原文（notFoundText）时直接展示", async () => {
+    const checkedEntry = makeEntry({
+      check: {
+        askedAt: SERVER_NOW,
+        notFoundAt: "2026-12-25T10:00:05.000Z",
+        notFoundText: "已查过最近 20 条消息，未找到答复",
+      },
+    });
+    const mocks = makeFakeMocks({
+      listAsks: () =>
+        Promise.resolve(
+          makeListResponse({
+            items: [{ groupId: GROUP_ID, projectId: PROJECT_ID, entry: checkedEntry }],
+          }),
+        ),
+    });
+
+    render(
+      <AskPageConnected
+        locale="zh-CN"
+        api={mocks.api}
+        approvalsCount={0}
+        onOpenApprovals={vi.fn()}
+      />,
+    );
+
+    const notFoundNotice = await screen.findByText("已查过最近 20 条消息，未找到答复");
+    expect(notFoundNotice).toBeTruthy();
   });
 
   it("取数失败时显示错误和重试按钮，不冒充空列表，点击重试可恢复", async () => {
