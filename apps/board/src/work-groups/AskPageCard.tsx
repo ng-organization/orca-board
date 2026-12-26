@@ -98,15 +98,23 @@ function DeliveredRow(props: {
   const { locale, item } = props;
   const delivered = item.delivered;
   if (delivered === undefined) return <></>;
+  const hasQuestion = item.question.length > 0;
+  const deliveredText = delivered.text !== null && delivered.text.length > 0 ? delivered.text : null;
   return (
     <article
       data-testid="ask-card-delivered"
       className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-bg-surface px-3 py-2"
     >
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="min-w-0 truncate text-agent font-medium text-text-primary">{t(locale, "work_overview.verbatim", { text: item.question })}</span>
-        <span className="min-w-0 break-words text-caption text-text-secondary">{t(locale, "work_overview.verbatim", { text: delivered.text })}</span>
-      </div>
+      {hasQuestion || deliveredText !== null ? (
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          {hasQuestion ? (
+            <span className="min-w-0 truncate text-agent font-medium text-text-primary">{t(locale, "work_overview.verbatim", { text: item.question })}</span>
+          ) : null}
+          {deliveredText === null ? null : (
+            <span className="min-w-0 break-words text-caption text-text-secondary">{t(locale, "work_overview.verbatim", { text: deliveredText })}</span>
+          )}
+        </div>
+      ) : null}
       <span className="shrink-0 text-caption font-medium text-status-done-fg">
         {t(locale, "conversation.delivery_delivered")}
       </span>

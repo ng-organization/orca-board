@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 import type { ContractOutputs, WorkGroupInboxEntry } from "@orca-board/contract";
 import { ORPCError } from "@orpc/client";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AskPageConnected } from "../../work-groups/AskPageConnected.tsx";
-import type { AskPageApi } from "../../work-groups/use-ask-page.ts";
+import { useAskPage, type AskPageApi } from "../../work-groups/use-ask-page.ts";
 
 type ListAsksOutput = ContractOutputs["workGroups"]["listAsks"];
 type AnswerWorkGroupOutput = ContractOutputs["workGroups"]["answer"];
@@ -409,5 +409,196 @@ describe("#1844 useAskPage / AskPageConnected 数据层测试", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "撤回" }));
     await screen.findByRole("alert");
+  });
+});
+
+describe("#2093 永远成立：重开页面后已送达只显示后台真送出的那句，绝不显示本机旧答案", () => {
+  function collectStorageValues(): string[] {
+    const values: string[] = [];
+    for (const store of [window.localStorage, window.sessionStorage]) {
+      for (let index = 0; index < store.length; index += 1) {
+        const storageKey = store.key(index);
+        if (storageKey !== null) {
+          values.push(store.getItem(storageKey) ?? "");
+        }
+      }
+    }
+    return values;
+  }
+
+  afterEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+
+  it("设备甲在撤回窗口内关闭后，设备乙改答 B 并送出，甲重开后 listAsks 为空，不出现旧答案 A 且清掉本机记录", async () => {
+    const listAsks = vi
+      .fn<AskPageApi["listAsks"]>()
+      .mockResolvedValueOnce(makeListResponse())
+      .mockResolvedValueOnce(
+        makeListResponse({
+          now: "2026-12-25T10:00:15.000Z",
+          items: [],
+        }),
+      );
+    const mocks = makeFakeMocks({
+      listAsks,
+      answer: () =>
+        Promise.resolve({
+          status: "pending",
+          entry: makeEntry({
+            pending: {
+              text: "方案 A",
+              by: { kind: "owner", terminalId: null },
+              version: 1,
+              acceptedAt: SERVER_NOW,
+              sendAt: "2026-12-25T10:00:10.000Z",
+              toLiaison: false,
+            },
+          }),
+        }),
+    });
+
+    const firstRender = render(
+      <AskPageConnected
+        locale="zh-CN"
+        api={mocks.api}
+        approvalsCount={0}
+        onOpenApprovals={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /方案 A/u }));
+    await screen.findByTestId("ask-card-pending");
+    firstRender.unmount();
+
+    const reopened = render(
+      <AskPageConnected
+        locale="zh-CN"
+        api={mocks.api}
+        approvalsCount={0}
+        onOpenApprovals={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(listAsks).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(window.localStorage.getItem("orca_board_ask_pending_v1")).toBeNull();
+    });
+    const delivered = screen.queryByTestId("ask-card-delivered");
+    expect(delivered?.textContent ?? "").not.toContain("方案 A");
+    expect(reopened.container.textContent).not.toContain("方案 A");
+    expect(collectStorageValues().join("\n")).not.toContain("方案 A");
+  });
+
+  it("设备甲在撤回窗口内关闭后重开，若后台已送出但拿不到真送出内容，只写已送达且不显示旧答案 A", async () => {
+    const listAsks = vi
+      .fn<AskPageApi["listAsks"]>()
+      .mockResolvedValueOnce(makeListResponse())
+      .mockResolvedValueOnce(
+        makeListResponse({
+          now: "2026-12-25T10:00:15.000Z",
+          items: [],
+        }),
+      );
+    const mocks = makeFakeMocks({
+      listAsks,
+      answer: () =>
+        Promise.resolve({
+          status: "pending",
+          entry: makeEntry({
+            pending: {
+              text: "方案 A",
+              by: { kind: "owner", terminalId: null },
+              version: 1,
+              acceptedAt: SERVER_NOW,
+              sendAt: "2026-12-25T10:00:10.000Z",
+              toLiaison: false,
+            },
+          }),
+        }),
+    });
+
+    const firstRender = render(
+      <AskPageConnected
+        locale="zh-CN"
+        api={mocks.api}
+        approvalsCount={0}
+        onOpenApprovals={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /方案 A/u }));
+    await screen.findByTestId("ask-card-pending");
+    firstRender.unmount();
+
+    render(
+      <AskPageConnected
+        locale="zh-CN"
+        api={mocks.api}
+        approvalsCount={0}
+        onOpenApprovals={vi.fn()}
+      />,
+    );
+
+    const delivered = await screen.findByTestId("ask-card-delivered");
+    expect(delivered.textContent).toContain("已送达");
+    expect(delivered.textContent).not.toContain("方案 A");
+    expect(window.localStorage.getItem("orca_board_ask_pending_v1")).toBeNull();
+    expect(collectStorageValues().join("\n")).not.toContain("方案 A");
+  });
+
+  it("undoAnswer 返回 already_answered 且 entry.answer 无文本但 entry.pending.text 为方案 A 时，不回退写方案 A", async () => {
+    let resolveSecondList!: (value: ListAsksOutput) => void;
+    const secondList = new Promise<ListAsksOutput>((resolve) => {
+      resolveSecondList = resolve;
+    });
+    const listAsks = vi
+      .fn<AskPageApi["listAsks"]>()
+      .mockResolvedValueOnce(makeListResponse())
+      .mockReturnValueOnce(secondList);
+    const pendingA: NonNullable<WorkGroupInboxEntry["pending"]> = {
+      text: "方案 A",
+      by: { kind: "owner", terminalId: null },
+      version: 1,
+      acceptedAt: SERVER_NOW,
+      sendAt: "2026-12-25T10:00:10.000Z",
+      toLiaison: false,
+    };
+    const mocks = makeFakeMocks({
+      listAsks,
+      answer: () =>
+        Promise.resolve({
+          status: "pending",
+          entry: makeEntry({ pending: pendingA }),
+        }),
+      undoAnswer: () =>
+        Promise.resolve({
+          status: "already_answered",
+          entry: makeEntry({ pending: pendingA }),
+        }),
+    });
+
+    const { result } = renderHook(() => useAskPage({ api: mocks.api }));
+    await waitFor(() => {
+      expect(result.current.loadStatus).toBe("ready");
+    });
+
+    await act(async () => {
+      await result.current.answer({ groupId: GROUP_ID, entryId: "t1#1", version: 1, text: "方案 A" });
+    });
+    await act(async () => {
+      await result.current.undo({ groupId: GROUP_ID, entryId: "t1#1" });
+    });
+    await act(async () => {
+      resolveSecondList(makeListResponse({ now: "2026-12-25T10:00:15.000Z", items: [] }));
+      await Promise.resolve();
+    });
+
+    const deliveredItem = result.current.items.find((item) => item.entryId === "t1#1");
+    expect(deliveredItem?.delivered?.text).toBeNull();
+    expect(window.localStorage.getItem("orca_board_ask_pending_v1")).toBeNull();
   });
 });
