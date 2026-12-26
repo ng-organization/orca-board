@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
-import { parseCatFileBatch, parseCatFileBatchResult, parseTreeBlobs } from "./replay-git.ts";
+import {
+  formatGitObjectError,
+  parseCatFileBatch,
+  parseCatFileBatchResult,
+  parseTreeBlobs,
+} from "./replay-git.ts";
 
 const COMMIT_SHA = "1111111111111111111111111111111111111111";
 const OID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -159,4 +164,58 @@ it("parseCatFileBatchResult 在非零退出时优先把 stderr 对象号或未�
   });
   expect(contents.get(OID_A)).toBe("ok");
   expect(contents.get(OID_B)).toBe("done");
+});
+
+it("formatGitObjectError 按报错里的对象号补上文件路径并保留 git 原话", () => {
+  const blobMap = new Map<string, string>([
+    ["packages/demo/only-test.json", OID_A],
+    ["packages/demo/copy-of-test.json", OID_A],
+    ["packages/demo/old-only.ts", OID_B],
+  ]);
+  const corruptMsg = `error: corrupt loose object '${OID_A}'\nfatal: loose object ${OID_A} is corrupt`;
+
+  // 指定本次请求的路径时，优先点名请求列表里的文件，避免误报同内容的另一份文件。
+  expect(
+    formatGitObjectError({
+      sha: COMMIT_SHA,
+      errorMessage: corruptMsg,
+      blobMap,
+      candidatePaths: ["packages/demo/only-test.json"],
+    }),
+  ).toBe(`无法从 ${COMMIT_SHA} 读取 packages/demo/only-test.json（${corruptMsg}）`);
+
+  // 未指定请求路径（如 git worktree add）时，从整棵文件树反查并按字典序全部点名。
+  expect(
+    formatGitObjectError({
+      sha: COMMIT_SHA,
+      errorMessage: corruptMsg,
+      blobMap,
+    }),
+  ).toBe(`无法从 ${COMMIT_SHA} 读取 packages/demo/copy-of-test.json、packages/demo/only-test.json（${corruptMsg}）`);
+
+  // 兼容大写十六进制对象号及单文件命中。
+  const upperMsg = `fatal: loose object ${OID_B.toUpperCase()} is corrupt`;
+  expect(
+    formatGitObjectError({
+      sha: COMMIT_SHA,
+      errorMessage: upperMsg,
+      blobMap,
+    }),
+  ).toBe(`无法从 ${COMMIT_SHA} 读取 packages/demo/old-only.ts（${upperMsg}）`);
+
+  // 报错里没有对象号或对象号不在文件树里时，原样返回。
+  expect(
+    formatGitObjectError({
+      sha: COMMIT_SHA,
+      errorMessage: "fatal: not a git repository",
+      blobMap,
+    }),
+  ).toBe("fatal: not a git repository");
+  expect(
+    formatGitObjectError({
+      sha: COMMIT_SHA,
+      errorMessage: `fatal: loose object ${OID_C} is corrupt`,
+      blobMap,
+    }),
+  ).toBe(`fatal: loose object ${OID_C} is corrupt`);
 });
