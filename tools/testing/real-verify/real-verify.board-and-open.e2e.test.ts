@@ -1,10 +1,3 @@
-// #347 验收测试（真进程）：verify:real 自己把看板前端构建好（1），verify:real -- open 不弹出桌面浏览器（2）。
-// 入口当黑盒：起 `pnpm run verify:real -- …`，看退出码、打印、根路径的应答、目录，以及假的 open / xdg-open 有没有被调到。
-// 安全：沙箱同 real-verify.acceptance.e2e.test.ts（临时 HOME/XDG、假服务管理器、安全带）；
-// 第 2 条在 PATH 最前面再放一层只记参数的假 open / xdg-open，就算被调到也弹不出真浏览器。
-// 假 opener 是被 detached 起的，入口退出时它可能还没写完记录；入口一退出，被调到的假 opener 要么还在进程表里、要么已经写完，
-// 所以先等进程表里没有它，再读记录。
-// 工作树里的 apps/board/dist 只读不写：跑前跑后各拍一次，必须一样。
 import { execFile } from "node:child_process";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { delimiter, join, resolve, sep } from "node:path";
@@ -38,7 +31,6 @@ async function sandbox(): Promise<Sandbox> {
   return sb;
 }
 
-/** Every file under `dir` (relative path → size and mtime); empty when `dir` does not exist. */
 async function fileStamps(dir: string): Promise<Record<string, string>> {
   if (!(await exists(dir))) return {};
   const out: Record<string, string> = {};
@@ -51,7 +43,6 @@ async function fileStamps(dir: string): Promise<Record<string, string>> {
   return out;
 }
 
-/** Contents of every `index.html` under `dir` (any depth). */
 async function indexHtmlFilesUnder(dir: string): Promise<string[]> {
   if (!(await exists(dir))) return [];
   const out: string[] = [];
@@ -68,7 +59,6 @@ interface FakeOpeners {
   readonly recordFile: string;
 }
 
-/** Fake `open` and `xdg-open` that only append their name and arguments to a record file, then fail. */
 async function writeFakeOpeners(sb: Sandbox): Promise<FakeOpeners> {
   const dir = join(sb.root, "fake-openers");
   const recordFile = join(sb.root, "fake-openers.log");
@@ -85,7 +75,6 @@ async function fakeOpenerCalls(fakes: FakeOpeners): Promise<string[]> {
   return (await readFile(fakes.recordFile, "utf8")).split("\n").filter((line) => line.length > 0);
 }
 
-/** Whether any process started from the fake opener dir is still running (it writes its record before it exits). */
 async function fakeOpenerRunning(fakes: FakeOpeners): Promise<boolean> {
   const { stdout } = await execFileAsync("ps", ["ax", "-o", "args="]);
   return stdout.split("\n").some((line) => line.includes(`${fakes.dir}${sep}`));

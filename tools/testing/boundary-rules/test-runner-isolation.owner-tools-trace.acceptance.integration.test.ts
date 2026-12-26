@@ -1,11 +1,3 @@
-// #280 验收预写：第 2 条，#216 第 7 条测试帮手判 strace 输出的那一半收回 shims/ 例外。
-// 经 PATH 找到的 git、gh（含所有子孙进程）对 orca 数据目录 <HOME>/.local/share/orca-board、状态目录
-// <HOME>/.local/state/orca-board 下任何路径（含目录本身）的任何系统调用都算违规：只读打开、执行、看元数据
-// （stat、access、readlink）、写，成功失败都算。配置目录 <HOME>/.config/orca-board 照旧：只准只读私人词
-// gitleaks-private.toml 和 release-keys/、看配置目录本身的元数据；兄弟目录 orca-board-shims/ 不算数据目录。
-// 不跑 strace、不靠本机有没有装替身：在临时目录里写造出来的 strace 输出（照帮手跑的
-// `strace -f -ff -qq -y -s 4096 -e trace=%file -o <目录>/t` 的格式，每个进程一个 t.<pid> 文件），交给帮手判。
-// <HOME> 是帮手自己用的系统账号家目录，运行时算（userInfo().homedir），只当字符串写进这些假的输出行。
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -31,7 +23,6 @@ afterEach(() => {
   }
 });
 
-/** 临时目录里写假的 strace -ff 输出：键是进程号，值是这个进程的输出行。返回这个跟踪目录。 */
 function traceDir(byPid: Readonly<Record<string, readonly string[]>>): string {
   const dir = mkdtempSync(join(tmpdir(), DIR_PREFIX));
   createdDirs.push(dir);
@@ -43,7 +34,6 @@ function violationsOf(lines: readonly string[]): string[] {
   return violationsInTrace(traceDir({ "4242": lines }), "git push");
 }
 
-// 照 strace -y 的写法造行：fd 后面尖括号里是它对应的路径，返回的 fd 也带路径。
 const line = {
   openRead: (p: string): string => `openat(AT_FDCWD<${CWD}>, "${p}", O_RDONLY|O_CLOEXEC) = 3<${p}>`,
   openDir: (p: string): string => `openat(AT_FDCWD<${CWD}>, "${p}", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 3<${p}>`,
@@ -71,7 +61,6 @@ const line = {
 } as const;
 
 const REPORTED: readonly { readonly name: string; readonly line: string }[] = [
-  // 数据目录下 shims/（替身旧位置）：现在这些都放行，收回例外后要报。
   { name: "只读打开数据目录 shims/ 下替身自己的文件", line: line.openRead(`${OLD_RELEASE_DIR}/check-git-push.mjs`) },
   { name: "经 fd 相对路径只读打开数据目录 shims/ 下的文件", line: line.openReadAt(OLD_RELEASE_DIR, "lib/scan.mjs") },
   { name: "执行数据目录 shims/ 下的程序", line: line.execve(`${OLD_RELEASE_DIR}/bin/git`) },
@@ -80,12 +69,10 @@ const REPORTED: readonly { readonly name: string; readonly line: string }[] = [
   { name: "faccessat2 数据目录 shims/ 本身", line: line.faccessat2(`${DATA}/shims`) },
   { name: "readlink 数据目录 shims/current", line: line.readlink(`${DATA}/shims/current`) },
   { name: "readlinkat 数据目录 shims/current", line: line.readlinkat(`${DATA}/shims/current`) },
-  // 数据目录本身看元数据：现在当「允许文件的上级」放行，收回后要报。
   { name: "newfstatat 数据目录本身", line: line.newfstatat(DATA) },
   { name: "statx 数据目录本身", line: line.statx(DATA) },
   { name: "access 数据目录本身", line: line.access(DATA) },
   { name: "readlink 数据目录本身", line: line.readlink(DATA) },
-  // 数据目录里别的东西：现在就报，收回后照样报。
   { name: "只读打开数据目录里的数据库", line: line.openRead(`${DATA}/orca-board.sqlite`) },
   { name: "只读打开数据目录本身（列目录）", line: line.openDir(DATA) },
   { name: "只读打开数据目录里不存在的文件（ENOENT）", line: line.openMissing(`${DATA}/no-such-file`) },
@@ -93,13 +80,11 @@ const REPORTED: readonly { readonly name: string; readonly line: string }[] = [
   { name: "在数据目录 shims/ 下写文件", line: line.openWrite(`${OLD_RELEASE_DIR}/check-git-push.mjs.tmp`) },
   { name: "在数据目录里建目录", line: line.mkdir(`${DATA}/shims/tmp`) },
   { name: "删数据目录里的文件", line: line.unlinkat(`${DATA}/orca-board.lock`) },
-  // 状态目录：任何调用都报。
   { name: "只读打开状态目录里的日志", line: line.openRead(`${STATE}/logs/orca-board.log`) },
   { name: "newfstatat 状态目录本身", line: line.newfstatat(STATE) },
   { name: "access 状态目录里的文件", line: line.access(`${STATE}/orca-board.pid`) },
   { name: "readlink 状态目录里的路径", line: line.readlink(`${STATE}/current`) },
   { name: "追加写状态目录里的日志", line: line.openAppend(`${STATE}/logs/orca-board.log`) },
-  // 配置目录：私人词、release-keys/ 以外照旧报，写私人词也照旧报。
   { name: "只读打开配置目录里的 config.toml", line: line.openRead(`${CONFIG}/config.toml`) },
   { name: "写配置目录里的私人词", line: line.openWrite(`${CONFIG}/gitleaks-private.toml`) },
 ];

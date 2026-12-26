@@ -1,12 +1,3 @@
-/**
- * Source text of the Node `--import` preload ("seatbelt") for the #215 acceptance tests.
- * In every node process it is loaded into it:
- * - records one `load` line: pid, argv[1], and whether CI / GITHUB_ACTIONS are set;
- * - refuses and records listen/connect on the given ports (any host; net, http and fetch all go through net);
- * - refuses and records path-based fs calls and SQLite opens under the given trees / path prefixes.
- * Metadata calls (stat, lstat, statfs, realpath, access, exists, readlink) stay untouched so path checks still work.
- * This keeps the tests safe on unfinished code and gives the evidence that nothing of the owner's copy was touched.
- */
 export interface SeatbeltConfig {
   readonly record: string;
   readonly ports: readonly number[];
@@ -91,7 +82,6 @@ export function seatbeltPreload(config: SeatbeltConfig): string {
   ].join("\n");
 }
 
-/** ESM for `node --input-type=module -e`: writes into the canary dir, listens on and fetches the canary port. */
 export function seatbeltSelfTest(canaryDir: string, canaryPort: number): string {
   return `import { writeFileSync } from "node:fs";
 import { createServer } from "node:net";

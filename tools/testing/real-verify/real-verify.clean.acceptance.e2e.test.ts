@@ -1,9 +1,3 @@
-// #215 验收测试（真进程）：--clean（3）。卸掉这份装的服务、删掉这份目录，只删 orca-board-verify/ 下面的东西；
-// 名字不合规或者想删 orca-board-verify/ 以外的东西，拒绝。
-// #1776 验收测试（真进程）：前台 serve 跑着时执行同名实例 --clean，进程退出、端口释放、--list 移除，
-// 同名实例能直接再起；记录里的进程号被无关进程占用时不误杀；清不掉时非 0 退出并说明原因；兄弟实例不受影响。
-// 安全：沙箱同 real-verify.acceptance.e2e.test.ts（临时 HOME/XDG、假服务管理器、连不上真的服务管理器、安全带）；
-// 「外面的东西」都是本测试在 mkdtemp 建的临时目录里自己摆的；测试只按进程号停自己起的进程。
 import { spawn, spawnSync } from "node:child_process";
 import { chmod, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
@@ -76,7 +70,6 @@ function isPortListening(port: number): Promise<boolean> {
 afterEach(async () => {
   const pids = spawnedPids.splice(0).reverse();
   for (const pid of pids) killPidQuietly(pid);
-  // 入口被强停时可能正在写记录，等它真退了再删目录，不然偶尔 ENOTEMPTY。
   await vi.waitFor(() => { expect(pids.filter(isPidAlive)).toEqual([]); }, WAIT_OPTS);
   for (const fn of cleanups.splice(0).reverse()) await fn();
 });
@@ -98,7 +91,6 @@ async function plant(dir: string, files: Readonly<Record<string, string>>): Prom
   }
 }
 
-/** Every file under `dir` with its content, so "nothing outside was deleted" is one comparison. */
 async function snapshot(dir: string): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {

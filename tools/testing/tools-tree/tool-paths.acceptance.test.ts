@@ -1,5 +1,3 @@
-// #221 验收预写：第 5 条。package.json 脚本、.github/workflows/*.yml、.githooks/* 里写的 tools/… 路径，逐个都指向真文件
-// （带 * 的通配至少匹配到一个文件）。tools/ 搬家后，这三处任何一处漏改都会在这里红。单元测试不起子进程，直接读文件。
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join, posix, relative, resolve, sep } from "node:path";
@@ -10,7 +8,6 @@ import { z } from "zod";
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const PackageScriptsSchema = z.object({ scripts: z.record(z.string(), z.string()) });
 
-// tools/ 后面至少跟一个字符、以字母数字或通配收尾（句末的「。」「，」、引号、括号不算进路径）；前面可以是 ../ 或 "$(dirname "$0")/../"。
 const TOOLS_PATH_RE = /(?<![\w.-])tools\/[\w./*{},-]*[\w*}]/gu;
 
 interface PathRef {

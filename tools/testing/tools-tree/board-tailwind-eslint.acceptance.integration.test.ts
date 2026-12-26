@@ -1,8 +1,3 @@
-// #635 / #657 验收（集成测试，调用真实 ESLint）：
-// 1. 仓库根 package.json 的 devDependencies 同时包含 "eslint-plugin-better-tailwindcss" 与 "tailwindcss"。
-// 2. 仓库根 eslint.config.ts 具名导出无参 createRepoEslintConfig(): readonly Linter.Config[]，
-//    默认导出与 createRepoEslintConfig() 均对整个看板 apps/board/src/**/*.{ts,tsx} 开启 no-unknown-classes，
-//    且不对看板以外目录（如 apps/server/src/）误开该规则。
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";

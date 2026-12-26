@@ -1,10 +1,3 @@
-// #216 验收测试（integration 项目）：测试运行器统一隔离。
-// 1：本文件读到的 HOME 和四个 XDG 目录都在本文件自己的临时目录、不在系统账号家目录下；外面带进来的 ORCA_* 已清掉；标记已设。
-// 2：测试起的子进程，不管环境是继承来的、从零拼的（只给 PATH，或只给 PATH 和 HOME），还是把标记写成空值或别的值、
-//    显式带上真的服务管理器地址，子进程里都读到补上的标记，`systemctl --user` 都连不到真的服务管理器。
-//    node:child_process 的各种写法（spawn、spawnSync、exec、execSync、execFile、execFileSync、fork）都一样。
-// 安全：子进程里只跑只读的 `systemctl --user show-environment`（运行器还没做好时它可能真连上，只读、不改任何东西），
-// 只记它的退出码和输出字节数，不记输出内容。临时文件都在 mkdtemp 建的目录里，删之前核对前缀。
 import { exec, execFile, execFileSync, execSync, fork, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -20,7 +13,6 @@ const OUTSIDE_KEYS = ["ORCA_HOME", "ORCA_DATA_DIR", "ORCA_STATE_DIR", "ORCA_LOG_
 const SHARED_ROOTS = new Set(["/", "/tmp", "/var/tmp", "/private/tmp"]);
 const WORK_PREFIX = "orca-216-subprocess-";
 
-// ---- 第 1 条：本进程看到的环境 ----
 
 interface SeenDir {
   readonly value: string;
@@ -33,7 +25,6 @@ interface SeenEnv {
   readonly marker: string | null;
 }
 
-/** 解开符号链接后的绝对路径；路径还不存在时解开最近的已存在上级。 */
 function realOf(path: string): string {
   let current = resolve(path);
   const tail: string[] = [];
@@ -99,9 +90,7 @@ it("#216 1 integration 项目：HOME 和四个 XDG 目录在本文件自己的�
   expect(isolationProblems(seenInThisProcess())).toEqual([]);
 });
 
-// ---- 第 2 条：子进程 ----
 
-/** 子进程里跑：报告自己读到的标记，再用自己的环境跑一次只读的 `systemctl --user show-environment`。 */
 const CHILD_SCRIPT = [
   'import { spawnSync } from "node:child_process";',
   'const r = spawnSync("systemctl", ["--user", "show-environment"], { encoding: "utf8", timeout: 5000 });',
@@ -177,7 +166,6 @@ const LAUNCHES: Readonly<Record<(typeof LAUNCH_NAMES)[number], Launch>> = {
   fork: (file, env) => collect(fork(file, [], { ...envOption(env), silent: true, execArgv: [] })),
 };
 
-/** 子进程里看到的：标记，和 systemctl 有没有连上服务管理器（退出码 0 或有输出就算连上）。 */
 async function childSees(launch: Launch, env: Env | undefined): Promise<{ marker: string | null; systemctlConnected: boolean; detail: string }> {
   const report = parseJson((await launch(script, env)).trim(), ChildReportSchema);
   return {
@@ -187,7 +175,6 @@ async function childSees(launch: Launch, env: Env | undefined): Promise<{ marker
   };
 }
 
-/** 运行器补给子进程的标记：就是测试进程自己的标记，必须已设。 */
 function injectedMarker(): string {
   const value = process.env[MARKER] ?? "";
   expect(value, `测试进程自己要先有 ${MARKER}`).toMatch(/\S/u);

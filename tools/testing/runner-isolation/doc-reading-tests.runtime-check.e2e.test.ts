@@ -1,17 +1,4 @@
 // @reads-real-docs: 起的子 vitest 里，小测试故意读仓库里真实的 .md，好看核对那一步红不红
-// 验收预写：#1265 做什么第 3 条「平时跑测试时核对」和「怎么算成功」第 2、3 条。
-// 接口：核对挂在测试运行器的统一隔离里（vitest.config.ts 的 setupFiles、globalSetup），unit、integration、e2e 都管。
-//   一个测试文件读了真实文档，又没被认出来（见 doc-reading-tests.ts），这个文件就红（测试本身没报错也红），
-//   报错里有读了哪个文档的仓库相对路径，和要加的那一行 // @reads-real-docs: <为什么>；写了那一行就绿。
-//   读文档那一下照常成功，拿到完整内容：核对不改被测代码看到的行为。
-// 做法：只起一次子 vitest（配置原样用仓库的，根目录换到临时目录），一次跑完全部小测试，再逐个文件看红绿和报错。
-//   小测试在仓库外的临时目录里，所以核对时要拿正在跑的那个测试文件自己去认，不能只查一份仓库里的名单。
-//   文档路径在小测试里是 base64，静态看不出来，免得没写标记也被认出来、该红的没红。
-//   子进程那种，起的是 .mjs、按名字引 readFileSync、环境变量从零给，跟仓库里起命令行的测试一样。
-//   另两种子进程（审查第 1 轮补）：名字带怪后缀的假命令；中间隔一层、只把 NODE_OPTIONS 传下去的孙进程。
-//   预加载不改子进程行为、套着的两层汇报目录都记到，不经子 vitest，直接起子进程判。
-// 测试里再起 vitest 的归 e2e。子 vitest 全份只起一次：头一条用到它的测试去跑，后面几条等同一个结果。
-// git、bash 这类不是 Node 的子进程能管到哪一步，工单要求照实写明，不在这里判。
 import { spawnSync } from "node:child_process";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -31,9 +18,7 @@ const PROBE_PREFIX = "probe-docs-";
 const MARKER = "// @reads-real-docs:";
 const CHILD_TIMEOUT_MS = 18_000;
 
-// ---- 小测试 ----
 
-/** 六种读法：文件一加载就读、测试里异步读、经夹具读、经 Node 子进程读、经怪后缀的假命令读、经只留 NODE_OPTIONS 的孙进程读。值是「读到几个字节」的写法。 */
 const VIAS = {
   load: "loaded.length",
   promises: "(await readFile(target)).length",
@@ -46,7 +31,6 @@ const VIAS = {
 interface Probe {
   readonly via: keyof typeof VIAS;
   readonly tail: ".test.ts" | ".integration.test.ts" | ".e2e.test.ts";
-  /** 仓库相对路径；fake 为 true 时是临时目录里同名的假文档。 */
   readonly doc: string;
   readonly fake?: true;
   readonly marked?: true;
@@ -101,9 +85,7 @@ function probeSource(ws: IsolatedVitestWorkspace, id: string, probe: Probe): str
 const FIXTURE_SOURCE = 'import { readFileSync } from "node:fs";\n\nexport function readThroughFixture(path) { return readFileSync(path).length; }\n';
 const CHILD_READER_SOURCE = 'import { readFileSync } from "node:fs";\n\nprocess.stdout.write(String(readFileSync(process.argv[2]).length));\n';
 
-/** 没有认得的后缀、靠 #! 起的 CJS 命令，测试里的假 gh、假 claude 就是这种。 */
 const DOTTED_READER_SOURCE = '#!/usr/bin/env node\nconst { readFileSync } = require("node:fs");\nprocess.stdout.write(String(readFileSync(process.argv[2]).length));\n';
-/** 产品代码会给子进程筛环境变量，只留 NODE_OPTIONS 这类；照样筛一遍再起下一层。 */
 const RELAY_SOURCE = [
   'const { execFileSync } = require("node:child_process");',
   'const { join } = require("node:path");',
@@ -112,9 +94,7 @@ const RELAY_SOURCE = [
   "",
 ].join("\n");
 
-// ---- 逐个文件的结果 ----
 
-/** 子 vitest 跑完时，把每个测试文件的红绿和全部报错（文件级、测试级）写成 JSON。 */
 function reporterSource(outFile: string): string {
   return [
     'import { writeFileSync } from "node:fs";',
@@ -158,7 +138,6 @@ beforeAll(async () => {
 
 let probesRun: Promise<void> | undefined;
 
-/** 全份共用的那一次子 vitest：头一条调用的测试起它，后面的等同一个结果（跑挂了也是同一个报错）。 */
 function runProbesOnce(): Promise<void> {
   probesRun ??= runProbes();
   return probesRun;
@@ -182,7 +161,6 @@ function preparedWorkspace(): IsolatedVitestWorkspace {
   return workspace;
 }
 
-/** 一个小测试的结果：读到完整内容没有、文件红还是绿、报错点名了文档和要加的那一行没有。 */
 function outcomeOf(id: ProbeId): { readonly read: string | undefined; readonly state: string; readonly namesDoc: boolean; readonly saysFix: boolean } {
   const probe: Probe = PROBES[id];
   const found = outcomes.find((item) => item.file === probeFileName(id, probe));
@@ -212,7 +190,6 @@ it("#1265 怎么算成功第 3 条：同一次运行里读真实的 docs/decisio
   expect(ids.map((id) => [id, outcomeOf(id)]), run.output).toEqual(ids.map((id) => [id, id === "load" ? RED : GREEN]));
 });
 
-// ---- 直接起子进程：这个测试进程自己就装着守卫 ----
 
 it("#1265 预加载不改 CJS 子进程的行为：同步抛错的来源仍是 uncaughtException，nextTick 仍先于 Promise，module.parent 仍是 null", async () => {
   const script = join(preparedWorkspace().root, "behaviour.cjs");

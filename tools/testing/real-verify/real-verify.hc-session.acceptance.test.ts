@@ -1,7 +1,3 @@
-// #223（子工单 223-1）验收测试（单元，不起子进程）：host-runtime 的 buildRealVerifyEnv(实例目录, 外面的环境) 拼出的验证环境
-// 里的 HC_SESSION、HC_SOCKET、HC_TERMINAL_SOCKET（计划「做法」1–3：会话名由它按实例目录派生、钉进验证环境，那两个变量由它去掉）。
-// 起真进程看入口、服务环境文件和替身 hc 的那几条在 real-verify.hc-session.acceptance.e2e.test.ts。
-// 会话名只断言计划写了的性质，不断言具体格式。
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildRealVerifyEnv } from "@orca-board/host-runtime";

@@ -1,13 +1,3 @@
-// 认出哪些测试会读真实文档（#1265）。用法：
-//   node tools/testing/runner-isolation/doc-reading-tests.ts --project <unit|integration|e2e>
-// 只看源码、不跑测试，也不引任何包。宁可多认：多认只是纯文档的改动多跑几个测试。
-// 一个测试文件连同它引到的夹具里，出现下面任一种就算会读：
-//   1. 写了一行 // @reads-real-docs: <为什么>（只看测试文件自己）；
-//   2. 从文件所在目录往上数的相对路径，正好落到真实文档或装着文档的目录；
-//   3. 有以仓库根开头的文档路径，又有地方算出了仓库根（或直接拿这个路径去读）。
-// 引用只跟到夹具、helper 和 testing/ 目录下的文件，不进产品代码：公共包里提到文档路径，会把大半测试都算进来。
-// 产品代码里只认一样：按名字引进来的常量，值正好是文档路径（例如 ADR_RELATIVE_DIR）。
-// 因此经产品代码、经子进程读的，以及路径在运行时拼的，这里可能认不出，由 test-runner-isolation-docs-guard.ts 在跑测试时兜住。
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
@@ -44,15 +34,12 @@ const DIRECT_DOC_READ = /\b(?:readFile|readdir|createReadStream|copyFile|open)(?
 const QUOTED_SEG = /^["'`]([^"'`\s]+)["'`]/u;
 const LEADING_ID = /^(\w+)\b/u;
 const TEST_SUPPORT_NAME = /(?:fixture|helper)/u;
-/** 引号里不带空白的一段；右引号不吃掉，紧挨着的下一段才认得到。 */
 const QUOTED_PATH = /["'`]([^"'`\s]+)(?=["'`])/gu;
 const TEMPLATE_ROOT = /^\$\{[^}]*\}\//u;
 const TEMPLATE_PART = /\$\{[^}]*\}/gu;
 const HAS_EXTENSION = /\.[A-Za-z]+(?::\d+)*$/u;
-/** resolve(import.meta.dirname, "../..")，也认 dirname(fileURLToPath(import.meta.url)) 这种老写法。 */
 const DIRNAME_CLIMB = /(?:import\.meta\.dirname|dirname\(\s*(?:import\.meta\.filename|fileURLToPath\(\s*import\.meta\.url\s*\))\s*\))((?:\s*,\s*["'`][./]+["'`])+)/gu;
 const URL_CLIMB = /new URL\(\s*["'`]([./]+)["'`]\s*,\s*import\.meta\.url/gu;
-/** 从当前目录、git 或名字带 repoRoot 的函数拿到的仓库根，还有直接拿文档路径去读的。 */
 const ROOT_LOOKUP_ONLY = /process\.cwd\(\)|--show-toplevel|\b\w*[Rr]epoRoot\w*\(/u;
 const ROOT_BY_LOOKUP = /process\.cwd\(\)|--show-toplevel|\b\w*[Rr]epoRoot\w*\(|\b(?:readFile|readdir|createReadStream|copyFile|open)(?:Sync)?\(\s*["'`](?:docs(?:\/|["'`])|[\w.-]+\.md["'`])/u;
 
@@ -62,9 +49,7 @@ interface NamedSpecifier {
 }
 
 interface SourceFacts {
-  /** 第 2 种：相对路径直接落到文档。 */
   readonly pointsAtDocs: boolean;
-  /** 第 3 种的两半。 */
   readonly namesDocs: boolean;
   readonly findsRepoRoot: boolean;
   readonly joinsImportedRootWithDoc: boolean;
@@ -145,7 +130,6 @@ function historicalRootDocs(): ReadonlySet<string> {
   return docs;
 }
 
-/** 是真实文档，或者是会装着真实文档的目录。 */
 function isDocOrDocsDir(repoPath: string): boolean {
   const path = repoPath.replace(/\/$/u, "");
   if (path === "docs") return false;
@@ -371,7 +355,6 @@ function factsOf(file: string): SourceFacts {
   return facts;
 }
 
-/** 拿这个测试文件自己去认（绝对路径，可以在仓库外）；读不了就抛错。 */
 export function isRecognizedDocReader(testFile: string): boolean {
   if (MARKER_LINE.test(readFileSync(testFile, "utf8"))) return true;
   const files = new Set([testFile]);

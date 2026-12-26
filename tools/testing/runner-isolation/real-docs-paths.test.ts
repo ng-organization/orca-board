@@ -1,7 +1,3 @@
-// 验收预写：#1265 做什么第 1 条「什么算真实文档，只写在一处」。
-// 接口：tools/testing/runner-isolation/real-docs-paths.ts 导出 isRealDocPath(repoRelativePath: string): boolean。
-//   算：docs/ 下的 .md、仓库根目录的 .md。其余一律不算：openapi.json、docs/design/ 下的 .html、其他目录里的 .md、
-//   带 .. 的路径、绝对路径、空串。没装依赖也能跑，由 doc-reading-tests.integration.test.ts 判。
 import { expect, it } from "vitest";
 
 const MODULE = "./real-docs-paths.ts";

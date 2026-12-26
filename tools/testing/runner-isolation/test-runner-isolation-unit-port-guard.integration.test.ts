@@ -1,7 +1,3 @@
-// #967 审查补测：覆盖延迟连接不卡死收尾、零真实连接 + 错误码断言、afterAll 与多条违规合并。
-// #1586：子 vitest 按「靠哪条路判红」分三次起，各在自己那组的 beforeAll 里跑一次，各条 it 只核自己那份小测试的结果。
-//   三条路：每条测试后（afterEach）、整份文件后（afterAll）、全跑完后的收尾（读落盘的记录）。
-//   不同路的不放进同一次：退出码是整次共用的，混在一起时一条路失灵会被另一条路的非 0 退出遮住。
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -22,7 +18,6 @@ import { resolveDefaultCompileCacheDir } from "../temp-cleanup/temp-cleanup-conf
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const VITEST_BIN = join(REPO_ROOT, "node_modules", "vitest", "vitest.mjs");
 const TEMP_PREFIX = "orca-967-guard-gap-";
-/** 比准备步骤的 10 秒时限短一点：子 vitest 卡住时先由它报错并带上已有输出，不会只剩一句准备步骤超时。 */
 const CHILD_TIMEOUT_MS = 9_000;
 const ENV_SUBDIRS = {
   HOME: "home",
@@ -87,7 +82,6 @@ async function setupWorkspace(cleanups: Cleanups): Promise<ChildWorkspace> {
   return { root, evidenceDir: at("evidence"), env };
 }
 
-/** 一次子 vitest 跑完给定的几份小测试；收尾时还没退出的先杀掉、等它真退出，再删目录。 */
 function runProbes(ws: ChildWorkspace, fileNames: readonly string[], cleanups: Cleanups): Promise<ChildOutcome> {
   const startedAt = Date.now();
   const stop = new AbortController();
@@ -132,12 +126,10 @@ interface RouteRun<Extra> {
 }
 
 interface RoutePlan<Extra> {
-  /** 小测试文件名到源码。 */
   readonly probes: Readonly<Record<string, string>>;
   readonly extra: Extra;
 }
 
-/** 在当前 describe 里登记准备和收尾：准备时写好这一组的小测试、起一次子 vitest；返回取结果的函数。 */
 function useRouteRun<Extra>(plan: (ws: ChildWorkspace, cleanups: Cleanups) => Promise<RoutePlan<Extra>>): () => RouteRun<Extra> {
   const cleanups: Cleanups = [];
   let run: RouteRun<Extra> | undefined;
@@ -176,7 +168,6 @@ async function startCountingServer(cleanups: Cleanups): Promise<{ readonly port:
   return { port: addr.port, connections: () => count };
 }
 
-/** 只在报错行（排除 ✓ 通过行与汇总行）里同时找到文件名与目标地址端口。 */
 function hasViolationLine(output: string, fileName: string, endpointPattern: RegExp): boolean {
   return output.split("\n").some((line) => {
     const trimmed = line.trimStart();
@@ -243,7 +234,6 @@ describe("全跑完后的收尾判红：测试和文件都已通过，只剩落�
 
   it("#967 补测：worker 收到 stop 消息忙 500ms 后才连真端口并吞错：必触发、非 0 退出、报错行点名且无残余目录", async () => {
     expect(await observeAtClose(stopFileName, "onStop"), getRun().res.output).toEqual(CAUGHT_AT_CLOSE);
-    // #1729：子 vitest 的编译缓存不许落进用例最后要删的目录（这个位置只有 Linux 会用到）。
     expect(existsSync(resolveDefaultCompileCacheDir(getRun().ws.env, "linux"))).toBe(false);
   });
 });

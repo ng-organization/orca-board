@@ -1,8 +1,3 @@
-// #845 验收预写（单元测试，只读仓库文件，不起子进程）：
-// AC1 / AC3：package.json 的 lint 经 tools/run-with-ci-env.ts 调 tools/quality/ 下的分批脚本，不再单进程 eslint 全仓；
-// AC3：CI static job 的 Lint 步骤与本地同走 pnpm run lint，CI 不另写一套 eslint 命令。
-// 约定（脚本文件名随工人定）：分批脚本放在 tools/quality/ 下任意层级，lint 写成
-//   node tools/run-with-ci-env.ts node tools/quality/<路径>.ts [固定参数]
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";

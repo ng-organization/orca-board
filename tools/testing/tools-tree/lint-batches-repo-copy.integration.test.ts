@@ -1,6 +1,3 @@
-// #1868：lint 分批端到端测试的帮手只许读它所在的仓库。永远成立的话：建副本、改一个文件、再登记一遍之后，
-// 仓库 .git 里的文件一个不多一个不少，大小和修改时间原样。副本借用仓库的对象库时，git add 遇到已有的对象
-// 会改那份对象文件、包文件的修改时间，也算写。做法：把帮手放进一个临时仓库（打包对象、松散对象都有）里真跑。
 // @reads-real-docs: 把帮手这一份源文件复制进临时仓库里执行
 import { spawnSync } from "node:child_process";
 import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -82,7 +79,6 @@ interface HelperRun {
   readonly after: readonly string[];
 }
 
-/** 在临时仓库里真跑一遍帮手，带回副本登记的文件、跑前跑后仓库 .git 的快照 */
 function runHelperInHostRepo(extraEnv: NodeJS.ProcessEnv): HelperRun {
   for (const path of listGitFiles(join(hostRepo, ".git"))) utimesSync(path, LONG_AGO, LONG_AGO);
   const before = snapshotGitDir();

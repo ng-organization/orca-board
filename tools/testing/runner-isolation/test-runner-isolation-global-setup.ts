@@ -93,10 +93,6 @@ function assertServiceManagerUnreachable(): void {
   }
 }
 
-/**
- * Stops isolated herdr-core sessions, then removes the dirs. Each stop is isolated
- * (`try ... finally`) so a failing stop can never skip a later stop or any dir removal.
- */
 async function stopSessionsThenCleanup(runRoot: string, shortSocketDir: string | null): Promise<void> {
   stopSessionsBestEffort(shortSocketDir);
   stopSessionsBestEffort(runRoot);
@@ -111,10 +107,6 @@ async function removeRunDirs(runRoot: string, shortSocketDir: string | null): Pr
   }
 }
 
-/**
- * Best-effort stop: any throw is reported on stderr and never rethrown, so it can
- * never replace `deferredError`, skip the leak check, or mask an init error.
- */
 function stopSessionsBestEffort(root: string | null): void {
   try {
     stopHerdrCoreSessionsInRootSync(root, { env: process.env });
@@ -129,7 +121,6 @@ function toError(err: unknown, message: string): Error {
   return err instanceof Error ? err : new Error(message, { cause: err });
 }
 
-/** 账读得出才对名单；读不出就报这个错，不当成没有漏。 */
 async function findLeakError(
   snapshot: OrcaEntriesSnapshot,
   ledger: ReadonlySet<string> | Error,
@@ -157,7 +148,6 @@ function createIsolationCloseHandler(
   isOwner: () => boolean,
 ): () => Promise<void> {
   return async () => {
-    // 几样各查各的，哪样报错都不耽误别的；第一个抛出去，其余的写到 stderr。
     const errors: Error[] = [];
     const collect = async (message: string, step: () => void | Promise<void>): Promise<void> => {
       try {
@@ -170,7 +160,6 @@ function createIsolationCloseHandler(
     if (isOwner()) {
       Reflect.deleteProperty(globalThis, ACTIVE_ISOLATION_KEY);
     }
-    // 读文档的记录和账都在运行目录里：先停掉还在跑的会话，再读这两样，最后才删目录。
     stopSessionsBestEffort(shortSocketDir);
     stopSessionsBestEffort(runRoot);
     await collect("Docs guard check failed.", () => {

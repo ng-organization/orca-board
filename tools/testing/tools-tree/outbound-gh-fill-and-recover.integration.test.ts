@@ -138,9 +138,7 @@ it("readLocalGitFillMessages fails closed on missing, invalid, or cross-fork --h
 });
 
 it("checkGhInvocation uses --head branch commit messages instead of current HEAD for --fill", async () => {
-  // HEAD is on feat-clean while --head points to feat-quote -> blocked
   expect((await checkGhInvocation(["pr", "create", "--fill", "-H", "feat-quote"], buildDeps())).action).toBe("deny");
-  // HEAD is on feat-quote while --head points to feat-clean -> allowed
   git(["checkout", "-q", "feat-quote"]);
   expect((await checkGhInvocation(["pr", "create", "-dfH", "feat-clean", "-B", "main"], buildDeps())).action).toBe("allow");
 });
@@ -155,7 +153,6 @@ it("checkGhInvocation catches leaks in pure ASCII UTF-8 with control chars and B
     },
   });
 
-  // Pure ASCII with C0 control chars; old single-encoding heuristic misdecoded this as garbled UTF-16LE.
   const utf8CtrlFile = join(workDir, "utf8-ctrl.txt");
   writeFileSync(utf8CtrlFile, "note\vfake-host-alpha-88 \x1bplan", "utf8");
   expect((await checkGhInvocation(["pr", "comment", "1", "--body-file", utf8CtrlFile], spyDeps())).action).toBe("deny");
@@ -192,7 +189,6 @@ it("checkGhInvocation inspects --recover files across UTF-8 and UTF-16 encodings
   );
   expect(bypassed.action).toBe("allow");
 
-  // Modifying recover file invalidates old pass code
   writeFileSync(
     recoverFile,
     Buffer.concat([
@@ -206,7 +202,6 @@ it("checkGhInvocation inspects --recover files across UTF-8 and UTF-16 encodings
   );
   expect(afterEdit.action).toBe("deny");
 
-  // UTF-16 LE without BOM containing private word is caught by gitleaks virtual payload
   const privFile = join(workDir, "recover-priv.json");
   writeFileSync(
     privFile,

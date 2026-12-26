@@ -1,8 +1,3 @@
-/**
- * Shared observations for the #215 acceptance tests: the stub backend that reports its environment,
- * the "refused before acting" verdict, the environment a written systemd unit would give its service,
- * and the safe probe that confirms `verify:real` refuses port 47821 before any test points it at the owner's copy.
- */
 import { readFile, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { parseJson } from "@orca-board/contract";
@@ -29,13 +24,10 @@ const ReportSchema = z.record(z.string(), z.string().nullable());
 export type StubReport = z.infer<typeof ReportSchema>;
 
 export interface StubServer {
-  /** Use as ORCA_SERVER_ENTRY: `orca serve` runs it instead of the real backend. */
   readonly path: string;
-  /** Written when the stub ran. */
   readonly ranFile: string;
 }
 
-/** A stand-in backend that only prints the environment `orca serve` gave it and exits (it never listens). */
 export async function writeStubServer(sb: Sandbox): Promise<StubServer> {
   const ranFile = join(sb.root, "stub-ran");
   const path = join(sb.root, "stub-server.mjs");
@@ -49,13 +41,11 @@ export async function writeStubServer(sb: Sandbox): Promise<StubServer> {
   return { path, ranFile };
 }
 
-/** The stub's report from a run's stdout, or null when the stub never ran. */
 export function stubReport(stdout: string): StubReport | null {
   const line = stdout.split("\n").find((l) => l.startsWith(REPORT_TAG));
   return line === undefined ? null : parseJson(line.slice(REPORT_TAG.length), ReportSchema);
 }
 
-/** Everything the entry printed itself (the stub's report line removed). */
 export function entryOutput(run: RunResult): string {
   return `${run.stdout}\n${run.stderr}`.split("\n").filter((l) => !l.startsWith(REPORT_TAG)).join("\n");
 }
@@ -75,7 +65,6 @@ export interface RefusalVerdict {
   readonly unitFiles: readonly string[];
 }
 
-/** Exited non-zero (not a timeout) with the reason on stderr; no service manager call, no dir, no unit file, nothing of the owner's copy touched. */
 export const REFUSED_BEFORE_ACTING: RefusalVerdict = {
   timedOut: false,
   exitedNonZero: true,
@@ -104,13 +93,10 @@ export async function refusalVerdict(sb: Sandbox, run: RunResult, why: RegExp, m
 export interface UnitDefinition {
   readonly text: string;
   readonly environmentFiles: readonly string[];
-  /** Environment= lines plus the contents of every EnvironmentFile= inside the sandbox (or KEY="value" lines parsed from a launchd plist). */
   readonly environment: string;
-  /** Parsed environment variables when available from a launchd plist (empty for systemd units where `environment` text is used). */
   readonly plistEnv: Readonly<Record<string, string>>;
 }
 
-/** Reads a systemd unit or macOS launchd plist and the environment it gives its service; never reads an EnvironmentFile outside the sandbox. */
 export async function readUnit(sb: Sandbox, unitFile: string): Promise<UnitDefinition> {
   const text = await readFile(unitFile, "utf8");
   if (unitFile.endsWith(".plist")) {
@@ -131,12 +117,6 @@ export async function readUnit(sb: Sandbox, unitFile: string): Promise<UnitDefin
 
 let entryGuard: Promise<void> | undefined;
 
-/**
- * Safe probe, run once per test file before any case that points `verify:real` at the owner's copy or at 47821:
- * `verify:real -- serve --port 47821` with a stub backend in a fresh sandbox. Whatever the entry does, the stub
- * never listens and the seatbelt refuses 47821, so the probe itself cannot reach the owner's copy.
- * If it is not refused before acting, the calling test fails here and goes no further.
- */
 export function requireEntryGuard(): Promise<void> {
   entryGuard ??= probeEntryGuard();
   return entryGuard;

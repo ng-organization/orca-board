@@ -1,5 +1,3 @@
-// #1776 打回的验收测试（真进程）：--clean 停前台 serve 时不误杀进程号复用者，也不在后端还占着端口时报成功。
-// 安全：沙箱同 real-verify.acceptance.e2e.test.ts；只按进程号停本测试自己起的进程。
 import { spawn, spawnSync } from "node:child_process";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer, connect } from "node:net";
@@ -13,7 +11,6 @@ import { createSandbox, exists, freePort, runEntry, type RunResult, type Sandbox
 const ENTRY = resolve(import.meta.dirname, "real-verify.ts");
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const READY = { timeout: 10_000, interval: 50 };
-/** 进程启动时间（`ps lstart`）只精确到秒，隔开两秒才分得清先后两个进程。 */
 const START_TIME_GAP_MS = 2_000;
 const MetaSchema = z.object({ server: z.number().int().positive(), cli: z.number().int().positive(), port: z.number().int().positive() });
 const ServerPidSchema = z.object({ serverPid: z.number().int().positive() });
@@ -33,7 +30,6 @@ function kill(pid: number): void {
 afterEach(async () => {
   const pids = ownPids.splice(0).reverse();
   for (const pid of pids) kill(pid);
-  // 入口被强停时可能正在写记录，等它真退了再删目录，不然偶尔 ENOTEMPTY。
   await vi.waitFor(() => { expect(pids.filter(running)).toEqual([]); }, READY);
   for (const fn of cleanups.splice(0).reverse()) await fn();
 });
@@ -64,7 +60,6 @@ interface Foreground {
   readonly recordFile: string;
 }
 
-/** 起一个真的前台 serve（入口、CLI、后端三层进程），后端是替身；`ignoreTerm` 时后端不理 SIGTERM。 */
 async function serve(sb: Sandbox, name: string, opts: { readonly ignoreTerm?: boolean; readonly port?: number; readonly env?: Readonly<Record<string, string>> } = {}): Promise<Foreground> {
   const script = join(sb.root, `${name}-server.mjs`);
   const metaFile = join(sb.root, `${name}-server.json`);
@@ -101,7 +96,6 @@ async function liveness(fg: Foreground): Promise<Record<string, boolean>> {
 }
 const ALL_ALIVE = { entry: true, cli: true, server: true, port: true };
 
-/** 不管什么情形都该成立：报成功就真停干净了；没停干净就非 0、说明原因、目录还在。返回不成立的地方，空的就是都成立。 */
 async function dishonestParts(run: RunResult, fg: Foreground): Promise<string[]> {
   const stillUp = running(fg.server) || (await listening(fg.port));
   const dirKept = await exists(dirname(fg.recordFile));
@@ -123,7 +117,6 @@ it("#1776 2 记录里的进程号被兄弟实例的 serve 复用时，--clean �
 
   const sibling = await serve(sb, "sibling");
   const reused = new Map([[old.entry, sibling.entry], [old.cli, sibling.cli], [old.server, sibling.server]]);
-  // 兄弟实例起的时候会顺手扫掉死了的 old，这里把目录和记录摆回去。
   await mkdir(dirname(old.recordFile), { recursive: true });
   await writeFile(old.recordFile, oldRecord.replaceAll(/\b\d+\b/gu, (n) => String(reused.get(Number(n)) ?? n)), "utf8");
 
@@ -175,7 +168,6 @@ it("#1776 3 实例记录读不懂、前台 serve 还在跑时，--clean 不静�
   expect(await dishonestParts(await clean(sb, "broken-record"), fg)).toEqual([]);
 });
 
-/** 让 `ps` 一律读不出东西的环境。 */
 async function brokenPs(sb: Sandbox): Promise<Readonly<Record<string, string>>> {
   const bin = join(sb.root, "broken-ps");
   await mkdir(bin);
@@ -194,14 +186,12 @@ it("#1776 3 ps 读不出命令行时，--clean 不停认不清的进程、非 0 
 
 const ALL_GONE = { entry: false, cli: false, server: false, port: false };
 
-/** 等实例记录里写上后端的进程号（入口起来以后才补上）。 */
 async function serverRecorded(fg: Foreground): Promise<void> {
   await vi.waitFor(async () => {
     expect(parseJson(await readFile(fg.recordFile, "utf8"), ServerPidSchema).serverPid).toBe(fg.server);
   }, READY);
 }
 
-/** 这次改动以前写下的记录：没有端口、启动时间和后端进程号。 */
 function oldFormatRecord(sb: Sandbox, name: string, pid: number, cliPid: number): string {
   const dir = join(sb.verifyRoot, name);
   const at = "2026-12-01T00:00:00.000Z";
@@ -280,7 +270,6 @@ it("#1776 3 入口已经退出、后端还占着端口时，--clean 不当成没
   expect(await dishonestParts(await clean(sb, "orphan"), fg)).toEqual([]);
 });
 
-/** 同名再起一次前台 serve，等它自己退出；它的后端听上端口就退，听不上也退。 */
 async function serveAgain(sb: Sandbox, name: string): Promise<void> {
   const script = join(sb.root, "again-server.mjs");
   await writeFile(script, `import { createServer } from "node:http";

@@ -1,14 +1,3 @@
-// 验收预写：#1265 做什么第 2 条「认出会读真实文档的测试」，外加第 1 条里「没装依赖也能跑」。
-// 接口：node tools/testing/runner-isolation/doc-reading-tests.ts --project <unit|integration|e2e>
-//   标准输出一行一个仓库相对路径，按字符串默认顺序（JS 的 .sort()）排好，不重复，两次输出一样，退出码 0；
-//   一个都没认出来、参数不对、读不了测试文件，退出码非 0。
-//   认不出的，测试文件里写一行 // @reads-real-docs: <为什么> 也算。
-// 做法：
-//   - 真仓库上每个 project 跑两次，核对几个确实在读文档的测试（直接读、经夹具读）都在，明显不读的不在。
-//     只列已知的，不核总数：全仓零误报、零漏报由 GitHub 上的全套测试判。
-//   - 临时小仓库：把 tools/ 里测试以外的文件拷过去，放进几个自己写的小测试，node_modules 用符号链接，git 里已登记。
-//     命令拿自己所在的仓库当根，或拿当前目录当根，用 git 列文件还是直接走目录，都由同一组结果判。
-// 安全：小仓库在 mkdtemp 建的临时目录里，删之前核对前缀。
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, cp, mkdir, mkdtemp, realpath, symlink, writeFile } from "node:fs/promises";
@@ -34,7 +23,6 @@ function linesOf(stdout: string): readonly string[] {
   return stdout.split("\n").filter((line) => line.length > 0);
 }
 
-// ---- 真仓库 ----
 
 interface KnownTests {
   readonly project: "unit" | "integration" | "e2e";
@@ -48,14 +36,11 @@ const KNOWN: readonly KnownTests[] = [
     project: "unit",
     suffix: /(?<!\.integration|\.e2e)\.test\.tsx?$/u,
     reads: [
-      // 直接读：GLOSSARY.md、双语指南、docs/ui-copy.md、docs/decisions.md。
       "packages/contract/src/testing/glossary.test.ts",
       "apps/server/src/quota-guide-docs.test.ts",
       "apps/board/src/conversation/header/ConversationHeaderBar.role-prefix.test.tsx",
       "tools/docs/decisions/decisions-format.acceptance.test.ts",
-      // 直接读：docs/push-guard.md。
       "tools/guard/private-repo/private-repo.test.ts",
-      // 经夹具读：board-alerts-copy-test-fixture.ts 现读 GLOSSARY.md，测试在同目录和在别的目录各一个。
       "apps/board/src/testing/board-alerts/BoardApp.page-alert-summary-actions.test.tsx",
       "apps/board/src/pairing/devices/DevicesView.push-status.test.tsx",
     ],
@@ -65,7 +50,6 @@ const KNOWN: readonly KnownTests[] = [
     project: "integration",
     suffix: /\.integration\.test\.tsx?$/u,
     reads: [
-      // 直接读：根目录 README 和双语指南、发版指南；第三个是用 copyFile 把真实 GLOSSARY.md 拷进临时仓库。
       "tools/release/install/install.docs.integration.test.ts",
       "tools/docs/guides/guides.release-guide.acceptance.integration.test.ts",
       "tools/docs/glossary/check-glossary.pin-and-history.integration.test.ts",
@@ -76,10 +60,8 @@ const KNOWN: readonly KnownTests[] = [
     project: "e2e",
     suffix: /\.e2e\.test\.tsx?$/u,
     reads: [
-      // 直接读：docs/decisions.md（文件一加载就读）、按目录找出来的 ADR 0017。
       "tools/docs/decisions/check-decisions.acceptance.e2e.test.ts",
       "apps/server/src/board-observed-question-keys.adr.e2e.test.ts",
-      // 经夹具读：board-rename-test-fixture.ts 的 adr0024Names 读 ADR 0024。
       "apps/server/src/testing/board-rename.e2e.test.ts",
     ],
     neverReads: "packages/leak-scan/src/git/git-range-extract.e2e.test.ts",
@@ -99,11 +81,9 @@ it.for(KNOWN)("#1265 第 2 条：真仓库 --project $project 列出已知会读
   }, first.stderr).toEqual({ code: 0, missing: [], listsUnrelated: false, notThisProject: [], sortedUnique: listed, again: first.stdout });
 });
 
-// ---- 临时小仓库 ----
 
 const PLAIN_TEST = 'import { expect, it } from "vitest";\n\nit("adds", () => { expect(1 + 1).toBe(2); });\n';
 const MARKED_TEST = `${MARKER_LINE}\n${PLAIN_TEST}`;
-/** unit 一个都不读；integration 两个写了标记、一个没写；e2e 一个写了标记，另一个文件读不了。 */
 const FILE_URL_READER_TEST = [
   'import { readFileSync } from "node:fs";',
   'import { dirname, resolve } from "node:path";',
@@ -131,7 +111,6 @@ const DEMO_MARKED = [
 ];
 
 let demoRoot = "";
-/** 还没有 node_modules 时，单独加载 real-docs-paths.ts 判两个路径的结果。 */
 let withoutDeps: DetachedNodeResult = { code: null, stdout: "", stderr: "" };
 
 async function git(cwd: string, ...args: readonly string[]): Promise<void> {

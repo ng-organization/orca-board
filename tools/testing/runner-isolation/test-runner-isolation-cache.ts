@@ -111,13 +111,6 @@ function resolveDefaultPnpmStoreDir(
   return join(resolveDefaultPnpmHomeDir(env, homeDir, useSystemHome), "store");
 }
 
-/**
- * Pins only the external tool caches required by existing tests before HOME and
- * XDG directories are redirected to per-file temporary directories:
- * - PLAYWRIGHT_BROWSERS_PATH: board e2e tests launch the preinstalled headless Chromium shell.
- * - PNPM_HOME / pnpm_config_cache_dir / pnpm_config_store_dir: offline pnpm install e2e test
- *   needs the existing pnpm package-manager-store, metadata cache, and content-addressable store.
- */
 export function pinTestRunnerCaches(
   targetEnv: Record<string, string | undefined> = process.env,
   options?: { readonly useSystemHome?: boolean },

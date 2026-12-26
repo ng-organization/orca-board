@@ -1,8 +1,3 @@
-// #280 验收预写：第 1 条静态那一半里「启动文件写到的路径」。#216 第 7 条测试帮手 staticViolations 收回
-// 数据目录下 shims/ 的只读例外：经 PATH 找到的 git、gh 启动文件（文本脚本）里写着 <HOME>/.local/share/orca-board/shims/...
-// 要报违规；配置目录里的私人词 gitleaks-private.toml、release-keys/，和兄弟目录 orca-board-shims/ 照旧不报。
-// <HOME> 是帮手自己用的系统账号家目录，这里运行时算（userInfo().homedir），只当字符串写进临时目录里造的
-// 启动文件，不去读那些路径。PATH 只给这个临时目录，帮手只会找到这里造的 git、gh。
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -28,7 +23,6 @@ afterEach(() => {
   }
 });
 
-/** 临时目录里按 launchers 造 git、gh 文本脚本（只写给出的那几个），返回只含这个目录的 PATH。 */
 function pathWithLaunchers(launchers: Partial<Record<Tool, readonly string[]>>): string {
   const dir = mkdtempSync(join(tmpdir(), DIR_PREFIX));
   createdDirs.push(dir);
@@ -40,7 +34,6 @@ function pathWithLaunchers(launchers: Partial<Record<Tool, readonly string[]>>):
   return dir;
 }
 
-/** 照安装程序启动文件的样子：私人词、release-keys/ 写死在配置目录，入口脚本在 shimsRoot 下的版本快照里。 */
 function launcherLines(tool: Tool, shimsRoot: string): readonly string[] {
   return [
     `ORCA_BOARD_PRIVATE_GITLEAKS='${CONFIG_ROOT}/gitleaks-private.toml' \\`,

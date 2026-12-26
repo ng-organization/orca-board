@@ -1,9 +1,3 @@
-// #216 验收测试（unit 项目）：测试运行器统一隔离。
-// 1：本文件读到的 HOME 和四个 XDG 目录都在本文件自己的临时目录、不在系统账号家目录下；外面带进来的 ORCA_* 已清掉；标记已设。
-// 4：本进程里对 127.0.0.1、::1、localhost 的 47821 做 listen、net.connect、http.request、fetch 都抛错，报错写明改用端口 0；别的端口不受影响。
-// 6：三个 project 都挂着运行器的两步（根上的 globalSetup、每个 project 的 setupFiles，都在 tools/testing/ 下）。
-// 安全（在还没有运行器的代码上也碰不到交办人那份）：碰 47821 之前，先用 listen 127.0.0.1:47821 当探针确认本进程的拦截已生效
-// （没做好时最多报「端口被占」；万一真听上了立刻关掉），没生效就直接失败、不往下走。本文件不起子进程。
 import { existsSync, realpathSync } from "node:fs";
 import { createServer as createHttpServer, request as httpRequest, type Server as HttpServer } from "node:http";
 import { connect, createServer } from "node:net";
@@ -19,10 +13,8 @@ const MARKER = "ORCA_ISOLATED_RUN";
 const DIR_KEYS = ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] as const;
 const OUTSIDE_KEYS = ["ORCA_HOME", "ORCA_DATA_DIR", "ORCA_STATE_DIR", "ORCA_LOG_DIR", "ORCA_PORT", "ORCA_URL"] as const;
 const SHARED_ROOTS = new Set(["/", "/tmp", "/var/tmp", "/private/tmp"]);
-/** 「改用端口 0」：port 0、--port 0、ORCA_PORT=0、端口 0、listen(0)。 */
 const PORT_ZERO_HINT = /(?:\bport\b|ORCA_PORT|端口)[\s=:"'`]*0\b|listen\(\s*0\s*\)/iu;
 
-// ---- 第 1 条：本进程看到的环境 ----
 
 interface SeenDir {
   readonly value: string;
@@ -35,7 +27,6 @@ interface SeenEnv {
   readonly marker: string | null;
 }
 
-/** 解开符号链接后的绝对路径；路径还不存在时解开最近的已存在上级。 */
 function realOf(path: string): string {
   let current = resolve(path);
   const tail: string[] = [];
@@ -101,7 +92,6 @@ it("#216 1 unit 项目：HOME 和四个 XDG 目录在本文件自己的临时目
   expect(isolationProblems(seenInThisProcess())).toEqual([]);
 });
 
-// ---- 第 4 条：本进程拦 47821 ----
 
 type Outcome = { readonly kind: "went-through" } | { readonly kind: "refused"; readonly text: string };
 type Attempt = "listen" | "net.connect" | "http.request" | "fetch";
@@ -175,7 +165,6 @@ const ATTEMPTS: Readonly<Record<Attempt, (port: number, host: string) => Promise
   fetch: fetchOutcome,
 };
 
-/** 安全探针：listen 127.0.0.1:47821。拦截生效时报拦截的错（写明端口 0）；否则最多「端口被占」，万一听上了已立刻关掉。 */
 async function requirePortBlock(): Promise<void> {
   const probe = await listenOutcome(OWNER_PORT, "127.0.0.1");
   if (probe.kind !== "refused" || !PORT_ZERO_HINT.test(probe.text) || probe.text.includes("EADDRINUSE")) {
@@ -228,7 +217,6 @@ describe("#216 4 本进程拦 47821：抛错、写明改用端口 0", () => {
   });
 });
 
-// ---- 第 6 条：三个 project 都挂着这两步 ----
 
 it("#216 6 vitest 配置：正好 unit、integration、e2e 三个 project，根上有 globalSetup，三个 project 都挂着同一套 setupFiles（都在 tools/testing/ 下）", async () => {
   const vitest = await createVitest({ config: join(REPO, "vitest.config.ts"), root: REPO, watch: false, run: true }, {}, {});

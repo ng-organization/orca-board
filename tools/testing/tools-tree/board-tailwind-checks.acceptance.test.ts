@@ -1,9 +1,3 @@
-// #635 / #657 验收（纯单元测试，不起子进程、不加载 ESLint）：
-// 1. 样式检查（tools/quality/check-style-tokens.ts 导出的 checkStyleTokens）：
-//    拦截类名方括号值（含变体、负号、颜色名、[属性:值]）、CSS @apply 中的方括号值、非允许档位间距倍数；
-//    放行合法 Tailwind 类与看板允许的全部间距倍数（0、px、0.5、1、1.5、2、3、4、6、8）。
-// 2. 全看板覆盖：eslint.config.ts 直接对 apps/board/src/**/*.{ts,tsx} 开启 no-unknown-classes，旧分块清单已移除。
-// 3. shared/ 入口登记：apps/board/src/shared 允许入口含 tokens.css，存在子目录时不报 tokens.css 违规。
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";

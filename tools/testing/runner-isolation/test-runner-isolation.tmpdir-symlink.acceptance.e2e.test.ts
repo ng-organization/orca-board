@@ -1,17 +1,3 @@
-// #495 验收预写（功能工单 #493 的小单）：临时目录经过符号链接时，边界检查和几处测试误报。
-// 第 2 条：TMPDIR 指到符号链接目录时，单子表里的测试文件全绿（改之前会红）。
-//   做法：一个文件起一次子 vitest（直接 node vitest.mjs run，用仓库自己的 vitest 配置，不经 pnpm），
-//   TMPDIR 指到本测试 mkdtemp 建的目录里的一个符号链接（链到同一目录里的真目录），只看 JSON 报告里这个文件的结果：
-//   文件在报告里、至少跑了一条、每条都是 passed（失败、跳过、待写的都不算绿），子进程退出码 0。
-//   表里的 tools/testing/apps-tree/apps-layout.acceptance.e2e.test.ts 不在这里跑：它单独跑就要 10 秒上下（七次整仓副本加整仓检查），
-//   放进一次子 vitest 会在 CI 忙时顶到 e2e 每条 20 秒的上限；改之前它在 Linux 的符号链接 TMPDIR 下本来就绿。判的时候手工跑它。
-//   平常的 Linux 跑法（不改 TMPDIR）照旧绿，由整套测试本身管，这里不重跑。
-//   表里的 layout.opening 不含「真仓库整仓 check:layout + check:deps」那一条（删掉的重复项）：它查真仓库、跟符号链接 TMPDIR 无关，
-//   单独就要好几秒，别放回去；整仓零报错现在由 CI 的 static 任务盯着。
-// 其余几条不在本文件：第 1 条（Mac 上全绿）在 Mac 上跑表里的文件；第 3 条（改回去会红）判的时候把修好的地方改回去看；
-// 第 4 条（不放宽、条数不减、不硬替换前缀）判的时候看差异；第 5 条看 pnpm run check 和 CI。
-// 安全：子 vitest 的环境照搬本进程（测试运行器已隔离过的 HOME、XDG 目录），只去掉 VITEST* 变量、只换 TMPDIR；
-// 子进程超时直接杀掉；删目录只删 mkdtemp 返回、前缀核对过的路径。
 import { spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
@@ -27,7 +13,6 @@ const VITEST_CLI = join(REPO, "node_modules", "vitest", "vitest.mjs");
 const WORK_PREFIX = join(tmpdir(), "orca-495-tmpdir-link-");
 const CHILD_TIMEOUT_MS = 18_000;
 
-/** 单子表里的文件，去掉 apps-layout（见文件头）。 */
 const TABLE_FILES = [
   "tools/layout/layout.allowed-names.acceptance.e2e.test.ts",
   "tools/quality/deps/deps.integration.test.ts",
@@ -65,7 +50,6 @@ interface LinkedTmp {
   readonly report: string;
 }
 
-/** work/real 是真目录，work/link 是指向它的符号链接；报告写在 work/ 下、不经过链接。 */
 async function makeLinkedTmp(): Promise<LinkedTmp> {
   const work = await mkdtemp(WORK_PREFIX);
   workDirs.push(work);

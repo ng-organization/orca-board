@@ -1,6 +1,3 @@
-// #215 验收测试（单元，不起子进程）：host-runtime 的帮手拼出的真机验证环境里标记是它自己设的（1）；
-// verify:real 登记在 NON_WRAPPED_SCRIPTS 里、不包 CI 变量的包装器（4）；AGENTS.md 里有那一句（6）。
-// 跑起来时环境里没有 CI、GITHUB_ACTIONS 的那一条在 real-verify.acceptance.e2e.test.ts。
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
@@ -13,7 +10,6 @@ import { CI_ENV_WRAPPER_PREFIX, findCiEnvConfigViolations } from "../../ci-guard
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const ENTRY_FILE = "tools/testing/real-verify/real-verify.ts";
 
-/** Assumed export of @orca-board/host-runtime (named in the commit message): (directory, outside env) => env for the run. */
 const HELPER_NAME = "buildRealVerifyEnv";
 type EnvRecord = Readonly<Record<string, string | undefined>>;
 type BuildRealVerifyEnv = (orcaHome: string, env: EnvRecord) => EnvRecord;
@@ -22,7 +18,6 @@ function isHelper(value: unknown): value is BuildRealVerifyEnv {
   return typeof value === "function";
 }
 
-/** Calls the helper with this process's own marker removed, so a marker in the result can only come from the helper. */
 function callWithoutOwnMarker(helper: BuildRealVerifyEnv, orcaHome: string, env: EnvRecord): EnvRecord {
   const marker = hostRuntime.ORCA_ISOLATED_RUN_ENV;
   const saved = process.env[marker];

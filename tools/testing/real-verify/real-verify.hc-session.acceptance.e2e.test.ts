@@ -1,9 +1,3 @@
-// #223（子工单 223-1）验收测试（真进程）：verify:real 给每个 --instance 一个自己的 herdr-core 会话，--clean 停掉并清掉。
-// 入口当黑盒：起 `pnpm run verify:real -- …`，看退出码和输出、装下的服务环境文件、替身 hc 记下的调用、假 systemctl 和替身 hc 的先后、目录里有什么。
-// 沙箱：#215 那套（临时 HOME 和全部 XDG 目录、DBUS 指到不存在的地址、假 systemctl/launchctl/loginctl、安全带），另加：
-// 替身 hc（照真 herdr-core 在 $XDG_STATE_HOME/herdr-core/$HC_SESSION/ 建会话目录、往里写东西，记下每次调用的参数和环境）；
-// PATH 里去掉放着真 hc 的目录；第二条安全带拦下对本机真 herdr-core 状态目录、运行目录的读写；每个 node 进程记下自己拿到的 HC_* 变量。
-// 真的 herdr-core 一个都不起。会话名只断言计划写了的性质（非空、不是 default、只含小写字母数字短横线、同实例相同、不同实例不同、跟 session= 一样）。
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import {
@@ -41,7 +35,6 @@ const IS_DARWIN = process.platform === "darwin";
 const SERVICE_FILE_RE = IS_DARWIN ? /^io\.orca-board\.s-[0-9a-f]{8}\.plist$/u : /^orca-board-[0-9a-f]{8}\.service$/u;
 const HC_WAIT = { timeout: 5_000, interval: 50 };
 
-/** Each case owns and cleans up its own sandbox. */
 async function inHcSandbox(outer: OuterEnv | ((root: string) => OuterEnv), fn: (h: HcSandbox) => Promise<void>): Promise<void> {
   const h = await createHcSandbox(outer);
   try {
@@ -61,13 +54,10 @@ function isServerCall(call: HcCall, sub: string): boolean {
 
 interface ServeObservation {
   readonly output: string;
-  /** hc calls made while `serve` ran (at least one `connect`). */
   readonly calls: readonly HcCall[];
-  /** Node processes the entry started (null when the entry never loaded). */
   readonly processes: readonly ProcessProbe[] | null;
 }
 
-/** `verify:real -- <flags> serve` with the real backend, until the backend has called `hc connect`; then stopped. */
 async function serveUntilHcConnects(h: HcSandbox, flags: readonly string[]): Promise<ServeObservation> {
   const callMark = (await hcCalls(h)).length;
   const mark = await probeMark(h);
@@ -86,9 +76,7 @@ async function serveUntilHcConnects(h: HcSandbox, flags: readonly string[]): Pro
 
 interface CleanObservation {
   readonly run: RunResult;
-  /** hc calls made during `--clean`. */
   readonly calls: readonly HcCall[];
-  /** systemctl / hc lines logged during `--clean`, in order. */
   readonly order: readonly string[];
   readonly processes: readonly ProcessProbe[] | null;
 }
@@ -106,7 +94,6 @@ async function cleanInstance(h: HcSandbox, instance: string, extraEnv: Readonly<
   };
 }
 
-/** `service install` for the instance; returns the run, the one printed session and HC_SESSION in the unit/plist environment. */
 async function installInstance(h: HcSandbox, instance: string): Promise<{ readonly run: RunResult; readonly printed: readonly string[]; readonly unitSession: string | null }> {
   const run = await runEntry(h.sb, ["--instance", instance, ...INSTALL]);
   const serviceFile = (await listDir(h.sb.serviceDir)).find((name) => SERVICE_FILE_RE.test(name));
@@ -213,7 +200,6 @@ it("#223 3 5 6 外面不设 HC_SESSION、带着指向 default socket 的 HC_SOCK
   });
 });
 
-/** #223 5: one `hc server stop` for this instance's session, after the service's disable/bootout; no probing/starting call, none for another session. */
 function expectCleanStoppedOwnSession(clean: CleanObservation, session: string): void {
   const disableAt = clean.order.findIndex((line) =>
     IS_DARWIN ? /^launchctl bootout \S+\/io\.orca-board\.s-[0-9a-f]{8}\b/u.test(line) : /^systemctl .*\bdisable\b/u.test(line),
@@ -232,7 +218,6 @@ function expectCleanStoppedOwnSession(clean: CleanObservation, session: string):
   });
 }
 
-/** #223 3: neither the processes the entry starts (orca and below) nor any hc call got HC_SOCKET or HC_TERMINAL_SOCKET. */
 function expectNoRedirectingSocket(calls: readonly HcCall[], runs: ReadonlyArray<readonly ProcessProbe[] | null>): void {
   const leaked = (env: { readonly HC_SOCKET: string | null; readonly HC_TERMINAL_SOCKET: string | null }): boolean =>
     env.HC_SOCKET !== null || env.HC_TERMINAL_SOCKET !== null;

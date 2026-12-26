@@ -1,5 +1,3 @@
-// #188 验收预写：第 4 条。host-runtime 不起进程、不联网、不连数据库靠 check:deps 的 host-runtime 能力规则；
-// 这里核对它确实在规则管辖内且不在任何一条的白名单里，并且包只露一个入口。
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";

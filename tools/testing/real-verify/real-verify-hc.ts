@@ -14,8 +14,6 @@ import {
 } from "@orca-board/host-runtime";
 import type { RealVerifyPlan } from "./real-verify-plan.ts";
 
-// Bounded wait for `hc server stop` during --clean: enough for a busy herdr-core
-// instance to shut down cleanly while still failing clearly before caller timeouts.
 export const HC_STOP_TIMEOUT_MS = 10_000;
 
 export type HcStopResult =
@@ -186,7 +184,6 @@ export function resolveHcStopClose(
   };
 }
 
-/** `process.cwd()` throws ENOENT (uv_cwd) once the working directory is deleted; fall back to "/". */
 function safeSpawnCwd(): string {
   try {
     const currentCwd = process.cwd();

@@ -1,8 +1,3 @@
-// #633 验收预写（C1：看板只留一份构建配置，ADR 0025 约束 5；#670 拆出整仓 cruise 至 e2e 档）。
-// 1. 对 apps/board 调用 Vite resolveConfig（build/production 与 serve/development，不传行内 plugins）：
-//    configFile 指向 apps/board/vite.config.ts，且 @vitejs/plugin-react 注册的插件恰好只有一份。
-// 2. .dependency-cruiser.mjs 规则：@vitejs/plugin-react 与 @tailwindcss/vite 只准 apps/board/vite.config.ts 引用；
-//    其它位置（后台源码、后台测试、tools/ 脚本、看板源码）引用必须报 error 违规，apps/board/vite.config.ts 引用不报错。
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveConfig } from "vite";

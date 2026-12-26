@@ -1,15 +1,3 @@
-// #657 验收预写（e2e：复制仓库、跑 package.json `check` 的真实组成命令）。
-// 标准 3：apps/board/src/ 下的 .css 只准白名单 5 份（styles.css、shared/tokens.css、agents/shell/shell-drawer.css、
-// shared/markdown/safe-markdown.css、terminals/screen/terminal-screen.css），新加一份必须被 `pnpm run check` 拦下。
-// 测试假定的约定，只认外面看得到的行为：
-// 1. 防回潮检查是 package.json `check` 串起来的 `check:style-tokens`，以仓库根为当前目录、不带参数运行，
-//    查的是当前目录下的文件。#1486 把 `check` 里除 test 以外的每一项单独跑过：下面三个位置都拦的只有它；
-//    apps/board/src/ 根下那份，check:layout 也会拦。以后换成别的检查来拦，这里的名字跟着改。
-// 2. 测试把当前工作目录（已跟踪与未忽略的文件，含未提交的改动）复制到临时目录，git 全部暂存，
-//    node_modules 软链回仓库；在副本里新加一份 .css 并暂存后运行这一项：必须失败，并在输出里点出
-//    违规文件（仓库相对路径，或相对 apps/board/src/ 的路径）；删掉这份 .css、只剩白名单 5 份后，同一项通过。
-// 3. 只跑这一项，一次一个，不把 `check` 里别的检查一起开跑：那会拖慢同一台机器上的浏览器测试（#1486）。
-//    要复制整个仓库、起真命令，所以放在 e2e 层。
 // @reads-real-docs: 把当前工作目录整个复制到临时目录，复制时会读到文档
 import { spawn } from "node:child_process";
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
@@ -52,7 +40,6 @@ function killProcessGroup(pid: number | undefined): void {
   try {
     process.kill(-pid, "SIGKILL");
   } catch (error: unknown) {
-    // macOS 上进程组刚退出或处于回收态时 kill(-pid) 可能报 EPERM 而非 ESRCH，与仓库其它 process-tree 清理保持一致
     const code = error instanceof Error && "code" in error ? error.code : undefined;
     if (code !== "ESRCH" && code !== "EPERM") throw error;
   }

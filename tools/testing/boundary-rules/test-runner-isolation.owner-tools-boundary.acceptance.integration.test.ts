@@ -1,7 +1,3 @@
-// #279 验收预写：第 6 条，#216 第 7 条测试帮手 staticViolations 按目录边界判断。
-// <HOME> 是帮手自己用的系统账号家目录，这里运行时算（userInfo().homedir），只当字符串写进临时目录里造的
-// git 启动文件（文本脚本），不去读那些路径。PATH 只给这个临时目录，帮手只会找到这个假的 git。
-// 替身挪到兄弟目录 orca-board-shims/ 后不该再算成碰了 orca 的数据目录；真在那几个目录里的照样报。
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -17,7 +13,6 @@ afterEach(() => {
   }
 });
 
-/** 临时目录里造一个写着 lines 的 git 文本脚本，返回只含这个目录的 PATH。 */
 function pathWithGitLauncher(lines: readonly string[]): string {
   const dir = mkdtempSync(join(tmpdir(), "orca-279-boundary-"));
   createdDirs.push(dir);

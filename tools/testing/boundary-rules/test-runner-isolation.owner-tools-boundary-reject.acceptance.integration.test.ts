@@ -1,8 +1,3 @@
-// #279 验收打回：第 6 条 / 「做什么」第 4 条，#216 第 7 条测试帮手 staticViolations 改成按目录边界判断后不能改松。
-// 改前（53de94e）的帮手按前缀认，下面这些 shell 默认值写法 `${VAR:-<路径>}` 都会报；改后右花括号 `}` 不算边界，
-// 裸的数据、状态、配置目录写在 `${...}` 里就漏掉了。`}` 在 shell 里结束参数展开，是目录边界，照样得报。
-// <HOME> 是帮手自己用的系统账号家目录，这里运行时算（userInfo().homedir），只当字符串写进临时目录里造的
-// git 启动文件（文本脚本），不去读那些路径。PATH 只给这个临时目录，帮手只会找到这个假的 git。
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -18,7 +13,6 @@ afterEach(() => {
   }
 });
 
-/** 临时目录里造一个写着 lines 的 git 文本脚本，返回只含这个目录的 PATH。 */
 function pathWithGitLauncher(lines: readonly string[]): string {
   const dir = mkdtempSync(join(tmpdir(), "orca-279-boundary-reject-"));
   createdDirs.push(dir);

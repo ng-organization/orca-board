@@ -32,7 +32,6 @@ function readDefaultShutdownGraceMs(): number {
   return parsed;
 }
 
-/** Exceeds host-runtime's `shutdown_grace_ms` (packages/host-runtime/src/config/defaults.toml) so normal shutdown is not prematurely SIGKILLed. */
 export const TERMINATE_GRACE_MS = readDefaultShutdownGraceMs() + SHUTDOWN_GRACE_BUFFER_MS;
 
 const InstanceRecordSchema = z.object({
@@ -245,7 +244,6 @@ const resolveProcessInspector = (
   return deps?.checkPidAlive !== undefined ? () => "match" : inspectVerifyProcess;
 };
 
-/** Like the inspector above: a caller that fakes the processes is in a made-up world, so no real port is dialled. */
 const resolvePortProbe = (deps?: Pick<InstanceDeps, "checkPidAlive" | "isPortListening">): ((port: number) => Promise<boolean>) =>
   deps?.isPortListening ?? (deps?.checkPidAlive !== undefined ? () => Promise.resolve(false) : isPortListening);
 
@@ -431,7 +429,6 @@ export type OwnRecordStatus =
   | { readonly kind: "missing" }
   | { readonly kind: "unknown"; readonly detail: string };
 
-/** The record in `instanceDir`, only when it can be read and names this instance; nothing else may be acted on. */
 export async function readOwnInstanceRecord(instanceDir: string): Promise<OwnRecordStatus> {
   const status = await readInstanceRecordStatus(instanceDir);
   if (status.kind === "missing") return status;
@@ -449,11 +446,6 @@ export type InstancePresence =
 
 type PresenceDeps = Pick<InstanceDeps, "nowMs" | "waitMs" | "checkPidAlive" | "checkProcessMatches" | "inspectProcess" | "isPortListening">;
 
-/**
- * The one answer to "is this instance still there?", asked before its record or directory is overwritten or removed.
- * Only "gone" allows that: any recorded process that is ours, or its port still listening, is "present";
- * anything that cannot be read or does not add up is "unknown" and is to be treated as present.
- */
 export async function judgeInstancePresence(instanceDir: string, deps?: PresenceDeps): Promise<InstancePresence> {
   const own = await readOwnInstanceRecord(instanceDir);
   if (own.kind === "missing") return { state: "gone" };
@@ -463,7 +455,6 @@ export async function judgeInstancePresence(instanceDir: string, deps?: Presence
     checkPidAlive: deps?.checkPidAlive ?? isProcessAlive,
     inspectProcess: resolveProcessInspector(deps),
   });
-  // A record written before ports were recorded can only have meant the instance's default port; null means "no fixed port".
   const port = record.port === undefined ? deriveIsolatedPort(instanceDir) : record.port;
   const portOpen = port !== null && (await resolvePortProbe(deps)(port));
   if (processes.alive.length === 0 && processes.failures.length === 0 && !portOpen) return { state: "gone" };
@@ -475,7 +466,6 @@ export async function judgeInstancePresence(instanceDir: string, deps?: Presence
   return { state: processes.alive.length > 0 || portOpen ? "present" : "unknown", detail: found.join("; ") };
 }
 
-/** Asks again until the instance is gone or `timeoutMs` passed, for processes that were just stopped to release their port. */
 export async function waitForInstanceGone(instanceDir: string, timeoutMs: number, deps?: PresenceDeps): Promise<InstancePresence> {
   const nowMs = deps?.nowMs ?? Date.now;
   const deadline = nowMs() + timeoutMs;
@@ -520,7 +510,6 @@ interface SweepSingleContext {
   readonly discoverServerPid: (record: InstanceRecord) => InstanceRecord;
 }
 
-/** Non-null when the sweep must not stop anything: the entry that wrote the record still runs it, or may. */
 function heldByItsEntry(name: string, record: InstanceRecord, ctx: SweepSingleContext): "skipped" | "failed" | null {
   if (!ctx.checkPidAlive(record.pid)) return null;
   const entryIdentity = ctx.inspectProcess(record.pid, "entry", { startTime: record.pidStartTime ?? null, instanceName: record.instanceName });

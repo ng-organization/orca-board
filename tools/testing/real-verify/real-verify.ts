@@ -98,7 +98,6 @@ function buildInstanceRecord(plan: RealVerifyPlan, startedAt: string, pids: Trac
     xdgRuntimeDir: plan.verifyEnv[XDG_RUNTIME_DIR_ENV] ?? null,
     startedAt,
     updatedAt: new Date().toISOString(),
-    // `--port 0` lets the system pick: there is no fixed port to record.
     port: plan.port > 0 ? plan.port : null,
     pidStartTime: pids.pidStartTime,
     cliStartTime: pids.cliStartTime,
@@ -163,7 +162,6 @@ function writeIgnoredHcSessionNotice(plan: RealVerifyPlan): void {
   }
 }
 
-/** Stops the recorded processes whose identity checks out; false when the directory must be kept. */
 async function stopInstanceForegroundProcesses(plan: RealVerifyPlan): Promise<boolean> {
   const own = await readOwnInstanceRecord(plan.instanceDir);
   if (own.kind === "missing") return true;
@@ -255,7 +253,6 @@ function startServerPidDiscovery(cliPid: number, onFound: (serverPid: number) =>
   };
 }
 
-/** False (and nothing kept) when the instance, processes or port, is still there; says what is left. */
 async function finishTrackedServe(plan: RealVerifyPlan): Promise<boolean> {
   const stopResult = await stopHerdrCoreSession(plan);
   if (stopResult.kind === "failed") {
@@ -274,7 +271,6 @@ async function finishTrackedServe(plan: RealVerifyPlan): Promise<boolean> {
   return true;
 }
 
-/** Sweeps what earlier runs left behind and builds its board. */
 async function prepareRun(plan: RealVerifyPlan): Promise<void> {
   await sweepStaleInstances(plan.verifyRoot, { excludeInstanceName: plan.instanceName, env: plan.verifyEnv });
   if (plan.buildsBoard) await buildBoardIntoInstance(plan);
@@ -304,7 +300,6 @@ async function runTrackedServe(plan: RealVerifyPlan): Promise<number> {
   let exitCode: number;
   let gone: boolean;
   try {
-    // Only after the record is written: sweeping and building take a while, and --clean must see this entry meanwhile.
     await prepareRun(plan);
     exitCode = await spawnOrcaCli(plan.orcaArgs, plan.verifyEnv, (cliPid) => {
       const cliStartTime = readProcessStartTime(cliPid);

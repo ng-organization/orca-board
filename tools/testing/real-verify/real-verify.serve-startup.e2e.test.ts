@@ -1,5 +1,3 @@
-// #1776 打回的验收测试（真进程）：前台 serve 刚起来的那一段——还在构建、端口由系统挑、同名的已经在跑。
-// 安全：沙箱同 real-verify.acceptance.e2e.test.ts；每个入口自成进程组，收尾只强停本测试自己起的组。
 import { spawn } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { connect, createServer } from "node:net";
@@ -21,7 +19,6 @@ async function sandbox(): Promise<Sandbox> {
   return sb;
 }
 
-/** 沙箱里的后端换成替身：听 ORCA_PORT，照真后端的样子报出端口。 */
 async function withStandInServer(sb: Sandbox): Promise<Sandbox> {
   const script = join(sb.root, "stand-in-server.mjs");
   await writeFile(script, `import { createServer } from "node:http";
@@ -32,7 +29,6 @@ setTimeout(() => process.exit(0), 60_000);
   return { ...sb, env: { ...sb.env, ORCA_SERVER_ENTRY: script } };
 }
 
-/** 起前台 serve，等后端听上端口。 */
 async function serve(sb: Sandbox, name: string, args: readonly string[] = []): Promise<{ readonly port: number; readonly output: () => string }> {
   const started = await startEntry(sb, ["--instance", name, "serve", ...args]);
   cleanups.push(started.stop);
@@ -63,7 +59,6 @@ it("#1776 1、3 第一次起 serve、看板还在构建时执行 --clean：收�
   };
   cleanups.push(async () => { signalGroup("SIGKILL"); await closed; });
   await vi.waitFor(() => { expect(log).toContain("building board"); }, { timeout: 10_000, interval: 5 });
-  // 把入口停在构建中间，空档就固定下来，不靠构建快慢。
   signalGroup("SIGSTOP");
   expect(log).not.toContain("listening on");
   const run = await runEntry(sb, ["--instance", "early", "--clean"]);

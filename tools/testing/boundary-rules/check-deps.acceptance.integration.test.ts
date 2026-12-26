@@ -1,5 +1,3 @@
-// #193 验收预写：第 5 条。照 tools/quality/deps/deps.integration.test.ts 的做法，在临时目录造违规文件跑依赖检查。
-// 不认规则叫什么名字，只看：违规文件被报出来、被违反的那条规则的报错写明该挪到哪个包、报错真的打印出来。
 import { join } from "node:path";
 import extractDepcruiseOptions from "dependency-cruiser/config-utl/extract-depcruise-options";
 import { beforeAll, expect, it } from "vitest";
@@ -31,7 +29,6 @@ const CONTRACT_NODE_IMPORTS = {
   dynamic: 'export async function loadFs(): Promise<unknown> {\n  return await import("node:fs");\n}\n',
 } as const;
 
-// 被拦下的样子：检查失败、违规文件指向的目标、规则报错里写的改法、报错有没有打印出来。
 async function contractNodeImportReport(source: string) {
   const file = "packages/contract/src/uses-node.ts";
   const outcome = await cruiseTempWorkspace({ [file]: source });
@@ -82,7 +79,6 @@ async function hostRuntimeImportReport(file: string) {
   const outcome = await cruiseTempWorkspace({
     [file]: 'import * as hostRuntime from "@orca-board/host-runtime";\nexport const leaked = hostRuntime;\n',
   });
-  // 规则报错要写明该放到哪个包；err-long 会把长报错折成几行，比对时去掉空白。
   const guidance = commentsOf(outcome, file).filter((comment) => comment.includes("host-runtime") && /packages\/[a-z-]+/u.test(comment));
   const printed = withoutWhitespace(outcome.errLongOutput);
   return {

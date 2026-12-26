@@ -1,6 +1,3 @@
-// 判这次改动是不是纯文档（#1654）：全是真实文档就往 $GITHUB_OUTPUT 写 scope=docs，别的情况一律写 scope=full，跑全套。用法：
-//   node tools/testing/runner-isolation/decide-test-scope.ts --base <提交> --head <提交>
-// ci.yml 的测试任务在装依赖之前跑它，所以只用 Node 自带模块和相对引用。算不出来时把原因打到 stderr，按跑全套算。
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -8,7 +5,6 @@ import { isRealDocPath } from "./real-docs-paths.ts";
 
 type TestScope = "docs" | "full";
 
-/** git 的文件模式：普通文件，和「这一边没有这个文件」（新增、删除）。软链接、可执行文件、子模块都不在内。 */
 const DOC_MODES: ReadonlySet<string> = new Set(["100644", "000000"]);
 const RAW_ENTRY = /^:(\d{6}) (\d{6}) \S+ \S+ [A-Z]$/u;
 
@@ -16,7 +12,6 @@ function git(args: readonly string[]): string {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
 }
 
-/** 改动里不是真实文档的路径。--no-renames 把改名拆成一删一加，新旧两个路径都判；-z 让中文名不被转义。 */
 function nonDocPaths(base: string, head: string): { readonly changed: number; readonly nonDocs: readonly string[] } {
   const fields = git(["diff", "--raw", "-z", "--no-renames", "--no-abbrev", base, head, "--"]).split("\0").slice(0, -1);
   if (fields.length % 2 !== 0) throw new Error("git diff --raw 的输出不成对");

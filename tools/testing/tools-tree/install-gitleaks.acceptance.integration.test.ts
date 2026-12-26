@@ -1,10 +1,3 @@
-// #494 验收预写：tools/install-gitleaks.sh 支持 Darwin-arm64，校验 sha256 不依赖 sha256sum。
-// 对应验收标准：第 2 条（校验和对不上时不装）、第 3 条（不认识的平台照旧报「不支持的平台」）、
-// 第 4 条（Linux x86_64 / aarch64 行为和校验和不变）、第 5 条（2、3 和「按平台选校验工具」在 Linux 上不连网就能跑）。
-// 第 1 条要在 Mac 上亲手跑，第 6 条看 pnpm run check 和 CI，都不在这里。
-// 脚本照文档用法跑（tools/install-gitleaks.sh <空目录>），平台、下载、校验工具都在沙箱 PATH 里模拟，
-// 做法见 install-gitleaks.acceptance.integration-helper.ts。「校验工具」指 PATH 上的 sha256sum / shasum（小单「按平台选校验工具」）。
-// 官方校验和取自 gitleaks v8.30.1 发布页 gitleaks_8.30.1_checksums.txt。
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -25,7 +18,6 @@ interface SupportedPlatform extends Platform {
   readonly officialSha256: string;
 }
 
-// 官方 gitleaks_8.30.1_checksums.txt 里对应的三行。
 const DARWIN_ARM64: SupportedPlatform = {
   label: "Darwin-arm64",
   kernel: "Darwin",
