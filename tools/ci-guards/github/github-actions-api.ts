@@ -37,6 +37,25 @@ const GitHubWorkflowRunsResponseSchema = z.object({
   workflow_runs: z.array(GitHubWorkflowRunSchema),
 });
 
+const GitHubWorkflowJobStepSchema = z.object({
+  name: z.string(),
+  status: z.string().nullable().optional(),
+  conclusion: z.string().nullable().optional(),
+});
+
+const GitHubWorkflowJobSchema = z.object({
+  id: z.number().int().positive(),
+  name: z.string(),
+  status: z.string().nullable(),
+  conclusion: z.string().nullable().optional(),
+  steps: z.array(GitHubWorkflowJobStepSchema).optional(),
+});
+
+const GitHubWorkflowJobsResponseSchema = z.object({
+  total_count: z.number().int().nonnegative().optional(),
+  jobs: z.array(GitHubWorkflowJobSchema),
+});
+
 const GitHubCommentSchema = z.object({
   body: z.string().nullable(),
   user: z.object({ login: z.string() }).nullable(),
@@ -63,6 +82,20 @@ export interface WorkflowRunSummary {
   readonly attempt: number;
   /** 最近一次跑起来的时间（重跑会更新）；GitHub 没给或读不懂时为 null。 */
   readonly startedAtMs: number | null;
+}
+
+interface WorkflowJobStepSummary {
+  readonly name: string;
+  readonly status: string;
+  readonly conclusion: string | null;
+}
+
+export interface WorkflowJobSummary {
+  readonly id: number;
+  readonly name: string;
+  readonly status: string;
+  readonly conclusion: string | null;
+  readonly steps: readonly WorkflowJobStepSummary[];
 }
 
 export type WorkflowRunAction = "cancel" | "force-cancel" | "rerun";
@@ -173,6 +206,31 @@ export async function getWorkflowRun(
     );
   }
   return toWorkflowRunSummary(parseJson(res.body, GitHubWorkflowRunSchema));
+}
+
+export async function listWorkflowRunJobs(
+  options: GitHubApiClientOptions,
+  runId: number,
+): Promise<readonly WorkflowJobSummary[]> {
+  const url = `${repoApiBase(options.repo)}/actions/runs/${String(runId)}/jobs?per_page=100`;
+  const res = await githubRequestText(options, url);
+  if (!res.ok) {
+    throw new Error(
+      `查询工作流 run ${String(runId)} 的任务失败：HTTP ${String(res.status)}${extractApiErrorSuffix(res.body)}`,
+    );
+  }
+  const parsed = parseJson(res.body, GitHubWorkflowJobsResponseSchema);
+  return parsed.jobs.map((job) => ({
+    id: job.id,
+    name: job.name,
+    status: job.status ?? "",
+    conclusion: job.conclusion ?? null,
+    steps: (job.steps ?? []).map((step) => ({
+      name: step.name,
+      status: step.status ?? "",
+      conclusion: step.conclusion ?? null,
+    })),
+  }));
 }
 
 async function postToRepo(

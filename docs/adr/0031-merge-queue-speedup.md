@@ -1,4 +1,4 @@
-# 合并队列提速：去掉空转任务、同 PR 去重、同时构建数随检查机升到 60 台改回 5
+# 合并队列提速：去掉空转任务、同 PR 去重、同时构建数随检查机升到 60 台放宽
 
 > 现行状态（照决定第 157 条）：GitHub 组织升到 Team 套餐，同时能用的检查机从 20 台变成 60 台。合并队列一次跑几组以仓库 Ruleset `main-merge-queue`（ID `29958705`）的实际设置为准，不在文档里抄死数；查看位置为 GitHub 仓库 Settings → Rules → Rulesets → `main-merge-queue`，或运行下文「正式上线与一键回退」里的 `gh api` 读取命令（`grouping_strategy=ALLGREEN`）。下文里「5 降为 2」是当时 20 台检查机时的做法，保留作历史；其余因检查机不够才立的限制哪些留着、哪些拆了，见「现行检查机限制核对（60 台）」。
 
@@ -51,7 +51,7 @@
 
 ### 1. `ci.yml`（本单代码改动）
 
-- `pr-guard` 加 job 级 `if: github.event_name == 'pull_request'`；`bug-regression` 加 job 级 `if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'`。#1410 起，`bug-regression` 和 `test-e2e` 的条件末尾都再加 `&& !github.event.pull_request.draft`，草稿下跳过；`pull_request` 的触发类型在原有四种之外多了 `ready_for_review`（见「草稿 PR 不跑浏览器测试」）。
+- `pr-guard` 加 job 级 `if: github.event_name == 'pull_request'`；`bug-regression` 加 job 级 `if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'`。#1410 起，`bug-regression` 和 `test-e2e` 的条件末尾都再加 `&& !github.event.pull_request.draft`，草稿下跳过；`pull_request` 的触发类型在原有三种之外多了 `ready_for_review`（#1606 去掉了 `edited`，见「草稿 PR 不跑浏览器测试」）。#1606 起改 PR 正文改由 `sync-pr-edit-ci.yml` 按需重跑 `ci.yml`；外部分支 PR 权限只读，重跑与留言都会失败，但 `merge-group-guard.yml` 会在 PR 关联 bug 单时核实头提交最新一遍 `ci.yml` 的 `bug-regression` 已 `success`（查不到、没跑完或被跳过一律拦住），确保不会带病合入。
 - `test-unit`、`test-integration`、`test-e2e` 保留 `needs: [pr-guard]`，加 job 级 `if: always() && !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')`（其中 `github.event_name != 'push'` 是 #1344 加的，`static` 也加了 `if: github.event_name != 'push'`）：PR 下仍必须等 `pr-guard` 成功（失败、取消、跳过都不放行）；`merge_group` 下 `pr-guard` 被跳过，测试任务与 `static` 同时从 +0 分钟启动；`push(main)` 下这三个任务和 `static` 都跳过，只跑 `warm-cache`（#1344 改，见「合进主干只留缓存」）。`always()` 只是为了让任务在上游被跳过时仍能运行，会连「运行已被取消」也放过，所以必须再加 `!cancelled()`：运行被人工或后续的僵尸清理取消后，不再起新的 10 个测试任务（6 个 `e2e` 分片加 `unit`、`integration` 各 2 片）。`check` 的 `if: always()` 不变，取消时它照跑并判红。
 - `check` 保持 `if: always()`、`needs` 直接列出其余全部任务，判定改成按事件严格 fail-closed：
 
@@ -185,7 +185,7 @@
 | 纯文档只跑读文档的那组测试（#1654） | **还在** | `.github/workflows/ci.yml` 中三类测试仍跑 `decide-test-scope.ts` / `doc-reading-tests.ts`，仅第 1 片运行；照决定第 157 条不变 |
 | `pull_request` 并发去重（#1107）与僵尸 `merge_group` 清理（#1104） | **还在** | `ci.yml` 顶层 `concurrency` 仍取消同 PR 旧运行，`merge-queue-cancel-stale.yml` 仍取消失效队列运行；这两样本来就是去掉浪费，不是临时凑合 |
 | `merge_group` / `push` 跳过 `pr-guard` 和 `bug-regression`（#1107） | **还在** | `ci.yml` 中两处仍带 job 级 `if`；这两项在非 PR 事件下本来就是空转 |
-| `test-unit` / `test-integration` 各拆 2 片（#1770）、`test-e2e` 6 片（#617） | **还在** | 单元、集成是单机快顶到 10 分钟时限才拆的，`e2e` 分片是为提速，都跟并发上限无关；每组 14 个任务（`ci.yml` 12 + `gitleaks` + `guard`），5 组全开约 70 个任务，超出 60 台的部分短暂排队 |
+| `test-unit` / `test-integration` 各拆 2 片（#1770）、`test-e2e` 6 片（#617） | **还在** | 单元、集成是单机快顶到 10 分钟时限才拆的，`e2e` 分片是为提速，都跟并发上限无关；每组 14 个任务（`ci.yml` 12 + `gitleaks` + `guard`），同时开几组以仓库 Ruleset `main-merge-queue` 实际设置为准，总任务数超出 60 台的部分短暂排队 |
 
 ## 考虑过的做法
 
@@ -205,7 +205,7 @@
 | 并发占用 | 每组 12 个任务（`ci.yml` 10 个 + `gitleaks` + `guard`），2 组共 24 个，略超 20 台上限，超出的短暂排队 | 1 组 12 个任务，留约 8 台给 PR 的 CI | 同现状（每组 14 个），5 组共 70 个，仍会级联作废 4 组 |
 | 回退 | 一条 `gh api` 调回 5，或降到 1 | 同 | `git revert` |
 
-上表是 #1107 定方案时的数。#1770 把单元、集成各拆成 2 片后，每组是 14 个任务（`ci.yml` 12 个 + `gitleaks` + `guard`），2 组共 28 个，超出 20 台上限的部分排队。
+上表是 #1107 定方案时的数。#1770 把单元、集成各拆成 2 片后，每组是 14 个任务（`ci.yml` 12 个 + `gitleaks` + `guard`）；当时 20 台检查机下按 2 组算共 28 个，超出上限的部分排队。升到 60 台后（决定第 157 条），同时开几组以仓库 Ruleset 实际设置为准，不再抄死数。
 
 选 A 的理由：1 组构建的吞吐不到 A 的 60%，而二十多个 PR 排队的现状更怕吞吐不够；A 的 2 组（共 24 个任务）基本占满并发池又不至于堆叠 5 组造成级联作废；若合入后观测到并发抖动偏高，可一条命令降到 1 兜底。方案 C 把单任务拉长到 10 分钟以上再叠排队，目标达不到，且合并任务会让失败定位变差。
 

@@ -38,6 +38,14 @@ export function describeUnreadableRuns(headSha: string, reason: string): RerunFa
   };
 }
 
+export function describeUnreadablePr(prNumber: number, reason: string): RerunFailureNotice {
+  const pr = String(prNumber);
+  return {
+    marker: `<!-- label-sync pr=${pr} unreadable -->`,
+    text: `没能读到 PR #${pr} 的当前内容（${reason}），没法判断要不要重跑 ci。请先运行 \`gh pr view ${pr} --json headRefOid\` 拿到提交号，再运行 \`gh run list --commit <提交号>\` 找到 ci 的编号并运行 \`gh run rerun <编号>\`。`,
+  };
+}
+
 export interface CommentReport {
   readonly notes: readonly string[];
   readonly errors: readonly string[];
