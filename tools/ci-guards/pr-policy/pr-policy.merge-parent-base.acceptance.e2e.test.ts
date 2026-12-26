@@ -114,6 +114,8 @@ interface ScenarioS {
 async function buildScenarioS(options: { readonly prAlsoTouchesProtected: boolean }): Promise<ScenarioS> {
   const repoDir = await makeTempDir("orca-353-scenario-s-");
   await git(repoDir, ["init", "-q", "-b", "main"]);
+  await git(repoDir, ["config", "maintenance.auto", "false"]);
+  await git(repoDir, ["config", "gc.auto", "0"]);
   const a = await commitFiles(repoDir, MAIN_A_FILES, "A: main with protected files");
 
   await git(repoDir, ["checkout", "-q", "-b", "pr"]);

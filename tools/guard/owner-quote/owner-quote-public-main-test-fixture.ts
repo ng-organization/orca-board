@@ -222,6 +222,11 @@ export async function createPublicMainWorkspace(base: Workspace, realGitPath: st
   const tool: GitTool = { realGitPath, env: { ...base.env, ...GIT_ISOLATION_ENV } };
   const ws: Workspace = { ...base, env: { ...tool.env, PATH: join(base.dir, "no-tools"), ORCA_BOARD_REAL_GIT: realGitPath } };
   const { localRepo: repoDir, remoteRepo: remoteDir } = await createGuardRepoPair({ dir: ws.dir, realGitPath, env: tool.env });
+  await git(tool, repoDir, ["config", "maintenance.auto", "false"]);
+  await git(tool, repoDir, ["config", "gc.auto", "0"]);
+  await git(tool, remoteDir, ["config", "maintenance.auto", "false"]);
+  await git(tool, remoteDir, ["config", "gc.auto", "0"]);
+  await git(tool, remoteDir, ["config", "receive.autogc", "false"]);
   await commitFiles(tool, repoDir, { [PUBLIC_FILE]: publicFileText() }, "公开笔记");
   await git(tool, repoDir, ["push", "-q", "origin", "main"]);
   await git(tool, repoDir, ["reset", "-q", "--hard", "HEAD~1"]);

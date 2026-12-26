@@ -92,13 +92,20 @@ export function createFreshnessTemplate(): FreshnessTemplate {
   const env = gitEnv(writeTransport(dir));
   const remote = join(dir, "remote.git");
   runGit(env, dir, ["init", "-q", "--bare", "--template=", "-b", "main", remote]);
+  runGit(env, remote, ["config", "maintenance.auto", "false"]);
+  runGit(env, remote, ["config", "gc.auto", "0"]);
+  runGit(env, remote, ["config", "receive.autogc", "false"]);
   runGit(env, remote, ["fast-import", "--quiet"], historyStream());
   const shas = runGit(env, remote, ["rev-parse", "main~3", "main", `${STALE_BRANCH}~1`, FRESH_BRANCH]).split("\n");
   const [old = "", tip = "", pretests = "", fresh = ""] = shas;
   runGit(env, remote, ["update-ref", "--stdin"], `update refs/heads/main ${old}\ndelete refs/heads/${FRESH_BRANCH}\n`);
   runGit(env, dir, ["clone", "-q", "--template=", ORIGIN_URL, "unfetched"]);
+  runGit(env, join(dir, "unfetched"), ["config", "maintenance.auto", "false"]);
+  runGit(env, join(dir, "unfetched"), ["config", "gc.auto", "0"]);
   runGit(env, remote, ["update-ref", "--stdin"], `update refs/heads/main ${tip}\ncreate refs/heads/${FRESH_BRANCH} ${fresh}\n`);
   runGit(env, dir, ["clone", "-q", "--template=", ORIGIN_URL, "fetched"]);
+  runGit(env, join(dir, "fetched"), ["config", "maintenance.auto", "false"]);
+  runGit(env, join(dir, "fetched"), ["config", "gc.auto", "0"]);
   return { dir, commits: { old, tip, pretests, fresh } };
 }
 
