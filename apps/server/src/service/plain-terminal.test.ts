@@ -85,7 +85,7 @@ it("lists plain terminals owner-only with scrubbed titles, removes on exit, and 
   };
   expect(board.listAgents(roleIdentity).projects).toEqual([]);
 
-  const screen = await board.readTerminalScreen(TerminalIdSchema.parse("m1:t9"), 20);
+  const screen = await board.readTerminalScreen(TerminalIdSchema.parse("m1:t9"), 20, { lane: "view" });
   expect(screen).toMatchObject({ ok: true, output: { content: "vim buffer", incomplete: false } });
 
   const events: Segment5BoardEvent[] = [];

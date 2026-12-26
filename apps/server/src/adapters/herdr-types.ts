@@ -262,11 +262,12 @@ export interface HerdrKeysParams {
 }
 
 /**
- * Who reads a terminal screen: a person looking at it, the board pulling questions, a push or a
- * later reread finding a question number, the last look at a card before its keys, and the key
- * presses themselves. Each queues on its own, so a read that gets no answer holds back nobody else.
+ * Who reads a terminal screen: a person looking at it, the board pulling questions, a push finding
+ * a question number, the rereads of a half-painted approval box, the last look at a card before its
+ * keys, and the key presses themselves. Each queues on its own, so a read that gets no answer holds
+ * back nobody else.
  */
-export type ScreenReadLane = "view" | "pull" | "lookup" | "recheck" | "press";
+export type ScreenReadLane = "view" | "pull" | "lookup" | "reread" | "recheck" | "press";
 
 export interface HerdrReadParams {
   readonly terminal: string;

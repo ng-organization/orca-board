@@ -64,6 +64,12 @@ export function resolveObservedReadOnlyReason(
   return isObservedApprovalReadOnlyReason(trimmed) ? trimmed : null;
 }
 
+/** What the AI said, on a card whose screen was not read; blank says nothing. */
+function unreadScreenWords(detail: ApprovalQuestionDetail, readOnlyReason: ObservedApprovalReadOnlyReason): string | null {
+  const said = detail.inputPreview;
+  return readOnlyReason === "screen-unavailable" && said !== null && said.trim().length > 0 ? said : null;
+}
+
 export function resolveApprovalExplanation(
   locale: Locale,
   detail: ApprovalQuestionDetail,
@@ -71,7 +77,8 @@ export function resolveApprovalExplanation(
 ): LocalizedText {
   if (readOnlyReason !== null) {
     // A card whose screen was not read carries what the AI said here; it stays where it would be read.
-    if (detail.inputPreview !== null) return t(locale, "questions.raw_text", { text: detail.inputPreview });
+    const said = unreadScreenWords(detail, readOnlyReason);
+    if (said !== null) return t(locale, "questions.raw_text", { text: said });
     return detail.toolName.trim().toLowerCase() === "permission"
       ? t(locale, READONLY_REASON_MESSAGE_KEYS[readOnlyReason])
       : t(locale, "questions.approval_default_prompt", { toolName: detail.toolName });
@@ -88,7 +95,7 @@ export function resolveApprovalManualNoticeText(
   readOnlyReason: ObservedApprovalReadOnlyReason | null,
 ): LocalizedText | null | undefined {
   if (readOnlyReason === null) return undefined;
-  return detail.toolName.trim().toLowerCase() === "permission" && detail.inputPreview === null
+  return detail.toolName.trim().toLowerCase() === "permission" && unreadScreenWords(detail, readOnlyReason) === null
     ? null
     : t(locale, READONLY_REASON_MESSAGE_KEYS[readOnlyReason]);
 }

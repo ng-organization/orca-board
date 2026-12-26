@@ -162,7 +162,7 @@ function buildCiAndIssuesHandlers(guarded: GuardedImplementer, options: CreateOr
 function buildTerminalHandlers(guarded: GuardedImplementer, options: ResolvedRouterOptions) {
   return {
     readScreen: guarded.terminals.readScreen.handler(async ({ input }) => {
-      const res = await options.boardService.readTerminalScreen(input.terminalId, input.lines);
+      const res = await options.boardService.readTerminalScreen(input.terminalId, input.lines, { lane: "view" });
       if (!res.ok) throwReadTerminalError(res);
       return res.output;
     }),

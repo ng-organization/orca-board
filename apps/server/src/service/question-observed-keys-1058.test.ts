@@ -140,7 +140,7 @@ function createHarness() {
   };
   const tracker = new ObservedQuestionTracker();
   const read = () => collectObservedQuestions({
-    boardService, conversationService, logger, agentsWithActiveHook: new Set(), startingQuestionNumber: 10001, nowIso: "2026-12-20T11:45:00.000Z",
+    boardService, conversationService, logger, agentsWithActiveHook: new Set(), startingQuestionNumber: 10001, nowIso: "2026-12-20T11:45:00.000Z", screenReads: { screenLane: "lookup" },
   });
   const collect = async () => tracker.applyCollected(await read());
   return { terminal, state, boardService, ops, warns, logger, tracker, read, collect };
@@ -218,9 +218,9 @@ it("读屏核对的工夫里这个 AI 又停了一次：屏幕上字一样，也
   const readScreen = h.boardService.readTerminalScreen.bind(h.boardService);
   const boardService: BoardService = {
     ...h.boardService,
-    readTerminalScreen: (terminalId, lines) => {
+    readTerminalScreen: (terminalId, lines, options) => {
       h.state.statusSince = "2026-12-20T11:44:00.000Z";
-      return readScreen(terminalId, lines);
+      return readScreen(terminalId, lines, options);
     },
   };
   expect(await executeObservedQuestionAnswer({

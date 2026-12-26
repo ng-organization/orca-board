@@ -320,7 +320,9 @@ function isObservedReadOnlyApprovalReasonCard(question: PendingQuestion | undefi
 /** The sentence shown on the board's card for what the agent is waiting for now; the card takes the oldest, which comes first. */
 function findQuestion(questions: readonly PendingQuestion[], agentId: string, waitingKind: "answer" | "approval" | "login"): string | null {
   const kind = waitingKind === "answer" ? "ask_user" : waitingKind;
-  const oldest = questions.find((question) => question.agentId === agentId && question.kind === kind);
+  // A choice whose screen was not read is listed as a read-only approval card.
+  const oldest = questions.find((question) => question.agentId === agentId
+    && (question.kind === kind || (waitingKind === "answer" && isObservedReadOnlyApprovalReasonCard(question))));
   // On a read-only reason card the summary is a code; what the AI said, when the card has it, is in the preview.
   const approvalText = isObservedReadOnlyApprovalReasonCard(oldest) ? oldest?.approval?.inputPreview : oldest?.approval?.summary;
   const text = oldest?.askUser?.items[0]?.question ?? approvalText ?? oldest?.login?.reason ?? "";
