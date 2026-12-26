@@ -196,6 +196,8 @@ function renderUnauthorizedBoard(locale: Locale) {
         userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1",
         platform: "iPhone",
         maxTouchPoints: 5,
+        navigatorStandalone: true,
+        displayModeStandalone: true,
       }}
     />,
   );
