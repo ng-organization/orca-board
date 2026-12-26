@@ -133,16 +133,23 @@ export interface HitTargetPartition {
   readonly resolved: readonly string[];
 }
 
-export function partitionTinyHitTargets(
-  pageKey: TinyHitTargetExemption["page"],
+interface PagePatternRule {
+  readonly page: string;
+  readonly issue: `#${number}`;
+  readonly pattern: RegExp;
+}
+
+function partitionByPageRules(
+  pageKey: string,
+  allRules: readonly PagePatternRule[],
   observed: readonly string[],
-): HitTargetPartition {
-  const rules = TINY_HIT_TARGET_EXCEPTIONS.filter((entry) => entry.page === pageKey);
+): { readonly unexpected: readonly string[]; readonly resolved: readonly string[] } {
+  const rules = allRules.filter((entry) => entry.page === pageKey);
   const consumedIndices = new Set<number>();
   const unexpected: string[] = [];
 
   for (const item of observed) {
-    const idx = rules.findIndex((rule, ruleIdx) => !consumedIndices.has(ruleIdx) && rule.labelPattern.test(item));
+    const idx = rules.findIndex((rule, ruleIdx) => !consumedIndices.has(ruleIdx) && rule.pattern.test(item));
     if (idx === -1) {
       unexpected.push(item);
     } else {
@@ -153,10 +160,25 @@ export function partitionTinyHitTargets(
   const resolved: string[] = [];
   rules.forEach((rule, idx) => {
     if (!consumedIndices.has(idx)) {
-      resolved.push(`${rule.page} ${rule.issue} ${rule.labelPattern.source}`);
+      resolved.push(`${rule.page} ${rule.issue} ${rule.pattern.source}`);
     }
   });
   return { unexpected, resolved };
+}
+
+export function partitionTinyHitTargets(
+  pageKey: TinyHitTargetExemption["page"],
+  observed: readonly string[],
+): HitTargetPartition {
+  return partitionByPageRules(
+    pageKey,
+    TINY_HIT_TARGET_EXCEPTIONS.map((entry) => ({
+      page: entry.page,
+      issue: entry.issue,
+      pattern: entry.labelPattern,
+    })),
+    observed,
+  );
 }
 
 export interface ClippedTextExemption {
@@ -189,26 +211,15 @@ export function partitionClippedTexts(
   pageKey: ClippedTextExemption["page"],
   clipped: readonly string[],
 ): ClippedTextPartition {
-  const rules = CLIPPED_TEXT_EXCEPTIONS.filter((entry) => entry.page === pageKey);
-  const consumedIndices = new Set<number>();
-  const unexpected: string[] = [];
-
-  for (const item of clipped) {
-    const idx = rules.findIndex((rule, ruleIdx) => !consumedIndices.has(ruleIdx) && rule.textPattern.test(item));
-    if (idx === -1) {
-      unexpected.push(item);
-    } else {
-      consumedIndices.add(idx);
-    }
-  }
-
-  const resolved: string[] = [];
-  rules.forEach((rule, idx) => {
-    if (!consumedIndices.has(idx)) {
-      resolved.push(`${rule.page} ${rule.issue} ${rule.textPattern.source}`);
-    }
-  });
-  return { unexpected, resolved };
+  return partitionByPageRules(
+    pageKey,
+    CLIPPED_TEXT_EXCEPTIONS.map((entry) => ({
+      page: entry.page,
+      issue: entry.issue,
+      pattern: entry.textPattern,
+    })),
+    clipped,
+  );
 }
 
 export interface HitBox {
