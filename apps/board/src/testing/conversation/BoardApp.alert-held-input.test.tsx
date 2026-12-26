@@ -200,6 +200,36 @@ it("点系统提醒离开终端，画面切走之前输入法把字当普通输�
   expect(received()).toEqual([]);
 });
 
+function endCompositionOnClear(proxy: HTMLTextAreaElement): void {
+  const native = Object.getOwnPropertyDescriptor(proxy, "value") ?? Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+  if (native === undefined) throw new Error("expected textarea value descriptor");
+  Object.defineProperty(proxy, "value", {
+    configurable: true,
+    get: () => String(native.get?.call(proxy)),
+    set: (next: string) => {
+      const clearsDraft = next === "" && proxy.value === DRAFT;
+      native.set?.call(proxy, next);
+      if (clearsDraft) fireEvent.compositionEnd(proxy);
+    },
+  });
+}
+
+it("点系统提醒离开终端，清空输入框当场冒出一次空的拼完，随后字又当普通输入上屏：一个字也不送", async () => {
+  const { proxy, received } = await typeHalfInTerminal("iphone_standalone", PUBLISHER_AGENT);
+  const compositionEnds = vi.fn();
+  proxy.addEventListener("compositionend", compositionEnds);
+  endCompositionOnClear(proxy);
+
+  await leaveSlowly(() => {
+    tapSystemAlert(COPYWRITER_AGENT.id, "new_reply");
+    expect(compositionEnds, "清空当场就报拼完").toHaveBeenCalledTimes(1);
+    proxy.value = DRAFT;
+    fireEvent(proxy, new InputEvent("input", { bubbles: true, inputType: "insertText", data: DRAFT }));
+  });
+
+  expect(received()).toEqual([]);
+});
+
 it("点页面顶上别的 AI 的提醒：当场离开终端，半截字不送", async () => {
   const { proxy, received } = await typeHalfInTerminal("desktop", COPYWRITER_AGENT);
   finishComposition(proxy);
