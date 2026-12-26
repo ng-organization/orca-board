@@ -54,43 +54,28 @@ has_stateless_rpc() {
   [ "$first" -eq 0 ]
 }
 
-has_exec_cmd() {
-  local cmd="$1"
-  local dir
-  local IFS=:
-  for dir in ${PATH:-}; do
-    [ -z "$dir" ] && dir=.
-    if [ -f "${dir}/${cmd}" ] && [ -x "${dir}/${cmd}" ]; then
-      return 0
-    fi
-  done
-  return 1
-}
-
 exec_real_git() {
-  GIT_EXEC_PATH="$nested_dir" exec "$real_git" "$@"
-}
-
-exec_real_git_clean() {
-  if [ "$seen_exec_path_eq" -eq 1 ]; then
-    local out=()
-    local i=0
-    local a
-    for a in "$@"; do
-      if [ "$i" -lt "$subcmd_idx" ]; then
-        case "$a" in
-          --exec-path=*)
-            i=$((i + 1))
-            continue
-            ;;
-        esac
-      fi
-      out+=("$a")
-      i=$((i + 1))
-    done
-    GIT_EXEC_PATH="$nested_dir" exec "$real_git" ${out[@]+"${out[@]}"}
+  local mode="$1"
+  local g_count="$2"
+  shift 2
+  if [ "$mode" = "http-push" ]; then
+    GIT_EXEC_PATH="$nested_dir" exec "${real_exec_path}/git-http-push" "$@"
   fi
-  GIT_EXEC_PATH="$nested_dir" exec "$real_git" "$@"
+  local g_args=()
+  local k=0
+  while [ "$k" -lt "$g_count" ]; do
+    g_args+=("$1")
+    shift
+    k=$((k + 1))
+  done
+  if [ "$mode" = "capture" ]; then
+    (
+      unset GIT_CONFIG
+      exec_real_git exec "${#g_args[@]}" ${g_args[@]+"${g_args[@]}"} "$@"
+    )
+    return $?
+  fi
+  GIT_EXEC_PATH="$nested_dir" exec "$real_git" ${g_args[@]+"${g_args[@]}"} -c help.autocorrect=0 "$@"
 }
 
 check_blocked_prefix_cmd() {
@@ -151,28 +136,22 @@ extract_first_cmd_from_alias() {
   return 1
 }
 
-is_known_alias=0
-
 check_alias_chain() {
   local cur="$1"
   shift
   local seen=" "
   local depth=0
   local max_depth=64
-  is_known_alias=0
   while [ "$depth" -lt "$max_depth" ]; do
     case "$seen" in
       *" ${cur} "*) return 0 ;;
     esac
     seen="${seen}${cur} "
     local alias_val=""
-    if ! alias_val="$(GIT_EXEC_PATH="$nested_dir" "$real_git" "$@" config --get "alias.${cur}" 2>/dev/null)" || [ -z "$alias_val" ]; then
-      if ! alias_val="$(GIT_EXEC_PATH="$nested_dir" "$real_git" "$@" config --get "alias.${cur}.command" 2>/dev/null)" || [ -z "$alias_val" ]; then
+    if ! alias_val="$(exec_real_git capture "$#" "$@" config --get "alias.${cur}" 2>/dev/null)" || [ -z "$alias_val" ]; then
+      if ! alias_val="$(exec_real_git capture "$#" "$@" config --get "alias.${cur}.command" 2>/dev/null)" || [ -z "$alias_val" ]; then
         return 0
       fi
-    fi
-    if [ "$depth" -eq 0 ]; then
-      is_known_alias=1
     fi
     case "$alias_val" in
       '!'*) return 0 ;;
@@ -205,7 +184,7 @@ case "$invoked_name" in
     ;;
   git-send-pack)
     if has_stateless_rpc -1 "$@"; then
-      exec_real_git send-pack "$@"
+      exec_real_git exec 0 send-pack "$@"
     fi
     echo "已拦下不带 --stateless-rpc 的 git-send-pack" >&2
     exit 1
@@ -214,80 +193,84 @@ case "$invoked_name" in
     if has_stateless_rpc -1 "$@"; then
       if [ "${_ORCA_HTTP_PUSH_PASS:-}" = "1" ]; then
         unset _ORCA_HTTP_PUSH_PASS
-        exec "${real_exec_path}/git-http-push" "$@"
+        exec_real_git http-push 0 "$@"
       fi
-      _ORCA_HTTP_PUSH_PASS=1 exec_real_git http-push "$@"
+      _ORCA_HTTP_PUSH_PASS=1 exec_real_git exec 0 http-push "$@"
     fi
     echo "已拦下不带 --stateless-rpc 的 git-http-push" >&2
     exit 1
     ;;
 esac
 
+global_args=()
+repo_args=()
+rest_args=()
 subcmd=""
-subcmd_idx=-1
-skip_next=0
-repo_flags=()
-expect_repo_val=0
-seen_exec_path_eq=0
-idx=0
+raw_args=("$@")
+argc="$#"
+i=0
 
-for arg in "$@"; do
-  if [ "$skip_next" -eq 1 ]; then
-    if [ "$expect_repo_val" -eq 1 ]; then
-      repo_flags+=("$arg")
-      expect_repo_val=0
-    fi
-    skip_next=0
-    idx=$((idx + 1))
-    continue
-  fi
+while [ "$i" -lt "$argc" ]; do
+  arg="${raw_args[$i]}"
   case "$arg" in
     -C|-c|--config-env|--git-dir|--work-tree|--namespace|--super-prefix|--attr-source)
-      repo_flags+=("$arg")
-      expect_repo_val=1
-      skip_next=1
+      i=$((i + 1))
+      if [ "$i" -ge "$argc" ]; then
+        echo "已拦下缺少参数值的 git 全局参数：${arg}" >&2
+        exit 1
+      fi
+      val="${raw_args[$i]}"
+      global_args+=("$arg" "$val")
+      repo_args+=("$arg" "$val")
       ;;
     --shallow-file)
-      skip_next=1
-      ;;
-    --config-env=*|--git-dir=*|--work-tree=*|--namespace=*|--super-prefix=*|--attr-source=*)
-      repo_flags+=("$arg")
+      i=$((i + 1))
+      if [ "$i" -ge "$argc" ]; then
+        echo "已拦下缺少参数值的 git 全局参数：${arg}" >&2
+        exit 1
+      fi
+      val="${raw_args[$i]}"
+      global_args+=("$arg" "$val")
       ;;
     --exec-path=*)
-      seen_exec_path_eq=1
+      ;;
+    --config-env=*|--git-dir=*|--work-tree=*|--namespace=*|--super-prefix=*|--attr-source=*)
+      global_args+=("$arg")
+      repo_args+=("$arg")
       ;;
     --list-cmds=*|--shallow-file=*)
+      global_args+=("$arg")
       ;;
     --bare)
-      repo_flags+=("$arg")
+      global_args+=("$arg")
+      repo_args+=("$arg")
       ;;
     -p|--paginate|-P|--no-pager|--no-replace-objects|--no-lazy-fetch|--literal-pathspecs|--no-literal-pathspecs|--glob-pathspecs|--no-glob-pathspecs|--noglob-pathspecs|--no-noglob-pathspecs|--icase-pathspecs|--no-icase-pathspecs|--no-optional-locks|--no-advice)
+      global_args+=("$arg")
       ;;
-    -h|--help)
-      subcmd_idx="$idx"
-      exec_real_git_clean "$@"
-      ;;
-    -v|--version|--html-path|--man-path|--info-path|--exec-path)
-      exec "$real_git" "$@"
+    -h|--help|-v|--version|--html-path|--man-path|--info-path|--exec-path)
+      rest_args=("${raw_args[@]:$i}")
+      exec_real_git exec "${#global_args[@]}" ${global_args[@]+"${global_args[@]}"} ${rest_args[@]+"${rest_args[@]}"}
       ;;
     --)
-      subcmd_idx="$idx"
-      exec_real_git_clean "$@"
+      echo "已拦下不认得的 git 全局参数：--" >&2
+      exit 1
       ;;
     -*)
+      echo "已拦下不认得的 git 全局参数：${arg}" >&2
+      exit 1
       ;;
     *)
       subcmd="$arg"
-      subcmd_idx="$idx"
+      rest_args=("${raw_args[@]:$i}")
       break
       ;;
   esac
-  idx=$((idx + 1))
+  i=$((i + 1))
 done
 
 if [ -z "$subcmd" ]; then
-  subcmd_idx=$#
-  exec_real_git_clean "$@"
+  exec_real_git exec "${#global_args[@]}" ${global_args[@]+"${global_args[@]}"}
 fi
 
 case "$subcmd" in
@@ -295,15 +278,15 @@ case "$subcmd" in
     exec "$shim" "$@"
     ;;
   send-pack)
-    if has_stateless_rpc "$subcmd_idx" "$@"; then
-      exec_real_git_clean "$@"
+    if has_stateless_rpc 0 ${rest_args[@]+"${rest_args[@]}"}; then
+      exec_real_git exec "${#global_args[@]}" ${global_args[@]+"${global_args[@]}"} ${rest_args[@]+"${rest_args[@]}"}
     fi
     echo "已拦下不带 --stateless-rpc 的 git ${subcmd}" >&2
     exit 1
     ;;
   http-push)
-    if has_stateless_rpc "$subcmd_idx" "$@"; then
-      _ORCA_HTTP_PUSH_PASS=1 exec_real_git_clean "$@"
+    if has_stateless_rpc 0 ${rest_args[@]+"${rest_args[@]}"}; then
+      _ORCA_HTTP_PUSH_PASS=1 exec_real_git exec "${#global_args[@]}" ${global_args[@]+"${global_args[@]}"} ${rest_args[@]+"${rest_args[@]}"}
     fi
     echo "已拦下不带 --stateless-rpc 的 git ${subcmd}" >&2
     exit 1
@@ -312,15 +295,10 @@ esac
 
 check_blocked_prefix_cmd "$subcmd"
 
-if is_in_list "$subcmd" "$_builtins"; then
-  exec_real_git_clean "$@"
+if is_in_list "$subcmd" "$_builtins" || is_in_list "git-${subcmd}" "$_exec_names"; then
+  exec_real_git exec "${#global_args[@]}" ${global_args[@]+"${global_args[@]}"} ${rest_args[@]+"${rest_args[@]}"}
 fi
 
-check_alias_chain "$subcmd" ${repo_flags[@]+"${repo_flags[@]}"}
+check_alias_chain "$subcmd" ${repo_args[@]+"${repo_args[@]}"}
 
-if [ "$is_known_alias" -eq 0 ] && ! is_in_list "git-${subcmd}" "$_exec_names" && ! has_exec_cmd "git-${subcmd}"; then
-  echo "已拦下不认得的 git 子命令：${subcmd}" >&2
-  exit 1
-fi
-
-exec_real_git_clean "$@"
+exec_real_git exec "${#global_args[@]}" ${global_args[@]+"${global_args[@]}"} ${rest_args[@]+"${rest_args[@]}"}
