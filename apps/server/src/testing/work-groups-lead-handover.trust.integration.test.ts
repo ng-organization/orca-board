@@ -245,6 +245,20 @@ describe("#1986 换号重起负责人：worktree 信任框", () => {
     expect(await rig.liveLeads(), "组里只剩新负责人").toEqual([nextLead]);
   });
 
+  it("换号途中确认了整个仓库的信任：换号通知里写明信任的是整个仓库（决定第 123 条：做完告知）", async () => {
+    const rig = await bootHandoverTrust({ machine: LOCAL_MACHINE_CODE });
+    rig.h.dialogs.mainRepo = REPO;
+    rig.h.dialogs.dialog = worktreeTrust(REPO, CWD);
+
+    rig.exhaust(rig.leadAddress);
+    const notice = await rig.waitForOutcome();
+
+    expect(notice.kind).toBe("quota_relaunched");
+    expect(rig.h.dialogs.consents, "这次确实确认过信任框").toHaveLength(1);
+    expect(notice.summary, "换号通知要写明确认了信任框").toMatch(/trust/iu);
+    expect(notice.summary, "要写明信任的是整个仓库").toMatch(/repository/iu);
+  });
+
   const refusedCases: readonly {
     readonly name: string;
     readonly machine: TargetMachine;
