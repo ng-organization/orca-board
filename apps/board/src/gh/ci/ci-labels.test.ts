@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 import {
   CI_STUCK_QUEUED_THRESHOLD_MS,
   aggregateCiRunners,
+  formatCiBranchLabel,
   formatCiConclusionLabel,
   formatCiStartedAgo,
   formatCiTextValue,
@@ -118,7 +119,7 @@ it("formats all shared GitHub error reasons from errors.github.*", () => {
   }
 });
 
-it("deduplicates runners by name across projects and formats singular/plural CI header summaries", () => {
+it("deduplicates runners by name across projects", () => {
   const projects: readonly CiProject[] = [
     sampleProject("project-alpha", {
       status: "available",
@@ -194,5 +195,41 @@ it("keeps queued runs out of stuck when referenceNowMs is NaN or infinite", () =
     const result = partitionQueuedCiRuns(runs, invalidNow);
     expect(result.stuck).toEqual([]);
     expect(result.queued.map((r) => r.id)).toEqual([1, 2]);
+  }
+});
+
+it("formats merge queue branches including slash base branches and preserves invariants across arbitrary inputs", () => {
+  const recognizedCases = [
+    { branch: "gh-readonly-queue/main/pr-1534-362d5bd13a0b4c", pr: "1534" },
+    { branch: "gh-readonly-queue/release/1.0/pr-2094-a1b2c3d4", pr: "2094" },
+    { branch: "gh-readonly-queue/team/v2/main/pr-99-deadbeef", pr: "99" },
+    { branch: "gh-readonly-queue/main/pr-7", pr: "7" },
+  ] as const;
+
+  const unrecognizedBranches = [
+    "main",
+    "feat/ci-short-copy",
+    "pr-1534",
+    "gh-readonly-queue/main/no-pr-ref-abcdef",
+    "gh-readonly-queue/main/pr-1534/extra",
+    "gh-readonly-queue/pr-1534-abcdef",
+  ] as const;
+
+  for (const locale of ["zh-CN", "en"] as const) {
+    for (const item of recognizedCases) {
+      const formatted = formatCiBranchLabel(locale, item.branch);
+      expect(formatted.fullBranch).toBe(item.branch);
+      expect(formatted.isShortened).toBe(true);
+      expect(formatted.text).toBe(
+        locale === "zh-CN" ? `合并队列 · #${item.pr}` : `Merge queue · #${item.pr}`,
+      );
+    }
+
+    for (const branch of unrecognizedBranches) {
+      const formatted = formatCiBranchLabel(locale, branch);
+      expect(formatted.fullBranch).toBe(branch);
+      expect(formatted.isShortened).toBe(false);
+      expect(formatted.text).toBe(branch);
+    }
   }
 });
