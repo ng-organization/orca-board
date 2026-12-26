@@ -115,6 +115,7 @@ describe("#1844 等你定页真实后台浏览器用例（不拦接口）", () =
         await expect.poll(() => second.getByTestId("ask-card-delivered").count(), WAIT).toBe(0);
 
         await openAskPageFromOverview(first, IPHONE_DEVICE, press, viewAllName(0));
+        await first.getByText("暂无等你定的事").filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
         expect(await first.getByTestId("ask-card-delivered").count()).toBe(0);
       });
     });
