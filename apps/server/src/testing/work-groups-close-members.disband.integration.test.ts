@@ -2,6 +2,7 @@
 // - 终端：真后台 + 假 herdr-core，用一条命令直接起组（自动起底座 orca-base 和负责人），经 HTTP 解散，看还剩哪些终端；
 // - 分支：真 git 仓库（本地 bare 远端），直接叫工作组服务解散。
 import { execFileSync } from "node:child_process";
+import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { call, okJson } from "./work-groups-805-test-fixture.ts";
@@ -98,5 +99,25 @@ describe("标准：真 git 仓库里，已合入的分支删掉，没合入的�
     expect({ directory: treeOf(scene, landed).directory, local: world.branchExists(landed) }, "内容全在主干里").toEqual({ directory: false, local: false });
     expect({ tree: treeOf(scene, extra), local: world.branchExists(extra) }, "合并提交里的内容主干没有").toEqual({ tree: { directory: true, head: merge }, local: true });
     expect(answer, "写明哪条分支没删").toContain(extra);
+  });
+
+  it("内容全在主干里，但里面还有活着的终端：登记的路径或终端的路径走符号链接，目录和分支也都留着 (#1957)", async () => {
+    const [empty, terminalLinked, treeLinked] = ["test/101-pre", "review/101-1", "judge/101-1"];
+    const { core, rh: { world } } = await openMemoryScene([empty, terminalLinked, treeLinked].map((branch) => ({ branch, kind: "rebased" as const })));
+    const link = (name: string, branch: string): string => {
+      const path = join(world.root, name);
+      symlinkSync(world.worktreePath(branch), path);
+      return path;
+    };
+    const treeLink = link("tree-link", treeLinked);
+    await core.addTerminal("m1:t8", {}, link("terminal-link", terminalLinked));
+    await core.addTerminal("m1:t9", {}, world.worktreePath(treeLinked));
+    const worktreePath = (branch: string): string => (branch === treeLinked ? treeLink : world.worktreePath(branch));
+
+    const { answer } = await disbandInMemory({ core, rh: { world: { ...world, prs: [], worktreePath } } }, { force: false, branches: [empty, terminalLinked, treeLinked] });
+
+    const left = [empty, terminalLinked, treeLinked].filter((branch) => treeOf({ rh: { world } }, branch).directory && world.branchExists(branch));
+    expect(left, "没人在里面的收掉，有人在的留着").toEqual([terminalLinked, treeLinked]);
+    expect(answer).toContain("a terminal is still running inside");
   });
 });

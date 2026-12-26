@@ -61,6 +61,15 @@ describe("checkTreeCommits 三样核对", () => {
     expect(await checkTreeCommits(deps, { ...INPUT, allowCherryWithoutPr: true }, true)).toMatchObject({ ok: true, evidence: "git_cherry" });
   });
 
+  it.each([
+    { when: "内容不在主干里", answers: { cherry: fakeHcExecResult({ stdout: `+ ${TIP}\n` }) } },
+    { when: "比内容的命令失败（仓库没有 origin/main）", answers: { cherry: fakeHcExecResult({ code: 128, stderr: "unknown revision" }), "rev-list": fakeHcExecResult({ code: 128, stderr: "unknown revision" }) } },
+    { when: "比内容的输出被截断", answers: { cherry: { ...fakeHcExecResult({ stdout: `- ${TIP}\n` }), truncated: true } } },
+  ])("没开 allowCherryWithoutPr、没有 PR，$when → 照旧算没合入，不算没查成", async ({ answers }) => {
+    const { deps } = fakeTree({ gh: fakeHcExecResult({ stdout: "[]" }), ...answers });
+    expect(await checkTreeCommits(deps, INPUT, true)).toMatchObject({ ok: false, kind: "unmerged", reason: "no_merged_pr", mergeProven: false });
+  });
+
   it("带主干里没有内容的合并提交（git rev-list 有但 git cherry 未标 -）→ 算 unmerged", async () => {
     const { deps } = fakeTree({
       gh: fakeHcExecResult({ stdout: "[]" }),
