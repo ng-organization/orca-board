@@ -160,3 +160,20 @@ it("停服以后，停服前起的和停服后起的读屏都不通知", async (
   await board.lose(1);
   expect(board.noticed).not.toHaveBeenCalled();
 });
+
+it("后起的那次已经读到了，先走的那次才晚到：照样通知看板，旧画面不存下来", async () => {
+  const board = pulls();
+  const first = board.pull();
+  await vi.advanceTimersByTimeAsync(300);
+  const second = board.pull();
+  await board.answer(1, "new");
+  expect(await second).toBe("new");
+  await vi.advanceTimersByTimeAsync(LEFT_AFTER_MS - 300);
+  expect(await first).toBeNull();
+  await board.answer(0, "old");
+  expect(board.noticed).toHaveBeenCalledTimes(1);
+
+  const third = board.pull();
+  await vi.advanceTimersByTimeAsync(LEFT_AFTER_MS);
+  expect(await third).toBeNull();
+});
