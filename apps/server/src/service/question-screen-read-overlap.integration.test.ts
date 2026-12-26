@@ -387,3 +387,34 @@ it("准备阶段连续两次读屏都慢过半秒：不把遗留的读屏和缓�
     }, { timeout: 3_000, interval: 20 });
   });
 });
+
+it("准备阶段有一次读屏过了半秒才回来、看板又晚一点才收到那次拉题的回应：卡住的 AI 不能拿准备阶段的旧画面当成能点", async () => {
+  const stuck = new HandStartedClaude({ address: "t2", name: "claude-stuck", pid: 160_051, recorded: false }, BUILD);
+  const healthy = new HandStartedClaude({ address: "t3", name: "claude-healthy", pid: 160_052, recorded: false }, DEPLOY);
+  await withObservedBoard([stuck.spec, healthy.spec], "", async (board) => {
+    for (const ai of [stuck, healthy]) await ai.stopNoticed(board);
+    await settleStartupWatchdog(board, [stuck, healthy]);
+    answerReadsAfter(board, [stuck, healthy], ({ ai, nth }) => (ai === stuck && nth === 2 ? SLOW_MS : 0));
+    const { boardService } = board.server;
+    const readScreen = boardService.readTerminalScreen.bind(boardService);
+    const screenReads: Promise<unknown>[] = [];
+    boardService.readTerminalScreen = (...args) => {
+      const read = readScreen(...args);
+      screenReads.push(read);
+      return read;
+    };
+    const send = globalThis.fetch;
+    const lateReplies = vi.spyOn(globalThis, "fetch").mockImplementation(async (...args) => {
+      const reply = await send(...args);
+      await Promise.allSettled(screenReads);
+      return reply;
+    });
+    try {
+      await readyToPress(board, [stuck, healthy]);
+    } finally {
+      lateReplies.mockRestore();
+    }
+    answerReadsAfter(board, [stuck, healthy], ({ ai }) => (ai === healthy ? 0 : null));
+    expect(await timedPull(board)).toEqual({ inTime: true, answerable: [healthy.agentId] });
+  });
+});
