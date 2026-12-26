@@ -152,6 +152,39 @@ function readTopLevelObjectKeys(raw: string): readonly string[] | null {
   return null;
 }
 
+function isRepeatedObjectKey(
+  raw: string,
+  start: number,
+  end: number,
+  seen: Set<string> | null,
+): boolean {
+  if (seen === null || raw[skipJsonWhitespace(raw, end)] !== ":") return false;
+  const decoded = decodeJsonKey(raw, start);
+  if (!decoded.ok || seen.has(decoded.key)) return true;
+  seen.add(decoded.key);
+  return false;
+}
+
+function hasRepeatedKey(raw: string): boolean {
+  const stack: (Set<string> | null)[] = [];
+  let idx = 0;
+  while (idx < raw.length) {
+    const ch = raw[idx];
+    if (ch === "{") stack.push(new Set());
+    if (ch === "[") stack.push(null);
+    if (ch === "}" || ch === "]") stack.pop();
+    if (ch !== '"') {
+      idx += 1;
+      continue;
+    }
+    const end = findJsonStringEnd(raw, idx);
+    if (end === -1) return true;
+    if (isRepeatedObjectKey(raw, idx, end, stack.at(-1) ?? null)) return true;
+    idx = end;
+  }
+  return false;
+}
+
 function isPlainJsonObject(value: unknown): value is object {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -159,7 +192,7 @@ function isPlainJsonObject(value: unknown): value is object {
 function buildFieldMap(rawText: string, parsed: object): { readonly map: ReadonlyMap<string, unknown> } | "duplicate" | "unsafe" {
   const keys = readTopLevelObjectKeys(rawText);
   if (keys === null) return "unsafe";
-  if (new Set(keys).size !== keys.length) return "duplicate";
+  if (hasRepeatedKey(rawText)) return "duplicate";
   const entries = Object.entries(parsed);
   if (entries.length !== keys.length) return "unsafe";
   const map = new Map<string, unknown>(entries);

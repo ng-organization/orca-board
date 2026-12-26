@@ -348,7 +348,6 @@ function stubFieldsLineGeometry(boxHeight: number, brokenValue: BrokenValueHeigh
   const scrollHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
   const clientHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
   const getComputedStyleOrig = globalThis.getComputedStyle;
-  const createRangeDesc = Object.getOwnPropertyDescriptor(document, "createRange");
   const origRO = globalThis.ResizeObserver;
   FakeResizeObserver.instances = [];
   vi.stubGlobal("ResizeObserver", FakeResizeObserver);
@@ -419,34 +418,6 @@ function stubFieldsLineGeometry(boxHeight: number, brokenValue: BrokenValueHeigh
     },
   });
 
-  Object.defineProperty(document, "createRange", {
-    configurable: true,
-    value(this: Document) {
-      let selected: Node | null = null;
-      return {
-        selectNodeContents(node: Node) {
-          selected = node;
-        },
-        setStart(node: Node) {
-          selected = node;
-        },
-        collapse() {
-          return;
-        },
-        getClientRects() {
-          if (selected instanceof Element) {
-            const layout = getLayout(selected);
-            const spanLayout = layout?.bySpan.get(selected);
-            if (spanLayout !== undefined && spanLayout.height > 0) {
-              return [rect(spanLayout.top, 0, 120, spanLayout.height)];
-            }
-          }
-          return [];
-        },
-      };
-    },
-  });
-
   return {
     restore: () => {
       if (protoGetRectDesc !== undefined) {
@@ -457,11 +428,6 @@ function stubFieldsLineGeometry(boxHeight: number, brokenValue: BrokenValueHeigh
       }
       if (clientHeightDesc !== undefined) {
         Object.defineProperty(HTMLElement.prototype, "clientHeight", clientHeightDesc);
-      }
-      if (createRangeDesc !== undefined) {
-        Object.defineProperty(document, "createRange", createRangeDesc);
-      } else {
-        Reflect.deleteProperty(document, "createRange");
       }
       vi.stubGlobal("getComputedStyle", getComputedStyleOrig);
       vi.stubGlobal("ResizeObserver", origRO);

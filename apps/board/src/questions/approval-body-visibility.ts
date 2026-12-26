@@ -318,22 +318,17 @@ function scanFieldsTargetBottom(
   bodyFieldEls: readonly HTMLElement[],
 ): { readonly kind: "ok"; readonly targetBottom: number | null } | { readonly kind: "unmeasurable" } {
   let counted = 0;
-  let uncountable = false;
   let targetBottom: number | null = null;
   for (const fieldEl of bodyFieldEls) {
     const valueEl = fieldEl.querySelector("[data-field-value='true']");
     if (valueEl === null) return { kind: "unmeasurable" };
-    if (uncountable || targetBottom !== null) continue;
+    if (targetBottom !== null) continue;
     const res = measureValueLinesUntil(valueEl, counted, REQUIRED_BODY_LINES);
-    if (res.uncountable) {
-      uncountable = true;
-      continue;
-    }
+    if (res.uncountable) return { kind: "unmeasurable" };
     counted = res.counted;
-    if (counted >= REQUIRED_BODY_LINES && res.targetBottom !== null) {
+    if (counted >= REQUIRED_BODY_LINES) {
+      if (res.targetBottom === null) return { kind: "unmeasurable" };
       targetBottom = res.targetBottom;
-    } else if (counted >= REQUIRED_BODY_LINES) {
-      uncountable = true;
     }
   }
   return { kind: "ok", targetBottom };
