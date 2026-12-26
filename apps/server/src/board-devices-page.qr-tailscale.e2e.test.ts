@@ -26,8 +26,8 @@ const ADD_DEVICE_BUTTON_NAME = /加新设备|添加设备|配对新设备|新增
 const HAN_RE = /\p{Script=Han}/u;
 const ACTION_HINT_RE = /tailscale|orca\s+(?:tailscale|pair)/iu;
 const UNAVAILABLE_REASON_RE: Readonly<Record<"zh-CN" | "en", RegExp>> = {
-  "zh-CN": /打不开|无法打开|不能打开|没法打开|无法访问|连不上|扫不了|无法扫码|不可用|未就绪|未识别|未配置|无法生成|不出二维码|暂不显示|暂不支持/u,
-  en: /cannot|can't|won't|wouldn't|couldn't|unable|unavailable|not available|not ready|isn't ready|unreachable|not reachable|not configured|not set up|not detected|no qr|doesn't work|hidden/iu,
+  "zh-CN": /没有可用的 Tailscale 地址，请输入短码/u,
+  en: /No Tailscale address available; enter the short code/u,
 };
 
 const RawCreatePairingSchema = z.looseObject({ code: z.string(), shortCode: z.string(), boardUrl: z.string().nullable().optional() });
