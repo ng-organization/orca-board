@@ -163,7 +163,7 @@ it("自带命令逐个原样送到真 git，空参数、带空格、带换行保
   const builtins = rawBuiltins
     .split("\n")
     .map((line) => line.trim())
-    .filter((name) => name.length > 0 && name !== "push" && name !== "send-pack" && name !== "http-push");
+    .filter((name) => name.length > 0 && name !== "push" && name !== "send-pack" && name !== "http-push" && name !== "remote-ext");
   expect(builtins.length).toBeGreaterThan(0);
 
   await resetLogs();
@@ -239,6 +239,43 @@ it("push 及其前置全局参数均交到 shim 且远端不变；同名全局�
   expect(await readNulCalls(realGitLogPath)).toEqual([allowedArgs]);
 });
 
+function isAliasConfigLookupCall(argv: readonly string[]): boolean {
+  const repoValFlags = new Set([
+    "-C",
+    "-c",
+    "--config-env",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--super-prefix",
+    "--attr-source",
+  ]);
+  const repoEqPrefixes = [
+    "--config-env=",
+    "--git-dir=",
+    "--work-tree=",
+    "--namespace=",
+    "--super-prefix=",
+    "--attr-source=",
+  ];
+  let idx = 0;
+  while (idx < argv.length) {
+    const arg = argv[idx];
+    if (arg !== undefined && repoValFlags.has(arg)) {
+      if (idx + 1 >= argv.length) return false;
+      idx += 2;
+      continue;
+    }
+    if (arg === "--bare" || (arg !== undefined && repoEqPrefixes.some((p) => arg.startsWith(p)))) {
+      idx += 1;
+      continue;
+    }
+    break;
+  }
+  const rest = argv.slice(idx);
+  return rest.length === 3 && rest[0] === "config" && rest[1] === "--get" && rest[2] !== undefined && rest[2].startsWith("alias.");
+}
+
 it("落到 push 的一层别名、两层别名及子模块别名被拦下；普通别名和外部子命令放行", async () => {
   const repo = await createRepoPairWithCommit("alias");
   await runRealGit(realGitPath, repo.localRepo, ["config", "alias.p1", "push"], baseEnv);
@@ -250,7 +287,8 @@ it("落到 push 的一层别名、两层别名及子模块别名被拦下；普�
     await resetLogs();
     const res = await spawnCommand({ bin: nestedGit, args: [aliasName, "origin", "main"], cwd: repo.localRepo, env: baseEnv });
     expect(res.code, aliasName).not.toBe(0);
-    expect(await readNulCalls(realGitLogPath), aliasName).toEqual([]);
+    const realCalls = await readNulCalls(realGitLogPath);
+    expect(realCalls.every((call) => isAliasConfigLookupCall(call)), `${aliasName}: ${JSON.stringify(realCalls)}`).toBe(true);
     expect(await runRealGit(realGitPath, repo.remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv)).toBe(repo.baseSha);
   }
 
@@ -264,6 +302,8 @@ it("落到 push 的一层别名、两层别名及子模块别名被拦下；普�
   await resetLogs();
   const subBlocked = await spawnCommand({ bin: nestedGit, args: ["-C", subDir, "same", "origin", "main"], cwd: workDir, env: baseEnv });
   expect(subBlocked.code).not.toBe(0);
+  const subRealCalls = await readNulCalls(realGitLogPath);
+  expect(subRealCalls.every((call) => isAliasConfigLookupCall(call)), JSON.stringify(subRealCalls)).toBe(true);
   expect(await runRealGit(realGitPath, subRepo.remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv)).toBe(subRepo.baseSha);
 
   await resetLogs();

@@ -158,6 +158,7 @@ export const LAYER_ENTRY_FILES: Readonly<Record<string, readonly LayerEntryRegis
     { file: "run-with-ci-env.ts", usedBy: "package.json 脚本与 .github/workflows/*.yml（受 pull_request_target 安全检查钉住）" },
     { file: "check-git-push.ts", usedBy: "本机 git 替身快照与 tools/git-push-shim.sh" },
     { file: "git-push-shim.sh", usedBy: "本机 git 替身入口（与 check-git-push.ts 同目录互认）" },
+    { file: "git-nested-shim.sh", usedBy: "里层 git 脚本模板，由安装器写进目录" },
     { file: "guard-shared.ts", usedBy: ".githooks/pre-commit、.githooks/pre-push 与 .github/workflows/secrets.yml" },
     { file: "check-outbound-github.ts", usedBy: "本机 gh 替身快照" },
     { file: "install-shims.ts", usedBy: "本机防泄露替身安装入口（docs/push-guard.md 与 docs/outbound-guard.md）" },
