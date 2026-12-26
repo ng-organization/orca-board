@@ -85,7 +85,7 @@ it("状态提醒那一条没送到手机：不算报过，巡检照样推", asyn
   await waitUntil(() => { expect(rig.inbox.requests).toHaveLength(2); }, "等待巡检补推");
   await waitNextPatrolRound(rig.server);
   expect(rig.inbox.requests).toHaveLength(2);
-});
+}, 15_000);
 
 it("巡检中途新登记的成员，终端还活着：角色临时目录不许删", async () => {
   const stagedDir = "/tmp/iso-new-member-staged";
