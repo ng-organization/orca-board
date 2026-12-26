@@ -58,6 +58,7 @@ const FORCE_DISABLE_TYPE_SERVICE_CONFIG: Linter.Config = {
   },
 };
 
+// https://eslint.org/docs/latest/integrate/nodejs-api
 function createRepoEslint(options: {
   readonly cwd: string;
   readonly overrideConfig: Linter.Config[];
@@ -199,6 +200,7 @@ async function runMinimalTypedLint(params: {
   return filePaths.map((p) => byPath.get(p) ?? []);
 }
 
+// https://typescript-eslint.io/packages/parser/#disallowautomaticsingleruninference
 export async function lintMinimalTypedSamples(
   samples: readonly string[],
 ): Promise<readonly (readonly string[])[]> {

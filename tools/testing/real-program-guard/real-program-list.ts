@@ -10,6 +10,7 @@ import {
 
 export type EnvMap = Readonly<Record<string, string | undefined>>;
 
+// https://man7.org/linux/man-pages/man3/confstr.3.html
 export const SYSTEM_DEFAULT_PATH_DIRS: readonly string[] = ["/usr/bin", "/bin"];
 const COMMON_BIN_DIRS: readonly string[] = [
   ...SYSTEM_DEFAULT_PATH_DIRS, "/usr/local/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/snap/bin", // STOPGAP(#1707)
@@ -33,6 +34,7 @@ function rethrowUnlessFsError(err: unknown): void {
   if (!(err instanceof Error && "code" in err && typeof err.code === "string")) throw err;
 }
 
+// https://nodejs.org/api/fs.html#fsrealpathsyncnativepath-options
 function canonicalPath(file: string): string {
   try {
     return realpathSync.native(file);

@@ -42,6 +42,7 @@ const ghSource: CheckSource = {
     const path = `repos/{owner}/{repo}/actions/runs/${String(runId)}/jobs?per_page=100`;
     return parseJson(await ghApi([path]), z.object({ jobs: z.array(jobSchema) })).jobs;
   },
+  // https://cli.github.com/manual/gh_api
   jobLog: (jobId) => ghApi([`repos/{owner}/{repo}/actions/jobs/${String(jobId)}/logs`, "--allow-escape-sequences"]),
 };
 

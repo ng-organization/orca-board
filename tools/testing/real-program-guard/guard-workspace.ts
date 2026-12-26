@@ -122,6 +122,7 @@ async function writeTree(dir: string, entries: readonly TreeEntry[]): Promise<vo
   );
 }
 
+// https://git-scm.com/docs/git-config
 async function buildRepoTemplate(params: Omit<RepoPairParams, "dir">): Promise<RepoTemplate> {
   const dir = await createGuardTempDir(TEMPLATE_PREFIX);
   try {
