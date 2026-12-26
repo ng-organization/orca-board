@@ -9,7 +9,6 @@ import type { ServicePlatformAdapter } from "./service-platform.ts";
 import { buildServiceEnvironment, normalizeServicePlatform, resolveManagedInstallPaths, resolveManagedInstallRoot, resolveServiceFiles, resolveServiceIdentity, type ServiceDefinitionSpec } from "./service-spec.ts";
 import type { ServiceAction, ServiceMutationOutput, ServiceOpContext, ServiceOpError, ServiceOpResult, ServiceStatusOutput } from "./service-types.ts";
 
-// Under heavy load server startup can take 13-27s before listening; combined with fast-fail on exit, 60s covers slow starts while staying below systemd's 90s default.
 export const DEFAULT_SERVICE_READY_TIMEOUT_MS = 60_000;
 const MIN_READY_TIMEOUT_MS = 500;
 const MAX_READY_TIMEOUT_MS = 120_000;

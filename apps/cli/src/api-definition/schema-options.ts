@@ -8,10 +8,6 @@ export type CliOptionKind =
   | "array"
   | "json";
 
-/**
- * Mark on an input field (`.meta({ "x-orca-cli-generate": "uuid" })`) that the command fills in when it is not given.
- * The backend still requires the field.
- */
 const CLI_GENERATE_MARK = "x-orca-cli-generate";
 
 export interface CliOptionSpec {

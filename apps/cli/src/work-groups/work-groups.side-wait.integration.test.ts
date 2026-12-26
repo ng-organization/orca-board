@@ -1,7 +1,3 @@
-// #1047 验收（标准 1–4）：`orca side wait` 等旁活结论文件写完再醒。
-// 只经公开入口 runOrcaCli 测外面看得到的行为：结论文件是 mkdtemp 临时目录里的真文件，后台用 fetchImpl 假替身，不起子进程。
-// 「等待期间没醒」不靠固定睡眠：在同一文件上并行起一条 1 秒超时的「探针」等待，探针按超时结束时，
-// 被测等待必须仍未返回；随后再写入结束记号，看被测等待是否醒来。
 import { appendFile, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +17,6 @@ const WAIT_OPTIONS: readonly string[] = [
   "--file", "--marker", "--timeout-seconds", "--poll-ms", "--terminal-id", "--since-ms",
 ];
 const HAN = /\p{Script=Han}/u;
-// 后台在线终端列表里没有这条旁活终端：即「关联旁活终端已停止」。
 const AGENTS_WITHOUT_SIDE_TERMINAL = { serverTime: "2026-12-20T00:00:00.000Z", latestSeq: 0, projects: [] };
 
 interface CliRun {
@@ -70,7 +65,6 @@ function fakeBackend(seen: string[]): (request: Request) => Promise<Response> {
   };
 }
 
-// timed=true 的调用带有限的 --timeout-seconds，测完统一等它收尾，免得残留轮询碰到已删的临时目录。
 function startCli(ws: Workspace, argv: readonly string[], lang = "zh-CN", timed = true): StartedCli {
   const out: string[] = [];
   const err: string[] = [];
@@ -100,7 +94,6 @@ function collectReasons(value: unknown): string[] {
   );
 }
 
-// stderr 统一错误 JSON 里所有名为 reason 的字段（不限定嵌在哪一层）。
 function stderrReasons(run: CliRun): string[] {
   return collectReasons(parseJson(run.stderr, z.unknown()));
 }
@@ -185,7 +178,6 @@ it("#1047 标准4：orca side --help 与 orca side wait --help 中英文都退�
 it("#1047 标准4：缺文件路径或非法 --timeout-seconds 退出码 2", async () => {
   const ws = await makeWorkspace();
   await writeFile(ws.file, FULL_BODY);
-  // 先确认 side wait 命令存在，排除「未知命令」同样退 2 造成的假通过。
   const help = await startCli(ws, ["side", "wait", "--help"]).done;
   expect({ helpCode: help.code, stderr: help.stderr }).toMatchObject({ helpCode: 0 });
 

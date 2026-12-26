@@ -1,7 +1,3 @@
-// #978 验收预写（验收标准 1：字节级透明透传，经 orca setup 装好的包装命令）：同一份原状态栏命令，包装前（settings.json 原命令）与
-// 包装后（orca setup 写进 settings.json 的 <binDir>/orca-claude-statusline 命令）按 Claude Code 的跑法各跑一次——同一 stdin、
-// 同一 COLUMNS / LINES / TERM、同一工作目录——stdout / stderr 原始字节与退出码必须一字不差；删掉状态文件或删掉安装根之后照样一字不差。
-// 全部跑在 setup-doctor.integration-helper.ts 的一次性隔离安装里（ORCA_HOME + ORCA_ISOLATED_RUN=1），共用桩见 statusline-world.integration-helper.ts。
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { afterEach, expect, it } from "vitest";
@@ -12,7 +8,6 @@ import {
 
 afterEach(disposeWorlds);
 
-/** 装好包装命令并换上真 Node，返回 settings.json 里的包装命令。 */
 async function wrap(w: StatuslineWorld, command: string): Promise<string> {
   await writeSettings(w, { statusLine: { type: "command", command, padding: 1 } });
   const setup = await runSetup(w);

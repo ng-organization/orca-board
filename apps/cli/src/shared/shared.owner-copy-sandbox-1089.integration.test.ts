@@ -1,11 +1,3 @@
-// #1089 验收预写：守卫沙箱（owner-copy-sandbox.e2e-helper.ts）里让 serve-command.owner-copy-guard.e2e.test.ts 偶发超时的两处根因。
-// 根因 1：沙箱的假命令目录（PATH 第一段，fakebin）里没有假 tailscale。后台按 PATH、再按本机 Tailscale.app 找 tailscale，
-//   落到宿主真的 tailscale 上，`tailscale status --json` 要查守护进程，后台启动多等最多 2 秒初始宽限。
-//   要求：沙箱 PATH 找到的 tailscale 是沙箱自带的可执行假桩，跑 `status --json` 自己很快退出、每次结果一样，不碰真的 Tailscale。
-// 根因 2：每建一个沙箱都另起一个冷 Node 子进程，把同一套安全带自检再跑一遍。
-//   要求：同一进程里头一个沙箱真跑过自检后，再建沙箱不再起任何子进程；建出来的沙箱里起的 node 照样预装着各自的安全带。
-//   （头一次自检仍真跑、拦不住的安全带建不出沙箱，见 shared.owner-copy-seatbelt-1089.integration.test.ts。）
-// 起子进程的几个函数换成计数的原样转发，只为数清建沙箱时起了几个进程；不改它们的行为。
 import * as childProcess from "node:child_process";
 import { mkdir, realpath } from "node:fs/promises";
 import { delimiter, isAbsolute, join, sep } from "node:path";
@@ -33,7 +25,6 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
-/** tailscale-host-resolver.ts DEFAULT_INITIAL_SETTLE_GRACE_MS: how long backend startup waits for the first `tailscale status --json`. */
 const INITIAL_SETTLE_GRACE_MS = 2_000;
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -57,7 +48,6 @@ function processLaunches(): number {
   ].reduce((sum, fn) => sum + vi.mocked(fn).mock.calls.length, 0);
 }
 
-/** Creates one more sandbox and reports how many child processes that took. */
 async function sandboxCountingLaunches(): Promise<{ readonly sb: GuardSandbox; readonly launches: number }> {
   const before = processLaunches();
   const sb = await sandbox();
@@ -74,10 +64,6 @@ interface CommandRun {
   readonly killedAfterGrace: boolean;
 }
 
-/**
- * Runs a command; if it has not exited within `limitMs` it is killed and reported as such right away
- * (without waiting for its output pipes, which a grandchild may still hold open).
- */
 function runWithin(bin: string, args: readonly string[], env: Readonly<Record<string, string | undefined>>, limitMs: number): Promise<CommandRun> {
   const limit = AbortSignal.timeout(limitMs);
   return new Promise((done, fail) => {
@@ -92,10 +78,6 @@ function runWithin(bin: string, args: readonly string[], env: Readonly<Record<st
   });
 }
 
-/**
- * Environment the backend would hand to its tailscale lookup inside the sandbox, except that the macOS app
- * fallback points at a trap in the sandbox: if PATH finds no tailscale, the lookup lands on the trap, never on a real Tailscale.app.
- */
 async function lookupEnvWithTrap(sb: GuardSandbox): Promise<{ readonly env: Record<string, string>; readonly trapLog: string; readonly trapDir: string }> {
   const trapDir = join(sb.root, "trap-1089");
   await mkdir(trapDir, { recursive: true });
@@ -106,15 +88,10 @@ async function lookupEnvWithTrap(sb: GuardSandbox): Promise<{ readonly env: Reco
 
 interface TailscaleLookup {
   readonly resolved: ResolvedTailscaleCommand;
-  /** What the lookup found; on a correct sandbox this equals `expected`. */
   readonly found: { readonly source: string; readonly bin: string; readonly fakebinInSandbox: boolean; readonly pointsOutsideSandboxTo: string | null };
   readonly expected: TailscaleLookup["found"];
 }
 
-/**
- * Resolves `tailscale` the way the backend does inside the sandbox. Expected: the sandbox's own executable in its
- * fake-command dir (first PATH entry), not pointing (e.g. by symlink) anywhere outside the sandbox. Nothing is run here.
- */
 async function lookUpTailscale(sb: GuardSandbox, env: Readonly<Record<string, string>>): Promise<TailscaleLookup> {
   const fakebin = firstPathDir(sb.env);
   const resolved = resolveTailscaleCommand({ env, platform: process.platform });

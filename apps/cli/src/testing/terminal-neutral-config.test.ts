@@ -1,9 +1,3 @@
-// Acceptance tests for sub-ticket 176-1 (issue #176):
-// AC4 config.toml linked (symlink / hardlink) to the owner credential file is
-//     read the same way with or without herdr-core terminal variables and is
-//     never reported as a blocked owner file;
-// AC6 the terminal-only CLI messages are gone from both dictionaries.
-// Every terminal variable value here is fake; nothing talks to herdr-core.
 import { link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

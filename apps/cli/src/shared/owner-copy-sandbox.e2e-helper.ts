@@ -1,10 +1,3 @@
-/**
- * Temporary sandbox for the owner-copy guard (#205) real-process tests: HOME, XDG dirs and
- * XDG_RUNTIME_DIR live in a fresh temp dir, DBUS_SESSION_BUS_ADDRESS points nowhere, PATH starts with
- * fake systemctl/launchctl/loginctl/hc/tailscale, and every node child process preloads the seatbelt.
- * The seatbelt is self-tested against a canary dir and a canary port held here before the first sandbox of this
- * process is handed out; cleaning a sandbox up first stops every process that was started from it.
- */
 import { spawn } from "node:child_process";
 import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
@@ -33,7 +26,6 @@ export interface OwnerCopyPaths {
   readonly plistFile: string;
 }
 
-/** The owner's copy, always derived from the OS account home (never from HOME). */
 export function ownerCopyPaths(): OwnerCopyPaths {
   const home = userInfo().homedir;
   const configDir = join(home, ".config", "orca-board");
@@ -81,7 +73,6 @@ export interface RecordingServer {
   readonly close: () => Promise<void>;
 }
 
-/** A TCP listener on 127.0.0.1:0 that only counts and drops connections. */
 export function startRecordingServer(): Promise<RecordingServer> {
   let count = 0;
   const server: Server = createServer((socket) => {
@@ -139,16 +130,13 @@ export async function exists(path: string): Promise<boolean> {
 export interface GuardSandbox {
   readonly root: string;
   readonly home: string;
-  /** An isolated ORCA_HOME inside the sandbox (not created up front). */
   readonly iso: string;
   readonly xdgConfig: string;
   readonly xdgState: string;
   readonly fakeHc: string;
-  /** Safe base environment for child processes; it never carries the isolated-run marker. */
   readonly env: Readonly<Record<string, string>>;
   readonly recordFile: string;
   readonly managerLog: string;
-  /** Stops every process started from this sandbox, then deletes it. */
   readonly cleanup: () => Promise<void>;
 }
 
@@ -156,7 +144,6 @@ export async function seatbeltMark(sb: GuardSandbox): Promise<number> {
   return (await readLines(sb.recordFile)).length;
 }
 
-/** Seatbelt records since `mark`: how many node processes loaded it, and every blocked owner-copy access. */
 export async function seatbeltSince(sb: GuardSandbox, mark: number): Promise<{ readonly loads: number; readonly violations: readonly string[] }> {
   const lines = (await readLines(sb.recordFile)).slice(mark);
   return { loads: lines.filter((l) => l.startsWith("load ")).length, violations: lines.filter((l) => !l.startsWith("load ")) };
@@ -170,7 +157,6 @@ function shQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-/** Stateful POSIX sh stand-in for `launchctl` (tracks loaded `<domain>/<label>` jobs in `stateDir`). */
 export function buildFakeLaunchctl(logFile: string, stateDir: string, rejectDefault = false): string {
   const guard = rejectDefault
     ? `for a in "$@"; do case "$a" in ${DEFAULT_SERVICE_NAME}.service|*${DEFAULT_DARWIN_LABEL}*) exit 1 ;; esac; done\n`
@@ -208,7 +194,6 @@ const FAKE_HC = [
   "",
 ].join("\n");
 
-/** A Tailscale that is installed but switched off: same answer every time, without asking the host's daemon. */
 const FAKE_TAILSCALE = `#!/bin/sh
 case "$*" in
   "status --json") printf '{"BackendState":"Stopped"}\\n' ;;
@@ -235,10 +220,6 @@ async function selfTestSeatbelt(root: string, env: Readonly<Record<string, strin
 
 let seatbeltProof: Promise<void> | undefined;
 
-/**
- * Runs the self-test for the first sandbox of this process and shares the result with later ones: the seatbelt's code is
- * the same in all of them. Only a pass is kept; after a failure the next sandbox is tested again from scratch.
- */
 async function requireWorkingSeatbelt(root: string, env: Readonly<Record<string, string>>, canary: RecordingServer): Promise<void> {
   const proof = seatbeltProof ??= selfTestSeatbelt(root, env, canary);
   try {

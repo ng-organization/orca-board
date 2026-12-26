@@ -110,15 +110,11 @@ it("drives real installDarwinService and uninstallDarwinService against stateful
   expect(logLines.some((line) => line.includes(DEFAULT_DARWIN_LABEL))).toBe(false);
 });
 
-// ---------- #1034 验收预写（第 1、2、5 条）：macOS 常驻服务调度级别（plist 的 ProcessType）不再用低优先级 Background，定档 Interactive ----------
-// 经 runOrcaCli + createDefaultCliDeps + 进程内假 ServicePlatformAdapter 跑：launchctl 在内存里答，bootstrap 时记下当时磁盘上的 plist；
-// plist 落一次性临时目录的真实文件，绝不碰本机 launchd。旧版 plist 按改动前装服务逐字生成的格式手写，带自定义端口与含空格的数据目录。
 const NAME_1034 = "orca-1034";
 const LABEL_1034 = `io.orca-board.${NAME_1034}`;
 const OK_1034: CommandExecResult = { exitCode: 0, stdout: "", stderr: "", timedOut: false, spawnErrorCode: null };
 const BACKGROUND_TYPE = /<key>ProcessType<\/key>\s*<string>\s*Background\s*<\/string>/u;
 
-/** 最小 XML plist → 对象：只认 launchd plist 用到的 dict / array / key / string / integer / true / false，用来按字段比对。 */
 function parsePlist(xml: string): Record<string, unknown> {
   const body = /<plist[^>]*>([\s\S]*)<\/plist>/u.exec(xml)?.[1] ?? "";
   const json = body
@@ -191,7 +187,6 @@ async function runService1034(f: Launchd1034, action: "install" | "restart"): Pr
   return { exitCode: await runOrcaCli(["service", action, "--name", NAME_1034, "--timeout-ms", "5000"], deps), out };
 }
 
-/** 改动前版本装服务时逐字写出的 plist（processType 为 null：更老的版本没写 ProcessType），并当作已加载在跑。 */
 async function seedLegacyPlist(f: Launchd1034, processType: string | null, sessionType?: string): Promise<string> {
   const env = { HOME: f.home, ORCA_DATA_DIR: join(f.root, "Application Support", "orca-data"), ORCA_PORT: "48123", ORCA_SERVICE_MODE: "1", PATH: "/opt/homebrew/bin:/usr/bin:/bin" };
   const pair = (key: string, value: string): string[] => [`  <key>${key}</key>`, `  ${value}`];

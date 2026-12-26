@@ -1,10 +1,3 @@
-// #205 验收测试 1f（进程内），以及第 3 条里「没设标记时 orca serve 带假启动器算出 47821」。
-// 1f：测试进程自己设上标记，用真的适配器（真发请求、真起进程、真调服务管理器）去连 47821、去装默认服务名，都要被拒。
-// 安全（在还没有守门的代码上也碰不到交办人那份）：
-// - PATH 最前面放假的 systemctl/launchctl/loginctl，DBUS_SESSION_BUS_ADDRESS 指到不存在的地址，XDG_RUNTIME_DIR、HOME、XDG 目录都指到临时目录；
-// - 本进程里拦下对 47821 的 listen/connect（每条测试前先拿一个自己占着的端口自检过）；
-// - 动手前先用安全的办法确认守门已经生效（orca serve --port 47821 配一个只写文件的替身入口），没生效就直接失败、不往下走。
-// 本文件不引子进程模块；只有在守门没生效时，被测代码自己的真启动器才会起那个替身。
 import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { Server, Socket, createServer } from "node:net";
 import { tmpdir } from "node:os";

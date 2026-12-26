@@ -1,7 +1,3 @@
-/**
- * Running `orca` and the backend for the owner-copy guard (#205) tests, the shared refusal assertion,
- * and the two safe probes that confirm the guard is active before a test points anything at the owner's copy.
- */
 import { spawn } from "node:child_process";
 import { userInfo } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
@@ -25,7 +21,6 @@ const CLI_BIN = resolve(HERE, "../bin.ts");
 const SERVER_ENTRY = resolve(HERE, "../../../server/src/index.ts");
 const START_TIMEOUT_MS = 12_000;
 export const TEST_TOKEN = "orcaGuardTestToken0123456789abcdefABCDEFxyz";
-/** "How to fix" for a port collision: use port 0 (`port 0`, `--port 0`, `ORCA_PORT=0`, ...). */
 const PORT_ZERO_HINT = /(?:\bport\b|ORCA_PORT)[\s=:"'`]*0\b/iu;
 
 export function runOrca(args: readonly string[], env: Readonly<Record<string, string>>): Promise<RunResult> {
@@ -42,7 +37,6 @@ export interface StartedBackend {
   readonly stop: () => Promise<void>;
 }
 
-/** Starts the real backend and waits for its "listening on" line (or exit / timeout). */
 export function startBackend(env: Readonly<Record<string, string>>): Promise<StartedBackend> {
   const child = spawn(process.execPath, [SERVER_ENTRY], { env: { ...env }, stdio: ["ignore", "pipe", "pipe"] });
   const closed = new Promise<void>((r) => { child.once("close", () => { r(); }); });
@@ -66,7 +60,6 @@ export function startBackend(env: Readonly<Record<string, string>>): Promise<Sta
   });
 }
 
-/** Drops XDG_CONFIG_HOME/XDG_DATA_HOME/XDG_STATE_HOME so data locations follow HOME (or the system account home). */
 export function withoutXdgDataDirs(env: Readonly<Record<string, string>>): Record<string, string> {
   const dropped = new Set(["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]);
   return Object.fromEntries(Object.entries(env).filter(([key]) => !dropped.has(key)));
@@ -76,17 +69,14 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-/** A path under the OS account home may be printed as `~/...` (the backend's log sanitizer does that). */
 function printedForms(value: string): string[] {
   const home = userInfo().homedir;
   return value.startsWith(`${home}${sep}`) ? [value, `~${value.slice(home.length)}`] : [value];
 }
 
 export interface RefusalExpectation {
-  /** The message must name what collided: at least one of these strings. */
   readonly mentionsOneOf: readonly string[];
   readonly fix: "path" | "port" | "service";
-  /** Seatbelt mark taken right before the run. */
   readonly since: number;
 }
 
@@ -101,11 +91,6 @@ export interface RefusalVerdict {
   readonly serviceManagerCalls: readonly string[];
 }
 
-/**
- * Refused before acting: non-zero exit (not a timeout), names what collided and how to fix it
- * (ORCA_HOME or port 0, plus `pnpm run verify:real`), touched nothing of the owner's copy
- * (no seatbelt record in any node process it ran), and called no service manager.
- */
 export const REFUSED_BEFORE_ACTING: RefusalVerdict = {
   timedOut: false,
   exitedNonZero: true,
@@ -131,10 +116,6 @@ export async function refusalVerdict(sb: GuardSandbox, run: RunResult, exp: Refu
   };
 }
 
-/**
- * Safe probe: `orca serve --port 47821` with a stub server entry. Without a working guard the stub only
- * writes a file and exits (nothing listens), so this can never touch the owner's copy.
- */
 export async function requireCliGuard(): Promise<void> {
   const sb = await createGuardSandbox();
   try {
@@ -150,7 +131,6 @@ export async function requireCliGuard(): Promise<void> {
   }
 }
 
-/** Safe probe: the backend with ORCA_PORT=47821 in a temporary ORCA_HOME; the seatbelt stops any real listen. */
 export async function requireBackendGuard(): Promise<void> {
   const sb = await createGuardSandbox();
   try {

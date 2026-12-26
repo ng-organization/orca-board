@@ -1,9 +1,3 @@
-// Acceptance tests for sub-ticket 176-1 (issue #176) that run the real `orca`
-// binary: AC2 (owner uses own credential file inside a terminal) and the real
-// process half of AC3 (roles keep their own credential, no fallback to the
-// owner credential). Terminal variable values are fake, the child env is built
-// from scratch so the caller's herdr-core session never leaks in, and herdr-core
-// gets its own session name and XDG directories.
 import { spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -136,10 +130,6 @@ function authorizationsSince(backend: FakeBackendHandle, start: number): readonl
   return backend.requests.slice(start).map((r) => r.authorization);
 }
 
-// ---------------------------------------------------------------------------
-// AC2: the owner runs `orca ls` inside a terminal with only the owner credential
-// file and the real binary sends the owner token.
-// ---------------------------------------------------------------------------
 
 for (const variant of TERMINAL_VARIANTS) {
   it(`AC2 real orca binary inside a terminal (${variant.name}) uses the owner credential file for orca ls`, async () => {
@@ -162,10 +152,6 @@ for (const variant of TERMINAL_VARIANTS) {
   });
 }
 
-// ---------------------------------------------------------------------------
-// AC3 (real process): with the owner credential file AND ORCA_OWNER_TOKEN both
-// present, a role credential given explicitly is what reaches the backend.
-// ---------------------------------------------------------------------------
 
 for (const variant of ENV_VARIANTS) {
   it(`AC3 real orca binary ${variantLabel(variant)}: ORCA_TOKEN=role token is sent, not the owner token`, async () => {

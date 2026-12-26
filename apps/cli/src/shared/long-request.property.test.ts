@@ -1,4 +1,3 @@
-// 验收补的测试（#1958，决定第 180 条）：不管传什么参数，除了等合并和 wait-all，别的命令都不放宽时限。
 import { contract, listContractProcedures } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { resolveLongWaitTimeoutMs } from "./long-request.ts";

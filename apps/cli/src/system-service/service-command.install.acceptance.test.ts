@@ -1,4 +1,3 @@
-// #188 验收预写：D5 装系统服务时写进服务环境的目录变量。用替身平台截住写出的环境文件，不碰本机 systemd。
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";

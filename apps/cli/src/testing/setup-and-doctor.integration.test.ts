@@ -1,6 +1,3 @@
-// #857 验收预写（AC1–AC4）：安装收据与外部包管理器检测、orca setup 七项检查 / 替身安装 / 稳定路径 / 幂等、orca setup --adopt
-// [--from-checkout] 平滑接管与失败自动恢复、orca doctor 只读体检。全部经 runOrcaCli + createDefaultCliDeps 现有注入点（serviceAdapter /
-// runTailscaleCommand / fetchImpl）跑在一次性沙盒里，共用桩与黑盒约定见 setup-doctor.integration-helper.ts。
 import { existsSync, lstatSync } from "node:fs";
 import { readdir, readFile, stat, symlink } from "node:fs/promises";
 import { userInfo } from "node:os";
@@ -38,7 +35,6 @@ function expectHandled(run: CliRun): void {
   expect(run.stderr).not.toMatch(/INTERNAL_ERROR/u);
 }
 
-// ---------- AC1：安装收据与外部包管理器检测 ----------
 const ReceiptSchema = z.looseObject({ installMethod: z.enum(["official-script", "adopt", "checkout", "external-pm"]), version: z.string().min(1), releaseSeq: z.number().int().positive().nullable(), buildId: z.string().min(1), installedAt: z.iso.datetime() });
 
 it("AC1: orca doctor --json 读出收据的安装方式、版本、releaseSeq 与 buildId，收据项通过且不判外部托管", async () => {
@@ -73,7 +69,6 @@ it.each([
   expect(hasExternalVerdict(await json(sb, host, ["doctor", "--json"], { ORCA_INSTALL_ROOT: root }))).toBe(true);
 });
 
-// ---------- AC2：orca setup 七项检查、替身安装、稳定路径与幂等 ----------
 it.each([["setup", "zh-CN"], ["setup", "en"], ["doctor", "zh-CN"], ["doctor", "en"]] as const)("AC2/AC4: orca %s --help（%s）双语说明参数并退出 0", async (cmd, lang) => {
   const { sb, host } = await createWorld({ managed: false, db: false });
   const run = await runCli(sb, host, [cmd, "--help"], { ORCA_LANG: lang });
@@ -187,7 +182,6 @@ it.each([{ lang: "en", ct: /certificate transparency|transparency log/iu }, { la
   expect((await calls(sb)).filter((c) => c.startsWith("tailscale ") && FORBIDDEN_CALL.test(c))).toEqual([]);
 });
 
-// ---------- AC3：orca setup --adopt [--from-checkout] ----------
 interface OldService { readonly unitText: string; readonly custom: Readonly<Record<string, string>>; readonly dbFile: string }
 async function seedOldService(sb: Sandbox, host: FakeHost, userVersion = 17): Promise<OldService> {
   const checkout = join(sb.root, OLD_MARK);
@@ -260,7 +254,6 @@ it("AC3: --adopt --from-checkout 指向不是 git 检出的目录时拒绝，旧
   expect({ ok: run.exitCode === CLI_EXIT_CODES.OK, unit: await readText(host.serviceFile), switched: switches(host), rows: countRows(old.dbFile), versions: await readdir(join(sb.installRoot, "versions")) }).toEqual({ ok: false, unit: old.unitText, switched: [], rows: ROWS, versions: [VERSION] });
 });
 
-// ---------- AC4：orca doctor 只读体检 ----------
 interface DoctorOptions extends WorldOptions { readonly shimNode?: (sb: Sandbox) => string; readonly upgradeState?: boolean; readonly configText?: string }
 async function doctorWorld(opts: DoctorOptions = {}): Promise<{ readonly sb: Sandbox; readonly host: FakeHost }> {
   const { sb, host } = await createWorld({ running: true, runningBuildId: BUILD_ID, ...opts });

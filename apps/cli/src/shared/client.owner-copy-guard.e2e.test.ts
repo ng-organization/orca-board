@@ -1,8 +1,3 @@
-// #205 验收测试：命令工具在隔离运行标记下连后台之前、读写本套配置文件和凭证之前先核对（1c、1d），
-// 设了标记、用单独的目录和端口时照常连上（2）。
-// 真进程。每个 node 子进程都预装「安全带」（见 owner-copy-seatbelt.e2e-helper.ts）：连 47821、读写交办人那份的目录都在进程里被拦下并记下来。
-// 让它去连 47821、去读交办人那份的配置或凭证之前，先用安全的办法确认守门已经生效（orca serve --port 47821 配只写文件的替身入口），没生效就直接失败。
-// 子进程的 HOME、XDG 目录、XDG_RUNTIME_DIR 都在临时目录，DBUS_SESSION_BUS_ADDRESS 指到不存在的地址，herdr-core 用替身和单独会话名。
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { CONTRACT_VERSION } from "@orca-board/contract";

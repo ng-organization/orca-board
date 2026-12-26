@@ -1,5 +1,3 @@
-// #216 验收标准第 5 条长期测试（integration 项目，子进程不手动设 ORCA_ISOLATED_RUN）：
-// 验证测试运行器自动补给子进程的标记，能拦下「HOME 指回系统账号家目录跑命令工具」和「不设 ORCA_HOME 装默认服务名」。
 import { spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";

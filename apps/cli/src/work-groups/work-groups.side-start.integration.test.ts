@@ -1,8 +1,3 @@
-// #1085 验收测试（#1011 子单 3）标准 2、4：`orca side start` 起旁活，把它输出的 outputFile 交给 `orca side wait` 等结论。
-// 只经公开入口 runOrcaCli + createDefaultCliDeps：后台是 fetchImpl 假替身，拦 POST /api/side/start，回包照 #1085 评论
-// 「接口与数据契约约定」第 2 节出参给齐字段，outputFile 指向 mkdtemp 临时目录里的真文件；不起子进程、不碰真实 herdr。
-// 「假旁活」就是测试自己往结论文件里写字。「没醒」不靠固定睡眠：在同一文件上并行起一条 1 秒超时的探针等待，
-// 探针按超时结束时，被测等待必须仍未返回。
 import { appendFile, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -63,7 +58,6 @@ async function makeSandbox(): Promise<Sandbox> {
   return { orcaHome, outputFile: join(orcaHome, "state", "side", SIDE_ID, "report.md") };
 }
 
-/** 后台给 side.start 的回包（契约第 2 节出参）。 */
 function startedSide(box: Sandbox): Record<string, unknown> {
   return {
     sideId: SIDE_ID, role: "side_reviewer", terminalId: SIDE_TERMINAL, machine: "m1", aiProgram: "agy",
@@ -90,7 +84,6 @@ function fakeBackend(box: Sandbox, seen: SeenRequest[]): (request: Request) => P
   };
 }
 
-/** lang 为 null 时不设 ORCA_LANG（默认中文）。timed=true 的调用在 afterEach 里等它收尾，免得残留轮询碰到已删的临时目录。 */
 function launch(box: Sandbox, argv: readonly string[], lang: "en" | null = null, timed = true): Running {
   const out: string[] = [];
   const err: string[] = [];
@@ -121,7 +114,6 @@ async function sideStart(box: Sandbox): Promise<{ readonly run: Finished; readon
   return { run, out: StartStdoutSchema.parse(parseJson(run.stdout, z.unknown())) };
 }
 
-/** 一条 1 秒超时的探针等待：从 sinceMs 起算，按超时结束（非 0），说明这段时间里文件不算写完。 */
 async function expectProbeTimesOut(box: Sandbox, file: string, sinceMs: number, phase: string): Promise<void> {
   const argv = ["side", "wait", "--file", file, "--marker", MARKER, "--since-ms", String(sinceMs), "--timeout-seconds", "1", ...POLL_FAST];
   const probe = await launch(box, argv).finished;

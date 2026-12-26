@@ -1,4 +1,3 @@
-// #188 验收预写：真进程。真 `orca` 命令起后台；数据全部放临时目录，herdr-core 用替身和单独会话名。
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

@@ -1,6 +1,3 @@
-// 改编排设置，要真起子进程才验得了的两件事：两个进程同时改（标准 6）、写到一半被杀（标准 5）。
-// packages/host-runtime 里连测试也不许起子进程，所以放在这里。只起 Node 小进程，不起后台，不碰 Tailscale。
-// 接口约定见 packages/host-runtime/src/work-groups/orchestration-settings.test.ts 开头。
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";

@@ -176,12 +176,6 @@ function mergeRecordIntoMap(
   }
 }
 
-/**
- * Applies systemd.exec(5) environment precedence: Environment= directives are
- * applied first, followed by EnvironmentFile= files (so keys present in an
- * EnvironmentFile override Environment=, while keys absent from the file come
- * from Environment=).
- */
 async function collectLinuxUnitEnvironment(
   unitText: string,
   ctx: ServiceOpContext,

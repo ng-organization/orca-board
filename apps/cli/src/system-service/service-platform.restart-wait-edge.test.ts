@@ -131,7 +131,6 @@ it.each(TRANSIENT_CASES)(
       healthyAtPoll: 4,
       onPollQuery: (poll) => {
         queryCalls.push(poll);
-        // 第 1 次见新 PID，第 2 次查询瞬态失败，第 3 次起恢复。
         if (poll === 2) return transientFailureResult(failure);
         return null;
       },

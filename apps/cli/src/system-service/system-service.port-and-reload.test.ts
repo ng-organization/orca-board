@@ -102,7 +102,6 @@ it("rejects install/restart and marks status unhealthy when port is held by anot
       return { exitCode: 0, stdout: "", stderr: "", timedOut: false, spawnErrorCode: null };
     },
   });
-  // Another process (PID 9999) is already serving /health on the target port.
   harness.setHealthHandler(() =>
     Promise.resolve(new Response(JSON.stringify({ ok: true, shuttingDown: false, pid: 9999, contractVersion: "v1" }), { status: 200 })),
   );
@@ -277,7 +276,6 @@ it("handles macOS plist port persistence, edited plist reload, and stale-PID tim
   const plistText = harness.files.get("/Users/alice/Library/LaunchAgents/io.orca-board.mac-port-svc.plist")?.content ?? "";
   expect(plistText).not.toContain("<key>ORCA_HOME</key>");
 
-  // Status without --port reads ORCA_PORT=49666 from plist.
   const statusRes = await runCliWithAdapter({
     argv: ["service", "status", "--name", "mac-port-svc"],
     env: { ORCA_LANG: "en" },
@@ -291,7 +289,6 @@ it("handles macOS plist port persistence, edited plist reload, and stale-PID tim
     pid: 6101,
   });
 
-  // Restart with unchanged PID must fail with BACKEND_UNAVAILABLE instead of false positive 0!
   advancePidOnBootstrap = false;
   const staleRestart = await runCliWithAdapter({
     argv: ["service", "restart", "--name", "mac-port-svc", "--timeout-ms", "500"],

@@ -1,5 +1,3 @@
-// 字段上带 x-orca-cli-generate 记号的参数由命令自己生成：不带也能发，失败时把用过的编号印出来，好照原样重发。
-// 只经公开入口 runOrcaCli 测，拿第一个用到它的命令 orca journal note 当例子；后台用 fetchImpl 替身，主目录都在临时目录。
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -61,7 +59,6 @@ async function runCli(argv: readonly string[], backend: Backend = "ok", lang = "
   return { code, stdout: out.join(""), stderr: err.join(""), sentIds };
 }
 
-/** 失败输出 = 一行提示 + 原来的报错 JSON。 */
 function splitFailure(stderr: string): { readonly hint: string; readonly errorCode: string } {
   const end = stderr.indexOf("\n");
   return { hint: stderr.slice(0, end), errorCode: parseJson(stderr.slice(end + 1), FailureSchema).error.code };

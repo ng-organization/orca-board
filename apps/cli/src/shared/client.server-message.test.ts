@@ -9,7 +9,6 @@ const GENERIC = enMessages["errors.message.backend_unavailable"];
 const START = { projectId: "other", issueNumber: 1 };
 const SIDE = { role: "researcher", purpose: "Compare", prompt: "Compare the two." };
 
-/** 后台拿 `message` 报连不上时，命令行打给人看的那句。 */
 async function printed(procedure: string, input: unknown, message: string): Promise<string> {
   const body = { defined: true, code: "BACKEND_UNAVAILABLE", status: 503, message, data: { params: {}, retryable: true, aiHint: "retry_with_backoff" } };
   const res = await callContractProcedure({

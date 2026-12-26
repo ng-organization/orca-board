@@ -1,6 +1,3 @@
-// Acceptance tests for sub-ticket 176-1 (issue #176), criterion AC1: the result
-// of resolveCliCredential does not depend on herdr-core terminal variables.
-// Every terminal variable value here is fake; nothing talks to herdr-core.
 import { link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -103,9 +100,6 @@ async function writeJsonFile(filePath: string, value: unknown): Promise<void> {
   await writeFile(filePath, `${JSON.stringify(value)}\n`, { encoding: "utf8", mode: 0o600 });
 }
 
-// ---------------------------------------------------------------------------
-// AC1: the credential result does not depend on terminal variables.
-// ---------------------------------------------------------------------------
 
 interface Ac1Case {
   readonly label: string;

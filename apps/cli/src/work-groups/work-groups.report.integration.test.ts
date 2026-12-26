@@ -1,6 +1,3 @@
-// orca work-groups report 的真协作：起子进程给本终端贴 hc 标签，再经 HTTP 上报。
-// 假 hc 只把每次收到的参数记下来，经注入的 env 交给命令行；进程自己的 PATH / ORCA_HC_BIN 指向另一个「不该被调用」的假 hc，
-// 保证不碰真实终端。参数合不合格在 report-command.test.ts 测，单复数写法在 work-groups.commands.test.ts 测。
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -18,14 +15,12 @@ type HcCalls = readonly (readonly string[])[];
 
 interface ReportRun extends CliRun {
   readonly hcCalls: HcCalls;
-  /** 每次请求到达时，hc 已经收到过的调用。 */
   readonly hcCallsBeforeRequest: readonly HcCalls[];
   readonly strayHcCalls: HcCalls;
 }
 
 afterEach(() => { vi.unstubAllEnvs(); });
 
-/** 每次调用记一行，参数之间用制表符隔开。 */
 async function writeFakeHc(dir: string): Promise<{ readonly bin: string; readonly calls: () => Promise<HcCalls> }> {
   await mkdir(dir);
   const log = join(dir, "calls.log");

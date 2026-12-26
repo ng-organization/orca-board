@@ -1,5 +1,3 @@
-// 电脑总览接口在命令行这边看不看得到（只读接口小单的标准 5）。
-// `orca` 的根帮助不分身份，交办人命令（exposeToOwnerCli）也列在同一份里给 AI 看，所以两个开关都不能开。
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProcedureAccessSchema, ProcedureCliSchema, contract, listContractProcedures } from "@orca-board/contract";

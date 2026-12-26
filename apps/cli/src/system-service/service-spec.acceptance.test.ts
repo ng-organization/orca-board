@@ -1,5 +1,3 @@
-// #194 验收预写：第 3 条。系统服务文件在默认环境下生成的内容（文件位置 + 内容）跟改之前逐字一样。
-// 期望值是开工前在主干上用同样的命令和替身平台生成后原样存下的；不碰本机 systemd / launchd。
 import { expect, it, vi } from "vitest";
 import {
   CLI_EXIT_CODES,

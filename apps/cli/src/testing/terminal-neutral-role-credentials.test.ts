@@ -1,9 +1,3 @@
-// Acceptance tests for sub-ticket 176-1 (issue #176), criterion AC3 (unit
-// half): with the owner credential file and ORCA_OWNER_TOKEN both present, a
-// role that brings its own credential (ORCA_TOKEN / ORCA_TOKEN_FILE) keeps
-// using it, and a broken explicit credential fails UNAUTHORIZED instead of
-// falling back to the owner's credential, with or without terminal variables.
-// Every terminal variable value here is fake; nothing talks to herdr-core.
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,7 +54,6 @@ interface OwnerEverywhere {
   readonly env: Readonly<Record<string, string>>;
 }
 
-/** Owner credential file on disk AND ORCA_OWNER_TOKEN in the environment. */
 async function createOwnerEverywhere(): Promise<OwnerEverywhere> {
   const root = await mkdtemp(join(tmpdir(), "orca-176-role-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));

@@ -1,7 +1,3 @@
-// #1089 验收预写：自检可以复用，但头一次仍得真跑，绝不绕过安全带校验。
-// 本文件单独一个进程：这里起的每个子进程都被去掉 NODE_OPTIONS，安全带（靠 NODE_OPTIONS 的 --import 预装）在子进程里装不上。
-// 要求：自检真跑，发现拦不住，沙箱建不出来；紧接着再建一次照样拒——失败不能被当成「已经自检过」记下来放行。
-// 自检只在沙箱自己的临时目录和自己起的临时端口上试，碰不到交办人那份。
 import type { SpawnOptions, SpawnSyncOptions } from "node:child_process";
 import { expect, it, vi } from "vitest";
 import { createGuardSandbox } from "./owner-copy-sandbox.e2e-helper.ts";

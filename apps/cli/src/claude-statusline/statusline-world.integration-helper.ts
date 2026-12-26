@@ -1,9 +1,3 @@
-// #978 验收预写共用桩（CLI 侧）：在 setup-doctor.integration-helper.ts 的一次性隔离安装上补齐 Claude Code 状态栏相关布置——
-// 版本目录 app/ 下放 bridge.ts 软链（指回仓库里的 packages/host-runtime/src/claude-statusline/bridge.ts）、
-// 隔离 Claude 配置目录 <ORCA_HOME>/claude 下的 settings.json（可选做成 dotfiles 软链）、带相对路径脚本的项目目录与家目录下的小文件；
-// 并按 Claude Code 的跑法（/bin/bash -c <statusLine.command>，同一 stdin、环境与工作目录）跑状态栏命令、收集原始字节。
-// 对实现只认小单写明的黑盒约定：包装脚本 <binDir>/orca-claude-statusline、状态文件 <stateDir>/claude-statusline-state.json、
-// 转存目录 <stateDir>/claude-session-quota/、setup 步骤 id 为 claude_statusline、doctor 检查项 id 含 statusline。
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readlinkSync } from "node:fs";
@@ -50,7 +44,6 @@ export async function createStatuslineWorld(opts: WorldOptions = {}): Promise<St
 export type JsonObject = Record<string, unknown>;
 export interface SettingsWriteOptions { readonly indent?: string | number; readonly viaDotfiles?: boolean }
 
-/** 写 settings.json（标准 JSON 排版 + 末尾换行），viaDotfiles 时真身放在 dotfiles 目录、settings.json 是相对软链；返回写入的原文。 */
 export async function writeSettings(w: StatuslineWorld, value: JsonObject, opts: SettingsWriteOptions = {}): Promise<string> {
   const text = `${JSON.stringify(value, null, opts.indent ?? 2)}\n`;
   if (opts.viaDotfiles !== true) {
@@ -85,14 +78,12 @@ export async function runSetup(w: StatuslineWorld, env: Readonly<Record<string, 
 
 export const statuslineChecks = (doc: unknown): readonly CheckView[] => listChecks(doc).filter((c) => /status_?line/iu.test(c.id));
 
-/** 换上真 Node：版本目录 bin/node 改成指向当前 Node 的软链（setup 跑完再换，免得替身运行时复制整份 Node）。 */
 export async function useRealNode(w: StatuslineWorld): Promise<void> {
   const nodeFile = join(w.sb.versionDir, "bin", "node");
   await rm(nodeFile, { force: true });
   await symlink(process.execPath, nodeFile);
 }
 
-/** 一份 statusLine stdin：session_id + 两个额度窗口，夹带中文与表情等多字节字符；filler 用来把体积撑大。 */
 export function statusPayload(filler = ""): Buffer {
   const rateLimits = { five_hour: { used_percentage: 33.3, resets_at: 1_797_000_000 }, seven_day: { used_percentage: 77.7, resets_at: 1_797_400_000 } };
   const note = `${String.fromCodePoint(0x72_b6, 0x60_01, 0x68_0f)} ✓ \u{1f680} naïve`;
@@ -107,7 +98,6 @@ export function runStatusCommand(w: StatuslineWorld, command: string, stdin: Buf
   return { code: res.status, stdout: res.stdout, stderr: res.stderr };
 }
 
-/** 逐字节比较用的视图：退出码、stdout 长度 + SHA-256 + 开头一段（latin1 保住每个字节）、stderr 全文。 */
 export function byteView(run: StatusRun): JsonObject {
   return {
     code: run.code, stdoutBytes: run.stdout.length, stdoutSha256: createHash("sha256").update(run.stdout).digest("hex"),

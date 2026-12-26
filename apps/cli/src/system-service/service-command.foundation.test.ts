@@ -1,6 +1,3 @@
-// #827 验收预写（AC1–AC4）：常驻服务地基。全部走 runOrcaCli + 内存替身平台，不碰本机 launchd/systemd，也不向真实进程发信号。
-// 旧 PID 存活探测由实现自选通道，替身都按同一份假进程表回答：process.kill(pid, 0)（测试里被截住，假 PID 永远不会发出真信号）、
-// runCommand 的 `kill -0 <pid>` / `ps -p <pid>`，或平台适配器上新增的、名字含 alive / exist / running 的可选方法（传 pid，返回布尔）。
 import { parseJson } from "@orca-board/contract";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -42,9 +39,7 @@ interface FakeHostOptions {
   readonly running?: boolean;
   readonly preinstalled?: boolean;
   readonly treeRoot?: string;
-  /** macOS：bootout 之后旧 PID 还要被探测到「活着」几次才退出；0 表示随 bootout 立即退出。 */
   readonly oldPidChecksBeforeExit?: number;
-  /** Linux：stop 之后状态查询还要报 deactivating 几次才变 inactive。 */
   readonly deactivatingPolls?: number;
   readonly tailscale?: readonly TailscaleSnapshot[];
 }
@@ -69,7 +64,6 @@ interface FakeHostState { checks: number; lastAlive: boolean | null; stateQuerie
 class FakeServiceHost {
   readonly files = new Map<string, string>();
   readonly commands: string[] = [];
-  /** 旧 PID 在停服后被探测的次数、最后一次回答；Linux 停服后状态查询次数、最后一次 ActiveState。 */
   readonly state: FakeHostState = { checks: 0, lastAlive: null, stateQueries: 0, lastState: "" };
   readonly adapter: ServicePlatformAdapter;
   private readonly opts: FakeHostOptions;

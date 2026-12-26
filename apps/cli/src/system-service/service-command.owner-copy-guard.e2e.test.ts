@@ -1,8 +1,3 @@
-// #205 验收测试：orca service 在隔离运行标记下不碰交办人那份的服务（1e）；
-// 设了标记、单独的 ORCA_HOME 时照常装（2）；没设标记时用默认名照常装、服务环境里没有标记（3）。
-// 真进程。PATH 最前面放假的 systemctl/launchctl/loginctl（把参数记到临时文件），DBUS_SESSION_BUS_ADDRESS 指到不存在的地址，
-// XDG_RUNTIME_DIR、HOME、XDG 目录都在临时目录，假的漏了也连不到真的服务管理器；单元文件只会写进临时目录。
-// 每条都用 --port 指一个空闲端口、--timeout-ms 500，装完等健康检查也不会去连 47821；node 子进程另有「安全带」兜底。
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -33,12 +28,10 @@ async function sandbox(): Promise<GuardSandbox> {
   return sb;
 }
 
-/** Service files written anywhere they could go for this sandbox (systemd user dir on Linux, LaunchAgents on macOS). */
 async function serviceFiles(sb: GuardSandbox): Promise<string[]> {
   return [...(await listFiles(join(sb.xdgConfig, "systemd", "user"))), ...(await listFiles(join(sb.home, "Library", "LaunchAgents")))];
 }
 
-/** Environment the service manager would get: the systemd env files and the launchd plists. */
 async function serviceEnvironmentText(sb: GuardSandbox): Promise<string> {
   const sources = [join(sb.xdgState, "orca-board"), join(sb.iso, "state"), join(sb.home, "Library", "LaunchAgents")];
   const texts: string[] = [];

@@ -1,5 +1,3 @@
-// Child process for config.orchestration-settings-edit.integration.test.ts: makes one edit and stops where the parent asks.
-// It prints one word per line ("paused", "waiting") and then its result; every "go" line on stdin lets it continue.
 import { writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
@@ -15,7 +13,6 @@ const EditChildInputSchema = z.strictObject({
   stateDir: z.string(),
   path: z.array(z.string()),
   value: z.unknown(),
-  /** Stop halfway through writing the temporary file next to the override file. */
   pauseWhileWriting: z.boolean(),
 });
 export type EditChildInput = z.infer<typeof EditChildInputSchema>;

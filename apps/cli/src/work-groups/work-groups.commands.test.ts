@@ -1,5 +1,3 @@
-// 工作组和席位命令的一张表：每个子命令一行，守着写法（单数、复数、别名）、接口、请求体、输出、帮助和报错。
-// 加了新命令要在 COMMANDS 里补一行，漏了第一条用例会红。merge 的退出码、report 的贴标签各有单独的测试文件。
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { baseContract, contract, listContractProcedures, parseJson } from "@orca-board/contract";
@@ -10,7 +8,6 @@ import { GROUP, HAN, OWNER_TOKEN, failureOf, invalidOption, makeTempDir, runCli 
 
 interface CommandRow {
   readonly keyPath: string;
-  /** 第一个是正式写法，其余是别名。 */
   readonly forms: readonly (readonly [string, string])[];
   readonly route: string;
   readonly args: readonly string[];
@@ -24,7 +21,6 @@ const both = (sub: string): CommandRow["forms"] => [["work-groups", sub], ["work
 const json = (input: unknown): readonly string[] => ["--input-json", JSON.stringify(input)];
 const IN_GROUP = ["--group-id", GROUP];
 const SCOPE = ["--scope", "project:other"];
-// projectId 在契约里是联合类型，命令行把它当 JSON 选项，所以经 --input-json 传，其余字段走选项。
 const PROJECT = json({ projectId: "other" });
 const SHA = "a".repeat(64);
 const LINK = "https://example.com/evidence/42";
@@ -162,7 +158,6 @@ function endpointOf(route: string): string {
   return route.replace(" ", " /api").replace("{groupId}", GROUP).replace("{machine}", "m2");
 }
 
-/** 带终端编号的环境，和一个只记下自己被调用过的假 hc：没贴标签时记录是空的。 */
 async function terminalWithFakeHc(): Promise<{ readonly env: Readonly<Record<string, string>>; readonly hcLog: () => Promise<string> }> {
   const dir = await makeTempDir();
   const log = join(dir, "hc-calls.log");

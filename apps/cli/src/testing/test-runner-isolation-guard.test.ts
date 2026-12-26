@@ -1,5 +1,3 @@
-// #216 验收标准第 5 条长期测试（unit 项目，进程内、真适配器，不手动设 ORCA_ISOLATED_RUN）：
-// 断言在测试运行器默认环境下，「不小心的写法」（用默认端口 47821、不设 ORCA_HOME 装默认服务名）会被当场拦下并写明怎么改。
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";

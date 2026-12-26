@@ -4,10 +4,6 @@ import {
   type ErrorExitCategory,
 } from "@orca-board/contract";
 
-/**
- * Coarse-grained CLI exit codes per ADR 0010.
- * Fine-grained machine error codes are emitted in structured stderr JSON.
- */
 export const CLI_EXIT_CODES = {
   OK: 0,
   ERROR: 1,

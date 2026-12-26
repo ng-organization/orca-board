@@ -1,4 +1,3 @@
-// 验收打回的测试（#1958）：等合并这条请求换了发法，原来走代理的照样要走代理。
 import { execFile } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import { fileURLToPath } from "node:url";

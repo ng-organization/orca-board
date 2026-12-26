@@ -147,8 +147,6 @@ it("reads [Service] Environment= overrides and uses installed logDir on not_read
       return { exitCode: 0, stdout: "", stderr: "", timedOut: false, spawnErrorCode: null };
     },
   });
-  // .env has ORCA_HOME (no ORCA_PORT), while manual Environment= sets ORCA_PORT=49222 and ORCA_LOG_DIR.
-  // Also verifies systemd.exec(5) precedence: keys in EnvironmentFile= override Environment=.
   harness.files.set(oldEnvPath, { content: 'HOME="/home/alice"\nORCA_HOME="/tmp/old-iso"\n', mode: 0o600 });
   harness.files.set(unitPath, {
     content: [
@@ -293,11 +291,9 @@ it("resolves non-isolated installed service using its own HOME/XDG instead of ca
     if (url.includes(":47821/health")) {
       return Promise.resolve(new Response(JSON.stringify({ ok: true, shuttingDown: false, pid: 9100, contractVersion: "v1" }), { status: 200 }));
     }
-    // Caller's isolated instance on another port has a different PID 9999.
     return Promise.resolve(new Response(JSON.stringify({ ok: true, shuttingDown: false, pid: 9999, contractVersion: "v1" }), { status: 200 }));
   });
 
-  // Caller's shell has ORCA_HOME set to a completely different isolated home!
   const statusRes = await runCli({
     argv: ["service", "status", "--name", "default-svc"],
     env: { ORCA_LANG: "en", ORCA_HOME: "/tmp/other-isolated-home" },
