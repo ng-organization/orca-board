@@ -26,13 +26,10 @@ import {
   buildMergeSlotKey,
   buildMergeTaskId,
   deliverMergeTerminalReport,
-  readMergesDoc,
-  removePrTaskFromMergesDoc,
   sameHeadCommit,
-  setMergeTaskNoteInDoc,
-  upsertWaitingTaskInDoc,
   type WorkGroupMergeWatcherDeps,
 } from "./work-group-merge-doc.ts";
+import { readMergesDoc, recordSentMerge, removeMergeTasks, updateMergeTask } from "./work-group-merge-ledger.ts";
 import { applyMoveMetadata, taskRecordToMergeOutput, type MergeMoveMetadata } from "./work-group-merge-summary.ts";
 import type { WorkGroupMergeWatcher } from "./work-group-merge-watcher.ts";
 import type { OpenMove } from "./work-group-merge-move.ts";
@@ -212,7 +209,7 @@ async function deliverImmediateMerge(
   headCommit: string,
   meta: MergeMoveMetadata,
 ): Promise<MergeWorkGroupOutput> {
-  await removePrTaskFromMergesDoc(deps.watcherDeps, ctx.roster.groupId, ctx.inspected.prNumber);
+  for (const id of await removeMergeTasks(deps.watcherDeps, ctx.roster.groupId, ctx.inspected.prNumber)) deps.watcher.cancelTask(id);
   const delivery = await deliverMergeTerminalReport(deps.watcherDeps, {
     roundKey: buildMergeTaskId(ctx.roster.groupId, ctx.inspected.prNumber),
     groupId: ctx.roster.groupId, prNumber: ctx.inspected.prNumber, repoSlug: ctx.repoSlug,
@@ -248,7 +245,10 @@ async function recordWaitingMergeTask(
     failedChecks: [],
     seenInQueue,
   };
-  return (await upsertWaitingTaskInDoc(deps.watcherDeps, task)).task;
+  const recorded = await recordSentMerge(deps.watcherDeps, task);
+  // A wait for an earlier commit of this pull request is over.
+  for (const id of recorded.dropped) deps.watcher.cancelTask(id);
+  return recorded.task;
 }
 
 function canReuseWaitingTask(
@@ -260,29 +260,32 @@ function canReuseWaitingTask(
   return expectedHeadCommit === undefined || sameHeadCommit(existing.headCommit, expectedHeadCommit);
 }
 
-/** The task to wait on after a send: the one already watched when it is for the same commit, else a new one. */
+/**
+ * Waits on what was just sent. The wait is taken from the book as it is now: the one read before the send
+ * may have been judged over meanwhile. The note of a move comes second; not getting it written does not
+ * stop the watch.
+ */
 async function watchSentTask(
   deps: MergeWorkGroupDeps,
   input: MergeWorkGroupInput,
   ctx: ResolvedMergeContext,
-  existing: WorkGroupMergeTaskRecord | undefined,
   headCommit: string,
   seenInQueue: boolean,
   moveNote: string | undefined,
 ): Promise<WorkGroupMergeTaskRecord> {
-  const sameWaiting = existing !== undefined && canReuseWaitingTask(existing, headCommit, input.headCommit);
-  let task: WorkGroupMergeTaskRecord;
-  if (sameWaiting) {
-    task = existing;
-  } else {
-    if (existing !== undefined) deps.watcher.cancelTask(existing.id);
-    task = await recordWaitingMergeTask(deps, input, ctx, headCommit, seenInQueue);
+  const task = await recordWaitingMergeTask(deps, input, ctx, headCommit, seenInQueue);
+  let answer = task;
+  if (moveNote !== undefined && moveNote.length > 0) {
+    try {
+      const noted = await updateMergeTask(deps.watcherDeps, task.id, { kind: "move_note", moveNote });
+      if (noted.kind === "written") answer = noted.task;
+    } catch (err: unknown) {
+      deps.watcherDeps.logger.warn("work_group_merge_note_failed", { taskId: task.id, error: err instanceof Error ? err.message : String(err) });
+      answer = { ...task, moveNote };
+    }
   }
-  if (moveNote !== undefined || task.moveNote !== undefined) {
-    task = await setMergeTaskNoteInDoc(deps.watcherDeps, task, moveNote);
-  }
-  deps.watcher.trackAndPoll(task);
-  return task;
+  deps.watcher.trackAndPoll(answer);
+  return answer;
 }
 
 /**
@@ -338,11 +341,10 @@ async function enqueueOrReuseMergeTask(
     const meta = pickMoveMeta(execRes);
     onMoveMeta?.(meta);
     if (execRes.outcome === "merged") {
-      if (existingWaiting !== undefined) deps.watcher.cancelTask(existingWaiting.id);
       return { ok: true, output: await deliverImmediateMerge(deps, ctx, headCommit, meta) };
     }
     const queued = execRes.outcome === "queued" || execRes.outcome === "already_queued";
-    const task = await watchSentTask(deps, input, ctx, existingWaiting, headCommit, queued, meta.moveNote);
+    const task = await watchSentTask(deps, input, ctx, headCommit, queued, meta.moveNote);
     return { ok: true, output: task };
   } finally {
     await move?.finish(lost);

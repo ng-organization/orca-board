@@ -1,8 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
-  WORK_GROUPS_MERGES_DOC_NAME,
   WorkGroupInboxDocSchema,
-  WorkGroupMergesDocSchema,
   WorkGroupRosterDocSchema,
   workGroupInboxDocName,
   workGroupRosterDocName,
@@ -13,9 +11,7 @@ import {
   type WorkGroupInboxDoc,
   type WorkGroupInboxEntry,
   type WorkGroupMergeMethod,
-  type WorkGroupMergeStatus,
   type WorkGroupMergeTaskRecord,
-  type WorkGroupMergesDoc,
 } from "@orca-board/contract";
 import type { GithubMergeAdapter } from "../adapters/github-merge.ts";
 import type { InspectPullRequestMergeStateResult } from "../adapters/github-merge-rules.ts";
@@ -26,14 +22,13 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { ActiveMergeTaskSummary } from "./board-activity-state.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
+import { readMergesDoc, updateMergeTask, type TerminalMergeStatus } from "./work-group-merge-ledger.ts";
 import { MERGE_INBOX_FROM, pruneInboxDoc } from "./work-group-inbox-read.ts";
 import { loadFreshMachineLookup, resolveTerminalRef } from "./work-group-terminal-address.ts";
 import type { MergeObservation } from "./work-group-merge-stuck.ts";
 import { buildMergeInboxLinks, buildMergeSummary, buildStuckSummary } from "./work-group-merge-summary.ts";
 
 const MERGE_INBOX_ROLE = "merge";
-
-export type TerminalMergeStatus = Exclude<WorkGroupMergeStatus, "waiting">;
 
 export interface WorkGroupMergeWatcherDeps {
   readonly herdrClient: HerdrClientPort;
@@ -184,163 +179,5 @@ export async function recordMergeObservation(
       });
     }
   }
-  if (observation.changed) await saveWaitingTaskInDoc(deps, task);
-}
-
-export async function readMergesDoc(herdrClient: HerdrClientPort): Promise<WorkGroupMergesDoc> {
-  const doc = await readDocOrNull(herdrClient, WORK_GROUPS_MERGES_DOC_NAME, (raw) => WorkGroupMergesDocSchema.parse(raw));
-  return doc.value ?? { tasks: [] };
-}
-
-export function upsertWaitingTaskInDoc(
-  deps: Pick<WorkGroupMergeWatcherDeps, "herdrClient" | "herdrDispatch">,
-  task: WorkGroupMergeTaskRecord,
-): Promise<{ readonly task: WorkGroupMergeTaskRecord; readonly reused: boolean }> {
-  return casUpdateDoc<WorkGroupMergesDoc, { readonly task: WorkGroupMergeTaskRecord; readonly reused: boolean }>({
-    herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch,
-    docName: WORK_GROUPS_MERGES_DOC_NAME, parseDoc: (raw) => WorkGroupMergesDocSchema.parse(raw),
-    mutate: (current) => {
-      const tasks = current?.tasks ?? [];
-      const existingWaiting = tasks.find(
-        (item) => item.groupId === task.groupId && item.prNumber === task.prNumber && item.status === "waiting" && sameHeadCommit(item.headCommit, task.headCommit),
-      );
-      if (existingWaiting !== undefined) return { nextDoc: current, shouldWrite: false, result: { task: existingWaiting, reused: true } };
-      const samePr = (item: WorkGroupMergeTaskRecord): boolean => item.groupId === task.groupId && item.prNumber === task.prNumber;
-      const alerts = tasks.find(samePr)?.alerts;
-      const next: WorkGroupMergeTaskRecord = alerts === undefined ? task : { ...task, alerts };
-      return { nextDoc: { ...current, tasks: [...tasks.filter((item) => !samePr(item)), next] }, shouldWrite: true, result: { task: next, reused: false } };
-    },
-  });
-}
-
-export type ClaimTerminalResult =
-  | { readonly kind: "missing" }
-  | { readonly kind: "already_final"; readonly task: WorkGroupMergeTaskRecord }
-  | { readonly kind: "claimed"; readonly task: WorkGroupMergeTaskRecord };
-
-export interface TerminalMergeUpdate {
-  readonly status: TerminalMergeStatus; readonly prUrl: string; readonly headCommit: string;
-  readonly failedChecks: readonly MergeFailedCheck[]; readonly reasons?: readonly MergeReason[];
-}
-
-/** Stores what a polling round learned; a task that is no longer waiting is left alone. */
-function saveWaitingTaskInDoc(
-  deps: Pick<WorkGroupMergeWatcherDeps, "herdrClient" | "herdrDispatch">,
-  task: WorkGroupMergeTaskRecord,
-): Promise<undefined> {
-  return casUpdateDoc<WorkGroupMergesDoc, undefined>({
-    herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch,
-    docName: WORK_GROUPS_MERGES_DOC_NAME, parseDoc: (raw) => WorkGroupMergesDocSchema.parse(raw),
-    mutate: (current) => {
-      const stored = current?.tasks.find((item) => item.id === task.id && item.status === "waiting");
-      if (current === null || stored === undefined) return { nextDoc: current, shouldWrite: false, result: undefined };
-      // The note of a move is not the poll's to change; it may have been written since this round read the task.
-      const next = stored.moveNote === undefined ? task : { ...task, moveNote: stored.moveNote };
-      return { nextDoc: { ...current, tasks: current.tasks.map((item) => (item.id === task.id ? next : item)) }, shouldWrite: true, result: undefined };
-    },
-  });
-}
-
-export function claimMergeTaskTerminalInDoc(
-  deps: Pick<WorkGroupMergeWatcherDeps, "herdrClient" | "herdrDispatch">,
-  taskId: string,
-  update: TerminalMergeUpdate,
-): Promise<ClaimTerminalResult> {
-  return casUpdateDoc<WorkGroupMergesDoc, ClaimTerminalResult>({
-    herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch,
-    docName: WORK_GROUPS_MERGES_DOC_NAME, parseDoc: (raw) => WorkGroupMergesDocSchema.parse(raw),
-    mutate: (current) => {
-      if (current === null) return { nextDoc: null, shouldWrite: false, result: { kind: "missing" } };
-      const idx = current.tasks.findIndex((item) => item.id === taskId);
-      if (idx < 0) return { nextDoc: current, shouldWrite: false, result: { kind: "missing" } };
-      const existing = current.tasks[idx];
-      if (existing === undefined) return { nextDoc: current, shouldWrite: false, result: { kind: "missing" } };
-      if (existing.status !== "waiting") return { nextDoc: current, shouldWrite: false, result: { kind: "already_final", task: existing } };
-      const claimed: WorkGroupMergeTaskRecord = {
-        ...existing, prUrl: update.prUrl, headCommit: update.headCommit, status: update.status, failedChecks: [...update.failedChecks],
-        reasons: [...(update.reasons ?? [])],
-        ...(update.status === "merged" ? { conflictStatusUnavailable: false } : {}),
-      };
-      return { nextDoc: { ...current, tasks: current.tasks.map((item, i) => (i === idx ? claimed : item)) }, shouldWrite: true, result: { kind: "claimed", task: claimed } };
-    },
-  });
-}
-
-/** Writes, or takes away, what a move did to this pull request. */
-export function setMergeTaskNoteInDoc(
-  deps: Pick<WorkGroupMergeWatcherDeps, "herdrClient" | "herdrDispatch">,
-  task: WorkGroupMergeTaskRecord,
-  moveNote: string | undefined,
-): Promise<WorkGroupMergeTaskRecord> {
-  const withNote = (item: WorkGroupMergeTaskRecord): WorkGroupMergeTaskRecord => {
-    const next = { ...item };
-    delete next.moveNote;
-    return moveNote === undefined || moveNote.length === 0 ? next : { ...next, moveNote: moveNote.slice(0, 2000) };
-  };
-  return casUpdateDoc<WorkGroupMergesDoc, WorkGroupMergeTaskRecord>({
-    herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch,
-    docName: WORK_GROUPS_MERGES_DOC_NAME, parseDoc: (raw) => WorkGroupMergesDocSchema.parse(raw),
-    mutate: (current) => {
-      const stored = current?.tasks.find((item) => item.id === task.id);
-      if (current === null || stored === undefined) return { nextDoc: current, shouldWrite: false, result: withNote(task) };
-      const next = withNote(stored);
-      return { nextDoc: { ...current, tasks: current.tasks.map((item) => (item.id === task.id ? next : item)) }, shouldWrite: true, result: next };
-    },
-  });
-}
-
-export async function backfillMergeTaskDeliveryInDoc(
-  deps: Pick<WorkGroupMergeWatcherDeps, "herdrClient" | "herdrDispatch">,
-  taskId: string,
-  inboxSeq: number,
-  reportedAt: string,
-): Promise<WorkGroupMergeTaskRecord | null> {
-  return casUpdateDoc<WorkGroupMergesDoc, WorkGroupMergeTaskRecord | null>({
-    herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch,
-    docName: WORK_GROUPS_MERGES_DOC_NAME, parseDoc: (raw) => WorkGroupMergesDocSchema.parse(raw),
-    mutate: (current) => {
-      if (current === null) return { nextDoc: null, shouldWrite: false, result: null };
-      const idx = current.tasks.findIndex((item) => item.id === taskId);
-      if (idx < 0) return { nextDoc: current, shouldWrite: false, result: null };
-      const existing = current.tasks[idx];
-      if (existing === undefined) return { nextDoc: current, shouldWrite: false, result: null };
-      const updated: WorkGroupMergeTaskRecord = { ...existing, inboxSeq, reportedAt };
-      return { nextDoc: { ...current, tasks: current.tasks.map((item, i) => (i === idx ? updated : item)) }, shouldWrite: true, result: updated };
-    },
-  });
-}
-
-export async function removePrTaskFromMergesDoc(
-  deps: Pick<WorkGroupMergeWatcherDeps, "herdrClient" | "herdrDispatch">,
-  groupId: WorkGroupDocGroupId,
-  prNumber: number,
-): Promise<void> {
-  if (deps.herdrClient.getDoc === undefined || deps.herdrDispatch.setDoc === undefined) return;
-  await casUpdateDoc<WorkGroupMergesDoc, undefined>({
-    herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch,
-    docName: WORK_GROUPS_MERGES_DOC_NAME, parseDoc: (raw) => WorkGroupMergesDocSchema.parse(raw),
-    mutate: (current) => {
-      if (current === null) return { nextDoc: null, shouldWrite: false, result: undefined };
-      const nextTasks = current.tasks.filter((item) => !(item.groupId === groupId && item.prNumber === prNumber));
-      if (nextTasks.length === current.tasks.length) return { nextDoc: current, shouldWrite: false, result: undefined };
-      return { nextDoc: { ...current, tasks: nextTasks }, shouldWrite: true, result: undefined };
-    },
-  });
-}
-
-export async function removeGroupTasksFromMergesDoc(
-  deps: Pick<WorkGroupMergeWatcherDeps, "herdrClient" | "herdrDispatch">,
-  groupId: WorkGroupDocGroupId,
-): Promise<void> {
-  if (deps.herdrClient.getDoc === undefined || deps.herdrDispatch.setDoc === undefined) return;
-  await casUpdateDoc<WorkGroupMergesDoc, undefined>({
-    herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch,
-    docName: WORK_GROUPS_MERGES_DOC_NAME, parseDoc: (raw) => WorkGroupMergesDocSchema.parse(raw),
-    mutate: (current) => {
-      if (current === null) return { nextDoc: null, shouldWrite: false, result: undefined };
-      const nextTasks = current.tasks.filter((item) => item.groupId !== groupId);
-      if (nextTasks.length === current.tasks.length) return { nextDoc: current, shouldWrite: false, result: undefined };
-      return { nextDoc: { ...current, tasks: nextTasks }, shouldWrite: true, result: undefined };
-    },
-  });
+  if (observation.changed) await updateMergeTask(deps, task.id, { kind: "observed", seen: task });
 }

@@ -1,16 +1,10 @@
 // 「正在挪」的账：往前排时替谁挪、移出了哪几张、送回没有。记在 orca-merges 文档里，后台重启以后接着送回。
 // 只有挪动写账；盯合并的、送合并命令、重启恢复都先读账。
-import {
-  WORK_GROUPS_MERGES_DOC_NAME,
-  WorkGroupMergesDocSchema,
-  type WorkGroupDocGroupId,
-  type WorkGroupMergesDoc,
-} from "@orca-board/contract";
+import type { WorkGroupDocGroupId, WorkGroupMergesDoc } from "@orca-board/contract";
 import type { LostPullRequest, MergeMoveLog, MergeQueueMember } from "../adapters/github-merge-rules.ts";
-import { casUpdateDoc } from "./work-group-doc-cas.ts";
-import { deliverMoveStuck, readMergesDoc, type WorkGroupMergeWatcherDeps } from "./work-group-merge-doc.ts";
+import { deliverMoveStuck, type WorkGroupMergeWatcherDeps } from "./work-group-merge-doc.ts";
+import { changeMergeMoves, readMergesDoc, updateMergeTask, type MergeMove } from "./work-group-merge-ledger.ts";
 
-type MergeMove = NonNullable<WorkGroupMergesDoc["moves"]>[number];
 type MoveEntry = MergeMove["entries"][number];
 
 interface PullRequestRef {
@@ -166,10 +160,10 @@ export class MergeMoveBook {
       ...(member.headRefOid === undefined ? {} : { headCommit: member.headRefOid }),
     };
     try {
-      await this.change((doc) => {
-        const current = doc.moves?.find((item) => item.id === move.id) ?? move;
+      await changeMergeMoves(this.deps, (moves) => {
+        const current = moves.find((item) => item.id === move.id) ?? move;
         const next = { ...current, entries: [...current.entries.filter((item) => item.prNumber !== entry.prNumber), entry] };
-        return { ...doc, moves: [...(doc.moves ?? []).filter((item) => item.id !== move.id), next] };
+        return [...moves.filter((item) => item.id !== move.id), next];
       });
       return { kind: "recorded" };
     } catch (err: unknown) {
@@ -180,10 +174,8 @@ export class MergeMoveBook {
 
   private async recordReturned(moveId: string, prNumber: number): Promise<void> {
     try {
-      await this.change((doc) =>
-        doc.moves?.some((item) => item.id === moveId) === true
-          ? { ...doc, moves: doc.moves.map((item) => (item.id === moveId ? withEntryState(item, [prNumber], "returned") : item)) }
-          : null,
+      await changeMergeMoves(this.deps, (moves) =>
+        moves.some((item) => item.id === moveId) ? moves.map((item) => (item.id === moveId ? withEntryState(item, [prNumber], "returned") : item)) : null,
       );
     } catch (err: unknown) {
       // It stays "removed"; the retry finds it in the queue.
@@ -194,10 +186,10 @@ export class MergeMoveBook {
   private async finish(move: MergeMove, lost: readonly LostPullRequest[]): Promise<void> {
     try {
       if (lost.length > 0) await this.reportLost(move, lost);
-      await this.change((doc) => {
-        const current = doc.moves?.find((item) => item.id === move.id);
+      await changeMergeMoves(this.deps, (moves) => {
+        const current = moves.find((item) => item.id === move.id);
         if (current === undefined || current.entries.some((entry) => entry.state === "removed")) return null;
-        return { ...doc, moves: (doc.moves ?? []).filter((item) => item.id !== move.id) };
+        return moves.filter((item) => item.id !== move.id);
       });
       if ((await readMergesDoc(this.deps.herdrClient)).moves?.some((item) => item.id === move.id) === true) this.scheduleResume();
     } catch (err: unknown) {
@@ -207,20 +199,32 @@ export class MergeMoveBook {
   }
 
   /**
+   * Tells whoever waits for one of them why it left, before the move stops holding it. Only once: a later
+   * send takes the note away again, and a retry must not put it back.
+   */
+  private async noteLost(move: MergeMove, lost: readonly LostPullRequest[]): Promise<void> {
+    const doc = await readMergesDoc(this.deps.herdrClient);
+    const noted = doc.moves?.find((item) => item.id === move.id)?.entries.filter((entry) => entry.state === "lost") ?? [];
+    for (const { prNumber, checked } of lost.filter((pr) => !noted.some((entry) => entry.prNumber === pr.prNumber))) {
+      for (const task of doc.tasks.filter((item) => item.prNumber === prNumber && sameRepo(item.repoSlug, move.repoSlug))) {
+        try {
+          await updateMergeTask(this.deps, task.id, { kind: "move_note", moveNote: lostText(move.targetPr, checked) });
+        } catch (err: unknown) {
+          this.warn("work_group_merge_move_note_failed", move.id, err);
+        }
+      }
+    }
+  }
+
+  /**
    * From here on they have left the queue: whoever waits for one of them reports that with the reason,
    * and the group that moved gets told at once.
    */
   private async reportLost(move: MergeMove, lost: readonly LostPullRequest[]): Promise<void> {
-    await this.change((doc) => ({
-      ...doc,
-      moves: (doc.moves ?? []).map((item) => (item.id === move.id ? withEntryState(item, lost.map((pr) => pr.prNumber), "lost") : item)),
-      tasks: doc.tasks.map((task) => {
-        const hit = lost.find((pr) => pr.prNumber === task.prNumber);
-        return hit === undefined || task.status !== "waiting" || !sameRepo(task.repoSlug, move.repoSlug)
-          ? task
-          : { ...task, moveNote: lostText(move.targetPr, hit.checked) };
-      }),
-    }));
+    await this.noteLost(move, lost);
+    await changeMergeMoves(this.deps, (moves) =>
+      moves.map((item) => (item.id === move.id ? withEntryState(item, lost.map((pr) => pr.prNumber), "lost") : item)),
+    );
     for (const { prNumber, checked } of lost) {
       const prUrl = `https://github.com/${move.repoSlug}/pull/${String(prNumber)}`;
       await deliverMoveStuck(this.deps, {
@@ -231,19 +235,6 @@ export class MergeMoveBook {
         summary: `PR #${String(prNumber)} (${move.repoSlug}) is stuck: ${lostText(move.targetPr, checked)}: ${prUrl}`,
       });
     }
-  }
-
-  /** `null`: nothing to change. */
-  private change(mutate: (doc: WorkGroupMergesDoc) => WorkGroupMergesDoc | null): Promise<undefined> {
-    return casUpdateDoc<WorkGroupMergesDoc, undefined>({
-      herdrClient: this.deps.herdrClient, herdrDispatch: this.deps.herdrDispatch,
-      docName: WORK_GROUPS_MERGES_DOC_NAME, parseDoc: (raw) => WorkGroupMergesDocSchema.parse(raw),
-      mutate: (current) => {
-        const next = mutate(current ?? { tasks: [] });
-        if (next === null) return { nextDoc: current, shouldWrite: false, result: undefined };
-        return { nextDoc: { ...next, moveRevision: (current?.moveRevision ?? 0) + 1 }, shouldWrite: true, result: undefined };
-      },
-    });
   }
 
   private scheduleResume(): void {

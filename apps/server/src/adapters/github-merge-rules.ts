@@ -162,7 +162,7 @@ const MergeQueueSchema = z
     id: z.string().nullish(),
     url: z.string().nullish(),
     configuration: z.object({ mergeMethod: z.enum(["MERGE", "REBASE", "SQUASH"]) }).nullish(),
-    entries: z.object({ nodes: z.array(MergeQueueEntryNodeSchema).nullish() }).nullish(),
+    entries: z.object({ nodes: z.array(MergeQueueEntryNodeSchema.nullable()).nullish() }).nullish(),
   })
   .nullish();
 const CommitsSchema = z
@@ -248,7 +248,7 @@ function readMergeQueueEntries(queue: z.infer<typeof MergeQueueSchema>): MergeQu
   const nodes = queue?.entries?.nodes ?? [];
   const members: MergeQueueMember[] = [];
   for (const node of nodes) {
-    if (node.pullRequest === null || node.pullRequest === undefined) continue;
+    if (node?.pullRequest === null || node?.pullRequest === undefined) continue;
     const { id, number, headRefOid } = node.pullRequest;
     members.push({ prId: id, prNumber: number, position: node.position ?? null, state: node.state, ...(typeof headRefOid === "string" && headRefOid.length > 0 ? { headRefOid } : {}) });
   }
@@ -321,6 +321,28 @@ export function parseGraphqlMergeState(params: { readonly remote: string; readon
   if (repository === null || repository === undefined) return missingGraphqlResult(errorMessages, `repository not found: ${params.repoSlug}`);
   if (repository.pullRequest === null || repository.pullRequest === undefined) return missingGraphqlResult(errorMessages, `pull request not found in ${params.repoSlug}`);
   return { ok: true, snapshot: buildSnapshot(params.remote, params.repoSlug, repository, repository.pullRequest) };
+}
+
+export type Recheck =
+  | { readonly ok: true; readonly candidate?: MergeQueueMember }
+  | { readonly ok: false; readonly why: "left_queue" | "head_changed" | "candidate_not_waiting" };
+
+/**
+ * The one check before anything is changed on GitHub (take out, send back, jump, send), made on the last
+ * read before the change. `headCommit`: the commit that was verified, of the pull request the read is of.
+ * `candidate`: the one about to be taken out so that it moves forward.
+ */
+export function recheckBeforeChange(read: PullRequestMergeStateSnapshot, headCommit: string | undefined, candidate?: number): Recheck {
+  if (candidate !== undefined && !read.isInMergeQueue) return { ok: false, why: "left_queue" };
+  const expected = headCommit?.trim().toLowerCase() ?? "";
+  if (expected.length > 0 && expected !== read.headRefOid.trim().toLowerCase()) return { ok: false, why: "head_changed" };
+  if (candidate === undefined) return { ok: true };
+  const entries = read.mergeQueueEntries ?? [];
+  const targetIdx = entries.findIndex((item) => item.prNumber === read.prNumber);
+  const currentIdx = entries.findIndex((item) => item.prNumber === candidate);
+  // Still ahead of the target, and its checks not started.
+  const current = currentIdx < 0 || (targetIdx >= 0 && currentIdx >= targetIdx) ? undefined : entries[currentIdx];
+  return current?.state === "QUEUED" ? { ok: true, candidate: current } : { ok: false, why: "candidate_not_waiting" };
 }
 
 export interface MergeCommandPlan {
