@@ -95,7 +95,7 @@ function createStatFaultPythonPath(targetFilePath: string, mode: "inode_changed"
     "def patched_stat(path, *args, **kwargs):",
     "  st = orig_stat(path, *args, **kwargs)",
     "  try:",
-    "    same = isinstance(path, (str, bytes, os.PathLike)) and os.path.realpath(path) == target",
+    "    same = isinstance(path, (str, bytes, os.PathLike)) and os.path.realpath(os.fsdecode(path)) == target",
     "  except OSError:",
     "    same = False",
     "  return mutate(st) if same else st",
@@ -166,9 +166,14 @@ async function startRemoteHarness(options?: {
       }
       const stdinText = decodeStdin(ctx.params);
       const stub: StarterCall = { params: ctx.params, stdinText, stdoutBytes: 0 };
-      const result = starterHandler !== null ? await starterHandler(ctx, stub) : ctx.runReal();
-      starterCalls.push({ params: ctx.params, stdinText, stdoutBytes: result.stdout.length });
-      return result;
+      let stdoutBytes = 0;
+      try {
+        const result = starterHandler !== null ? await starterHandler(ctx, stub) : ctx.runReal();
+        stdoutBytes = result.stdout.length;
+        return result;
+      } finally {
+        starterCalls.push({ params: ctx.params, stdinText, stdoutBytes });
+      }
     },
   });
 
@@ -230,7 +235,8 @@ async function startRemoteHarness(options?: {
       reply("继续等。", i);
       await report("done", { wait0: WAIT_REC }, i);
     }
-    await pollAndSettle();
+    await waitStarterCalls(1);
+    starterCalls.length = 0;
   }
 
   return {
@@ -618,7 +624,8 @@ async function runPropertyTrial(params: {
   });
   await h.report("working", {});
   await h.report("done", { wait0: WAIT_REC });
-  await h.pollAndSettle();
+  await h.waitStarterCalls(1);
+  h.starterCalls.length = 0;
 
   const count = strict ? 3 + Math.floor(rng() * 8) : 10 + Math.floor(rng() * 18);
   const added: string[] = [];
