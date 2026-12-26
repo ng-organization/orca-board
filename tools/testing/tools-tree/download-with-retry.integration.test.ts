@@ -195,7 +195,11 @@ afterAll(() => {
   }
 });
 
-async function runHelper(steps: readonly FakeCurlStep[], secondsPerSleep = 0): Promise<HelperResult> {
+async function runHelper(
+  steps: readonly FakeCurlStep[],
+  secondsPerSleep = 0,
+  maxElapsed?: number,
+): Promise<HelperResult> {
   caseSeq += 1;
   const runDir = join(sandboxRoot, `case-${String(caseSeq)}`);
   const binDir = join(runDir, "bin");
@@ -234,10 +238,18 @@ async function runHelper(steps: readonly FakeCurlStep[], secondsPerSleep = 0): P
 
   const clock = shQuote(clockPath);
   const advanceClock = `if [ -s ${clock} ]; then SECONDS=$((SECONDS + $(cat ${clock}))); : >${clock}; fi`;
-  const script = `set -euo pipefail; set -T; trap ${shQuote(advanceClock)} DEBUG; source ${shQuote(HELPER_SCRIPT)}; download_with_retry "$1" "$2" "$3"`;
+  const callArgs =
+    maxElapsed === undefined
+      ? `download_with_retry "$1" "$2" "$3"`
+      : `download_with_retry "$1" "$2" "$3" "$4"`;
+  const script = `set -euo pipefail; set -T; trap ${shQuote(advanceClock)} DEBUG; source ${shQuote(HELPER_SCRIPT)}; ${callArgs}`;
+  const positional =
+    maxElapsed === undefined
+      ? ["https://example.invalid/release.tar.gz", outputPath, "release.tar.gz"]
+      : ["https://example.invalid/release.tar.gz", outputPath, "release.tar.gz", String(maxElapsed)];
   const proc = await spawnBash(
     script,
-    ["https://example.invalid/release.tar.gz", outputPath, "release.tar.gz"],
+    positional,
     { ...process.env, PATH: [binDir, baseBinDir].join(delimiter) },
     runDir,
   );
@@ -364,5 +376,41 @@ describe("download_with_retry 重定向后传输层错误与输出兜底", () =>
     expect(res.code, res.stderr).not.toBe(0);
     expect(res.curlCount, res.stderr).toBe(2);
     expect(res.leftoverEntries).toEqual([]);
+  });
+
+  it("未传第 4 个参数时默认总时长仍为 120s：首次耗时 150s 后断流不再重试", async () => {
+    const res = await runHelper([
+      {
+        httpCode: "200",
+        exitCode: 56,
+        stderrHex: Buffer.from("curl: (56) Recv failure: Connection reset by peer\n", "utf8").toString("hex"),
+        transfer: { seconds: 150, bytesPerSecond: 100_000 },
+      },
+      { httpCode: "200", exitCode: 0, body: "ok-payload" },
+    ]);
+    expect(res.code, res.stderr).toBe(56);
+    expect(res.curlCount, res.stderr).toBe(1);
+    expect(res.sleepArgs, res.stderr).toEqual([]);
+    expect(res.leftoverEntries).toEqual([]);
+  });
+
+  it("传入第 4 个参数放宽总时长到 300s 时：首次耗时 150s 后断流应继续重试并成功", async () => {
+    const res = await runHelper(
+      [
+        {
+          httpCode: "200",
+          exitCode: 56,
+          stderrHex: Buffer.from("curl: (56) Recv failure: Connection reset by peer\n", "utf8").toString("hex"),
+          transfer: { seconds: 150, bytesPerSecond: 100_000 },
+        },
+        { httpCode: "200", exitCode: 0, body: "ok-payload" },
+      ],
+      0,
+      300,
+    );
+    expect(res.code, res.stderr).toBe(0);
+    expect(res.curlCount, res.stderr).toBe(2);
+    expect(res.sleepArgs, res.stderr).toHaveLength(1);
+    expect(readFileSync(res.outputPath, "utf8")).toBe("ok-payload");
   });
 });
