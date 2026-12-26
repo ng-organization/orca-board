@@ -76,7 +76,7 @@ it("does not render CI header project & runner summary when ready, across locale
 
   await chooseFilter(user, page, ALPHA);
   await waitFor(() => {
-    expect(textOf(page)).toContain(ALPHA);
+    expect(page.querySelector(`[data-testid="ci-project-${BETA_ID}"]`)).toBeNull();
   });
   expect(readSubpageHeaderText()).not.toMatch(/个项目|台自托管机器/u);
 });

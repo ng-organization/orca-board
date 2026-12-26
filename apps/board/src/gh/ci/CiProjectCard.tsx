@@ -58,10 +58,16 @@ function CiJobRow(props: { readonly locale: Locale; readonly job: CiJob }): Reac
       </span>
       <span
         title={trimmedName.length > 0 ? fullRunnerLabel : undefined}
-        aria-label={isShortenedHosted ? fullRunnerLabel : undefined}
         className={mergeClassNames("min-w-0 truncate font-mono", RUNNER_KIND_TEXT_CLASS[job.runnerKind])}
       >
-        {visibleRunnerLabel}
+        {isShortenedHosted ? (
+          <>
+            <span aria-hidden="true">{visibleRunnerLabel}</span>
+            <span className="sr-only">{fullRunnerLabel}</span>
+          </>
+        ) : (
+          visibleRunnerLabel
+        )}
       </span>
     </li>
   );
@@ -94,10 +100,16 @@ function CiRunLink(props: {
         <span className="flex w-full max-w-full min-w-0 flex-nowrap items-center justify-between gap-x-2 text-caption leading-tight text-text-muted">
           <span
             title={branchLabel.fullBranch}
-            aria-label={branchLabel.isShortened ? branchLabel.fullBranch : undefined}
             className="min-w-0 flex-1 truncate font-mono text-text-secondary"
           >
-            {branchLabel.text}
+            {branchLabel.isShortened ? (
+              <>
+                <span aria-hidden="true">{branchLabel.text}</span>
+                <span className="sr-only">{branchLabel.fullBranch}</span>
+              </>
+            ) : (
+              branchLabel.text
+            )}
           </span>
           <span className="shrink-0 whitespace-nowrap text-text-muted tabular-nums">
             {formatCiStartedAgo(locale, run.startedAt, referenceNowMs)}
