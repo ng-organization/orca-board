@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import type { ContractOutputs, WorkGroupInboxEntry } from "@orca-board/contract";
+import { ORPCError } from "@orpc/client";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AskPageConnected } from "../../work-groups/AskPageConnected.tsx";
@@ -185,5 +186,64 @@ describe("「等你定」页写的跟实际一致", () => {
     await pushInboxChanged();
     expect(screen.queryByTestId("ask-card-delivered")).not.toBeNull();
     expect(screen.getByRole("heading", { name: /要回答/u }).textContent).not.toContain("1");
+  });
+
+  it("核对过一次没找到，再点「标为已回答」没发出去时要说一声", async () => {
+    const check = { askedAt: isoAt(-60_000), notFoundAt: isoAt(-30_000), notFoundText: null };
+    renderPage({
+      listAsks: () => Promise.resolve(listOf([makeEntry({ check })])),
+      checkAnswer: () => Promise.reject(new TypeError("Failed to fetch")),
+    });
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "标为已回答" }));
+    await settle();
+    expect(screen.queryByRole("alert")?.textContent ?? "").toContain("核对");
+  });
+
+  it("撤回失败的提示，刷新后对得上就收掉", async () => {
+    const lists = [listOf([makeEntry({ pending: makePending("方案 B") })]), listOf([makeEntry()])];
+    const { pushInboxChanged } = renderPage({
+      listAsks: () => Promise.resolve(lists.shift() ?? listOf([makeEntry()])),
+      undoAnswer: () => Promise.reject(new TypeError("Failed to fetch")),
+    });
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "撤回" }));
+    await settle();
+    expect(screen.queryByRole("alert")).not.toBeNull();
+    await pushInboxChanged();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("刚收起的 0.35 秒里提交「其他」被忽略时，写的字还在", async () => {
+    const { api } = renderPage({ listAsks: () => Promise.resolve(listOf([makeEntry(), makeEntry({ id: "t1#2", seq: 2 })])) });
+    await settle();
+    const [firstOption] = screen.getAllByRole("button", { name: /方案 B/u });
+    if (firstOption === undefined) throw new Error("expected an option");
+    fireEvent.click(firstOption);
+    await settle();
+    const input = screen.getByPlaceholderText<HTMLInputElement>("输入其他回答…");
+    fireEvent.change(input, { target: { value: "再等等" } });
+    fireEvent.click(screen.getByRole("button", { name: "提交" }));
+    await settle();
+    expect(api.answer).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe("再等等");
+  });
+
+  it.each([
+    ["machine_offline", "连不上"],
+    ["read_failed", "读不到"],
+    ["send_failed", "未送出"],
+  ])("没送出的原因是 %s 时，卡片写「%s」，不写已关闭", async (reason, expected) => {
+    renderPage({
+      answer: () => Promise.reject(new ORPCError("BACKEND_UNAVAILABLE", {
+        status: 503, data: { params: { reason }, retryable: true, aiHint: "retry_with_backoff" },
+      })),
+    });
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /方案 B/u }));
+    await settle();
+    const card = screen.getByTestId("ask-card");
+    expect(card.textContent).toContain(expected);
+    expect(card.textContent).not.toContain("已关闭");
   });
 });

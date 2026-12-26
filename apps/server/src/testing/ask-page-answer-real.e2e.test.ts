@@ -175,4 +175,29 @@ describe("#1844 等你定页真实后台浏览器用例（不拦接口）", () =
       expect(h.core.sendsTo("m1:t1").filter((send) => send.text.includes("Answer:"))).toHaveLength(0);
     });
   });
+
+  it("转交对接时没有对接在，不写成提问的 AI 已关闭", async () => {
+    const { h, server, groupId } = await bootRealAskServer();
+    h.core.writeDocDirect(workGroupInboxDocName(groupId), {
+      groupId,
+      entries: [{
+        ...makeAskEntry("t1#1", "转交测试问题", ["照做", "先不做"], "照做"),
+        unsent: { text: "照做", acceptedAt: new Date().toISOString(), reason: "send_failed" },
+      }],
+    });
+
+    await withBoardBrowserContext(IPHONE_DEVICE.context, async (context) => {
+      const page = await context.newPage();
+      const press = (target: Parameters<typeof openAskPageFromOverview>[2] extends (t: infer T, d: never) => unknown ? T : never) => target.tap();
+      await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
+      await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"], [data-testid="board-empty"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+      await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(1));
+      const card = page.getByTestId("ask-card").filter({ visible: true }).first();
+      const replied = page.waitForResponse((response) => response.url().endsWith("/work-groups/answer"));
+      await press(card.getByRole("button", { name: "转交对接" }));
+      expect((await replied).status()).toBe(503);
+      await page.getByRole("alert").filter({ hasText: "未送出" }).first().waitFor({ state: "visible", ...WAIT });
+      expect(await card.innerText()).not.toContain("这个 AI 已关闭");
+    });
+  });
 });
