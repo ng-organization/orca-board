@@ -81,7 +81,7 @@ export interface TinyHitTargetExemption {
   readonly reason: string;
 }
 
-export const MAX_TINY_HIT_TARGET_EXCEPTIONS = 6;
+export const MAX_TINY_HIT_TARGET_EXCEPTIONS = 2;
 
 export const TINY_HIT_TARGET_EXCEPTIONS: readonly TinyHitTargetExemption[] = [
   {
@@ -97,34 +97,6 @@ export const TINY_HIT_TARGET_EXCEPTIONS: readonly TinyHitTargetExemption[] = [
     reasonKind: "pending_fix",
     issue: "#2082",
     reason: "Project disclosure toggle is smaller than 44px on narrow viewports.",
-  },
-  {
-    page: "ci",
-    labelPattern: /(?:\u6309\u9879\u76ee\u7b5b\u9009|Filter by project)/u,
-    reasonKind: "pending_fix",
-    issue: "#2024",
-    reason: "CI project filter select height is 34px on narrow viewports.",
-  },
-  {
-    page: "ci",
-    labelPattern: /(?:\u5237\u65b0|Refresh)/u,
-    reasonKind: "pending_fix",
-    issue: "#2024",
-    reason: "CI refresh button height is 30px on narrow viewports.",
-  },
-  {
-    page: "issues",
-    labelPattern: /(?:\u6309\u9879\u76ee\u7b5b\u9009|Filter by project)/u,
-    reasonKind: "pending_fix",
-    issue: "#2024",
-    reason: "Issues page shares the project filter bar with CI; pending #2024 to grow to >=44px.",
-  },
-  {
-    page: "issues",
-    labelPattern: /(?:\u5237\u65b0|Refresh)/u,
-    reasonKind: "pending_fix",
-    issue: "#2024",
-    reason: "Issues page shares the refresh button with CI; pending #2024 to grow to >=44px.",
   },
 ];
 
