@@ -9,7 +9,8 @@ import type {
   ExtractedComment,
 } from "./comment-types.ts";
 
-const URL_PATTERN = /https?:\/\/[^\s"'`)>\]｝」』】、，；。）：！？＞”’》（]+/giu;
+const URL_PATTERN =
+  /https?:\/\/(?:\[[0-9a-f:.]+\][^\s"'`)>\]｝」』】、，；。）：！？＞”’》（]*|[^\s"'`)>\]｝」』】、，；。）：！？＞”’》（]+)/giu;
 const OWN_REPO_HOSTS = new Set([
   "github.com",
   "www.github.com",
@@ -17,7 +18,10 @@ const OWN_REPO_HOSTS = new Set([
 ]);
 const OWN_REPO_PATH_RE = /^\/ng-organization\/orca-board(?:\.git)?(?:$|[/?#])/iu;
 const OWN_REPO_API_PATH_RE = /^\/repos\/ng-organization\/orca-board(?:\.git)?(?:$|[/?#])/iu;
-const VALID_HOSTNAME_RE = /^(?:\[[0-9a-f:]+\]|[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)$/iu;
+const VALID_HOSTNAME_RE = /^(?:\[[0-9a-f:.]+\]|[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.?)$/iu;
+const EXCLUDED_DOMAIN_ROOTS = ["example.com", "example.org", "example.net"] as const;
+const EXCLUDED_TLDS = [".example", ".test", ".invalid", ".localhost"] as const;
+const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u;
 const JS_OR_TS_EXTS = new Set([".ts", ".tsx", ".js", ".mjs"]);
 const JS_ONLY_EXTS = new Set([".js", ".mjs"]);
 const PINNED_ACTION_PREFIX_RE = /^\s*(?:-\s*)?uses:\s*['"]?[^'"\s]+@[0-9a-f]{40}['"]?\s+$/iu;
@@ -205,8 +209,101 @@ function parseCandidateUrl(rawUrl: string): URL | null {
   return parsed;
 }
 
+function normalizeHostname(hostname: string): string {
+  return hostname.toLowerCase().replace(/\.$/u, "");
+}
+
+function parseIpv4Octets(raw: string): readonly [number, number, number, number] | null {
+  const match = IPV4_RE.exec(raw);
+  if (match === null) return null;
+  const octets = [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4])] as const;
+  return octets.every((value) => Number.isInteger(value) && value >= 0 && value <= 255)
+    ? octets
+    : null;
+}
+
+function isExcludedIpv4(octets: readonly [number, number, number, number]): boolean {
+  const [a, b, c, d] = octets;
+  if (a === 127 || a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 169 && b === 254) return true;
+  return a === 0 && b === 0 && c === 0 && d === 0;
+}
+
+function parseHexGroups(segment: string): readonly number[] | null {
+  if (segment.length === 0) return [];
+  const parts = segment.split(":");
+  const groups: number[] = [];
+  for (const part of parts) {
+    if (!/^[0-9a-f]{1,4}$/iu.test(part)) return null;
+    groups.push(Number.parseInt(part, 16));
+  }
+  return groups;
+}
+
+function parseIpv6Groups(raw: string): readonly number[] | null {
+  let text = raw;
+  let trailing: readonly number[] = [];
+  const lastColon = text.lastIndexOf(":");
+  if (lastColon >= 0 && text.includes(".")) {
+    const octets = parseIpv4Octets(text.slice(lastColon + 1));
+    if (octets === null) return null;
+    trailing = [(octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]];
+    text = text.slice(0, lastColon + 1);
+    if (!text.endsWith("::")) {
+      text = text.slice(0, -1);
+    }
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const left = parseHexGroups(halves[0] ?? "");
+  if (left === null) return null;
+  if (halves.length === 1) {
+    const all = [...left, ...trailing];
+    return all.length === 8 ? all : null;
+  }
+  const right = parseHexGroups(halves[1] ?? "");
+  if (right === null) return null;
+  const missing = 8 - left.length - right.length - trailing.length;
+  if (missing < 0) return null;
+  return [...left, ...Array.from({ length: missing }, () => 0), ...right, ...trailing];
+}
+
+function isExcludedIpv6(raw: string): boolean {
+  const groups = parseIpv6Groups(raw);
+  if (groups === null) return false;
+  const first = groups[0] ?? 0;
+  const g5 = groups[5] ?? 0;
+  const g6 = groups[6] ?? 0;
+  const g7 = groups[7] ?? 0;
+  const headZeros = groups.slice(0, 5).every((g) => g === 0);
+  if (headZeros && g5 === 0 && g6 === 0 && (g7 === 0 || g7 === 1)) {
+    return true;
+  }
+  if (headZeros && g5 === 0xffff) {
+    return isExcludedIpv4([g6 >> 8, g6 & 0xff, g7 >> 8, g7 & 0xff]);
+  }
+  if ((first & 0xffc0) === 0xfe80) return true;
+  return (first & 0xfe00) === 0xfc00;
+}
+
+function isExcludedHostname(hostname: string): boolean {
+  const host = normalizeHostname(hostname);
+  if (host.startsWith("[") && host.endsWith("]")) {
+    return isExcludedIpv6(host.slice(1, -1));
+  }
+  if (host === "localhost") return true;
+  if (EXCLUDED_DOMAIN_ROOTS.some((root) => host === root || host.endsWith(`.${root}`))) {
+    return true;
+  }
+  if (EXCLUDED_TLDS.some((tld) => host.endsWith(tld))) return true;
+  const ipv4 = parseIpv4Octets(host);
+  return ipv4 !== null && isExcludedIpv4(ipv4);
+}
+
 function isOwnRepoUrl(parsed: URL): boolean {
-  const host = parsed.hostname.toLowerCase();
+  const host = normalizeHostname(parsed.hostname);
   if (host === "api.github.com") {
     return OWN_REPO_API_PATH_RE.test(parsed.pathname);
   }
@@ -222,7 +319,7 @@ function containsExternalUrl(text: string): boolean {
     if (parsed === null) {
       continue;
     }
-    if (!isOwnRepoUrl(parsed)) {
+    if (!isOwnRepoUrl(parsed) && !isExcludedHostname(parsed.hostname)) {
       return true;
     }
   }

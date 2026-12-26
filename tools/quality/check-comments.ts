@@ -1,5 +1,9 @@
+import { readFile, stat } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
+  formatUnknownError,
+  isEnoentError,
   listGitTrackedFiles,
   readRepoTrackedFileText,
   runCliIfMain,
@@ -40,6 +44,58 @@ interface DiffEntry {
 
 function normalizeDirPrefix(dir: string): string {
   return dir.replace(/\\/gu, "/").replace(/^\/+|\/+$/gu, "");
+}
+
+function isEnotdirError(err: unknown): boolean {
+  return typeof err === "object" && err !== null && "code" in err && err.code === "ENOTDIR";
+}
+
+function parseFullDirsContent(content: string): readonly string[] {
+  return content
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .map(normalizeDirPrefix)
+    .filter((dir) => dir.length > 0);
+}
+
+async function assertRepoDirExists(repoRoot: string, dir: string): Promise<void> {
+  if (dir === "." || dir.split("/").includes("..")) {
+    throw new Error(`整份查目录名单中的路径无效或越界：${dir}`);
+  }
+  let stats;
+  try {
+    stats = await stat(join(repoRoot, dir));
+  } catch (err: unknown) {
+    if (isEnoentError(err) || isEnotdirError(err)) {
+      throw new Error(`整份查目录名单中的目录不存在：${dir}`, { cause: err });
+    }
+    throw new Error(`无法读取整份查目录名单中的目录：${dir}（${formatUnknownError(err)}）`, {
+      cause: err,
+    });
+  }
+  if (!stats.isDirectory()) {
+    throw new Error(`整份查目录名单中的路径不是目录：${dir}`);
+  }
+}
+
+async function readFullDirsFile(repoRoot: string, filePath: string): Promise<readonly string[]> {
+  let content: string;
+  try {
+    content = await readFile(resolve(repoRoot, filePath), "utf8");
+  } catch (err: unknown) {
+    throw new Error(`整份查目录名单文件不存在或无法读取：${filePath}（${formatUnknownError(err)}）`, {
+      cause: err,
+    });
+  }
+  const dirs = parseFullDirsContent(content);
+  if (dirs.length === 0) {
+    throw new Error(`整份查目录名单文件为空，没有有效目录行：${filePath}`);
+  }
+  for (const dir of dirs) {
+    await assertRepoDirExists(repoRoot, dir);
+  }
+  return dirs;
 }
 
 function isUnderFullCheckDirs(
@@ -248,12 +304,18 @@ async function runCli(): Promise<void> {
       base: { type: "string" },
       "repo-root": { type: "string" },
       "full-dir": { type: "string", multiple: true },
+      "full-dirs-file": { type: "string" },
     },
   });
+  const repoRoot = values["repo-root"] ?? process.cwd();
+  const fileDirs =
+    values["full-dirs-file"] !== undefined
+      ? await readFullDirsFile(repoRoot, values["full-dirs-file"])
+      : [];
   const result = await checkRepoComments({
-    repoRoot: values["repo-root"] ?? process.cwd(),
+    repoRoot,
     baseRef: values.base ?? "origin/main",
-    fullCheckDirs: values["full-dir"] ?? [],
+    fullCheckDirs: [...fileDirs, ...(values["full-dir"] ?? [])],
   });
   if (!result.ok) {
     process.stderr.write(
