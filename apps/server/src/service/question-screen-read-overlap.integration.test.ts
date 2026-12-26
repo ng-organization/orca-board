@@ -1,13 +1,15 @@
 // #1588 几处同时要读同一个终端的画面（两台设备拉题、推送提醒找题号、点选项）：谁先到、谁后到都不能把别人拖住，也不能让旧画面压住新画面。
 import { afterEach, expect, it, vi } from "vitest";
-import { z } from "zod";
 import { API_PREFIX, AgentIdSchema, CONTRACT_VERSION, CONTRACT_VERSION_HEADER } from "@orca-board/contract";
 import { withObservedBoard, type ObservedBoard } from "../board-observed-question-keys-test-fixture.ts";
 import { SseProbe, runDeviceRevokeCleanups } from "../device-revoke-test-fixture.ts";
 import {
   HandStartedClaude, answerAs, askCall, bashCall, pullAllCards, pullCard, pullUntil, type ShownCard,
 } from "../testing/stale-question-card-test-fixture.ts";
-import { answerHalfPaintedAfter, answerReadsAfter, answerWholeSlowlyAfterHalf } from "./question-slow-screen-test-fixture.ts";
+import {
+  answerHalfPaintedAfter, answerReadsAfter, answerWholeSlowlyAfterHalf,
+  pullUntilSettled, readyCard, readyToPress, settleStartupWatchdog,
+} from "./question-slow-screen-test-fixture.ts";
 
 const SLOW_MS = 700;
 const PULL_LIMIT_MS = 1_000;
@@ -19,88 +21,10 @@ const BUILD_AGAIN = bashCall("toolu_build_again", "pnpm run build", "再构建�
 const askToGoOn = (toolUseId: string, question: string): ReturnType<typeof askCall> =>
   askCall(toolUseId, { intro: "下一步需要确认。", header: "清理缓存", question, options: [{ label: "先停下", description: "什么都不做" }, { label: "继续", description: "只清本机缓存" }] });
 
-afterEach(runDeviceRevokeCleanups);
-
-const WatchdogReadParamsSchema = z.object({ terminal: z.string(), lines: z.number().optional() });
-
-function isReadForAi(terminal: string, ai: HandStartedClaude): boolean {
-  return terminal === ai.spec.address || terminal === ai.spec.name || terminal.endsWith(`/${ai.spec.address}`);
-}
-
-/**
- * 后台停顿巡检在服务启动时会立刻异步读各终端末尾 60 行（不走读屏通道，也不经过 boardService），
- * 并按配置定时再读。这里先拦住后续定时轮，再等启动那一轮打到假终端（同步回完），
- * 避免它晚到后混进 answerReadsAfter / answerWholeSlowlyAfterHalf 的计数里。
- */
-async function settleStartupWatchdog(board: ObservedBoard, ais: readonly HandStartedClaude[]): Promise<void> {
-  const judge = board.server.serviceParts.boardStallJudgementService;
-  if (judge !== undefined) {
-    vi.spyOn(judge, "runRound").mockResolvedValue();
-  }
-  await vi.waitFor(() => {
-    const calls = board.herdr.getCalls();
-    for (const ai of ais) {
-      const seen = calls.some((call) => {
-        if (call.method !== "terminal.read") return false;
-        const parsed = WatchdogReadParamsSchema.safeParse(call.params);
-        return parsed.success && parsed.data.lines === 60 && isReadForAi(parsed.data.terminal, ai);
-      });
-      if (!seen) throw new Error(`startup stall check has not read ${ai.spec.address} yet`);
-    }
-  }, { timeout: 3_000, interval: 10 });
-}
-
-/** 等到这个 AI 的卡能点、且本次拉题发起的读屏都已落定，不把在路上的慢读屏和缓存留到后面步骤。 */
-async function pullUntilSettled(board: ObservedBoard, agentId: string): Promise<ShownCard> {
-  const orig = board.server.boardService.readTerminalScreen.bind(board.server.boardService);
-  const inFlight = new Map<number, Promise<unknown>>();
-  let nextId = 0;
-  const spy = vi.spyOn(board.server.boardService, "readTerminalScreen").mockImplementation((...args) => {
-    nextId += 1;
-    const id = nextId;
-    const tracked = orig(...args).finally(() => { inFlight.delete(id); });
-    inFlight.set(id, tracked);
-    return tracked;
-  });
-  try {
-    return await vi.waitFor(async () => {
-      if (inFlight.size > 0) {
-        await Promise.allSettled([...inFlight.values()]);
-        throw new Error("waiting for previous screen read to settle");
-      }
-      const card = await pullCard(board, agentId);
-      if (inFlight.size > 0) {
-        await Promise.allSettled([...inFlight.values()]);
-        throw new Error("last pull left a screen read in flight");
-      }
-      if (card === null || !card.answerableOnBoard) {
-        throw new Error(`the wanted card is not listed yet: ${JSON.stringify(card)}`);
-      }
-      return card;
-    }, { timeout: 3_000, interval: 20 });
-  } finally {
-    spy.mockRestore();
-  }
-}
-
-/** 等到这些 AI 的卡都能点了再往下走：同时等完后台启动巡检和本次拉题的读屏，不把旧读屏或缓存带进后续断言。 */
-async function readyToPress(board: ObservedBoard, ais: readonly HandStartedClaude[]): Promise<readonly ShownCard[]> {
-  for (const ai of ais) {
-    await ai.stopNoticed(board);
-  }
-  await settleStartupWatchdog(board, ais);
-  const cards: ShownCard[] = [];
-  for (const ai of ais) {
-    cards.push(await pullUntilSettled(board, ai.agentId));
-  }
-  return cards;
-}
-
-async function readyCard(board: ObservedBoard, ai: HandStartedClaude): Promise<ShownCard> {
-  const [card] = await readyToPress(board, [ai]);
-  if (card === undefined) throw new Error(`no card settled for ${ai.agentId}`);
-  return card;
-}
+afterEach(() => {
+  runDeviceRevokeCleanups();
+  vi.restoreAllMocks();
+});
 
 interface TimedPull {
   readonly inTime: boolean;
