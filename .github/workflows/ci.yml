@@ -174,7 +174,8 @@ jobs:
         if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         run: pnpm run check:unused
       - name: Check stopgap markers
-        id: check_stopgap
+        # id 不用 check_stopgap：下面汇总按 id 转大写取环境变量，全大写的那个词会被这项检查当成记号。
+        id: check_markers
         if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -243,7 +244,7 @@ jobs:
           OUTCOME_CHECK_DEPS: ${{ steps.check_deps.outcome }}
           OUTCOME_CHECK_DUP: ${{ steps.check_dup.outcome }}
           OUTCOME_CHECK_UNUSED: ${{ steps.check_unused.outcome }}
-          OUTCOME_CHECK_STOPGAP: ${{ steps.check_stopgap.outcome }}
+          OUTCOME_CHECK_MARKERS: ${{ steps.check_markers.outcome }}
           OUTCOME_CHECK_EXTERNAL_SCRIPTS: ${{ steps.check_external_scripts.outcome }}
           OUTCOME_CHECK_ADR: ${{ steps.check_adr.outcome }}
           OUTCOME_CHECK_GLOSSARY: ${{ steps.check_glossary.outcome }}
@@ -276,7 +277,7 @@ jobs:
             ["check_deps", "Check module boundaries (check:deps)"],
             ["check_dup", "Check duplicate code (check:dup)"],
             ["check_unused", "Check unused code and dependencies (check:unused)"],
-            ["check_stopgap", "Check stopgap markers (check:stopgap)"],
+            ["check_markers", "Check stopgap markers (check:stopgap)"],
             ["check_external_scripts", "Check references to scripts outside the repo (check:external-scripts)"],
             ["check_adr", "Check ADR format (check:adr)"],
             ["check_glossary", "Check glossary forbidden terms (check:glossary)"],
