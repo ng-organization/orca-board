@@ -30,7 +30,7 @@ import { retryPendingLeadAndBaseStops } from "./work-group-disband-own.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
 import { runGcSweep } from "./work-group-gc-sweep.ts";
 import { checkMainAheadWatches } from "./work-group-main-ahead.ts";
-import { readReadableWorkGroupRosters } from "./work-group-orphan-cleanup.ts";
+import { readAllWorkGroupRosters, readReadableWorkGroupRosters } from "./work-group-orphan-cleanup.ts";
 import type { WorktreeReapGate } from "./work-group-reap.ts";
 import { isAwaitingFormalReport } from "./work-group-report-wake.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
@@ -368,7 +368,7 @@ async function runMaintenanceSweeps(deps: SupervisorScanDeps, snap: ScanSnapshot
       machineCtx,
       {
         listTerminals: async () => (await deps.herdrClient.listTerminals(true)).terminals,
-        readRosters: () => Promise.resolve(snap.rosters),
+        readRosters: () => readAllWorkGroupRosters(deps.herdrClient),
         stop: (address) => stopMemberTerminal(deps.herdrDispatch, address),
       },
     );

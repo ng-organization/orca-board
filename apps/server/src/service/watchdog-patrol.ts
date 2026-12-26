@@ -408,6 +408,7 @@ function resolveNotificationTiming(
   terminal: HerdrTerminal,
   lastActivityAtMs: number | null,
   maps: MachineMaps,
+  state: WatchdogPatrolState,
 ): NotificationTiming {
   const terminalId = scopedAgentIdOf(terminal, maps);
   if (terminal.state === "finished") {
@@ -419,7 +420,9 @@ function resolveNotificationTiming(
   if (statusState === "working" || statusState === null) {
     return { terminalId, statusMs: null, statusState, lastOutputMs };
   }
-  return { terminalId, statusMs: terminal.status_ms ?? null, statusState, lastOutputMs };
+  const statusMs = terminal.status_ms
+    ?? (isSelfReportedWaitingOrError(statusState) ? (state.firstSeenWaitingOrErrorAtMs.get(`${terminalId}\0${statusState}`) ?? null) : null);
+  return { terminalId, statusMs, statusState, lastOutputMs };
 }
 
 function formatWakeMessage(
@@ -576,9 +579,6 @@ async function pushOwnerOnce(params: {
       formatBody,
     });
     if (delivered) {
-      if (timing.statusState !== null) {
-        deps.state.firstSeenWaitingOrErrorAtMs.delete(`${timing.terminalId}\0${timing.statusState}`);
-      }
       ledger.markReported({
         terminalId: timing.terminalId,
         statusMs: timing.statusMs,
@@ -816,6 +816,13 @@ function observeScopedTerminalStatus(
       deps.state.firstSeenWaitingOrErrorAtMs.delete(`${terminalId}\0${st}`);
     }
   }
+  if (isSelfReportedWaitingOrError(currentState) && (terminal.status_ms ?? null) === null) {
+    const seenKey = `${terminalId}\0${currentState}`;
+    if (!deps.state.firstSeenWaitingOrErrorAtMs.has(seenKey)) {
+      deps.state.firstSeenWaitingOrErrorAtMs.set(seenKey, deps.nowMs);
+      trimMap(deps.state.firstSeenWaitingOrErrorAtMs);
+    }
+  }
   deps.sessionEndStore?.observeStatus(terminalId, currentState, terminal.status_ms ?? null);
   if (currentState === "working") {
     ledger.observeWorking(terminalId, terminal.status_ms ?? null);
@@ -929,7 +936,7 @@ export async function runWholeMachinePatrol(
     const candidate = candidates[idx];
     const judgement = judgements[idx];
     if (candidate === undefined || judgement === undefined) continue;
-    const timing = resolveNotificationTiming(candidate.terminal, candidate.snapshot.lastActivityAtMs, maps);
+    const timing = resolveNotificationTiming(candidate.terminal, candidate.snapshot.lastActivityAtMs, maps, deps.state);
     if (judgement.verdict !== "stuck" || judgement.reasonKind === null || judgement.eventKey === null) {
       deps.state.pendingConfirmByAddress.delete(canonicalAddress(candidate.terminal.address, maps));
       const { terminal, ownership } = candidate;
