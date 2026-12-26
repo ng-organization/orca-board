@@ -21,18 +21,20 @@ export type InboxPending = NonNullable<WorkGroupInboxEntry["pending"]>;
 export type InboxUnsent = NonNullable<WorkGroupInboxEntry["unsent"]>;
 export type InboxCheck = NonNullable<WorkGroupInboxEntry["check"]>;
 
-export function stripEntryFields(
+function stripEntryFields(
   entry: WorkGroupInboxEntry,
   keys: readonly ("pending" | "unsent" | "check")[],
 ): WorkGroupInboxEntry {
   const copy = { ...entry };
   for (const key of keys) {
-    delete copy[key];
+    if (key === "pending") delete copy.pending;
+    else if (key === "unsent") delete copy.unsent;
+    else delete copy.check;
   }
   return copy;
 }
 
-export function mutateInboxEntries<Result>(
+function mutateInboxEntries<Result>(
   deps: AnswerStoreDeps,
   groupId: InboxGroupId,
   transform: (entries: readonly WorkGroupInboxEntry[]) => {

@@ -123,7 +123,7 @@ async function judge(deps: AnswerServiceDeps, caller: AnswerCaller, input: Answe
   const ask = found.output;
   const by = identifyAnswerer(now, caller, ask, received || notFound);
   if (by === null) return forbiddenError(caller.identity, PROCEDURE);
-  if (ask.entry.kind !== "decide") return invalid("entryId", `Entry "${input.entryId}" is a ${ask.entry.kind} report and does not wait for an answer.`);
+  if (ask.entry.kind !== "decide") return invalid("entryId", `Entry "${input.entryId}" is a ${ask.entry.kind} report and does not wait for an answer; send a normal message instead.`);
   const settled = settledOutput(ask, input.version);
   if (settled !== null) return { ok: true, output: { status: "settled", output: settled, groupId: ask.inbox.groupId } };
   if (received || notFound) return { ok: true, output: { status: "open", ask: { ...ask, now, by, recipient: null }, groupId: ask.inbox.groupId } };
@@ -145,10 +145,13 @@ export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroup
   const recover = async (): Promise<void> => {
     try {
       const { inboxes, unreadable } = await readAllInboxes(deps);
-      for (const inbox of inboxes) {
-        for (const entry of inbox.entries) {
-          if (entry.pending !== undefined) scheduler.schedule(inbox.groupId, entry.id, entry.pending.sendAt);
-        }
+      const pendingItems = inboxes.flatMap((inbox) =>
+        inbox.entries
+          .filter((entry) => entry.pending !== undefined)
+          .map((entry) => ({ groupId: inbox.groupId, entry })),
+      );
+      for (const { groupId, entry } of pendingItems) {
+        if (entry.pending !== undefined) scheduler.schedule(groupId, entry.id, entry.pending.sendAt);
       }
       if (unreadable.length > 0) scheduler.scheduleRecoveryRetry();
     } catch (err: unknown) {
@@ -158,8 +161,11 @@ export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroup
   };
   const scheduler = createPendingTimerScheduler({
     now: deps.now,
-    onDue: (groupId, entryId) => deliverDuePending(deps, groupId, entryId, () => scheduler.scheduleRetry(groupId, entryId)),
+    onDue: (groupId, entryId) => deliverDuePending(deps, groupId, entryId, () => { scheduler.scheduleRetry(groupId, entryId); }),
     onRecover: recover,
+    onError: (event, err) => {
+      deps.logger.warn(`work_group_answer_${event}`, { errorName: err instanceof Error ? err.name : typeof err });
+    },
   });
 
   const acceptAnswer: WorkGroupAnswerService["acceptAnswer"] = (identity, input, boundAgentId = null) => guard(async () => {
@@ -261,6 +267,6 @@ export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroup
     },
     undoAnswer, checkAnswer, listAsks,
     start: recover,
-    close: () => scheduler.close(),
+    close: () => { scheduler.close(); },
   };
 }

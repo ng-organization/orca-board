@@ -14,7 +14,7 @@ export const part = defineServicePart({
     return {
       service,
       start: () => service.start(),
-      close: () => service.close(),
+      close: () => { service.close(); },
     };
   },
 });
