@@ -1480,20 +1480,36 @@ it("文件路径长到折成两行、框内高度只够露出路径和标签：�
         const pathLines = pathVal.getBoundingClientRect().height / lh;
         const boxContentTop = box.getBoundingClientRect().top + borderTop + padTop;
         const headerOffsetH = bodyVal.getBoundingClientRect().top - boxContentTop;
-        const boxVisibleContentH = box.clientHeight - padTop - (Number.parseFloat(boxSt.paddingBottom) || 0);
-        return { pathLines, headerOffsetH, shrinkPx: Math.ceil(boxVisibleContentH - (headerOffsetH - 2)) };
+        return { pathLines, headerOffsetH };
       })()`);
       if (typeof raw !== "object" || raw === null) throw new Error("invalid layout metrics");
       const pathLines = Number(Reflect.get(raw, "pathLines"));
       const headerOffsetH = Number(Reflect.get(raw, "headerOffsetH"));
-      const shrinkPx = Number(Reflect.get(raw, "shrinkPx"));
 
       expect(pathLines, "前提：文件路径确实折成两行").toBeGreaterThanOrEqual(1.8);
       expect(headerOffsetH, "前提：路径加标签高度已接近或超过 4 行").toBeGreaterThan(70);
 
-      const targetWindowH = Math.max(220, DESKTOP_NORMAL.height - shrinkPx);
-      await resizeWindowHeight(page, DESKTOP_NORMAL.width, targetWindowH);
-      const m = await inspectApprovalDock(page, questionId);
+      const baseline = await inspectApprovalDock(page, questionId);
+      const startHeight = Math.max(
+        200,
+        Math.min(DESKTOP_NORMAL.height, Math.ceil(DESKTOP_NORMAL.height - baseline.scrollWrapHeight)),
+      );
+      const stepPx = 10;
+      const maxSteps = 40;
+      let m = baseline;
+      let reached = (m.blocks[0]?.visibleLines ?? 0) < 0.5;
+      let currentHeight = startHeight;
+      for (let step = 0; !reached && step < maxSteps; step += 1) {
+        if (step > 0) currentHeight -= stepPx;
+        if (currentHeight < 200) break;
+        await resizeWindowHeight(page, DESKTOP_NORMAL.width, currentHeight);
+        m = await inspectApprovalDock(page, questionId);
+        reached = (m.blocks[0]?.visibleLines ?? 0) < 0.5;
+      }
+      expect(
+        reached,
+        `前提：逐步收窗口高度至 ${String(currentHeight)}px 仍未将正文收到 0.5 行以内（visibleLines=${String(m.blocks[0]?.visibleLines ?? -1)}，headerOffsetH=${String(headerOffsetH)}，scrollWrapHeight=${String(baseline.scrollWrapHeight)}）`,
+      ).toBe(true);
       expect(m.blocks[0]?.visibleLines ?? 0, "正文露出不足 1 行").toBeLessThan(0.5);
       expect({
         enabled: m.enabledAllowCount,
