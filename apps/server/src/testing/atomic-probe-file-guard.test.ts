@@ -230,6 +230,12 @@ const EXEC_SCRIPT_BAD: Readonly<Record<string, Lines>> = {
     '  execFileSync(process.execPath, [join(dir, "fake.mjs")]);',
     "}",
   ],
+  "执行参数里把路径再包一层调用": [
+    "export function runFake(script: string, source: string): void {",
+    '  writeFileSync(script, source, "utf8");',
+    "  execFileSync(process.execPath, [resolve(script)]);",
+    "}",
+  ],
   "路径拼在整条命令的模板里": [
     "export function runFake(script: string, source: string): void {",
     '  writeFileSync(script, source, "utf8");',
