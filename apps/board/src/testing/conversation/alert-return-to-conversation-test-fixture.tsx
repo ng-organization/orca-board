@@ -78,10 +78,6 @@ const OLD_SESSION_TEXT = "ARCHIVED_REVIEW_DONE";
 export const CURRENT_LATEST_TEXT = "CURRENT_LINKS_POSTED";
 const TERMINAL_READY_LINE = "TERM_LIVE_READY";
 
-/**
- * 哪些对话看不到内容：都看得到、全读不出、只有旧会话读不出、当前的还是空的、当前的一直没读回来（后两种旧会话也读不出）、
- * 当前的读不出而旧会话只坏了一块（那一块自带「看终端画面」）。
- */
 export type UnreadableConversations = "none" | "all" | "old_session" | "current_empty" | "current_loading" | "current_and_old_block";
 
 export type SubSurface = "terminal" | "old_session" | "session_list";
@@ -248,7 +244,6 @@ function buildConversationReply(rawAgentId: string, sessionId: string | null): R
   );
 }
 
-/** 对话记录读不出来：整页退成这个 AI 的终端画面。 */
 function buildUnreadableConversationReply(rawAgentId: string): Response {
   return jsonResponse(
     GetConversationOutputSchema.parse({
@@ -265,7 +260,6 @@ function buildUnreadableConversationReply(rawAgentId: string): Response {
   );
 }
 
-/** 当前这一段还没有对话记录。 */
 function buildEmptyConversationReply(rawAgentId: string): Response {
   return jsonResponse(
     GetConversationOutputSchema.parse({
@@ -283,7 +277,6 @@ function buildEmptyConversationReply(rawAgentId: string): Response {
   );
 }
 
-/** 旧会话读得出来，只有一块坏了。 */
 function buildOldSessionWithBrokenBlockReply(rawAgentId: string): Response {
   return jsonResponse(
     GetConversationOutputSchema.parse({

@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-// 终端画面里打到一半的字，遇上点提醒：真的离开这个终端，切得再慢也不送进去；
-// 点的是正开着的这个 AI 自己的「有新回复」「出错」，画面没离开终端，字照旧送到、只送一次。
 import { act, createEvent, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -22,11 +20,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/**
- * 终端画面是怎么来的：从菜单打开、对话读不出来整页退成、退成以后又从菜单打开、看着一段读不出来的旧会话、
- * 当前对话也读不出来时看旧会话、对话还是空的时从菜单打开、对话还没读回来时从菜单打开、
- * 当前对话读不出来时看旧会话、从坏掉的那一块点「看终端画面」。
- */
 type TerminalView =
   | "menu"
   | "unreadable"
@@ -96,13 +89,11 @@ async function typeHalfInTerminal(
   return { proxy, received: () => scene.sentScreenInputs.map((item) => item.data) };
 }
 
-/** 先失焦、输入法再报拼完：字从这一刻起扣着。 */
 function finishComposition(proxy: HTMLTextAreaElement): void {
   act(() => {
     proxy.blur();
   });
   const ended = createEvent.compositionEnd(proxy);
-  // happy-dom drops `data` from the event init.
   Object.defineProperty(ended, "data", { value: DRAFT });
   fireEvent(proxy, ended);
 }
@@ -119,7 +110,6 @@ async function waitPastHeldDelay(): Promise<void> {
   });
 }
 
-/** act 没收尾之前 React 不换画面，用它把切走拖到扣字的时限以后。 */
 async function leaveSlowly(startLeaving: () => void): Promise<void> {
   await act(async () => {
     startLeaving();
@@ -202,7 +192,6 @@ it("点系统提醒离开终端，画面切走之前输入法把字当普通输�
 
   await leaveSlowly(() => {
     tapSystemAlert(COPYWRITER_AGENT.id, "new_reply");
-    // 真 WebKit 里，拼到一半清空输入框以后，上屏的字是 isComposing=false 的 insertText。
     proxy.value = DRAFT;
     fireEvent(proxy, new InputEvent("input", { bubbles: true, inputType: "insertText", data: DRAFT }));
     finishComposition(proxy);

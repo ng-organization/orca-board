@@ -122,7 +122,6 @@ function discardCompositionState(state: CompositionState, node: HTMLTextAreaElem
 
 const discardListeners = new Set<() => void>();
 
-/** Drop any held IME composition in mounted terminal input proxies before leaving the screen. */
 export function discardHeldTerminalComposition(): void {
   for (const listener of discardListeners) listener();
 }
@@ -269,7 +268,6 @@ function useTerminalProxyEvents(
     const onDiscard = (): void => {
       const dropPendingEnd = state.isComposing || state.discardingComposition;
       discardCompositionState(state, localElRef.current);
-      // Set after clearing el.value: WebKit can fire an empty compositionend synchronously on clear.
       state.discardingComposition = dropPendingEnd;
     };
     discardListeners.add(onDiscard);

@@ -1,8 +1,4 @@
 // @vitest-environment happy-dom
-// 全表测试：当前对话 4 种模式 × 在不在看旧会话 × 当前对话缓存 4 种状态（共 32 格）。
-// 每格验证点自己的「等你」以后，真渲染出来的 terminal-input-proxy 还是不是同一个元素，
-// 与 ConversationView 导出的纯函数 isTerminalScreenVisible 的判断完全一致；
-// 切走一律拖过扣字的时限：输入框还是原来那个，字就送到；换掉了或没了，一个字也不送。
 import {
   AgentIdSchema,
   AgentSummarySchema,
@@ -241,7 +237,6 @@ function createTerminalAdapter(sentScreenInputs: SendTerminalScreenInput[]): Ter
   };
 }
 
-/** 点下去先按眼前这段对话重画一次，再换到当前对话：两次都是终端画面，输入框才是原来那个。 */
 function expectSameInputAfterClick(cell: MatrixCell): boolean {
   const beforeSwitch = isTerminalScreenVisible({ manualTerminalMode: false, sessionsOpen: false, mode: cell.mode, fallbackTerminalId: AGENT_ID });
   return beforeSwitch && isTerminalScreenVisible(computeExpectedStateAfterClick(cell));
@@ -354,7 +349,6 @@ async function mountMatrixScene(cell: MatrixCell): Promise<{
   const proxy = await screen.findByTestId("terminal-input-proxy");
   if (!(proxy instanceof HTMLTextAreaElement)) throw new Error("expected textarea terminal-input-proxy");
 
-  // 在点「等你」之前把当前对话缓存精准设成这一格要测的状态。
   applyCacheState(cache, cell.cacheState);
 
   vi.useFakeTimers();
@@ -384,7 +378,6 @@ it.each(REACHABLE_CELLS)(
     const { proxy, received } = await mountMatrixScene(cell);
     const expectedStays = expectSameInputAfterClick(cell);
 
-    // act 没收尾之前 React 不换画面：把切走拖到扣字的时限以后，漏丢的字就会送出去。
     await act(async () => {
       questionFocus.followAlert({ agentId: AGENT_ID, focus: "waiting", questionId: null });
       await vi.advanceTimersByTimeAsync(PAST_HELD_DELAY_MS);

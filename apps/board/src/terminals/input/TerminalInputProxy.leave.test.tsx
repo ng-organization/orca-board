@@ -482,7 +482,6 @@ it("sends held composition before key-bar button input in exact order without le
   fireEvent.mouseUp(enterBtn);
   fireEvent.click(enterBtn);
 
-  // terminal-input-queue drains one batch per promise turn, so "\r" is sent after "key-bar" settles.
   await flushMicrotasks();
   expect(sent).toEqual(["key-bar", "\r"]);
 
