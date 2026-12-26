@@ -44,9 +44,14 @@ async function boot(probe: "answers" | "hangs") {
   let probes = 0;
   let longCommand: Promise<unknown> | undefined;
   let longCommandError: unknown;
+  const connWaiters = new Set<() => void>();
+  const notifyConnWaiters = (): void => {
+    for (const waiter of [...connWaiters]) waiter();
+  };
   const core = await startFakeHerdrServer({
     machines: [{ name: "box" }],
     relay: { pidFile },
+    onProtocolStep: notifyConnWaiters,
     handlers: {
       "machine.exec": async (params) => {
         const { argv } = ExecSchema.parse(params);
@@ -81,6 +86,24 @@ async function boot(probe: "answers" | "hangs") {
 
   const alive = (): number[] => (existsSync(pidFile) ? readFileSync(pidFile, "utf8") : "")
     .split("\n").filter((line) => line.trim() !== "").map(Number).filter(isAlive);
+  const connectionCount = (): number => core.connectionCount();
+  const waitForConnectionCount = (max: number): Promise<void> => (
+    core.connectionCount() <= max
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+        const check = (): void => {
+          if (core.connectionCount() > max) return;
+          connWaiters.delete(check);
+          resolve();
+        };
+        connWaiters.add(check);
+      })
+  );
+  // 先事件驱动等待探测连接真正断开（避免在默认 1 秒 vi.waitFor 窗口里抢跑），再确认 OS 进程已回收。
+  const waitForProbeClosed = async (beforePids: readonly number[], maxConnections: number): Promise<void> => {
+    await waitForConnectionCount(maxConnections);
+    await vi.waitFor(() => { expect(alive().filter((pid) => !beforePids.includes(pid))).toEqual([]); });
+  };
   const remoteStatus = async (): Promise<string | undefined> => {
     const result = await api(server, "GET", "/machine-overview", { token: server.ownerToken });
     return parseJson(result.text, ResponseSchema).machines.find((machine) => machine.machineLabel === "box")?.load.status;
@@ -92,16 +115,25 @@ async function boot(probe: "answers" | "hangs") {
     await vi.waitFor(() => { expect(longCommands).toBe(1); });
   };
   const longCommandFailed = (): boolean => longCommand !== undefined && longCommandError !== undefined;
-  return { alive, remoteStatus, occupySharedConnection, longCommandFailed, probeCount: () => probes };
+  return {
+    alive,
+    connectionCount,
+    waitForProbeClosed,
+    remoteStatus,
+    occupySharedConnection,
+    longCommandFailed,
+    probeCount: () => probes,
+  };
 }
 
 it("同一台有长命令在跑，探测照样 ok，用完那条连接就关掉", async () => {
   const rig = await boot("answers");
   await rig.occupySharedConnection();
   const before = rig.alive();
+  const beforeConnections = rig.connectionCount();
 
   expect(await rig.remoteStatus()).toBe("ok");
-  await vi.waitFor(() => { expect(rig.alive().filter((pid) => !before.includes(pid))).toEqual([]); });
+  await rig.waitForProbeClosed(before, beforeConnections);
   expect(rig.longCommandFailed()).toBe(false);
 });
 
@@ -111,10 +143,11 @@ it("探测一直不回：接口放弃以后，那条连接过了时限也会关�
   const rig = await boot("hangs");
   await rig.occupySharedConnection();
   const before = rig.alive();
+  const beforeConnections = rig.connectionCount();
 
   const status = rig.remoteStatus();
   await vi.waitFor(() => { expect(rig.probeCount()).toBe(1); });
   await vi.advanceTimersByTimeAsync(7_000);
   expect(await status).toBe("probe_timeout");
-  await vi.waitFor(() => { expect(rig.alive().filter((pid) => !before.includes(pid))).toEqual([]); });
+  await rig.waitForProbeClosed(before, beforeConnections);
 });
