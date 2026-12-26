@@ -30,6 +30,7 @@ type RoundBoardState = BoardActivityEventState & {
   readonly lineage?: ProjectLineageTracker;
   readonly options?: Pick<BoardServiceOptions, "store" | "crashedAgentRetentionHours" | "homeDir" | "extraKnownCommands">;
   readonly publishedByAgentId: Map<AgentId, PublishedEntry>;
+  readonly activitiesByAgentId: Map<AgentId, string | null>;
   readonly throttler?: ActivityThrottler;
   readonly lifecycleListeners?: ReadonlySet<AgentLifecycleListener>;
 };
@@ -154,8 +155,9 @@ export class BoardConversationRounds {
     const pending = [...items];
     const readNext = async (): Promise<void> => {
       for (let item = pending.shift(); item !== undefined && !this.stopped; item = pending.shift()) {
+        const stopSeq = state.backgroundWaitTracker?.currentLocalTurnStarterStopSeq(item.target.agentId) ?? null;
         const reading = await this.files.readLocal(item.target, () => state.now().getTime());
-        this.applyReadings(state, [item], [reading]);
+        this.applyReadings(state, [item], [reading], [stopSeq]);
       }
     };
     await Promise.all(Array.from({ length: LOCAL_READ_CONCURRENCY }, readNext));
@@ -234,7 +236,10 @@ export class BoardConversationRounds {
 
   /** Synchronous on purpose. Takes back nothing but the time from the store; status and name are not touched. */
   private applyReadings(
-    state: RoundBoardState, items: readonly RoundItem[], readings: readonly ConversationActivityReading[],
+    state: RoundBoardState,
+    items: readonly RoundItem[],
+    readings: readonly ConversationActivityReading[],
+    stopSeqs?: readonly (number | null)[],
   ): void {
     const changes: { readonly agentId: AgentId; readonly times: ConversationTimes; readonly settles: boolean }[] = [];
     items.forEach((item, index) => {
@@ -261,21 +266,23 @@ export class BoardConversationRounds {
       if (settles) this.tracker.settleFirstRead(agentId);
     }
     if (prev !== null) emitLiveDiff(state, prev, true);
-    this.applyLocalTurnStarters(state, items, readings);
+    this.applyLocalTurnStarters(state, items, readings, stopSeqs);
   }
 
   private applyLocalTurnStarters(
     state: RoundBoardState,
     items: readonly RoundItem[],
     readings: readonly ConversationActivityReading[],
+    stopSeqs?: readonly (number | null)[],
   ): void {
     const tracker = state.backgroundWaitTracker;
-    if (tracker === undefined) return;
+    if (tracker === undefined || stopSeqs === undefined) return;
     for (let index = 0; index < items.length; index += 1) {
       const item = items[index];
       const reading = readings[index];
-      if (item === undefined || reading?.turnStarter === undefined || !this.isCurrent(item)) continue;
-      if (!tracker.applyLocalTurnStarter(item.target.agentId, reading.turnStarter)) continue;
+      const stopSeq = stopSeqs[index] ?? null;
+      if (item === undefined || reading?.turnStarter === undefined || stopSeq === null || !this.isCurrent(item)) continue;
+      if (!tracker.applyLocalTurnStarter(item.target.agentId, stopSeq, reading.turnStarter)) continue;
       this.republishReleasedAgent(state, item.target.agentId);
     }
   }
@@ -311,6 +318,7 @@ export class BoardConversationRounds {
     const decorated = decorateAgentForPublish(state, withConv, outcome.activity, convSeq);
     if (decorated.status === entry.summary.status && decorated.waitingKind === entry.summary.waitingKind) return;
     state.publishedByAgentId.set(agentId, { summary: decorated, project: outcome.project });
+    state.activitiesByAgentId.set(agentId, outcome.activity);
     state.throttler?.cancel(agentId);
     state.eventBus.publishDurable(
       { kind: "agent_upserted", serverTime: state.now().toISOString(), project: outcome.project, agent: decorated },

@@ -49,6 +49,11 @@ describe("isHcFromEnvelopeMessage", () => {
     expect(isHcFromEnvelopeMessage('<hc from="t1" '.repeat(5_000))).toBe(false);
     expect(isHcFromEnvelopeMessage('<hc from="t1">'.repeat(5_000))).toBe(false);
   });
+
+  it("ignores malformed or nested hc tags inside a valid envelope", () => {
+    expect(isHcFromEnvelopeMessage('<hc from="t3 lead">check <hc> and <hc from> and <hc from="x</hc>')).toBe(true);
+    expect(isHcFromEnvelopeMessage(`<hc from="t3 lead">${'<hc a="'.repeat(4_000)}</hc>`)).toBe(true);
+  });
 });
 
 describe("classifyClaudeTurnStarterRecord", () => {
@@ -72,7 +77,20 @@ describe("classifyClaudeTurnStarterRecord", () => {
   it("classifies role markers, hc envelopes, and task notifications as background", () => {
     expect(classifyClaudeTurnStarterRecord({ type: "user", message: { role: "user", content: "[orca-board:role] worker\ntask" } })).toBe("background");
     expect(classifyClaudeTurnStarterRecord({ type: "user", origin: { kind: "human" }, message: { role: "user", content: '<hc from="t1">task</hc>' } })).toBe("background");
+    expect(classifyClaudeTurnStarterRecord({ type: "user", origin: { kind: "human" }, message: { role: "user", content: '<hc from="t1">\n[orca-board:role] worker\ncheck <hc from="x">' } })).toBe("background");
     expect(classifyClaudeTurnStarterRecord({ type: "user", message: { role: "user", content: "<task-notification><task-id>1</task-id></task-notification>" } })).toBe("background");
+  });
+
+  it("skips compact, interrupted, and local command output attachments before checking origin", () => {
+    const compactCmd = "<command-name>/compact</command-name>\n<command-args></command-args>";
+    const makeAttachment = (originKind: string, prompt: unknown): Readonly<Record<string, unknown>> => ({
+      type: "attachment",
+      attachment: { type: "queued_command", commandMode: "prompt", origin: { kind: originKind }, prompt },
+    });
+    expect(classifyClaudeTurnStarterRecord(makeAttachment("internal", compactCmd))).toBeNull();
+    expect(classifyClaudeTurnStarterRecord(makeAttachment("internal", "[Request interrupted by user]"))).toBeNull();
+    expect(classifyClaudeTurnStarterRecord(makeAttachment("internal", "<local-command-stdout>ok</local-command-stdout>"))).toBeNull();
+    expect(classifyClaudeTurnStarterRecord(makeAttachment("internal", "auto prompt"))).toBe("background");
   });
 });
 
@@ -116,6 +134,27 @@ describe("readLocalClaudeTurnStarterFromTail", () => {
     ]);
     const tail2 = await reader.readTail(buriedPath, 16_384);
     expect(await readLocalClaudeTurnStarterFromTail(reader, buriedPath, tail2, LOCAL_TURN_STARTER_MAX_BYTES)).toBe("unknown");
+  });
+
+  it("returns null when inode changes, file shrinks, or readRange is truncated mid-scan", async () => {
+    const base = createLocalFileSliceReader();
+    const filePath = writeTempTranscript([
+      { type: "user", message: { role: "user", content: "early human" } },
+      { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "x".repeat(24_000) }] } },
+      { type: "assistant", message: { role: "assistant", content: "done" } },
+    ]);
+    const tail = await base.readTail(filePath, 16_384);
+    for (const mutate of [
+      (res: Awaited<ReturnType<typeof base.readRange>>) => ({ ...res, inode: `${res.inode}-other` }),
+      (res: Awaited<ReturnType<typeof base.readRange>>) => ({ ...res, sizeBytes: tail.sizeBytes - 1 }),
+      (res: Awaited<ReturnType<typeof base.readRange>>) => ({ ...res, bytes: res.bytes.subarray(0, 4) }),
+    ]) {
+      const wrapped = {
+        ...base,
+        readRange: async (p: string, off: number, max: number) => mutate(await base.readRange(p, off, max)),
+      };
+      expect(await readLocalClaudeTurnStarterFromTail(wrapped, filePath, tail)).toBeNull();
+    }
   });
 
   it("matches forward full scan on randomized transcripts", async () => {

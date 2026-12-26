@@ -252,8 +252,14 @@ export class BoardConversationActivityProbe {
     this.fileCache.set(cacheKey, { inode, sizeBytes, mtimeMs, lastRecordIso, skippedRecordMs });
     if (!detectStarter || lastTail === null) return { kind: "read", lastRecordIso, mtimeMs };
     const turnStarter = await readLocalClaudeTurnStarterFromTail(this.localFileReader, filePath, lastTail);
+    if (turnStarter === null) {
+      this.localTurnStarters.delete(cacheKey);
+      return { kind: "read", lastRecordIso, mtimeMs };
+    }
     if (lastTail.sizeBytes === sizeBytes && lastTail.inode === inode) {
       this.localTurnStarters.set(cacheKey, { sizeBytes, mtimeMs, starter: turnStarter });
+    } else {
+      this.localTurnStarters.delete(cacheKey);
     }
     return { kind: "read", lastRecordIso, mtimeMs, turnStarter };
   }
