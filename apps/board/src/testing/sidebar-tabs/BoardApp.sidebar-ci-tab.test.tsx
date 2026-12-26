@@ -226,13 +226,13 @@ it("#546 第 7 条：自托管机器显示名字、在线/离线、忙/闲；机
   const idle = runnerWords(ALPHA_RUNNERS.onlineIdle);
   const offline = runnerWords(ALPHA_RUNNERS.offlineIdle);
   expect(busy, "一号机器：在线").toMatch(/\bonline\b/iu);
-  expect(busy, "一号机器：忙").toMatch(/\bbusy\b/iu);
-  expect(busy, "一号机器不标离线、闲").not.toMatch(/\boffline\b|\bidle\b/iu);
+  expect(busy, "一号机器：运行中").toMatch(/\bin progress\b/iu);
+  expect(busy, "一号机器不标离线、空闲、busy").not.toMatch(/\boffline\b|\bidle\b|\bbusy\b/iu);
   expect(idle, "二号机器：在线").toMatch(/\bonline\b/iu);
-  expect(idle, "二号机器：闲").toMatch(/\bidle\b/iu);
-  expect(idle, "二号机器不标离线、忙").not.toMatch(/\boffline\b|\bbusy\b/iu);
+  expect(idle, "二号机器：空闲").toMatch(/\bidle\b/iu);
+  expect(idle, "二号机器不标离线、运行中、busy").not.toMatch(/\boffline\b|\bin progress\b|\bbusy\b/iu);
   expect(offline, "三号机器：离线").toMatch(/\boffline\b/iu);
-  expect(offline, "三号机器不标在线、忙").not.toMatch(/\bonline\b|\bbusy\b/iu);
+  expect(offline, "三号机器不标在线、运行中、空闲、busy").not.toMatch(/\bonline\b|\bin progress\b|\bidle\b|\bbusy\b/iu);
 
   expect(textOf(page), "乙的机器读不到：显示词典里 no_access 的话").toContain(enMessages["errors.github.no_access"]);
   expect([runLink(page, BETA_RUNS.running) !== null, runLink(page, BETA_RUNS.done) !== null], "乙的运行照常显示").toEqual([true, true]);
