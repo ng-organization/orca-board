@@ -9,7 +9,7 @@ download_with_retry() {
   fi
 
   local max_attempts=4
-  local max_elapsed=30
+  local max_elapsed=120
   local delay=1
   local attempt=1
   local start_seconds=$SECONDS
@@ -33,7 +33,7 @@ download_with_retry() {
     http_code=""
     curl_exit=0
     file_exists=0
-    http_code=$(curl -fsSL --connect-timeout 10 --max-time 60 -o "$output" -w '%{http_code}' "$url" 2>"$err_file") || curl_exit=$?
+    http_code=$(curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 20 --max-time 300 -o "$output" -w '%{http_code}' "$url" 2>"$err_file") || curl_exit=$?
     http_code=$(LC_ALL=C tr -d '[:space:]' <<< "$http_code")
 
     if [ -f "$output" ]; then
@@ -57,7 +57,7 @@ download_with_retry() {
 
     retryable=0
     case "$curl_exit" in
-      7|18|28|52|55|56)
+      6|7|16|18|28|35|52|55|56|92)
         retryable=1
         last_error="curl 退出码 ${curl_exit}"
         ;;
