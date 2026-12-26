@@ -46,8 +46,7 @@ export function isLeadWaitingOnBackground(params: {
   readonly nowMs: number;
 }): boolean {
   if (params.lead.records === undefined || !params.waitingByTracker) return false;
-  const statusMs = params.lead.status_ms;
-  if (statusMs === null || statusMs === undefined) return false;
+  const statusMs = params.lead.status_ms ?? params.lead.created_ms;
   return params.nowMs - statusMs < params.backgroundWaitMinutes * MS_PER_MINUTE;
 }
 
