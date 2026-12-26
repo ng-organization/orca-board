@@ -48,10 +48,10 @@ interface CompositionState {
   isComposing: boolean;
   blurredWhileComposing: boolean;
   justCommitted: string | null;
-  pendingCommit: string | null;
-  pendingTimer: ReturnType<typeof setTimeout> | null;
-  heldCommit: string | null;
-  holdTimer: ReturnType<typeof setTimeout> | null;
+  // Already encoded with sticky Ctrl state at compositionend time; only sent verbatim or discarded.
+  queuedEncoded: string | null;
+  queuedDelayMs: number;
+  queuedTimer: ReturnType<typeof setTimeout> | null;
   pointerDown: boolean;
   unmounted: boolean;
 }
@@ -61,10 +61,9 @@ function createInitialCompositionState(): CompositionState {
     isComposing: false,
     blurredWhileComposing: false,
     justCommitted: null,
-    pendingCommit: null,
-    pendingTimer: null,
-    heldCommit: null,
-    holdTimer: null,
+    queuedEncoded: null,
+    queuedDelayMs: 0,
+    queuedTimer: null,
     pointerDown: false,
     unmounted: false,
   };
@@ -98,16 +97,10 @@ function sendEncodedText(opts: ProxyActionOptions, raw: string): void {
   opts.onSendInput(encoded);
 }
 
-function clearHoldTimer(state: CompositionState): void {
-  if (state.holdTimer === null) return;
-  clearTimeout(state.holdTimer);
-  state.holdTimer = null;
-}
-
-function clearPendingTimer(state: CompositionState): void {
-  if (state.pendingTimer === null) return;
-  clearTimeout(state.pendingTimer);
-  state.pendingTimer = null;
+function clearQueuedTimer(state: CompositionState): void {
+  if (state.queuedTimer === null) return;
+  clearTimeout(state.queuedTimer);
+  state.queuedTimer = null;
 }
 
 function clearElementValue(el: HTMLTextAreaElement | null): void {
@@ -115,12 +108,11 @@ function clearElementValue(el: HTMLTextAreaElement | null): void {
 }
 
 function discardCompositionState(state: CompositionState, node: HTMLTextAreaElement | null): void {
-  clearHoldTimer(state);
-  clearPendingTimer(state);
+  clearQueuedTimer(state);
   state.isComposing = false;
   state.blurredWhileComposing = false;
-  state.pendingCommit = null;
-  state.heldCommit = null;
+  state.queuedEncoded = null;
+  state.queuedDelayMs = 0;
   state.justCommitted = null;
   clearElementValue(node);
 }
@@ -133,104 +125,42 @@ function canSendToElement(
   return !state.unmounted && !opts.disabled && el !== null && !el.disabled && el.isConnected;
 }
 
-function flushHeldCommit(
+function flushQueued(
   state: CompositionState,
   opts: ProxyActionOptions,
   el: HTMLTextAreaElement | null,
 ): void {
-  clearHoldTimer(state);
-  const held = state.heldCommit;
-  if (held === null) return;
-  state.heldCommit = null;
-  if (state.justCommitted === held) state.justCommitted = null;
+  clearQueuedTimer(state);
+  const queued = state.queuedEncoded;
+  if (queued === null) return;
+  state.queuedEncoded = null;
+  state.queuedDelayMs = 0;
   if (!canSendToElement(state, opts, el)) {
     clearElementValue(el);
     return;
   }
-  sendEncodedText(opts, held);
+  opts.onSendInput(queued);
 }
 
-function flushPendingCommit(
-  state: CompositionState,
-  opts: ProxyActionOptions,
-  el: HTMLTextAreaElement | null,
-): void {
-  clearPendingTimer(state);
-  const pending = state.pendingCommit;
-  if (pending === null) return;
-  state.pendingCommit = null;
-  if (state.justCommitted === pending) state.justCommitted = null;
-  if (!canSendToElement(state, opts, el) || el === null || el.ownerDocument.activeElement !== el) {
-    clearElementValue(el);
-    return;
-  }
-  sendEncodedText(opts, pending);
-}
-
-function flushPendingAndHeld(
-  state: CompositionState,
-  opts: ProxyActionOptions,
-  el: HTMLTextAreaElement | null,
-): void {
-  flushHeldCommit(state, opts, el);
-  flushPendingCommit(state, opts, el);
-}
-
-function armHoldTimer(
+function armQueuedTimer(
   state: CompositionState,
   optsRef: RefObject<ProxyActionOptions>,
   localElRef: RefObject<HTMLTextAreaElement | null>,
 ): void {
-  clearHoldTimer(state);
+  clearQueuedTimer(state);
   if (
     state.pointerDown ||
     optsRef.current.pauseCommitFlush === true ||
-    state.heldCommit === null ||
+    state.queuedEncoded === null ||
     !canSendToElement(state, optsRef.current, localElRef.current)
   ) {
     return;
   }
-  state.holdTimer = setTimeout(() => {
-    state.holdTimer = null;
+  state.queuedTimer = setTimeout(() => {
+    state.queuedTimer = null;
     if (optsRef.current.pauseCommitFlush === true) return;
-    flushHeldCommit(state, optsRef.current, localElRef.current);
-  }, HELD_COMMIT_DELAY_MS);
-}
-
-function armPendingTimer(
-  state: CompositionState,
-  optsRef: RefObject<ProxyActionOptions>,
-  localElRef: RefObject<HTMLTextAreaElement | null>,
-): void {
-  clearPendingTimer(state);
-  if (
-    state.pointerDown ||
-    optsRef.current.pauseCommitFlush === true ||
-    state.pendingCommit === null ||
-    !canSendToElement(state, optsRef.current, localElRef.current)
-  ) {
-    return;
-  }
-  state.pendingTimer = setTimeout(() => {
-    state.pendingTimer = null;
-    if (optsRef.current.pauseCommitFlush === true) return;
-    flushPendingCommit(state, optsRef.current, localElRef.current);
-  }, 0);
-}
-
-function holdCommit(
-  state: CompositionState,
-  optsRef: RefObject<ProxyActionOptions>,
-  localElRef: RefObject<HTMLTextAreaElement | null>,
-  text: string,
-): void {
-  if (!canSendToElement(state, optsRef.current, localElRef.current) || text.length === 0) {
-    if (state.justCommitted === text) state.justCommitted = null;
-    clearElementValue(localElRef.current);
-    return;
-  }
-  state.heldCommit = state.heldCommit === null ? text : `${state.heldCommit}${text}`;
-  armHoldTimer(state, optsRef, localElRef);
+    flushQueued(state, optsRef.current, localElRef.current);
+  }, state.queuedDelayMs);
 }
 
 function readImeKeyCode(nativeEvent: KeyboardEvent["nativeEvent"]): number {
@@ -304,7 +234,7 @@ function useTerminalProxyEvents(
   useEffect(() => {
     if (flushHeldRef === undefined) return undefined;
     flushHeldRef.current = (): void => {
-      flushPendingAndHeld(stateRef.current, optsRef.current, localElRef.current);
+      flushQueued(stateRef.current, optsRef.current, localElRef.current);
     };
     return () => {
       flushHeldRef.current = null;
@@ -319,14 +249,12 @@ function useTerminalProxyEvents(
     const win = doc.defaultView;
     const onPointerDown = (): void => {
       state.pointerDown = true;
-      clearHoldTimer(state);
-      clearPendingTimer(state);
+      clearQueuedTimer(state);
     };
     const onPointerUp = (): void => {
       if (!state.pointerDown) return;
       state.pointerDown = false;
-      armHoldTimer(state, optsRef, localElRef);
-      armPendingTimer(state, optsRef, localElRef);
+      armQueuedTimer(state, optsRef, localElRef);
     };
     doc.addEventListener("pointerdown", onPointerDown, true);
     doc.addEventListener("pointerup", onPointerUp, true);
@@ -346,12 +274,10 @@ function useTerminalProxyEvents(
   useEffect(() => {
     const state = stateRef.current;
     if (opts.pauseCommitFlush === true) {
-      clearHoldTimer(state);
-      clearPendingTimer(state);
+      clearQueuedTimer(state);
       return;
     }
-    armHoldTimer(state, optsRef, localElRef);
-    armPendingTimer(state, optsRef, localElRef);
+    armQueuedTimer(state, optsRef, localElRef);
   }, [opts.pauseCommitFlush, localElRef]);
 
   useEffect(() => {
@@ -360,7 +286,7 @@ function useTerminalProxyEvents(
   }, [opts.disabled, localElRef]);
 
   const flushBeforeSend = (): void => {
-    flushPendingAndHeld(stateRef.current, optsRef.current, localElRef.current);
+    flushQueued(stateRef.current, optsRef.current, localElRef.current);
   };
 
   const handleInput = (event: SyntheticEvent<HTMLTextAreaElement>): void => {
@@ -399,14 +325,25 @@ function useTerminalProxyEvents(
     state.isComposing = false;
     state.blurredWhileComposing = false;
     if (opts.disabled || committed.length === 0) return;
+
+    // Duplicate input events only fire in the same turn; clear justCommitted on a microtask.
     state.justCommitted = committed;
-    if (blurredBeforeEnd) {
-      holdCommit(state, optsRef, localElRef, committed);
+    queueMicrotask(() => {
+      if (state.justCommitted === committed) state.justCommitted = null;
+    });
+
+    if (!canSendToElement(state, optsRef.current, localElRef.current)) {
+      clearElementValue(localElRef.current);
       return;
     }
-    // Defer to a macrotask (and pause while pointer is down or drawer is open) so a following blur or unmount intercepts it.
-    state.pendingCommit = committed;
-    armPendingTimer(state, optsRef, localElRef);
+
+    // Encode and consume sticky Ctrl right at commit time so delayed sending never sees later state.
+    const { encoded, consumedStickyCtrl } = applyStickyCtrlToText(committed, optsRef.current.ctrlActive);
+    if (consumedStickyCtrl) optsRef.current.onConsumeCtrl();
+
+    state.queuedEncoded = state.queuedEncoded === null ? encoded : `${state.queuedEncoded}${encoded}`;
+    if (blurredBeforeEnd) state.queuedDelayMs = HELD_COMMIT_DELAY_MS;
+    armQueuedTimer(state, optsRef, localElRef);
   };
 
   const handleBlur = (event: FocusEvent<HTMLTextAreaElement>): void => {
@@ -415,12 +352,10 @@ function useTerminalProxyEvents(
       discardCompositionState(state, event.currentTarget);
       return;
     }
-    if (state.pendingCommit !== null) {
-      clearPendingTimer(state);
+    if (state.queuedEncoded !== null) {
       event.currentTarget.value = "";
-      const pending = state.pendingCommit;
-      state.pendingCommit = null;
-      holdCommit(state, optsRef, localElRef, pending);
+      state.queuedDelayMs = HELD_COMMIT_DELAY_MS;
+      armQueuedTimer(state, optsRef, localElRef);
       return;
     }
     if (state.isComposing) {
