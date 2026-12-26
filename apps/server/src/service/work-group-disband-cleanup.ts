@@ -30,7 +30,7 @@ export interface DisbandWorktreeInput {
   readonly branch: string;
   /** 三样没过、有没提交的改动也照删。 */
   readonly force: boolean;
-  /** 目录里有没有活着的终端；只在要收没干过活的空分支目录时问。 */
+  /** 目录里有没有活着的终端；收没干过活的空分支目录、或没有自己 PR 按内容判成已合入的目录时问。 */
   readonly occupied?: () => Promise<boolean>;
 }
 type WorktreeOutcome = Pick<WorkGroupDisbandWorktreeItem, "status" | "detail">;
@@ -65,16 +65,18 @@ async function refuseWorktree(git: GcRulesDeps, input: DisbandWorktreeInput): Pr
   const dirty = await refuseByStatus(git, machine, worktreePath);
   if (dirty?.reason === "dirty_worktree") return { status: "dirty_preserved" };
   if (dirty !== null) throw new Error(dirty.detail ?? dirty.reason);
-  const verdict = await checkTreeCommits(git, input, true);
-  if (!verdict.ok) {
-    const kept = { status: TREE_STATUS[verdict.kind], detail: clip(describeTreeRefusal(verdict, branch)) };
-    if (!(await isUntouchedBranch(git, input, verdict))) return kept;
-    if (await input.occupied?.() === true) return { ...kept, detail: clip(`a terminal is still running inside; ${kept.detail}`) };
-  } else if (verdict.evidence === "git_cherry" && await input.occupied?.() === true) {
-    return { status: "check_failed_preserved", detail: clip(`a terminal is still running inside (registered branch ${branch})`) };
-  }
+  const verdict = await checkTreeCommits(git, { ...input, allowCherryWithoutPr: true }, true);
+  const kept = verdict.ok ? null : { status: TREE_STATUS[verdict.kind], detail: clip(describeTreeRefusal(verdict, branch)) };
+  if (!verdict.ok && !(await isUntouchedBranch(git, input, verdict))) return kept;
   const moved = await refuseByMoved(git, machine, worktreePath, verdict.state);
-  return moved === null ? null : { status: TREE_STATUS[moved.kind], detail: clip(describeTreeRefusal({ ...moved, state: verdict.state }, branch)) };
+  if (moved !== null) return { status: TREE_STATUS[moved.kind], detail: clip(describeTreeRefusal({ ...moved, state: verdict.state }, branch)) };
+  const checkLive = !verdict.ok || verdict.evidence === "git_cherry";
+  if (checkLive && await input.occupied?.() === true) {
+    return kept !== null
+      ? { ...kept, detail: clip(`a terminal is still running inside; ${kept.detail}`) }
+      : { status: "check_failed_preserved", detail: clip(`a terminal is still running inside (registered branch ${branch})`) };
+  }
+  return null;
 }
 
 async function removeWorktreeNow(deps: DisbandCleanupDeps, input: DisbandWorktreeInput): Promise<WorktreeOutcome> {

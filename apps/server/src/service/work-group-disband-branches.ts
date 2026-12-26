@@ -27,7 +27,7 @@ async function dropBranchNow(deps: GcRulesDeps, input: BranchInput): Promise<Bra
   if (!found.ok) return keep("unknown", found.detail);
   if (found.res.code === 1 && !found.res.timed_out) return { status: "already_absent" };
   if (found.res.timed_out || found.res.code !== 0) return keep("unknown", formatExecFailure("git show-ref", machine, found.res));
-  const verdict = await checkTreeCommits(deps, input, false);
+  const verdict = await checkTreeCommits(deps, { ...input, allowCherryWithoutPr: true }, false);
   if (!verdict.ok && !(verdict.kind === "unmerged" && await isBranchInTrunk(deps, input))) return keep(verdict.kind, describeTreeRefusal(verdict, branch));
   const err = await runCheckedGit(deps, machine, "git branch -D", ["git", "-C", repoPath, "branch", "-D", "--", branch]);
   return err === null ? { status: "removed" } : keep("unknown", err);

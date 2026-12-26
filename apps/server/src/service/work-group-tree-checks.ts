@@ -8,8 +8,8 @@ const DEFAULT_REAP_BASE_REF = `refs/remotes/${ORIGIN_REMOTE_NAME}/main`;
 const LOCAL_BRANCH_PREFIX = "refs/heads/";
 const SHORT_SHA_LENGTH = 12;
 const MAX_LISTED_COMMITS = 5;
-/** 这一种是明确没合入；合入判定的其余原因都是没查成。 */
-const NOT_MERGED_REASONS: ReadonlySet<string> = new Set(["unmerged_commits"]);
+/** 这两种是明确没合入；合入判定的其余原因都是没查成。 */
+const NOT_MERGED_REASONS: ReadonlySet<string> = new Set(["no_merged_pr", "unmerged_commits"]);
 
 export type WorktreeReapEvidence = "pr_head" | "git_cherry";
 
@@ -18,6 +18,8 @@ export interface TreeCheckInput {
   /** 登记的分支。 */
   readonly branch: string;
   readonly baseRef?: string; readonly mergedPrHeads?: readonly string[];
+  /** 没有自己的已合入 PR 时也按内容判合入；默认关，只有解散时打开。 */
+  readonly allowCherryWithoutPr?: boolean;
 }
 
 /** 目录现在停在哪；`branch` 为 null 是游离状态。 */
@@ -90,13 +92,17 @@ async function resolveMergedHeads(deps: GcRulesDeps, input: TreeCheckInput): Pro
 }
 
 async function checkCherryMerged(deps: GcRulesDeps, input: TreeCheckInput, localHead: string): Promise<MergeEvidenceResult> {
-  const cherryExec = await execSafe(deps, input.machine, ["git", "-C", input.repoPath, "cherry", input.baseRef ?? DEFAULT_REAP_BASE_REF, `refs/heads/${input.branch}`]);
-  if (!cherryExec.ok) return { ok: false, reason: "cherry_check_failed", detail: cherryExec.detail };
-  if (cherryExec.res.timed_out || cherryExec.res.code !== 0) {
-    return { ok: false, reason: "cherry_check_failed", detail: formatExecFailure("git cherry", input.machine, cherryExec.res) };
-  }
-  const lines = cherryExec.res.stdout.toString("utf8").split(/\r?\n/u).map((l) => l.trim()).filter((l) => l.length > 0);
-  return lines.length > 0 && lines.every((line) => line.startsWith("-"))
+  const baseRef = input.baseRef ?? DEFAULT_REAP_BASE_REF;
+  const branchRef = `refs/heads/${input.branch}`;
+  const listed = await readStdout(deps, input.machine, "git rev-list", ["git", "-C", input.repoPath, "rev-list", `${baseRef}..${branchRef}`]);
+  if (!listed.ok) return { ok: false, reason: "cherry_check_failed", detail: listed.detail };
+  const commits = listed.stdout.split(/\r?\n/u).map((l) => l.trim()).filter((l) => l.length > 0);
+  const cherry = await readStdout(deps, input.machine, "git cherry", ["git", "-C", input.repoPath, "cherry", baseRef, branchRef]);
+  if (!cherry.ok) return { ok: false, reason: "cherry_check_failed", detail: cherry.detail };
+  const lines = cherry.stdout.split(/\r?\n/u).map((l) => l.trim()).filter((l) => l.length > 0);
+  if (lines.length === 0 || !lines.every((line) => line.startsWith("- "))) return { ok: false, reason: "unmerged_commits" };
+  const landed = new Set(lines.map((line) => line.slice(2).trim()));
+  return commits.every((sha) => landed.has(sha))
     ? { ok: true, evidence: "git_cherry", localHead }
     : { ok: false, reason: "unmerged_commits" };
 }
@@ -107,7 +113,11 @@ async function verifyMergePositiveEvidence(deps: GcRulesDeps, input: TreeCheckIn
   const merged = await resolveMergedHeads(deps, input);
   if (!merged.ok) return { ok: false, reason: "merge_check_failed", detail: merged.detail };
   if (merged.heads.includes(head.sha)) return { ok: true, evidence: "pr_head", localHead: head.sha };
-  return checkCherryMerged(deps, input, head.sha);
+  const cherry = await checkCherryMerged(deps, input, head.sha);
+  if (cherry.ok && merged.heads.length === 0 && input.allowCherryWithoutPr !== true) {
+    return { ok: false, reason: "no_merged_pr" };
+  }
+  return cherry;
 }
 
 export async function checkPathExists(deps: GcRulesDeps, machine: string, path: string): Promise<{ readonly ok: true; readonly exists: boolean } | CheckFailure> {

@@ -54,6 +54,35 @@ describe("checkTreeCommits 三样核对", () => {
     expect(await checkTreeCommits(deps, INPUT, false)).toMatchObject({ ok: false, kind: "unpushed", state: null });
     expect(calls.filter((call) => call.includes("/srv/wt/one"))).toEqual([]);
   });
+
+  it("没开 allowCherryWithoutPr 时，没有 PR、比内容全过也照旧留着（no_merged_pr）", async () => {
+    const { deps } = fakeTree({ gh: fakeHcExecResult({ stdout: "[]" }), "rev-list": fakeHcExecResult({ stdout: `${TIP}\n` }) });
+    expect(await checkTreeCommits(deps, INPUT, true)).toMatchObject({ ok: false, kind: "unmerged", reason: "no_merged_pr", mergeProven: false });
+    expect(await checkTreeCommits(deps, { ...INPUT, allowCherryWithoutPr: true }, true)).toMatchObject({ ok: true, evidence: "git_cherry" });
+  });
+
+  it("带主干里没有内容的合并提交（git rev-list 有但 git cherry 未标 -）→ 算 unmerged", async () => {
+    const { deps } = fakeTree({
+      gh: fakeHcExecResult({ stdout: "[]" }),
+      "rev-list": fakeHcExecResult({ stdout: `${MERGE}\n${TIP}\n` }),
+      cherry: fakeHcExecResult({ stdout: `- ${TIP}\n` }),
+    });
+    expect(await checkTreeCommits(deps, { ...INPUT, allowCherryWithoutPr: true }, true)).toMatchObject({ ok: false, kind: "unmerged", reason: "unmerged_commits", mergeProven: false });
+  });
+
+  it("git cherry 或 git rev-list 输出被截断 → 算 unknown（cherry_check_failed）", async () => {
+    const cherryTruncated = fakeTree({
+      gh: fakeHcExecResult({ stdout: "[]" }),
+      cherry: { ...fakeHcExecResult({ stdout: `- ${TIP}\n` }), truncated: true },
+    });
+    expect(await checkTreeCommits(cherryTruncated.deps, { ...INPUT, allowCherryWithoutPr: true }, true)).toMatchObject({ ok: false, kind: "unknown", reason: "cherry_check_failed", mergeProven: false });
+
+    const revListTruncated = fakeTree({
+      gh: fakeHcExecResult({ stdout: "[]" }),
+      "rev-list": { ...fakeHcExecResult({ stdout: `${TIP}\n` }), truncated: true },
+    });
+    expect(await checkTreeCommits(revListTruncated.deps, { ...INPUT, allowCherryWithoutPr: true }, true)).toMatchObject({ ok: false, kind: "unknown", reason: "cherry_check_failed", mergeProven: false });
+  });
 });
 
 describe("findStrayCommits", () => {
