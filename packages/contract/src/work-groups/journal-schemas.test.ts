@@ -1,4 +1,3 @@
-// 编号写进库里以后改不了：每种类型的写法在这里钉死，生成函数和格式检查两边对得上。
 import { expect, it } from "vitest";
 import {
   JOURNAL_ENTRY_KINDS,

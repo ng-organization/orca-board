@@ -1,7 +1,3 @@
-// #1045 验收测试（标准 4 ①：双向同意池外借号）。输入输出约定见 work-groups.account-ranking-1045.test.ts 文件头。
-// 借用候选 = 目标设备上已绑定、不在本角色池里、绑定写了 lendable = true 的号；只有角色 allowBorrowExpiring = true、
-// limits.burnBeforeResetHours > 0、程序额度可用时才纳入，且 7 天窗口实测、0 < 距重置小时数 <= burnBeforeResetHours、
-// 100 - 7 天用量 >= borrowMinRemainingPct、5 小时窗口未达上限；全网负载为 0 时排在池内号前面。
 import { describe, expect, it } from "vitest";
 import {
   REMOTE_MACHINE_ID,

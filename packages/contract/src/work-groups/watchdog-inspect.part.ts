@@ -6,12 +6,10 @@ import { AgentWaitingOnSchema } from "../shared/vocabulary.ts";
 
 const WatchdogEvidenceSchema = z.strictObject({
   screenTailLines: z.array(z.string()),
-  /** Why the screen could not be read; null when it was. */
   screenError: z.string().nullable(),
   silentMinutes: z.number().int().nonnegative(),
   cpuActive: z.boolean(),
   cpuSummary: z.string().min(1),
-  /** What the board knows, the AI's own descriptions of its running background tasks, or the name of a known waiting command. */
   waitingOn: z
     .union([
       AgentWaitingOnSchema,
@@ -19,7 +17,6 @@ const WatchdogEvidenceSchema = z.strictObject({
       z.strictObject({ kind: z.literal("background"), tasks: z.array(z.string().min(1)).min(1) }),
     ])
     .nullable(),
-  /** Set for a Claude terminal parked on background commands whose processes could be counted: how many the screen says, how many are running. */
   backgroundShells: z.strictObject({ onScreen: z.number().int().nonnegative(), alive: z.number().int().nonnegative() }).nullable(),
 });
 
@@ -34,9 +31,7 @@ const InspectedTerminalSchema = z.strictObject({
     .enum(["quota_prompt", "trust_prompt", "approval_prompt", "terminal_error", "unexpected_exit", "silent_timeout", "lost_background_wait"])
     .nullable(),
   actionKind: z.enum(["none", "auto_quota_relaunch", "auto_trust_confirm", "escalate_parent", "wake_self", "push_owner"]),
-  /** Reason, action and last output time; null when healthy. To act once per event, remember every key already acted on, not just the latest. */
   eventKey: z.string().min(1).nullable(),
-  /** True when the finding should be acted on only if the next round still reports it. */
   confirmNextRound: z.boolean(),
   evidence: WatchdogEvidenceSchema,
 });
@@ -45,7 +40,6 @@ const InspectWatchdogOutputSchema = z.strictObject({
   scannedAt: IsoTimestampSchema,
   stallMinutes: z.number().int().positive(),
   terminals: z.array(InspectedTerminalSchema),
-  /** Machines and terminals that could not be judged; empty only when nothing was left out. */
   notInspected: z.array(z.strictObject({ kind: z.enum(["machine", "terminal"]), name: z.string().min(1), reason: z.string().min(1) })),
 });
 

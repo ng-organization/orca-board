@@ -69,12 +69,6 @@ function checkTruncatedOutputRef(
   }
 }
 
-/**
- * Before/after file edit diff extracted only for common file-editing tools
- * whose parameters carry both old and new content (ADR 0015). `path` rejects
- * control characters and unscrubbed OS home directory prefixes; when `truncated`
- * is true, `outputId` references the full diff fetched via `conversations.getOutput`.
- */
 export const FileEditDiffSchema = z
   .strictObject({
     path: SanitizedFilePathSchema,
@@ -198,10 +192,6 @@ export const UnreadableBlockSchema = z.strictObject({
 });
 export type UnreadableBlock = z.infer<typeof UnreadableBlockSchema>;
 
-/**
- * Whitelisted human-authored queued prompt awaiting consumption in the agent's
- * active turn queue (strictly omitting raw provider payloads or system notices).
- */
 export const QueuedConversationMessageSchema = z.strictObject({
   id: ConversationBlockIdSchema,
   text: z.string().min(1).max(CONVERSATION_TEXT_PREVIEW_MAX_CHARS),
@@ -232,11 +222,6 @@ export function validateQueuedMessagesUnique(
   }
 }
 
-/**
- * Whitelisted normalized conversation block (ADR 0015). Strict object schemas
- * guarantee that raw provider records, env vars, account metadata, and system
- * instruction payloads are never forwarded to clients.
- */
 export const ConversationBlockSchema = z.discriminatedUnion("kind", [
   OwnerMessageBlockSchema,
   AssistantReplyBlockSchema,

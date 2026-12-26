@@ -2,11 +2,6 @@ import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-// #768 验收测试（额度页 2/5：落定 ADR 0027；功能工单 #738，照决定第 95 条②）。
-// 只看外面看得到的：docs/adr/0027-quota-page-and-data-sources.md 的正文，对照 GLOSSARY.md 与 docs/decisions.md。
-// 第 1 条的 `pnpm run check:adr`、`pnpm run check:glossary` 与第 4 条的 `pnpm run check` 判单时直接跑；
-// 这里只把它们落在这页 ADR 上的要求（标题、编号连续、「别说」词、过渡做法记号格式）写成离线可跑的断言。
-// 第 3 条「真实用量数字」无法分辨真假，按「百分比只写阈值、不写实测统计、示例用量字段只写阈值或占位」判。
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const ADR_DIR = resolve(REPO_ROOT, "docs/adr");
@@ -48,7 +43,6 @@ function missingPatterns(text: string, patterns: readonly Pattern[]): readonly s
     .map(String);
 }
 
-/** 围栏代码以外的 Markdown 标题。 */
 function headingsOf(lines: readonly string[]): readonly Heading[] {
   const found: Heading[] = [];
   let inFence = false;
@@ -63,7 +57,6 @@ function headingsOf(lines: readonly string[]): readonly Heading[] {
   return found;
 }
 
-/** 二级标题 `## 考虑过的做法` 下到下一个一、二级标题为止的文字（含其下的三级小节）。 */
 function consideredSection(text: string): string {
   const lines = text.split(/\r?\n/u);
   const headings = headingsOf(lines);
@@ -109,7 +102,6 @@ function withoutFencedCode(text: string): string {
     .join("\n");
 }
 
-/** 「别说」词命中：去掉 HTML 注释与 `~~词~~` 点名；中文词先遮住不被它包含的正式词再找，纯英文词只在代码以外按独立词元找。 */
 function avoidHits(text: string, words: GlossaryWords): readonly string[] {
   const visible = text.replace(/<!--[\s\S]*?-->/gu, " ").replace(/~~[^~\r\n]+~~/gu, " ");
   const prose = withoutFencedCode(visible).replace(/`[^`\r\n]*`/gu, " ");
@@ -128,7 +120,6 @@ function allMatches(text: string, pattern: RegExp): readonly RegExpMatchArray[] 
   return [...text.matchAll(pattern)];
 }
 
-/** 用量数字：非阈值的百分比、「N 个号」式实测统计、带非阈值数字的用量字段。 */
 function usageNumberHits(text: string): readonly string[] {
   const percents = allMatches(text, /(\d+(?:\.\d+)?)\s*[%％]/gu).filter((match) => !THRESHOLD_VALUES.has(match[1] ?? ""));
   const accountCounts = allMatches(text, /\d+\s*个账?号/gu);
@@ -141,7 +132,6 @@ function usageNumberHits(text: string): readonly string[] {
 
 const MACHINE_ABSOLUTE_PATH =
   /(?<![\w.~:/-])(?:\/(?:Users|home|private|Volumes|root)\/|\/var\/folders\/|\/opt\/homebrew\/|\/usr\/local\/|[A-Za-z]:\\)/u;
-/** `~/`、`$HOME/` 开头的路径只许写 orca-board 自己的配置目录 `~/.config/orca-board/`。 */
 const HOME_RELATIVE_PATH = /(?<![\w.~/-])(?:~|\$\{?HOME\}?)\/(?!\.config\/orca-board\/)\S*/gu;
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}/gu;
 

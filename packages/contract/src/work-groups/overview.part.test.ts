@@ -1,6 +1,3 @@
-// 验收测试：#1347 进度总览的接口小文件，和它返回的数据长什么样。口径见 #1347 的五条留言：键 work-groups/overview，
-// GET /work-overview，不收参数，只有交办人凭证能用，不给 AI 的命令行；数据结构写在同一份里，WorkOverviewSchema 从 values 取。
-// 模块在运行时读取：没写时跑不过，但能过类型检查与 lint。
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { assembleContract } from "../api-definition/contract-parts.ts";
@@ -34,7 +31,6 @@ async function overviewProcedure(): Promise<z.infer<typeof ProcedureDefSchema>> 
   return ProcedureDefSchema.parse(entry.procedure["~orpc"]);
 }
 
-/** 别的包拿这份结构的地方：part 的 values。 */
 async function overviewSchema(): Promise<z.ZodType> {
   const { parts } = await assembled();
   const schema = readRecordProperty(readRecordProperty(readRecordProperty(parts, "work-groups/overview"), "values"), "WorkOverviewSchema");
@@ -78,7 +74,6 @@ const SINCE = "2026-12-20T08:00:00.000Z";
 const issue = (number: number, title: string) => ({ projectId: PROJECT, projectName: "acme-widgets", number, title });
 const progress = (stage: string) => ({ stage, since: SINCE, precision: "exact" });
 
-/** 四块都查到了，每种条目、每种「点开去哪」「在等什么」各至少一条。 */
 const FULL = {
   generatedAt: "2026-12-20T09:00:00.000Z",
   waiting: {
@@ -122,7 +117,6 @@ const unavailable = (source: string, githubReason: string | null = null) =>
 type Path = readonly (string | number)[];
 const REMOVED = Symbol("removed");
 
-/** 复制一份，把 `path` 那处换成 `value`；`REMOVED` 是去掉那个字段。 */
 function changed(path: Path, value: unknown): unknown {
   const copy: unknown = structuredClone(FULL);
   const holder = path.slice(0, -1).reduce<unknown>((node, key) => readRecordProperty(node, String(key)), copy);
@@ -133,7 +127,6 @@ function changed(path: Path, value: unknown): unknown {
   return copy;
 }
 
-/** 样例里每一个对象所在的位置，数组只走进去、不算在内。 */
 function objectPaths(node: unknown, path: Path = []): Path[] {
   if (typeof node !== "object" || node === null) return [];
   const inner = Object.entries(node).flatMap(([key, value]) => objectPaths(value, [...path, key]));
@@ -144,7 +137,6 @@ async function accepts(value: unknown): Promise<boolean> {
   return (await overviewSchema()).safeParse(value).success;
 }
 
-/** 逐个试，返回结果跟 `expected` 不一样的那几个的名字，全对就是空数组。 */
 async function mismatches(cases: readonly (readonly [name: string, value: unknown])[], expected: boolean): Promise<string[]> {
   const wrong: string[] = [];
   for (const [name, value] of cases) {
@@ -207,7 +199,6 @@ it("取值照口径：口径里有的都收，没有的都拒", async () => {
     [[...GAP, "source"], ["github", "journal", "inbox", "terminals"]],
     [[...GAP, "githubReason"], GITHUB_UNAVAILABLE_REASONS],
   ];
-  // 别的来源没有 GitHub 的原因，换来源时一起写成 null。
   const withValue = (path: Path, value: string): unknown =>
     path.at(-1) === "source" && value !== "github" ? changed(GAP, { source: value, projectId: null, githubReason: null }) : changed(path, value);
 

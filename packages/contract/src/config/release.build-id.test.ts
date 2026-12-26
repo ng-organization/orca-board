@@ -1,6 +1,3 @@
-// #826 验收预写：AC1（契约校验）。
-// InstalledReleaseMetadataSchema 要兼容既有不含 buildId 的元数据 JSON，也要接受合法的 buildId 并原样保留，
-// 同时拒绝空字符串、含路径分隔符或非法字符的 buildId。
 import { expect, it } from "vitest";
 import { InstalledReleaseMetadataSchema } from "../index.ts";
 
@@ -15,10 +12,8 @@ const BASE_METADATA = {
   builtAt: "2026-12-18T08:00:00.000Z",
 } as const;
 
-// 合法：字母 / 数字 / 短横线 / 点组成的短标识。
 const LEGAL_BUILD_IDS = ["0.4.0-7", "a1b2c3d4e5f6", "Index-Dq826aBc", "build.20261218"] as const;
 
-// 非法：空串、路径分隔符、空白与控制字符、其它不在白名单里的字符。
 const ILLEGAL_BUILD_IDS = [
   "",
   "a/b",

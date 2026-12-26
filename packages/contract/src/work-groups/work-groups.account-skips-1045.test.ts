@@ -1,7 +1,3 @@
-// #1045 验收测试（标准 4 ⑤ 跳过与多原因优先级、⑦ 整个 AI 程序额度不可用时退化）。
-// 输入输出约定见 work-groups.account-ranking-1045.test.ts 文件头；跳过原因码照小单原文：
-// no_target_binding / adapter_incompatible / account_is_default_login / recently_exhausted / account_disabled /
-// account_quarantined / account_unusable / quota_exhausted / pool_rate_limited。
 import { describe, expect, it } from "vitest";
 import {
   agyBinding,

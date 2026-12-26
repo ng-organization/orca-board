@@ -1,6 +1,3 @@
-// 验收测试：#805（#746 M1b-2）标准 1——工作组与名额共享契约：packages/contract/src/work-groups/ 定义、index.ts 导出，
-// oRPC 接口遵循 defineProcedure / access / cli 元数据并同步进 docs/reference/openapi.json，目录内零 node:* 依赖。
-// 新符号用命名空间反射读取：功能未写时测试跑不过但能过类型检查与 lint，补齐导出后无需改动。
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
@@ -11,7 +8,6 @@ type UnknownRecord = Readonly<Record<string, unknown>>;
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const WORK_GROUPS_DIR = resolve(import.meta.dirname, "../work-groups");
-// #855（M1c-2）起新增 workGroups.checkDevice 与 workGroups.spawn；#1056 新增 workGroups.merge；#1098 新增 workGroups.setQueue；#1030 新增 workGroups.waitAll；#1127 新增 workGroups.dispatch 与 workGroups.reportDispatch，共 16 个接口。
 const EXPECTED_ROUTES: readonly { readonly keyPath: string; readonly method: string; readonly path: string }[] = [
   { keyPath: "slots.acquire", method: "POST", path: "/slots/acquire" },
   { keyPath: "slots.list", method: "GET", path: "/slots" },
@@ -47,7 +43,6 @@ function readPath(value: unknown, keys: readonly string[]): unknown {
   return keys.reduce<unknown>((node, key) => (isRecord(node) ? node[key] : undefined), value);
 }
 
-/** 旧的大文件（baseContract）里，工作组与名额相关的接口（按 keyPath）；小文件里的接口在自己旁边测。 */
 function workGroupProcedures(): ReadonlyMap<string, unknown> {
   const found = new Map<string, unknown>();
   for (const [name, value] of Object.entries(contractNamespace)) {

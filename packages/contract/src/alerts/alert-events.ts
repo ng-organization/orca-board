@@ -45,10 +45,6 @@ export const AlertTriggeredItemSchema = z.strictObject({
 });
 export type AlertTriggeredItem = z.infer<typeof AlertTriggeredItemSchema>;
 
-/**
- * Ephemeral alert event emitted on the shared board SSE stream (ADR 0016).
- * Does not advance durable `seq`.
- */
 export const AlertTriggeredEventSchema = z.strictObject({
   kind: z.literal("alert_triggered"),
   seq: EventSeqSchema,
@@ -63,10 +59,6 @@ export const AlertTriggeredEventSchema = z.strictObject({
 });
 export type AlertTriggeredEvent = z.infer<typeof AlertTriggeredEventSchema>;
 
-/**
- * Ephemeral event telling open boards to re-subscribe immediately after VAPID rotation.
- * Does not advance durable `seq`.
- */
 export const VapidRotatedEventSchema = z.strictObject({
   kind: z.literal("vapid_rotated"),
   seq: EventSeqSchema,
@@ -81,10 +73,6 @@ export const PushDeliveryAlertReasonSchema = z.enum([
 ]);
 export type PushDeliveryAlertReason = z.infer<typeof PushDeliveryAlertReasonSchema>;
 
-/**
- * Ephemeral warning emitted when a paired device push subscription expires or hits
- * consecutive delivery failures. Does not advance durable `seq`.
- */
 export const PushDeliveryAlertEventSchema = z.strictObject({
   kind: z.literal("push_delivery_alert"),
   seq: EventSeqSchema,
@@ -96,17 +84,12 @@ export const PushDeliveryAlertEventSchema = z.strictObject({
 });
 export type PushDeliveryAlertEvent = z.infer<typeof PushDeliveryAlertEventSchema>;
 
-/**
- * Query parameters of the link a tapped alert opens: `/?agent=<id>&focus=<severity>[&question=<id>]`.
- * The backend builds the link and the board reads it, so its format lives only here.
- */
 export const ALERT_NAVIGATION_PARAMS = {
   agent: "agent",
   focus: "focus",
   question: "question",
 } as const;
 
-/** Where tapping a single-AI alert lands on the board. */
 export interface AlertNavigationTarget {
   readonly agentId: string;
   readonly focus: AlertSeverity;
@@ -136,7 +119,6 @@ function parseOptionalQuestionId(rawQuestion: string | null): string | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** Reads an alert link; anything off-origin or malformed yields null. */
 export function parseAlertNavigationUrl(
   rawUrl: string,
   origin: string,

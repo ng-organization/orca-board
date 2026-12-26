@@ -6,9 +6,7 @@ import { AgentIdSchema, IsoTimestampSchema, ProjectIdSchema } from "../shared/id
 import { GithubUnavailableReasonSchema, WAITING_KINDS } from "../shared/vocabulary.ts";
 import { JournalPrecisionSchema, JournalStageSchema } from "./journal-schemas.ts";
 
-// Whatever cannot be found out is `null`; no field is ever left out.
 
-/** One source a block could not read, and why. `projectId` is `null` when it is not about one project. */
 const OverviewGapSchema = z.discriminatedUnion("source", [
   z.strictObject({
     source: z.literal("github"),
@@ -27,19 +25,15 @@ const UnavailableBlockSchema = z.strictObject({
   gaps: z.array(OverviewGapSchema).min(1),
 });
 
-/** Shared fields for any block whose `status` is `"ok"`. */
 function okBlockShape<Item extends z.ZodType>(item: Item) {
   return {
     status: z.literal("ok"),
     items: z.array(item),
-    /** Sources missing from `items`; empty when nothing is missing. */
     gaps: z.array(OverviewGapSchema),
-    /** Journal entries not written yet; 0 for blocks that do not list the journal. */
     unrecordedCount: z.number().int().nonnegative(),
   };
 }
 
-/** "Could not be read" is its own shape, so that it can never pass for "nothing there". */
 function overviewBlock<Item extends z.ZodType>(item: Item) {
   return z.discriminatedUnion("status", [z.strictObject(okBlockShape(item)), UnavailableBlockSchema]);
 }
@@ -51,13 +45,11 @@ const OverviewIssueRefSchema = z.strictObject({
   title: z.string().nullable(),
 });
 
-/** What to open when the entry is clicked. */
 const OverviewTargetSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("agent"), agentId: AgentIdSchema }),
   z.strictObject({ type: z.literal("issue"), projectId: ProjectIdSchema, number: IssueNumberSchema }),
 ]);
 
-/** Built from opaque ids only, so that no machine name can get in. */
 const ReportWaitingIdSchema = z.templateLiteral(["report/", z.string().regex(/^[A-Za-z0-9_-]+$/u)]);
 
 const WaitingItemIdSchema = z.union([
@@ -67,10 +59,8 @@ const WaitingItemIdSchema = z.union([
 ]);
 
 const WaitingItemSchema = z.strictObject({
-  /** Stays the same from one query to the next. */
   id: WaitingItemIdSchema,
   kind: z.enum([...WAITING_KINDS, "act", "review"]),
-  /** True when the reported issue finished without a recorded answer; it stays listed until answered. */
   unrecorded: z.boolean(),
   question: z.string().nullable(),
   issue: OverviewIssueRefSchema.nullable(),
@@ -79,7 +69,6 @@ const WaitingItemSchema = z.strictObject({
   target: OverviewTargetSchema.nullable(),
 });
 
-/** A decision report left over from before answers could be recorded. */
 const BeforeUpdateItemSchema = z.strictObject({
   id: ReportWaitingIdSchema,
   question: z.string(),
@@ -89,7 +78,6 @@ const BeforeUpdateItemSchema = z.strictObject({
 const WaitingBlockSchema = z.discriminatedUnion("status", [
   z.strictObject({
     ...okBlockShape(WaitingItemSchema),
-    /** Reports from before answers could be recorded; never counted in `items`. */
     beforeUpdate: z.array(BeforeUpdateItemSchema),
   }),
   UnavailableBlockSchema,
@@ -101,7 +89,6 @@ const OverviewProgressSchema = z.strictObject({
   precision: JournalPrecisionSchema,
 });
 
-/** Why an issue has not started. Further reasons are added as further types. */
 const OverviewWaitingForSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("group_predecessor"), number: IssueNumberSchema }),
   z.strictObject({ type: z.literal("unknown") }),
@@ -109,24 +96,14 @@ const OverviewWaitingForSchema = z.discriminatedUnion("type", [
 
 const InProgressChildSchema = z.strictObject({
   issue: OverviewIssueRefSchema,
-  /** `null` when it has not started; `waitingFor` is set then, and only then. */
   progress: OverviewProgressSchema.nullable(),
   waitingFor: OverviewWaitingForSchema.nullable(),
 });
 
 const InProgressItemSchema = z.strictObject({
   issue: OverviewIssueRefSchema,
-  /** `null` for an issue split into sub-issues: their progress counts, not its own. */
   progress: OverviewProgressSchema.nullable(),
-  /** Unfinished sub-issues only. */
   children: z.array(InProgressChildSchema),
-  /**
-   * Every lowest-level sub-issue, finished ones included. Not to be compared with `children`: a parent
-   * with work of its own is listed there without being counted here, and a sub-issue that nothing is
-   * known about is counted here without being listed. The difference is not the number of finished ones.
-   * May be lower than the real number: once a sub-issue in between is closed, those below it that were
-   * closed earlier are not counted.
-   */
   childrenTotal: z.number().int().nonnegative(),
 });
 

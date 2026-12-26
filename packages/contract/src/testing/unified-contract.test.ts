@@ -1,12 +1,3 @@
-// 验收测试：契约合一与全量 OpenAPI 校验。
-// 标准1：包入口只对外导出唯一契约 contract（及 CONTRACT_VERSION / CONTRACT_COMMON_SCHEMAS），旧子契约对象与各自
-//        *CONTRACT_VERSION 不再导出；validateContractMetadata(contract) 无违规；listContractProcedures(contract) 恰好覆盖
-//        全部 45 个接口（含 #940 新增的 quota.forAgent）；contract.events.subscribe 输出接受后台真实推送的看板事件（questions_changed、terminal_upserted）。
-// 标准2：后台、看板、命令行直接消费唯一 contract，不再手工拼装或裁切契约。
-// 标准3：docs/reference/openapi.json 覆盖全部 43 条路径 / 45 个操作，x-orca-access 与改前一字不差，x-orca-cli 除
-//        conversations.{get,listSessions,getOutput} 三处修正为 { exposeToAiCli: false } 外与改前一字不差。
-// 标准4：命令行可见接口（exposeToAiCli 或 exposeToOwnerCli 为 true）集合与改前严格一致，保证 orca --help 不变。
-// 新接口一律经运行时属性读取：功能未写时测试跑不过，但能过类型检查与 lint，补齐后无需改动。
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { getEventIteratorSchemaDetails, isContractProcedure } from "@orpc/contract";
@@ -27,7 +18,6 @@ const ACCESS = {
 type AccessKey = keyof typeof ACCESS;
 type Row = readonly [keyPath: string, method: string, path: string, access: AccessKey, exposeToAiCli: boolean, exposeToOwnerCli?: boolean];
 
-// 全量接口元数据：原 45 个接口 + #988 新增 6 个 alerts 接口 + #1039 新增 board.listRecentErrors + #1056 新增 workGroups.merge + #1098 新增 workGroups.setQueue + #1030 新增 workGroups.waitAll + #1127 新增 workGroups.dispatch 与 workGroups.reportDispatch + #1085 新增 side.start + #1196 新增 3 个 watchdog 接口（共 61 个操作、58 条路径）。
 const EXPECTED: readonly Row[] = [
   ["agents.interrupt", "POST", "/agents/{agentId}/interrupt", "owner", false],
   ["agents.launch", "POST", "/agents/launch", "owner", false],

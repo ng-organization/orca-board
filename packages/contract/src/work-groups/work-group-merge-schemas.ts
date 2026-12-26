@@ -38,11 +38,9 @@ export const WORK_GROUP_MERGE_METHODS = [
 export const WorkGroupMergeMethodSchema = z.enum(WORK_GROUP_MERGE_METHODS);
 export type WorkGroupMergeMethod = z.infer<typeof WorkGroupMergeMethodSchema>;
 
-/** Why a merge is stuck or left the queue. */
 export const MergeReasonSchema = z.enum(["conflict", "checks_failed", "removed_from_queue", "not_queued"]);
 export type MergeReason = z.infer<typeof MergeReasonSchema>;
 
-/** Problems already reported for one head commit, so the same thing is reported only once. */
 export const PrAlertStateSchema = z.strictObject({
   headCommit: z.string().min(1).max(128),
   sequence: z.number().int().min(0),
@@ -73,14 +71,12 @@ export const WorkGroupMergeTaskRecordSchema = z.strictObject({
   absentRounds: z.number().int().min(0).optional(),
   conflictStatusUnavailable: z.boolean().optional(),
   reportedAt: IsoTimestampSchema.optional(),
-  /** What moving in the queue did to this pull request; written with every later report about it. */
   moveNote: z.string().min(1).max(2000).optional(),
 });
 export type WorkGroupMergeTaskRecord = z.infer<
   typeof WorkGroupMergeTaskRecordSchema
 >;
 
-/** One pull request a move took out of the merge queue: taken out, sent back, or not sent back. */
 const MergeMoveEntrySchema = z.strictObject({
   prNumber: z.number().int().positive(),
   prId: z.string().min(1).max(200),
@@ -88,7 +84,6 @@ const MergeMoveEntrySchema = z.strictObject({
   state: z.enum(["removed", "returned", "lost"]),
 });
 
-/** A move that is under way: who it is for and what it has taken out of the queue. */
 const MergeMoveSchema = z.strictObject({
   id: z.string().min(1).max(300),
   groupId: WorkGroupDocGroupIdSchema,
@@ -102,7 +97,6 @@ const MergeMoveSchema = z.strictObject({
 export const WorkGroupMergesDocSchema = z.strictObject({
   tasks: z.array(WorkGroupMergeTaskRecordSchema),
   moves: z.array(MergeMoveSchema).optional(),
-  /** Goes up with every change to `moves` and every send, so a reader can tell that one happened while it looked at the queue. */
   moveRevision: z.number().int().min(0).optional(),
 });
 export type WorkGroupMergesDoc = z.infer<typeof WorkGroupMergesDocSchema>;

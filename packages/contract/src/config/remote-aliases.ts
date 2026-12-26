@@ -8,10 +8,6 @@ import {
   normalizeGitRemoteUrl,
 } from "../agents/remote-url.ts";
 
-/**
- * Normalized, cycle-free, chain-flattened mapping from old remote URLs
- * (`<host[:port]>/<lowercase-path>`) to canonical target remote URLs.
- */
 export type RemoteAliases = Readonly<Record<string, string>>;
 
 export interface RemoteAliasIssue {
@@ -172,12 +168,6 @@ function flattenAndDetectCycles(
   return resolved;
 }
 
-/**
- * Merges ordered `[projects.remote_aliases]` layers (later layers override
- * earlier entries with the same normalized source URL), validates URL syntax,
- * rejects self-loops and multi-step cycles, and flattens acyclic chains
- * (`A -> B -> C` becomes `A -> C`, `B -> C`).
- */
 export function mergeAndResolveRemoteAliases(
   layers: readonly RemoteAliasLayer[],
 ): ResolveRemoteAliasesResult {
@@ -199,9 +189,6 @@ export function mergeAndResolveRemoteAliases(
   return { ok: true, aliases, mergedRaw };
 }
 
-/**
- * Validates and flattens a single `[projects.remote_aliases]` mapping table.
- */
 export function resolveRemoteAliases(
   entries: Readonly<Record<string, string>>,
   source = "config",
@@ -209,10 +196,6 @@ export function resolveRemoteAliases(
   return mergeAndResolveRemoteAliases([{ source, entries }]);
 }
 
-/**
- * Resolves a normalized remote URL through a flattened `RemoteAliases` table,
- * returning the canonical normalized remote URL.
- */
 export function resolveCanonicalNormalizedRemote(
   normalizedRemote: string,
   aliases: RemoteAliases | undefined,
@@ -220,20 +203,11 @@ export function resolveCanonicalNormalizedRemote(
   return aliases?.[normalizedRemote] ?? normalizedRemote;
 }
 
-/**
- * Extracts the last path segment (repository name) from a normalized remote URL.
- */
 export function extractNormalizedRemoteName(normalizedRemote: string): string {
   const slashIdx = normalizedRemote.lastIndexOf("/");
   return (slashIdx === -1 ? normalizedRemote : normalizedRemote.slice(slashIdx + 1)).slice(0, 200);
 }
 
-/**
- * Resolves a raw git `origin` URL through optional `RemoteAliases`.
- * Returns `null` when the URL is not a valid remote URL. `aliasName` is set
- * only when an alias redirected the URL; otherwise callers may keep the raw
- * URL's display casing.
- */
 export function resolveRemoteOriginIdentity(
   rawOriginUrl: string,
   aliases: RemoteAliases | undefined,
@@ -253,10 +227,6 @@ export function resolveRemoteOriginIdentity(
   };
 }
 
-/**
- * Builds a lookup from old `RemoteRepoProjectId` to canonical target project
- * ID and repository name, used when restoring persisted records from SQLite.
- */
 export function buildRemoteProjectAliasTargets(
   aliases: RemoteAliases | undefined,
 ): ReadonlyMap<RemoteRepoProjectId, RemoteProjectAliasTarget> {
@@ -275,11 +245,6 @@ export function buildRemoteProjectAliasTargets(
   return targets;
 }
 
-/**
- * Resolves a persisted `repo:...` project ID (and optional display name)
- * through `remoteProjectAliases`. Non-remote IDs, null IDs, and unaliased IDs
- * pass through unchanged.
- */
 export function resolveRemoteProjectAlias(
   projectId: ProjectId | null,
   projectName: string | null,

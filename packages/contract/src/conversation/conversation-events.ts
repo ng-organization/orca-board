@@ -215,16 +215,6 @@ export interface ConversationEventApplyDecision {
   readonly reload: boolean;
 }
 
-/**
- * Shared client-side continuity rule for the per-agent conversation SSE stream:
- * - `conversation_reset` always instructs the client to reload via
- *   `conversations.get` and resets its cursor to `event.seq`.
- * - Before a baseline `conversationSeq` is loaded (`lastAppliedSeq === null`),
- *   incremental frames cannot be applied safely and request a reload.
- * - Duplicate/older frames (`event.seq <= lastAppliedSeq`) are ignored;
- *   consecutive frames (`event.seq === lastAppliedSeq + 1`) apply; gaps
- *   (`event.seq > lastAppliedSeq + 1`) trigger a reload.
- */
 export function shouldApplyConversationEvent(
   event: ConversationEvent,
   lastAppliedSeq: number | null,

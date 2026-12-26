@@ -36,7 +36,6 @@ export type ConversationUnknownReason = z.infer<typeof ConversationUnknownReason
 export const ContextUsageUnknownReasonSchema = z.enum(CONTEXT_USAGE_UNKNOWN_REASONS);
 export type ContextUsageUnknownReason = z.infer<typeof ContextUsageUnknownReasonSchema>;
 
-/** Why there is no context usage: never reported, no reply yet, or could not be found out. */
 export const ContextUsageMissingSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("not_reported") }),
   z.strictObject({ status: z.literal("no_reply_yet") }),
@@ -80,10 +79,6 @@ export interface ParsedModelMetadata {
   readonly maxContextTokens: number | null;
 }
 
-/**
- * Computes context window usage percentage strictly against the model's full
- * context window (never against any auto-compaction threshold).
- */
 export function computeContextUsage(
   usedTokens: number,
   maxTokens: number,
@@ -105,10 +100,6 @@ export function computeContextUsage(
   return { usedTokens: safeUsed, maxTokens: safeMax, usedPct };
 }
 
-/**
- * Classifies a full-window context usage percentage into normal (<70%),
- * warning (70%..89.9%), or critical (>=90%).
- */
 export function classifyContextUsageLevel(usedPct: number): ContextUsageLevel {
   if (usedPct >= CONTEXT_CRITICAL_THRESHOLD_PCT) {
     return "critical";
@@ -270,11 +261,6 @@ function tryParseAgyModel(
   };
 }
 
-/**
- * Normalizes a raw model identifier and optional explicit reasoning effort into
- * display names, effort level, and full context window size without guessing
- * unknown models or agy context limits.
- */
 export function parseModelMetadata(
   rawModelId: string | null | undefined,
   explicitEffort?: ReasoningEffort | null,

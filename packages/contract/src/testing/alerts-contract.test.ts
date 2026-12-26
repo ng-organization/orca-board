@@ -1,4 +1,3 @@
-// 提醒功能的接口清单：推送地址白名单、七个 alerts 接口（含 POST /alerts/opened 与 presence 可选 SW 版本）、设备摘要里的 push、看板的三个非落库事件，以及跟着它走的文档和词表。
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
@@ -187,7 +186,6 @@ it("alerts.reportPresence 可选携带 Service Worker 版本：旧页面缺省�
   expect(rawSchema.safeParse({ visible: true, title: "不该收" }).success).toBe(false);
 });
 
-// 假值按真实订阅的形状拼：p256dh 是 65 字节未压缩 P-256 公钥（首字节 0x04）、auth 是 16 字节，base64url 无填充且末位规范。
 const P256DH_KEY = `BA${"orcakey".repeat(12)}A`;
 const AUTH_SECRET = `${"authkey".repeat(3)}w`;
 

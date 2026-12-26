@@ -28,13 +28,6 @@ export const CONVERSATION_MAX_PAGE_LIMIT = 200;
 export const CONVERSATION_OUTPUT_MIN_BYTES = 1024;
 export const CONVERSATION_OUTPUT_MAX_BYTES = 524_288;
 
-/**
- * Contract access-scope policy for reading agent conversations (ADR 0009,
- * ADR 0010, ADR 0015, decisions #47): conversation content is not masked for
- * secrets, so non-owner callers (`role` and `standalone_agent`) are strictly
- * limited to `self_only` and may never read other work groups, liaison,
- * verifier/reviewer, or owner-launched agents by `projectId`.
- */
 export const CONVERSATION_READ_ACCESS_POLICY = {
   ownerScope: "all",
   roleScope: "self_only",
@@ -86,10 +79,6 @@ export type ConversationEmptyReason = z.infer<typeof ConversationEmptyReasonSche
 export const SessionLocateMissReasonSchema = z.enum(SESSION_LOCATE_MISS_REASONS);
 export type SessionLocateMissReason = z.infer<typeof SessionLocateMissReasonSchema>;
 
-/**
- * `emptyReason` left out means `no_messages` (the agent really has not spoken).
- * `session_not_found` means the conversation could not be found and must say why.
- */
 const EmptyConversationOutputSchema = z
   .strictObject({
     ...ConversationOutputBaseFields,
@@ -114,7 +103,6 @@ const EmptyConversationOutputSchema = z
     });
   });
 
-/** The page shows the last known conversation because the latest one could not be looked up. */
 export const ConversationPossiblyOutdatedSchema = z.strictObject({
   reason: ConversationUnknownReasonSchema,
 });

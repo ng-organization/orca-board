@@ -1,5 +1,3 @@
-// 验收测试：#1419 进度总览契约里新增的「要操作」「没记答复」标记和「升级前留下 N 件」列表。
-// 口径见 #1419 正文与交接留言；字段名（unrecorded、beforeUpdate）在报告中标明，供实现对齐。
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { assembleContract } from "../api-definition/contract-parts.ts";

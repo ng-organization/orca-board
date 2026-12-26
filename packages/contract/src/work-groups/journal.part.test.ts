@@ -1,5 +1,3 @@
-// 验收测试：#1351 流水账四个接口收什么、拒什么，和看板事件里那一句长什么样。只查数据结构，不起后台。
-// 接口写在小文件 journal.part.ts 里，照 #1326 的口径从包入口的 contractParts 取，不直接引；没有时跑不过，但能过类型检查与 lint。
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { readRecordProperty } from "../api-definition/procedure.ts";

@@ -83,12 +83,6 @@ export const TerminalRemovedEventSchema = z
   });
 export type TerminalRemovedEvent = z.infer<typeof TerminalRemovedEventSchema>;
 
-/**
- * Ephemeral summary hint on the shared board SSE stream indicating that an
- * agent's conversation advanced to `conversationSeq` (ADR 0015). Like
- * `agent_activity`, it does not advance durable `seq` or consume SQLite replay
- * retention; reconnect snapshots resync via `AgentSummary.conversationSeq`.
- */
 export const ConversationUpdatedEventSchema = z.strictObject({
   kind: z.literal("conversation_updated"),
   seq: EventSeqSchema,

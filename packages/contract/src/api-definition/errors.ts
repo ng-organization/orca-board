@@ -71,11 +71,6 @@ export const ALL_AI_HINT_CODES = [
 export const AllAiHintCodeSchema = z.enum(ALL_AI_HINT_CODES);
 export type AllAiHintCode = z.infer<typeof AllAiHintCodeSchema>;
 
-/**
- * Explicit mapping from ErrorCode to #47 bilingual dictionary keys
- * (`errors.message.<lower_snake_case>`), allowing `check:i18n` to verify
- * usage and detect stale keys statically.
- */
 export const ERROR_MESSAGE_I18N_KEYS = {
   UNAUTHORIZED: "errors.message.unauthorized",
   FORBIDDEN: "errors.message.forbidden",
@@ -124,10 +119,6 @@ export const ALL_ERROR_MESSAGE_I18N_KEYS = {
 export type AllErrorMessageI18nKey =
   (typeof ALL_ERROR_MESSAGE_I18N_KEYS)[AllErrorCode];
 
-/**
- * Explicit mapping from AiHintCode to #47 bilingual dictionary keys
- * (`errors.hint.<hint_code>`).
- */
 export const AI_HINT_I18N_KEYS = {
   check_credentials: "errors.hint.check_credentials",
   request_owner_action: "errors.hint.request_owner_action",
@@ -168,10 +159,6 @@ export const ERROR_EXIT_CATEGORY_VALUES = [
 
 export type ErrorExitCategory = (typeof ERROR_EXIT_CATEGORY_VALUES)[number];
 
-/**
- * Coarse-grained CLI exit-code category mapping (ADR 0010) owned by the
- * contract so adding error codes in future segments does not break CLI builds.
- */
 export const SLASH_COMMANDS_ERROR_EXIT_CATEGORIES = { SLASH_COMMANDS_UNAVAILABLE: "backend_unavailable" } as const;
 export const AGENT_FILES_ERROR_EXIT_CATEGORIES = { AGENT_FILES_UNAVAILABLE: "backend_unavailable" } as const;
 export const ISSUES_ERROR_EXIT_CATEGORIES = { GITHUB_UNAVAILABLE: "backend_unavailable", ISSUE_NOT_FOUND: "error" } as const;
@@ -205,10 +192,6 @@ export type ErrorParamValue = z.infer<typeof ErrorParamValueSchema>;
 export const ErrorParamsSchema = z.record(z.string(), ErrorParamValueSchema);
 export type ErrorParams = z.infer<typeof ErrorParamsSchema>;
 
-/**
- * Unified 4-field error payload for CLI output and cross-layer error handling:
- * machine error code, i18n interpolation params, retryability, and AI hint code.
- */
 export const ApiErrorSchema = z.strictObject({
   code: ErrorCodeSchema,
   params: ErrorParamsSchema,
@@ -342,16 +325,6 @@ export const RATE_LIMITED_ERROR = {
   },
 } as const satisfies ErrorMap;
 
-/**
- * Contract semantics for HTTP 401 `UNAUTHORIZED` (ADR 0014):
- * - Returned whenever a bearer credential is missing, invalid, or belongs to
- *   a revoked device (the server terminates active SSE streams for a revoked
- *   device immediately and rejects all subsequent calls with 401).
- * - Board clients MUST clear local stored credentials and all in-memory data
- *   on 401 `UNAUTHORIZED`, then return to the pairing screen.
- * - Exchange endpoints return 401 `INVALID_ONE_TIME_CODE` for a bad/expired
- *   code; clients distinguish `UNAUTHORIZED` from `INVALID_ONE_TIME_CODE`.
- */
 export const UNAUTHORIZED_CONTRACT_POLICY = {
   httpStatus: 401,
   errorCode: "UNAUTHORIZED",

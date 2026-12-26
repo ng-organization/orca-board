@@ -1,8 +1,3 @@
-// #1045 验收测试（标准 1 命令包装 argv、标准 2 统一机器键与额度来源映射）。测试即约定，小单没写死的地方这样定：
-// - resolveAccountBindingForMachine(bindings, targetMachineCoreId, localCoreId, accountAlias) 从 @orca-board/contract 导出，
-//   位置参数照小单原文；找不到返回 null（或 undefined）。
-// - resolveQuotaProviderForAiProgram(program) 收 AiProgramEntry，返回 "claude_code" | "agy" | "codex" | null。
-// 新导出一律运行时读取：功能未写时测试跑不过，但能过类型检查与 lint。
 import { describe, expect, it } from "vitest";
 import * as contractNamespace from "../index.ts";
 import { wrapCommandWithAccountBinding, type AccountBindingTable } from "../index.ts";

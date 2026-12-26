@@ -1,7 +1,3 @@
-// #1124 验收测试（契约与共享排序）：AC-1 新字段的契约校验与 OpenAPI 同步、AC-4 排序前置。
-// 新字段（lastActivityAt / waitingOn / anomaly / stallMinutes）一律经 safeParse 与运行时读取：
-// 功能未写时测试跑不过，但能过类型检查与 lint，补齐后无需改动。
-// 看板快照 schema：包入口导出了 BoardSnapshotSchema 就测它，否则测 GET /agents 的 ListAgentsOutputSchema。
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";

@@ -40,10 +40,6 @@ export interface SelectedQuotaWindows {
   readonly sevenDay: QuotaWindow;
 }
 
-/**
- * Classifies a single quota window into normal (<80% or non-measured),
- * high (80..99.9%), or exhausted (>=100%).
- */
 export function classifyQuotaUsageLevel(window: QuotaWindow): QuotaUsageLevel {
   if (window.status !== "measured") {
     return "normal";
@@ -74,14 +70,6 @@ export function isExplicitThirdPartyModel(normalizedModel: string): boolean {
   );
 }
 
-/**
- * Selects the quota window pair governing `modelName` on `account`.
- * Matches an exact `poolKey` first; otherwise selects `poolKey === "third_party"`
- * only when `modelName` explicitly identifies a known third-party model family
- * (Claude/Anthropic/Opus/Sonnet/Haiku or GPT/ChatGPT/OpenAI/O1/O3/O4), falling
- * back to the account's primary `fiveHour` and `sevenDay` windows for all other
- * names (including Gemini variants, `"auto"`, or unknown models).
- */
 export function selectAccountQuotaWindowsForModel(
   account: Pick<QuotaAccount, "fiveHour" | "sevenDay" | "extraPools">,
   modelName: string | null | undefined,

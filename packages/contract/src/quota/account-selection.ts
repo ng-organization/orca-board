@@ -277,10 +277,6 @@ function evaluatePoolEntry(
   return { kind: "ranked", candidate: buildSortableCandidate(accountAlias, false, getLoad(ctx, accountAlias), metrics, configOrder) };
 }
 
-/**
- * Pure, side-effect-free account pool ranking function shared by work-group spawn
- * and future quota-exhaustion relaunch.
- */
 export function rankAccountCandidates(input: RankAccountCandidatesInput): RankAccountCandidatesResult {
   const quotaProvider = resolveQuotaProviderForAiProgram(input.aiProgram);
   const quotaOk = quotaProvider !== null && input.quota !== null && input.quota !== undefined && input.quota.status === "ok";

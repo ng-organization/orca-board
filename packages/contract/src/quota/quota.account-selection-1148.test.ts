@@ -1,18 +1,3 @@
-// #1148 验收测试（标准 1：挑号比值 burnRateScore 排序、5h 快满线、同一瓶颈窗口、windowScaleRank 隔离、
-// 运行时 protectedLiaisonAliases 硬排除、以及花名册读取侧对未知原因码宽容保留）。
-//
-// 预期导出路径与精确签名（@orca-board/contract -> packages/contract/src/quota/account-selection*.ts、work-group-schemas.ts）：
-// - AccountSelectionSkipReasonSchema：新增 "five_hour_quota_high"（紧邻 "quota_exhausted" 之后）
-// - AccountSelectionLimits：新增 fiveHourQuotaCapPct: number（默认 90，范围 1..100）
-// - RankAccountCandidatesInput：新增可选 protectedLiaisonAliases?: ReadonlySet<string>
-// - rankAccountCandidates(input)：排序键升级为
-//     (idleBorrowRank, effectiveGlobalLoad, effectiveTargetMachineLoad, knownQuotaRank,
-//      windowScaleRank, -burnRateScore, maxRelevantUsedPct, configOrder, accountAlias)
-//   其中 burnRateScore = Math.round((remainingPct / effectiveHours) * 1_000_000)，
-//   同一瓶颈窗口取 remainingPct 与 resetsAt；7d 实测 windowScaleRank = 0（未开跑/已重置 168h，倒计时下限 1/60h）；
-//   仅 5h 实测 windowScaleRank = 1（未开跑/已重置 5h，倒计时下限 1/60h）。
-// - WorkGroupMemberRecordSchema：支持可选 accountSelection；花名册读取侧（WorkGroupRosterDocSchema）对
-//   accountSelection.skippedByReason / skippedSample 中的未知原因码宽容保留，写盘严格联合 AccountSelectionRecordSchema 仍拒收。
 import { expect, it } from "vitest";
 import { z } from "zod";
 import * as contract from "../index.ts";

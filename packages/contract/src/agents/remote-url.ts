@@ -8,16 +8,6 @@ import {
 } from "../shared/identifiers.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 
-/**
- * When a git repository defines multiple remotes, only `origin` is used to
- * identify a shared remote project across machines (ADR 0014); such a project
- * is displayed as the raw `origin` URL's last segment without `.git`.
- * Repositories whose `origin` is a local path or `file://` URL follow `origin`
- * upstream in the backend resolver (with hop limits and cycle detection),
- * remote-less nested repositories inherit their enclosing repository, and
- * repositories still without a usable remote fall back to `local` project
- * identification (display name: the main folder name).
- */
 export const ORIGIN_REMOTE_NAME = "origin";
 
 const ALLOWED_SCHEMES = new Set(["https:", "http:", "ssh:", "git:"]);
@@ -109,7 +99,6 @@ function normalizeHostAndPort(
   if (!HOSTNAME_PATTERN.test(host)) {
     return null;
   }
-  // GitHub official SSH-over-HTTPS endpoint (ssh://git@ssh.github.com:443/...)
   if (host === "ssh.github.com" && (port === "443" || port === "")) {
     return "github.com";
   }
@@ -148,12 +137,6 @@ function normalizeRepoPath(rawPath: string): string | null {
   return segments.map((seg) => seg.toLowerCase()).join("/");
 }
 
-/**
- * Normalizes a git `origin` remote URL across HTTPS, HTTP, SCP-style SSH,
- * `ssh://`, and `git://` formats into `<host[:port]>/<lowercase-path>`.
- * Strips auth/userinfo prefixes, default ports, case differences, trailing
- * slashes, and trailing `.git`. Returns `null` for local paths or invalid URLs.
- */
 export function normalizeGitRemoteUrl(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
   if (trimmed.length === 0 || /\s/u.test(trimmed)) {
@@ -177,10 +160,6 @@ export function normalizeGitRemoteUrl(rawUrl: string): string | null {
   return `${hostPart}/${pathPart}`;
 }
 
-/**
- * Derives an opaque cross-machine `remote_repo` project ID (`repo:<24 hex>`)
- * from an already-normalized remote URL (`<host[:port]>/<lowercase-path>`).
- */
 export function deriveRemoteProjectIdFromNormalized(
   normalizedRemote: string,
 ): RemoteRepoProjectId {
@@ -188,11 +167,6 @@ export function deriveRemoteProjectIdFromNormalized(
   return RemoteRepoProjectIdSchema.parse(`repo:${hash}`);
 }
 
-/**
- * Derives an opaque cross-machine `remote_repo` project ID (`repo:<24 hex>`)
- * from a git `origin` remote URL. Returns `null` when the URL is invalid or
- * points to a local filesystem path.
- */
 export function deriveRemoteProjectId(
   rawOriginUrl: string,
 ): RemoteRepoProjectId | null {
@@ -203,11 +177,6 @@ export function deriveRemoteProjectId(
   return deriveRemoteProjectIdFromNormalized(normalized);
 }
 
-/**
- * Derives an opaque machine-local project ID (`local:<machineCode>:<24 hex>`)
- * from an immutable machine code and canonical directory path. The raw path
- * is hashed and never embedded in the returned identifier.
- */
 export function deriveLocalProjectId(
   machineCode: MachineCode,
   canonicalPath: string,

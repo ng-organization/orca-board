@@ -1,6 +1,3 @@
-// 验收测试：#624 验收标准第 1 条——接口约定里 terminals.watchScreen 接受可选成对的 cols/rows、
-// init 事件支持可选 streamId；新增 terminals.resizeScreen（POST /terminals/{terminalId}/screen/resize），
-// 仅交办人可调、AI 命令工具不暴露，输入输出与错误码正确。
 import {
   getEventIteratorSchemaDetails,
   isContractProcedure,

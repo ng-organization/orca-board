@@ -21,7 +21,6 @@ export const MachineLoadSnapshotSchema = z.strictObject({
 });
 export type MachineLoadSnapshot = z.infer<typeof MachineLoadSnapshotSchema>;
 
-/** Every reason a load snapshot alone can keep a machine from being idle. All of them are worth waiting for. */
 export const MACHINE_LOAD_REASONS = [
   "machine_load_high",
   "machine_memory_pressure",
@@ -44,7 +43,6 @@ export interface MachineLoadVerdict {
   readonly reasons: readonly MachineLoadReason[];
 }
 
-/** One machine as listed for the owner. `machineLabel` is a real name, so this must never reach the AI CLI. */
 export interface MachineOverviewEntry {
   readonly machineCode: MachineCode;
   readonly machineLabel: string | null;
@@ -75,7 +73,6 @@ function collectOverLimitReasons(snapshot: MachineLoadSnapshot, limits: MachineL
 function collectMissingReasons(snapshot: MachineLoadSnapshot): MachineLoadReason[] {
   const reasons: MachineLoadReason[] = [];
   const coresMissing = snapshot.cpuCores === null;
-  // A null loadPerCore is explained by missing cores; with cores present it means the load itself is unusable.
   if (snapshot.loadAvg1m === null || (snapshot.loadPerCore === null && !coresMissing)) {
     reasons.push("machine_load_missing");
   }
@@ -84,10 +81,6 @@ function collectMissingReasons(snapshot: MachineLoadSnapshot): MachineLoadReason
   return reasons;
 }
 
-/**
- * The only place that decides whether a machine is busy, idle, or unknown.
- * Both the board and dispatch admission use it, so they can never disagree.
- */
 export function judgeMachineLoad(snapshot: MachineLoadSnapshot, limits: MachineLoadLimits): MachineLoadVerdict {
   if (snapshot.status !== "ok") return { state: "unknown", reasons: [FAILED_PROBE_REASONS[snapshot.status]] };
   const overLimit = collectOverLimitReasons(snapshot, limits);

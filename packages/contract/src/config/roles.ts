@@ -86,10 +86,6 @@ const RoleAccountAliasArraySchema = z
 export const RoleAccountAliasSchema = z.union([AccountAliasSchema, RoleAccountAliasArraySchema]);
 export type RoleAccountAlias = z.infer<typeof RoleAccountAliasSchema>;
 
-/**
- * Normalizes a role's polymorphic `accountAlias` (`string | string[] | undefined`)
- * into an ordered readonly array of semantic aliases.
- */
 export function normalizeRoleAccountAliases(
   accountAlias: RoleAccountAlias | undefined,
 ): readonly string[] {
@@ -108,7 +104,6 @@ export type RoleKind = z.infer<typeof RoleKindSchema>;
 
 export const MAX_ROLE_FALLBACKS = 16;
 
-/** Role settings a fallback may replace; everything else is fixed by the role itself (ADR 0032 section 4.2). */
 const RoleFallbackOverridesSchema = z.strictObject({
   invocation: AiProgramModeSchema.optional(),
   aiProgram: AiProgramIdSchema.optional(),
@@ -125,7 +120,6 @@ export const RoleFallbackSchema = RoleFallbackOverridesSchema.extend({
   id: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/u, "fallback id must match ^[a-z][a-z0-9_-]{0,31}$"),
   order: z.number().int("order must be a positive integer").min(1, "order must be a positive integer"),
   when: z.strictObject({ peerVendorIs: z.strictObject({ role: RoleIdSchema, vendor: z.string().min(1).max(64) }) }).optional(),
-  /** Tier of the model this fallback runs; computed by the loader, never written in TOML. */
   modelTier: ModelTierSchema.optional(),
 });
 export type RoleFallback = z.infer<typeof RoleFallbackSchema>;
@@ -149,15 +143,10 @@ const RoleFallbacksSchema = z
     });
   });
 
-/**
- * `kind`, `rootRoleId` and `fallbacks` are always filled in by the config loader. They stay optional here
- * because role tables pinned in older rosters lack them: read absent as "work_group", the role's own id, and none.
- */
 const RoleEntryObjectSchema = z.strictObject({
   id: RoleIdSchema,
   layer: RoleLayerSchema,
   kind: RoleKindSchema.optional(),
-  /** Topmost role of the `extends` chain; computed by the loader, never written in TOML. */
   rootRoleId: RoleIdSchema.optional(),
   displayName: z.string().min(1).max(80),
   summary: z.string().min(1).max(300),
@@ -165,7 +154,6 @@ const RoleEntryObjectSchema = z.strictObject({
   invocation: AiProgramModeSchema,
   aiProgram: AiProgramIdSchema,
   model: FixedModelIdSchema,
-  /** Tier of `model`, absent when no `[model_tiers]` prefix matches; computed by the loader, never written in TOML. */
   modelTier: ModelTierSchema.optional(),
   minModelTier: ModelTierSchema.optional(),
   effort: ReasoningEffortSchema.optional(),
@@ -178,19 +166,16 @@ const RoleEntryObjectSchema = z.strictObject({
   escalateQuestionsToParent: z.boolean().default(false),
   maxConcurrentPerProject: z.number().int().min(1).max(64).optional(),
   toolPolicy: ToolPolicySchema,
-  /** Start this role's shell commands in the Claude Code command sandbox (ADR 0041). Absent means off. */
   commandSandbox: z.boolean().optional(),
   fallbacks: RoleFallbacksSchema.optional(),
 });
 export type RoleEntry = z.infer<typeof RoleEntryObjectSchema>;
 
-/** One launch candidate: the role with every setting filled in, plus the fallback it came from (`null` = main config). */
 export interface RoleCandidate {
   readonly fallback: RoleFallback | null;
   readonly role: Omit<RoleEntry, "fallbacks">;
 }
 
-/** Only picks fields: candidates are also expanded while validating, when values may still be malformed. */
 function pickFallbackSettings({ ...settings }: Partial<RoleFallback>): RoleFallbackOverrides {
   delete settings.id;
   delete settings.order;
@@ -203,12 +188,6 @@ export function sortRoleFallbacks(fallbacks: readonly RoleFallback[]): RoleFallb
   return [...fallbacks].sort((a, b) => a.order - b.order);
 }
 
-/**
- * Expands a role into `[main config, ...fallbacks by ascending order]`. This is the only definition of what a
- * fallback looks like once it takes effect; config validation and role launching must both go through it.
- * A fallback that switches the AI program without naming accounts drops the role's accounts: an alias is bound
- * to one account tool per device, so it means nothing to another program.
- */
 export function resolveRoleCandidates(role: RoleEntry): readonly RoleCandidate[] {
   const { fallbacks = [], ...main } = role;
   return [
@@ -231,10 +210,6 @@ export function resolveRoleCandidates(role: RoleEntry): readonly RoleCandidate[]
   ];
 }
 
-/**
- * Schema path (below the role) to blame when a check over `fields` fails for `candidate`, or `null` when the
- * fallback sets none of them: it then fails exactly as the main config does, which is already reported.
- */
 export function roleCandidateIssuePath(
   role: RoleEntry,
   candidate: RoleCandidate,
@@ -335,11 +310,6 @@ export const RoleTableSchema = z
   });
 export type RoleTable = z.infer<typeof RoleTableSchema>;
 
-/**
- * Resolves the target execution machine for a role. Liaison and layer-1 roles
- * that can spawn children (e.g. dispatcher) are always pinned to `m1`
- * regardless of the AI program's remote `defaultMachine` (ADR 0026, #1854).
- */
 export function resolveRoleTargetMachine(
   role: Pick<RoleEntry, "id" | "layer" | "canSpawnChildren" | "machine">,
   program: Pick<AiProgramEntry, "defaultMachine">,

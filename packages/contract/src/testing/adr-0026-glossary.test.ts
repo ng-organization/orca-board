@@ -3,9 +3,6 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { GLOSSARY_TERMS } from "../index.ts";
 
-// #758 验收测试（起工作组：落定 ADR 0026 与词汇表「AI 程序」；功能工单 #746，决定第 94、96 条）。
-// 只看外面看得到的：docs/adr/0026-work-group-cross-machine.md 的正文、GLOSSARY.md 的词条、contract 导出的正式词清单。
-// 第 3 条里「glossary.test.ts 通过」与第 4 条里的 typecheck、lint、check:layout、单元测试等，验收时直接跑 `pnpm run check` 判。
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const ADR_DIR = resolve(REPO_ROOT, "docs/adr");
@@ -28,7 +25,6 @@ interface Section {
 interface GlossaryEntry {
   readonly term: string;
   readonly section: string;
-  /** 释义正文，不含 `_别说_：` 行。 */
   readonly definition: string;
 }
 
@@ -53,7 +49,6 @@ function missingPatterns(text: string, patterns: readonly Pattern[]): readonly s
   return patterns.filter((pattern) => !patternMatches(text, pattern)).map(String);
 }
 
-/** Markdown headings outside fenced code, each with the lines up to the next heading of the same or higher level. */
 function sectionsOf(text: string): readonly Section[] {
   const lines = text.split(/\r?\n/u);
   const headings: { readonly index: number; readonly level: number; readonly title: string }[] = [];
@@ -113,7 +108,6 @@ function entryOf(entries: readonly GlossaryEntry[], term: string): GlossaryEntry
   return entries.find((entry) => entry.term === term);
 }
 
-/** 「别说」词命中：先去掉 HTML 注释与 `~~词~~` 点名；中文词先遮住正式词再找，纯英文词只在代码以外按独立词元找。 */
 function avoidHits(text: string, words: GlossaryWords): readonly string[] {
   const visible = text.replace(/<!--[\s\S]*?-->/gu, " ").replace(/~~[^~\r\n]+~~/gu, " ");
   const prose = visible.replace(/```[\s\S]*?```/gu, " ").replace(/`[^`\r\n]*`/gu, " ");

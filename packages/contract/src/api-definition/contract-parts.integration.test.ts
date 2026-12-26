@@ -1,7 +1,3 @@
-// 验收测试：在临时目录放一份契约包副本，加一份接口小文件、不改任何别的文件，看 Node 直接跑、Vitest、
-// 看板打包、防泄露替身打包、看板类型检查五处认不认。仓库目录里不写任何 *.part.ts。
-// 打包用仓库自己的 vite 配置，入口换成只打印接口清单的几行；打出来的东西再用 Node 跑一遍看结果。
-// 没进主干的文件（part-modules.ts、part-placement.ts 等）按仓库里的正式路径运行时读取，取不到就红。
 import { execFile } from "node:child_process";
 import { cp, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,7 +12,6 @@ const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const CONTRACT_SRC = "packages/contract/src";
 const PART_KEY = "work-groups/part-probe";
 
-// 同一批文件名，每份登记一个接口 batch.f<序号>；收不收由文件名和所在文件夹定。
 const ACCEPTED = ["agents/e2e-helper.part.ts", "agents/test-fixture.part.ts", "api-definition/probe-errors.part.ts", "config/contest.part.ts", "work-groups/plain.part.ts"];
 const LEFT_OUT = [
   "agents/probe-test-fixture.part.ts", "agents/probe.e2e-helper.part.ts", "agents/probe.integration-helper.part.ts", "agents/probe.test.part.ts",
@@ -49,7 +44,6 @@ function batchPart(file: string): string {
     .replace(/ {2}commonSchemas: .*\n/u, "");
 }
 
-// 四处跑的是同一段：把包入口给出的接口清单打印出来。
 const PRINT_CONTRACT = `import * as c from "@orca-board/contract";
 const list = (router) => router === undefined ? [] : c.listContractProcedures(router).map((entry) => entry.keyPath);
 console.log(JSON.stringify({
@@ -82,9 +76,6 @@ export const unregistered = (client: BoardContractClient): unknown => client.wor
 export const wrongInput = (client: BoardContractClient): unknown => client.workGroups.partProbe({ limit: "one" });
 `;
 
-// 类型检查只报有关文件的错：整份都查，在慢机器上会撞时限；别的文件照样读进来推类型，它们自己的错由仓库的 typecheck 查。
-// 名单从 TypeScript 建好的程序里列，三种都算：tsconfig 点名的；小文件（*.part.ts）和接它们的 contract-part(s).ts；直接引了这些的。
-// 以后加的文件合上一种就自动进来；一种都不合又该查的，去改这里的 isRelated。报错的写法跟 tsc --pretty false 一样。
 const CHECK_TYPES = `import { basename, join } from "node:path";
 import ts from ${JSON.stringify(join(REPO_ROOT, "node_modules/typescript/lib/typescript.js"))};
 const onUnRecoverableConfigFileDiagnostic = (found) => { throw new Error(ts.flattenDiagnosticMessageText(found.messageText, " ")); };
@@ -125,7 +116,6 @@ async function put(root: string, files: Readonly<Record<string, string>>): Promi
   }
 }
 
-/** 在 cwd 里查一份 tsconfig，返回报错。没跑起来、名单里少了 mustCheck 里的哪一份，都算一处错，不会变成「没有错」。 */
 async function checkTypes(cwd: string, project: string, mustCheck: readonly string[]): Promise<readonly string[]> {
   await put(cwd, { "check-types.mjs": CHECK_TYPES });
   const result = await runNode(cwd, ["check-types.mjs", project]);
@@ -134,7 +124,6 @@ async function checkTypes(cwd: string, project: string, mustCheck: readonly stri
   return [...mustCheck.filter((file) => !files.includes(join(cwd, file))).map((file) => `类型检查漏了 ${file}`), ...errors];
 }
 
-/** 契约包副本：不带测试，也不带仓库里已有的小文件，第三方依赖链接到仓库装好的那份。 */
 async function copyContractPackage(root: string): Promise<void> {
   const from = join(REPO_ROOT, "packages/contract");
   await cp(join(from, "src"), join(root, CONTRACT_SRC), {
@@ -145,11 +134,9 @@ async function copyContractPackage(root: string): Promise<void> {
   await cp(join(REPO_ROOT, "tsconfig.base.json"), join(root, "tsconfig.base.json"));
   await mkdir(join(root, "node_modules/@orca-board"), { recursive: true });
   await symlink(join(root, "packages/contract"), join(root, "node_modules/@orca-board/contract"));
-  // 看板没有自己声明 zod，跟仓库里一样从根上取。
   await symlink(await realpath(join(REPO_ROOT, "node_modules/zod")), join(root, "node_modules/zod"));
 }
 
-/** 看板只带打包和类型检查要用的几份；依赖逐个链接，契约包指到副本。 */
 async function copyBoardSlice(root: string): Promise<void> {
   const files = ["package.json", "tsconfig.json", "vite.config.ts", "src/shared/tokens.css", "src/shared/api/api-client.ts", "src/shared/shell/host-reachability.ts"];
   for (const file of files) await cp(join(REPO_ROOT, "apps/board", file), join(root, "apps/board", file));
@@ -261,11 +248,6 @@ describe("看板类型检查", () => {
   });
 });
 
-/**
- * 登记表的检查：每份小文件都要在 ContractPartRegistry 里登记，键等于「功能/名字」、类型是它自己的 part。
- * 几个契约包（名字 -> src 目录）一次查完，各自返回没登记对的文件；别的错（登记表读不到、检查没跑起来等）原样带回，
- * 看不出是哪个包的，每个包都算。只往 workDir 里写东西。
- */
 async function findUnregisteredParts(workDir: string, packages: Readonly<Record<string, string>>): Promise<Record<string, readonly string[]>> {
   const found = new Map<string, readonly string[]>();
   for (const [name, src] of Object.entries(packages)) {
@@ -279,7 +261,6 @@ export const own = (registered: ContractPartRegistry["${file.replace(/\.part\.ts
     });
     found.set(name, parts);
   }
-  // 直接用整仓的 tsconfig.json（带 Node 的类型）；临时目录里没有 node_modules，要指明去仓库里找类型。
   const tsconfig = { extends: join(REPO_ROOT, "tsconfig.json"), compilerOptions: { typeRoots: [join(REPO_ROOT, "node_modules/@types")] }, include: ["*/*.ts"] };
   await put(workDir, { "package.json": `{"type":"module"}`, "tsconfig.json": JSON.stringify(tsconfig) });
   const errors = await checkTypes(workDir, "tsconfig.json", [...found].flatMap(([name, parts]) => [`${name}/registry.ts`, ...parts.map((file) => `${name}/part-${String(parts.indexOf(file))}.ts`)]));
@@ -328,7 +309,6 @@ const LoadedSchema = z.array(z.object({ file: z.string(), module: z.object({ par
 const loadedBy = (file: string, name: string) => async (dir: string): Promise<readonly string[]> =>
   LoadedSchema.parse(await (await loadFunction(file, name))(dir)).map((entry) => entry.file);
 
-// 每个判法拿到同一个文件夹（里面就是 BATCH 那批文件），返回它认为该收的。
 const JUDGES: Readonly<Record<string, (dir: string) => Promise<readonly string[]>>> = {
   "契约包 part-modules.node.ts": loadedBy(`${CONTRACT_SRC}/api-definition/part-modules.node.ts`, "loadContractPartModules"),
   "packages/host-runtime/src/files/part-modules.ts": loadedBy("packages/host-runtime/src/files/part-modules.ts", "loadPartModules"),

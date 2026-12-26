@@ -9,7 +9,6 @@ const OWNER_ONLY_ACCESS = {
 const OWNER_CLI = { exposeToAiCli: false, exposeToOwnerCli: true } as const;
 
 export const DEFAULT_WATCHDOG_STATS_WINDOW_DAYS = 7;
-/** `byReason` key for feedback submitted without a reason kind. */
 export const WATCHDOG_UNSPECIFIED_REASON = "unspecified";
 
 export const WatchdogVerdictSchema = z.enum(["true_stuck", "false_positive"]);

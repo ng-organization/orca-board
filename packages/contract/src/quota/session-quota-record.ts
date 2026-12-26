@@ -7,8 +7,8 @@ import { containsEmailLikeText } from "./quota-email-scrub.ts";
 export const SESSION_SELF_REPORTED_QUOTA_SCHEMA_VERSION = 1;
 export const SESSION_QUOTA_PID_INDEX_SCHEMA_VERSION = 1;
 
-const MIN_RESET_EPOCH_SECONDS = 1_577_836_800; // 2020-01-01T00:00:00Z
-const MAX_RESET_EPOCH_SECONDS = 4_102_444_800; // 2100-01-01T00:00:00Z
+const MIN_RESET_EPOCH_SECONDS = 1_577_836_800;
+const MAX_RESET_EPOCH_SECONDS = 4_102_444_800;
 
 const ISO_OFFSET_DATETIME_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/u;

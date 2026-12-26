@@ -121,16 +121,6 @@ export interface SseResumeCursorState {
   readonly latestSeq: number;
 }
 
-/**
- * Shared contract rule for SSE subscription startup/reconnect:
- * - No `afterSeq`: emit `snapshot(reason: "initial")`.
- * - `afterSeq` provided when `latestSeq === 0`, `afterSeq > latestSeq`, or
- *   `afterSeq` falls before the retention window (`afterSeq < oldestRetainedSeq - 1`
- *   or no retained events exist while `afterSeq < latestSeq`): emit
- *   `snapshot(reason: "resync")` instead of returning an error.
- * - Otherwise replay durable events with `seq > afterSeq` and emit current
- *   in-memory `agent_activity` frames so in-window reconnects sync live activity.
- */
 export function decideSseResumeAction(
   state: SseResumeCursorState,
 ): SseResumeAction {
@@ -158,19 +148,6 @@ export interface BoardEventApplyDecision {
   readonly resync: boolean;
 }
 
-/**
- * Shared client-side deduplication and continuity rule for SSE events:
- * - `snapshot` always resets state and durable cursor to `event.seq`.
- * - Before any `snapshot` has been applied (`lastAppliedDurableSeq === null`),
- *   non-snapshot frames cannot be safely applied and trigger a full resync.
- * - Durable events (`agent_upserted`, `agent_removed`) drop when
- *   `event.seq <= lastAppliedDurableSeq`, apply when strictly consecutive
- *   (`event.seq === lastAppliedDurableSeq + 1`), and request resync on gaps
- *   (`event.seq > lastAppliedDurableSeq + 1`) so missed events are never lost.
- * - Ephemeral `agent_activity` never advances the durable cursor: it drops when
- *   `event.seq < lastAppliedDurableSeq`, applies when `event.seq === lastAppliedDurableSeq`,
- *   and requests resync when `event.seq > lastAppliedDurableSeq`.
- */
 export function shouldApplyBoardEvent(
   event: BoardEvent,
   lastAppliedDurableSeq: number | null,

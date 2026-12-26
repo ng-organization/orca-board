@@ -1,6 +1,3 @@
-// 验收测试：#542（#427-2）第 3 条「失败原因一处定义」——contract 侧外面看得到的部分：
-// ci.list 约定里出错种类的取值就是共用的那 6 种；contract 对外导出里只有一份失败原因列表；
-// 每种原因都对得上 `errors.github.<原因>` 词典键。
 import { expect, it } from "vitest";
 import { z } from "zod";
 import * as contract from "../index.ts";
@@ -9,7 +6,6 @@ const SHARED = [...contract.GITHUB_UNAVAILABLE_REASONS].sort();
 const sameSet = (values: readonly unknown[]): boolean =>
   values.length === SHARED.length && values.map(String).sort().join(",") === SHARED.join(",");
 
-/** 递归收集 JSON Schema 里所有 enum 取值表。 */
 function collectEnums(node: unknown, out: unknown[][]): void {
   if (Array.isArray(node)) {
     for (const item of node) collectEnums(item, out);

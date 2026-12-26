@@ -199,7 +199,6 @@ function checkCandidateProgram(
   }
 }
 
-/** Records each model's tier in the role table, so a table pinned by a work group keeps the tiers it was checked with. */
 function withModelTiers(role: RoleEntry, modelTiers: ModelTiers): RoleEntry {
   const record = <T extends Pick<RoleEntry, "modelTier">>(entry: T, model: string): T => {
     const modelTier = resolveModelTier(model, modelTiers);
@@ -297,7 +296,6 @@ function validateWorkflowRefs(
 
 export const OrchestrationTablesSchema = z
   .strictObject({
-    /** Omitted by callers that predate tiers: no prefix is known then, so no role may declare `minModelTier`. */
     modelTiers: ModelTiersSchema.default(() => ({ strong: [], medium: [], light: [] })),
     roles: RoleTableSchema,
     aiPrograms: AiProgramTableSchema,

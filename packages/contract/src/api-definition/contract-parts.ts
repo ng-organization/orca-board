@@ -4,18 +4,15 @@ import type { ContractPart, ContractPartModule, ContractPartRegistry } from "./c
 import { listContractProcedures, readRecordProperty } from "./procedure.ts";
 
 const PART_FILE_SUFFIX = ".part.ts";
-/** How error messages name the hand-written list the parts are merged into. */
 const BASE_CONTRACT_FILE = "contract.ts";
 
 type PartKey = Extract<keyof ContractPartRegistry, string>;
 type RegisteredPart = { [Key in PartKey]: ContractPartRegistry[Key] }[PartKey];
 type UnionToIntersection<Union> =
   (Union extends unknown ? (value: Union) => void : never) extends (value: infer Merged) => void ? Merged : never;
-/** `Added` is a union with one member per part, or `never` while nothing is registered, which leaves `Base` untouched. */
 type MergeInto<Base, Added> = UnionToIntersection<Base | Added>;
 type FieldOf<Part, Field extends keyof ContractPart> = Part extends Readonly<Record<Field, infer Value>> ? Value : never;
 
-/** Every registered part, keyed by `<feature>/<name>`. */
 type ContractParts = { readonly [Key in PartKey]: ContractPartRegistry[Key] };
 
 export interface BaseContract<Router, CommonSchemas> {
@@ -51,7 +48,6 @@ function isSchema(value: unknown): value is AnySchema {
   return isPlainObject(value) && "~standard" in value;
 }
 
-/** Strict, because `defineContractPart` infers the exact type and so cannot report a misspelled field. */
 const ContractPartSchema = z.strictObject({
   contract: z.custom<ContractPart["contract"]>(isRouterGroup, "must be an object whose leaves are all procedures"),
   commonSchemas: z.record(z.string(), z.strictObject({ schema: z.custom<AnySchema>(isSchema, "must be a schema") })).optional(),
@@ -69,7 +65,6 @@ function assertContractPart(file: string, value: unknown): asserts value is Cont
   }
 }
 
-/** CLI text for a procedure lives with that procedure; anything else is a typo or would override another file. */
 function assertCliKeysAreOwn(file: string, part: ContractPart): void {
   const own = new Set(listContractProcedures(part.contract).map((entry) => entry.keyPath));
   for (const keyPath of [...Object.keys(part.cliAliases ?? {}), ...Object.keys(part.cliSummaryKeys ?? {})]) {
@@ -99,7 +94,6 @@ function hasKeyPath(router: AnyContractRouter, path: readonly string[]): boolean
   return node !== undefined;
 }
 
-/** Groups merge level by level into new objects; a procedure never merges with anything. `onClash` gets the key path. */
 function mergeRouters(
   existing: AnyContractRouter,
   added: AnyContractRouter,
@@ -127,7 +121,6 @@ function mergeContracts(sources: readonly ContractSource[], base: AnyContractRou
   return merged;
 }
 
-/** Path parameters match whatever they are called, so `/a/{id}` and `/a/{name}` are the same route. */
 function routeIdentity(method: string, path: string): string {
   return `${method} ${path.replace(/\{(\+?)[^{}]+\}/gu, "{$1}")}`;
 }
@@ -137,7 +130,6 @@ function assertRoutesAreUnique(sources: readonly ContractSource[]): void {
   for (const source of sources) {
     for (const { procedure } of listContractProcedures(source.contract)) {
       const { method = "POST", path } = procedure["~orpc"].route;
-      // A missing path is reported by check:openapi together with the other missing metadata.
       if (path === undefined) continue;
       const identity = routeIdentity(method, path);
       const firstFile = firstFileByRoute.get(identity);
@@ -161,13 +153,6 @@ function mergeCommonSchemas(sources: readonly ContractSource[]): UntypedCommonSc
   return merged;
 }
 
-/**
- * Merges the parts into the hand-written contract without touching either, and throws, naming every file
- * involved, when a part is malformed or a key path, route or common schema name is registered twice.
- *
- * The first signature is what callers see. It relies on each part being registered in `ContractPartRegistry`
- * under its own path, which types alone cannot prove; a test compares the registry with the files.
- */
 export function assembleContract<Router extends AnyContractRouter, CommonSchemas extends UntypedCommonSchemas>(
   base: BaseContract<Router, CommonSchemas>,
   modules: readonly ContractPartModule[],

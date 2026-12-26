@@ -1,8 +1,3 @@
-// #1155 验收测试（标准 1 契约部分）：工单详情的工作组成员带可选 accountSelection、工作组带可选 recentSelectionFailures。
-// - IssueWorkGroupAgentSchema.accountSelection 复用花名册读侧的 AccountSelectionRecordReadSchema（可 null、可省略）：
-//   未知原因码原样保留，百分比 / 重置小时 / 消耗分这类字段与数字账号编号一律拒收；
-// - IssueWorkGroupSchema.recentSelectionFailures 复用花名册的挑号失败记录（可省略）。
-// 新字段尚未进契约时，这里按 unknown 交给 safeParse，静态检查照常通过、运行时必红。
 import { expect, it } from "vitest";
 import { GetIssueOutputSchema, IssueWorkGroupAgentSchema, IssueWorkGroupSchema } from "../index.ts";
 

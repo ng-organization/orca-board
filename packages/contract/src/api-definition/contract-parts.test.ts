@@ -1,8 +1,3 @@
-// 验收测试：接口小文件的合并、查重和报错，全在内存里测。
-// 待实现（同目录 contract-parts.ts）的约定：assembleContract({ contract, commonSchemas }, modules) 返回
-// { contract, commonSchemas, parts }；modules 是 [{ file: "<功能>/<名字>.part.ts", module }]，parts 的键是 "<功能>/<名字>"。
-// 登记有错就抛，报错写明涉及的全部文件，旧的大文件写 contract.ts。
-// 新模块和新导出一律运行时读取：功能没写时测试跑不过，但能过类型检查与 lint。
 import { isContractProcedure, oc, type AnyContractRouter } from "@orpc/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -127,7 +122,6 @@ const schemaPart = (key: string, name: string): unknown => ({
   commonSchemas: { [name]: { schema: z.string() } },
 });
 
-// 每行：毛病、登记的小文件、报错里必须写到的文件和重复的那个名字。
 const REJECTED: readonly (readonly [name: string, modules: readonly PartModule[], mentions: readonly string[]])[] = [
   ["接口名跟旧的大文件重复", [partModule(PROBE, { contract: { workGroups: { list: procedure("GET", "/probe") } } })],
     [PROBE, "contract.ts", "workGroups.list"]],

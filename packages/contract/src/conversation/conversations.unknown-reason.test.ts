@@ -1,5 +1,3 @@
-// 验收：对话、上下文用量、模型名「没查到」必须带固定的原因词（契约）。
-// 新字段用 safeParse 判断；原因集合从契约的 JSON Schema 里取，不引用内部文件名。
 import { expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -39,7 +37,6 @@ function childrenOf(node: unknown): readonly (readonly [string, unknown])[] {
   return parsed.success ? Object.entries(parsed.data) : [];
 }
 
-/** 名字叫 field 的字段，不管嵌在哪一层。 */
 function findField(node: unknown, field: string): readonly unknown[] {
   return childrenOf(node).flatMap(([key, value]) => (key === field ? [value] : findField(value, field)));
 }
@@ -50,7 +47,6 @@ function wordsIn(node: unknown): readonly string[] {
   ));
 }
 
-/** 契约里这个字段允许的所有词。 */
 function wordsAllowedAt(schema: z.ZodType, path: readonly string[]): readonly string[] {
   const json: unknown = z.toJSONSchema(schema, { io: "output", unrepresentable: "any" });
   const nodes = path.reduce<readonly unknown[]>((found, field) => found.flatMap((node) => findField(node, field)), [json]);

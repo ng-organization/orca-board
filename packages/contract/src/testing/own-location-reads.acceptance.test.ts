@@ -1,7 +1,3 @@
-// #210 验收预写：第 3 条。被搬的几个包（contract、leak-scan、outbound-args）里按自身位置找别的文件的写法——
-// resolve/join(import.meta.dirname, "…")、new URL("…", import.meta.url)——算出来的文件都真实存在、内容非空；
-// 读 GLOSSARY.md、读 i18n 词典的那几个测试照样读到真文件（搬完层数改错会在这里红，而不是悄悄跳过）。
-// 只读文件，不起进程；本文件自己放在 testing/ 里不跟着搬，往上找 pnpm-workspace.yaml 定仓库根。
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { expect, it } from "vitest";

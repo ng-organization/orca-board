@@ -1,6 +1,3 @@
-// Repository moved to the ng-organization account: the release constant and the top-level docs name the new
-// repository, history (decisions and ADRs) keeps its original wording, and docs/ explains how to switch every
-// checkout's `origin`. Only file contents and exported values are checked, not how the docs are organised.
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { expect, it } from "vitest";
@@ -14,7 +11,6 @@ function readRepoFile(path: string): string {
   return readFileSync(join(REPO_ROOT, path), "utf8");
 }
 
-/** Every Markdown file under `dir` (repo-relative), recursively. */
 function markdownFilesUnder(dir: string): readonly string[] {
   const entries = readdirSync(join(REPO_ROOT, dir), { recursive: true, encoding: "utf8" });
   return entries
@@ -48,7 +44,6 @@ it("标准1：docs/decisions.md 与 docs/adr/ 的历史记录保留原文（旧�
   expect(history).toContain("https://github.com/ng-technology-llc/orca-board/issues/746");
 });
 
-/** docs/ files (history excluded) that tell how to point `origin` at the new repository. */
 function migrationGuides(): readonly string[] {
   return markdownFilesUnder("docs")
     .filter((path) => !isHistoryFile(path))
