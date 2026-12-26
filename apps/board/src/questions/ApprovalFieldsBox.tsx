@@ -78,6 +78,19 @@ function parseApprovalFields(rawText: string): ParseApprovalFieldsOutcome {
   return { kind: "fields", fields };
 }
 
+export const WRAPPED_PRE_CLASS =
+  "m-0 max-h-(--size-code-pre-max-height) min-h-0 w-full max-w-full min-w-0 overflow-x-hidden overflow-y-auto rounded-lg border border-solid border-border-subtle bg-terminal-bg px-3 py-2 font-mono text-caption leading-body whitespace-pre-wrap wrap-anywhere text-terminal-fg";
+
+function renderMultilineValue(locale: Locale, valueText: string): readonly ReactElement[] {
+  const lines = valueText.split("\n");
+  return lines.map((line, idx) => (
+    <Fragment key={`${String(idx)}:${String(line.length)}`}>
+      {idx > 0 ? t(locale, "questions.raw_text", { text: "\n" }) : null}
+      <span>{t(locale, "questions.raw_text", { text: line })}</span>
+    </Fragment>
+  ));
+}
+
 export function ApprovalFieldsBox(props: {
   readonly locale: Locale;
   readonly rawText: string;
@@ -87,11 +100,9 @@ export function ApprovalFieldsBox(props: {
   const outcome = parseApprovalFields(rawText);
   if (outcome.kind === "raw") {
     return (
-      <div className={WRAPPED_BOX_CLASS} data-testid={testId} data-fields-box="true">
-        <div className="min-w-0 whitespace-pre-wrap wrap-anywhere">
-          {t(locale, "questions.raw_text", { text: rawText })}
-        </div>
-      </div>
+      <pre className={WRAPPED_PRE_CLASS} data-testid={testId}>
+        {t(locale, "questions.raw_text", { text: rawText })}
+      </pre>
     );
   }
 
@@ -109,7 +120,7 @@ export function ApprovalFieldsBox(props: {
                 : t(locale, "questions.raw_text", { text: field.labelText ?? field.key })}
             </span>
             <div className="min-w-0 whitespace-pre-wrap wrap-anywhere">
-              {t(locale, "questions.raw_text", { text: field.valueText })}
+              {renderMultilineValue(locale, field.valueText)}
             </div>
           </div>
         </Fragment>
