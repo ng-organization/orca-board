@@ -78,10 +78,11 @@ const MOBILE_SHELL_SIDE_PAD_PX = 8;
 const TABLET_SHELL_SIDE_PAD_PX = 12;
 const DESKTOP_SIDEBAR_AND_GAP_PX = 332;
 // 横屏估竖屏可用高度时宁少勿多：无法预知竖过来是主屏幕独立窗口还是带地址栏与底栏的浏览器，统一按更矮的浏览器竖屏扣减。
-// 16:9 非全面屏扣 20px 状态栏、52px 地址栏与 44px 底部工具栏共 116px；长宽比 >= 1.95 的全面屏再多扣刘海或灵动岛高出状态栏的 39px 与底部横条 34px 共 73px（合计 189px，如 844 高实得约 664）。
-const PORTRAIT_BASE_STATUS_AND_BROWSER_BARS_PX = 116;
+// 16:9 非全面屏扣 20px 状态栏与 76px 精简浏览器栏位共 96px（如 667 高剩 563px，既不把带两个折行框的小屏误拦成回终端，又仍比 639px 的无栏竖屏保守 76px）；
+// 长宽比 >= 1.95 的全面屏再多扣 93px（合计 189px，如 844 高实得 647px，仍低于 664 高浏览器竖屏的 656px）。
+const PORTRAIT_BASE_STATUS_AND_BROWSER_BARS_PX = 96;
 const ALL_SCREEN_PORTRAIT_ASPECT_RATIO = 1.95;
-const PORTRAIT_NOTCH_AND_HOME_BAR_EXTRA_PX = 73;
+const PORTRAIT_NOTCH_AND_HOME_BAR_EXTRA_PX = 93;
 const SUGGESTION_JOIN_SEP = "\u0001";
 const LIVE_BODY_BOX_SELECTOR = '[data-testid="question-command-text"], [data-testid="question-input-preview"]';
 const PROBE_BODY_BOX_SELECTOR = '[data-probe-box="true"]';

@@ -784,23 +784,45 @@ it("横着看不全的不在本单（#1873）：真钩子卡 command 为空、in
       suggestionLabel: SUGGESTION_LABEL,
     },
     async ({ questionId, waitOutcome, session }) => {
-      for (const preset of [PHONE_PORTRAIT, PHONE_LANDSCAPE] as const) {
+      const expectations: readonly {
+        readonly preset: ViewportPreset;
+        readonly label: string;
+        readonly expected: {
+          readonly once: number;
+          readonly sug: number;
+          readonly notice: number;
+          readonly noticeText: string | null;
+        };
+      }[] = [
+        {
+          preset: PHONE_PORTRAIT,
+          label: "竖屏 390×844",
+          expected: { once: 1, sug: 1, notice: 0, noticeText: null },
+        },
+        {
+          preset: PHONE_LANDSCAPE,
+          label: "横屏 844×390",
+          expected: { once: 0, sug: 0, notice: 1, noticeText: COPY_TABLE.rotate_portrait.zh },
+        },
+      ];
+      for (const { preset, label, expected } of expectations) {
         await applyViewportPreset(session.page, preset);
         const m = await inspectApprovalDock(session.page, questionId);
         const block = m.blocks[0];
-        expect(m.boxKind).toBe("pre_blocks");
-        expect(block?.totalBodyLines, "结构化 JSON 参数现在会折行显示").toBeGreaterThan(1.5);
-        expect(block?.scrollWidth ?? 0, "折行后不再横向滚动").toBeLessThanOrEqual((block?.clientWidth ?? 0) + 1);
-        expect({
-          meets: m.meetsThreshold,
-          once: m.allowOnceCount,
-          sug: m.allowSuggestionCount,
-          notice: m.clippedNoticeCount,
-        }).toEqual(
-          m.meetsThreshold
-            ? { meets: true, once: 1, sug: 1, notice: 0 }
-            : { meets: false, once: 0, sug: 0, notice: 1 },
+        expect(m.boxKind, label).toBe("pre_blocks");
+        expect(block?.totalBodyLines, `${label}：结构化 JSON 参数现在会折行显示`).toBeGreaterThan(1.5);
+        expect(block?.scrollWidth ?? 0, `${label}：折行后不再横向滚动`).toBeLessThanOrEqual(
+          (block?.clientWidth ?? 0) + 1,
         );
+        expect(
+          {
+            once: m.allowOnceCount,
+            sug: m.allowSuggestionCount,
+            notice: m.clippedNoticeCount,
+            noticeText: m.clippedNoticeText,
+          },
+          label,
+        ).toEqual(expected);
       }
       await applyViewportPreset(session.page, PHONE_PORTRAIT);
       await submitHookAllowOnceAndExpectCleanAllow(session, questionId, waitOutcome);
