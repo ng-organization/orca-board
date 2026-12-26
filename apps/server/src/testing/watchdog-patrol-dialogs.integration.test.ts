@@ -1,16 +1,17 @@
 import { execFile } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseJson } from "@orca-board/contract";
+import { WorkGroupRosterDocSchema, parseJson, workGroupRosterDocName } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import type { HerdrMachineView, HerdrRunParams, HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { deviceApi } from "../device-revoke-test-fixture.ts";
 import { inspectAll, verdictOf } from "./watchdog-1168-test-fixture.ts";
 import {
   MIN, NOW, PROJECT_ID, agyAt, bootPatrolRig, claudeAt, herdrStatus, liaisonAt, postSessionEnd, pushTexts,
   stopWatchdogScenes, waitNextPatrolRound, waitUntil, writeProductRoster,
 } from "./watchdog-patrol-test-fixture.ts";
-import { AGY_QUOTA_BOX, AGY_WORKING, LIAISON_ERROR, claudeBashApproval } from "./watchdog-screens-1168-test-fixture.ts";
+import { AGY_QUOTA_BOX, AGY_TRUST, AGY_WORKING, LIAISON_ERROR, claudeBashApproval } from "./watchdog-screens-1168-test-fixture.ts";
 
 afterEach(stopWatchdogScenes);
 
@@ -540,4 +541,145 @@ it.each(REPEAT_ROWS)("报过以后又开工、又卡住要再报：$what", async
     await rig.scene.core.setStatus("t-re", terminal.status, againNow);
   }
   expect(await waitSecondRepeatHit(rig, row.hasLiaison, targetName, toldBefore, pushedBefore)).toBeGreaterThanOrEqual(1);
+});
+
+it("同一轮 working（status_ms 不变）：先停信任框、点掉后有新输出再停额度框，两次都要报", async () => {
+  const statusMs = NOW - 5 * MIN;
+  let screen = AGY_TRUST;
+  const rig = await bootPatrolRig({
+    toml: FAST_TOML,
+    terminals: [agyAt("t-same-working", { status: herdrStatus("working", "agy", { msg: "start" }), status_ms: statusMs, labels: { "orca.name": "same-working" } })],
+    screens: { "t-same-working": screen },
+  });
+  rig.scene.client.readTerminalScreen = () => Promise.resolve({ text: screen, complete: true, how: "fake-tail", why: null });
+  await waitUntil(() => { expect(phoneHitsFor(rig, "same-working")).toHaveLength(1); }, "等待信任框推送");
+  screen = AGY_WORKING;
+  rig.advanceMinutes(1);
+  await rig.scene.core.setStatus("t-same-working", herdrStatus("working", "agy", { msg: "after-trust" }), statusMs);
+  await waitNextPatrolRound(rig.server);
+  screen = AGY_QUOTA_BOX;
+  rig.advanceMinutes(1);
+  await rig.scene.core.setStatus("t-same-working", herdrStatus("working", "agy", { msg: "hit-quota" }), statusMs);
+  await waitUntil(() => { expect(phoneHitsFor(rig, "same-working")).toHaveLength(2); }, "等待同一轮 working 里的额度框推送");
+});
+
+it("没有状态的终端（没有 status_ms）：报过一次后有新输出再触发新原因，两次都要报", async () => {
+  let screen = AGY_TRUST;
+  let turn = 1;
+  let title = "start";
+  const rig = await bootPatrolRig({
+    toml: FAST_TOML,
+    terminals: [agyAt("t-no-status", { status: null, status_ms: null, created_ms: NOW - 10 * MIN, turn, title, labels: { "orca.name": "no-status" } })],
+    screens: { "t-no-status": screen },
+  });
+  const origList = rig.scene.client.listTerminals.bind(rig.scene.client);
+  rig.scene.client.listTerminals = async (all) => {
+    const listed = await origList(all);
+    return {
+      ...listed,
+      terminals: listed.terminals.map((term) => term.address === "t-no-status" ? { ...term, status: null, status_ms: null, turn, title } : term),
+    };
+  };
+  rig.scene.client.readTerminalScreen = () => Promise.resolve({ text: screen, complete: true, how: "fake-tail", why: null });
+  await waitUntil(() => { expect(phoneHitsFor(rig, "no-status")).toHaveLength(1); }, "等待第一次信任框推送");
+  screen = AGY_WORKING;
+  turn = 2;
+  title = "after-output";
+  rig.advanceMinutes(1);
+  await rig.scene.core.reconnect();
+  await waitNextPatrolRound(rig.server);
+  screen = AGY_QUOTA_BOX;
+  turn = 3;
+  title = "hit-quota";
+  rig.advanceMinutes(1);
+  await rig.scene.core.reconnect();
+  await waitUntil(() => { expect(phoneHitsFor(rig, "no-status")).toHaveLength(2); }, "等待无状态终端新输出后的额度框推送");
+});
+
+it("额度粘性解除时机：同一轮 working 切出错或等你算同一次不重推，出现更新的 working 后再出额度必须再报", async () => {
+  const firstWorkingMs = NOW - 5 * MIN;
+  let screen = AGY_QUOTA_BOX;
+  const rig = await bootPatrolRig({
+    toml: FAST_TOML,
+    terminals: [agyAt("t-quota-sticky", { status: herdrStatus("working", "agy", { msg: "working-1" }), status_ms: firstWorkingMs, labels: { "orca.name": "quota-sticky" } })],
+    screens: { "t-quota-sticky": screen },
+  });
+  rig.scene.client.readTerminalScreen = () => Promise.resolve({ text: screen, complete: true, how: "fake-tail", why: null });
+  await waitUntil(() => { expect(phoneHitsFor(rig, "quota-sticky")).toHaveLength(1); }, "等待首次额度推送");
+  await rig.scene.core.setStatus("t-quota-sticky", herdrStatus("error", "agy", { msg: "quota exhausted" }), firstWorkingMs);
+  await waitNextPatrolRound(rig.server);
+  await waitNextPatrolRound(rig.server);
+  expect(phoneHitsFor(rig, "quota-sticky")).toHaveLength(1);
+  await rig.scene.core.setStatus("t-quota-sticky", herdrStatus("blocked", "agy", { msg: "quota exhausted" }), firstWorkingMs);
+  await waitNextPatrolRound(rig.server);
+  await waitNextPatrolRound(rig.server);
+  expect(phoneHitsFor(rig, "quota-sticky")).toHaveLength(1);
+  screen = AGY_WORKING;
+  const newerWorkingMs = rig.scene.core.clock.nowMs + 1_000;
+  rig.scene.core.clock.nowMs = newerWorkingMs;
+  await rig.scene.core.setStatus("t-quota-sticky", herdrStatus("working", "agy", { msg: "working-2" }), newerWorkingMs);
+  await waitNextPatrolRound(rig.server);
+  screen = AGY_QUOTA_BOX;
+  const nextQuotaMs = rig.scene.core.clock.nowMs + 1_000;
+  rig.scene.core.clock.nowMs = nextQuotaMs;
+  await rig.scene.core.setStatus("t-quota-sticky", herdrStatus("error", "agy", { msg: "quota exhausted" }), nextQuotaMs);
+  await waitUntil(() => { expect(phoneHitsFor(rig, "quota-sticky")).toHaveLength(2); }, "等待更新 working 后再出额度的第二次推送");
+});
+
+it("点了已读、终端结束都不清记录：巡检下一轮再扫到同一状态不能再推一遍", async () => {
+  const rig = await bootPatrolRig({
+    toml: FAST_TOML,
+    terminals: [
+      agyAt("t-ack-keep", { status: herdrStatus("error", "agy", { msg: "API Error: 529 Overloaded" }), status_ms: NOW - 5 * MIN, turn: 1, labels: { "orca.name": "ack-keep" } }),
+      claudeAt("t-exit-keep", { state: "finished", status: null, exit_code: 1, reason: "exited", finished_ms: NOW - 5 * MIN, labels: { "orca.name": "exit-keep" } }),
+    ],
+    screens: { "t-ack-keep": LIAISON_ERROR, "t-exit-keep": "" },
+  });
+  await waitUntil(() => {
+    expect(phoneHitsFor(rig, "ack-keep")).toHaveLength(1);
+    expect(phoneHitsFor(rig, "exit-keep")).toHaveLength(1);
+  }, "等待第一次推送");
+  const ackRes = await deviceApi(rig.server, "POST", "/agents/m1%3At-ack-keep/read", {
+    token: rig.server.ownerToken,
+    body: { upToTurn: 1 },
+  });
+  expect(ackRes.status).toBe(200);
+  await waitNextPatrolRound(rig.server);
+  await waitNextPatrolRound(rig.server);
+  expect(phoneHitsFor(rig, "ack-keep")).toHaveLength(1);
+  expect(phoneHitsFor(rig, "exit-keep")).toHaveLength(1);
+});
+
+it("主扫描有一份花名册读坏时：通知照常发出，但清理（runGcSweep）不执行", async () => {
+  const pendingDir = "/tmp/orca-gc-corrupt-test";
+  const rmCalls: string[] = [];
+  const rig = await bootPatrolRig({
+    toml: FAST_TOML,
+    terminals: [
+      liaisonAt("t-liaison", { project: PROJECT_ID, statusMs: NOW - MIN }),
+      claudeAt("t-lead-good", { status: herdrStatus("done", "claude-code"), status_ms: NOW - 30 * MIN, labels: { "orca.role": "lead", "orca.name": "lead-good-gc" } }),
+    ],
+    screens: { "t-liaison": AGY_WORKING, "t-lead-good": AGY_WORKING },
+    prepareScene: (scene) => {
+      writeProductRoster(scene, "wg-1965-good", "t-lead-good");
+      const goodName = workGroupRosterDocName("wg-1965-good");
+      const goodDoc = WorkGroupRosterDocSchema.parse(scene.core.base.readDoc(goodName).value);
+      scene.core.base.writeDocDirect(goodName, {
+        ...goodDoc,
+        pendingCleanupDirs: [{ machineCode: "m1", dirPath: pendingDir, agentId: "m1:t-gone", issueNumber: 1 }],
+      });
+      scene.core.base.writeDocDirect("owg-index", { groups: ["wg-1965-good", "wg-1965-bad"] });
+      scene.core.base.writeDocDirect(workGroupRosterDocName("wg-1965-bad"), { broken: true });
+      scene.client.execOnMachine = (params) => {
+        rmCalls.push(params.argv.join(" "));
+        return Promise.resolve({ code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: false, timed_out: false, ms: 1 });
+      };
+    },
+  });
+  await waitUntil(() => { expect(liaisonHitsFor(rig, "lead-good-gc")).toHaveLength(1); }, "等待好组通知照常发出");
+  await waitNextPatrolRound(rig.server);
+  await waitNextPatrolRound(rig.server);
+  expect(rmCalls.filter((cmd) => cmd.includes(pendingDir))).toEqual([]);
+  const goodAfter = WorkGroupRosterDocSchema.parse(rig.scene.core.base.readDoc(workGroupRosterDocName("wg-1965-good")).value);
+  expect(goodAfter.pendingCleanupDirs).toHaveLength(1);
 });
