@@ -101,3 +101,15 @@ it("上报多带的几样原样送到后台；后果跟选项对不上的，当�
   expect(refused.requests).toEqual([]);
   expect(refused.code).not.toBe(0);
 });
+
+it.each([
+  ["--not-found", { status: "not_found", entry: { ...ENTRY, check: { askedAt: ENTRY.time, notFoundAt: ENTRY.time, notFoundText: TEXT } } }],
+  ["--undoable", {
+    status: "pending",
+    entry: { ...ENTRY, pending: { text: TEXT, by: FIRST_ANSWER.by, version: 2, acceptedAt: ENTRY.time, sendAt: "2026-12-20T07:10:10.000Z", toLiaison: false } },
+  }],
+])("%s 办成了：退出码 0，不说成问题已更新、请重新回答", async (flag, reply) => {
+  const run = await orca(["work-group", "answer", "t5#2", TEXT, flag], reply);
+  expect(run.code, run.output).toBe(0);
+  expect(run.output).not.toMatch(/问题已更新|Question updated/u);
+});
