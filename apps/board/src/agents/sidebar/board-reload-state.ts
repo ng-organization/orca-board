@@ -87,7 +87,7 @@ export interface UseRestoreLastSelectionParams {
 
 export function useRestoreLastSelection(params: UseRestoreLastSelectionParams): {
   readonly markManualNavigation: () => void;
-  readonly hasStoredSelectionAtMount: boolean;
+  readonly hasRestorableSelection: boolean;
 } {
   const consumedRef = useRef<boolean>(false);
   const callbacksRef = useRef({
@@ -136,9 +136,9 @@ export function useRestoreLastSelection(params: UseRestoreLastSelectionParams): 
   }, []);
 
   const stored = params.isAuthenticated ? readLastBoardSelection() : null;
-  const hasStoredSelectionAtMount =
+  const hasRestorableSelection =
     stored !== null && findSelectionInProjects(params.projects, stored) !== null;
-  return { markManualNavigation, hasStoredSelectionAtMount };
+  return { markManualNavigation, hasRestorableSelection };
 }
 
 type HealthVersionResult =
@@ -202,9 +202,14 @@ async function attemptVersionMismatchReload(params: {
 }): Promise<ReloadAttemptOutcome> {
   const healthRes = await fetchContractVersionWithTimeout(params.fetchHealth);
   if (params.shouldHold()) return { kind: "held" };
-  const guardToken = healthRes.ok && healthRes.value !== null ? healthRes.value : NO_VERSION_SENTINEL;
-  if (readBrowserStorageItem("session", RELOAD_GUARD_KEY) === guardToken) {
-    return { kind: "blocked", reason: "same_version_reload_attempted" };
+  const serverVersion = healthRes.ok ? healthRes.value : null;
+  const guardToken = serverVersion ?? NO_VERSION_SENTINEL;
+  const previousGuard = readBrowserStorageItem("session", RELOAD_GUARD_KEY);
+  if (previousGuard !== null && (serverVersion === null || previousGuard === guardToken)) {
+    return {
+      kind: "blocked",
+      reason: serverVersion === null ? "no_version_after_reload_attempted" : "same_version_reload_attempted",
+    };
   }
   if (!writeBrowserStorageItem("session", RELOAD_GUARD_KEY, guardToken) && !params.wasConnected) {
     return { kind: "blocked", reason: "guard_not_stored" };

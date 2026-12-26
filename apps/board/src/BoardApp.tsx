@@ -70,9 +70,13 @@ function useBoardEffectsBundle(params: {
   useOfflineClockEffect({ disconnectedSinceMs: params.disconnectedSinceMs, boardStore: props.session.boardStore, now: props.now, onTick: params.setNowMs });
 }
 
+function isDocumentHidden(): boolean {
+  return typeof document !== "undefined" && document.visibilityState === "hidden";
+}
+
 function createSelectionHandlers(params: {
   readonly markRead: (agent: AgentSummary) => void; readonly setSelection: (next: BoardSelection | null) => void;
-  readonly onManualNavigate?: () => void; readonly persist?: boolean;
+  readonly onManualNavigate?: () => void; readonly persist?: boolean; readonly skipMarkReadWhenHidden?: boolean;
 }) {
   const save = (next: BoardSelection | null): void => {
     if (params.persist !== true) return;
@@ -81,7 +85,8 @@ function createSelectionHandlers(params: {
   return {
     selectAgent: (agent: AgentSummary): void => {
       params.onManualNavigate?.(); const next: BoardSelection = { kind: "agent", agentId: agent.id };
-      save(next); params.setSelection(next); if (agent.status === "new_reply") params.markRead(agent);
+      save(next); params.setSelection(next);
+      if (agent.status === "new_reply" && !(params.skipMarkReadWhenHidden === true && isDocumentHidden())) params.markRead(agent);
     },
     selectAgentById: (agentId: AgentSummary["id"]): void => {
       params.onManualNavigate?.(); const next: BoardSelection = { kind: "agent", agentId }; save(next); params.setSelection(next);
@@ -170,7 +175,10 @@ function usePinnedDefaultNavigation(
   suppressAutoOpen: boolean,
   waitForAlertPickup: boolean,
 ) {
-  const autoOpenNav = createSelectionHandlers({ markRead: state.markRead, setSelection: (next) => { state.setSelectionState({ value: next, isAuto: true }); }, persist: true });
+  const autoOpenNav = createSelectionHandlers({
+    markRead: state.markRead, setSelection: (next) => { state.setSelectionState({ value: next, isAuto: true }); },
+    persist: true, skipMarkReadWhenHidden: true,
+  });
   const hasAnySelection = state.selection !== null || state.activeMainPage !== null;
   const restore = useRestoreLastSelection({
     isAuthenticated: state.token !== null, hasSnapshot: state.snapshot.hasSnapshot, projects: state.snapshot.projects,
@@ -179,7 +187,7 @@ function usePinnedDefaultNavigation(
   });
   const autoOpen = useAutoOpenFirstPinned({
     isAuthenticated: state.token !== null, hasSnapshot: state.snapshot.hasSnapshot, projects: state.snapshot.projects,
-    hasSelection: hasAnySelection || suppressAutoOpen || restore.hasStoredSelectionAtMount,
+    hasSelection: hasAnySelection || suppressAutoOpen || restore.hasRestorableSelection,
     waitForAlertPickup,
     onSelectAgent: autoOpenNav.selectAgent, onSelectTerminal: autoOpenNav.selectTerminal,
   });
