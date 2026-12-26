@@ -64,7 +64,6 @@ export interface SupervisorScanDeps extends QuotaScanDeps {
   readonly seenHeadByWatchId: Map<string, string>;
   readonly backgroundWaitTracker: BackgroundWaitTracker;
   readonly unavailableStopLogKeys?: Map<AgentId, string>;
-  readonly skipLegacyLeadHealthNotices?: boolean;
   readonly runGit?: GitRunner;
   readonly now: () => Date;
 }
@@ -340,17 +339,12 @@ async function collectScanNotices(
   // 趁收件箱刚读出来就算：查额度、重起负责人可能很久，等做完再问占位还等不等，正式那句可能已经到了，手里这份旧占位会被错报出去。
   const reports = collectReportNotices(deps.herdrClient, rosters, inboxes);
   const waitingBackgroundGroupIds = collectWaitingBackgroundGroupIds({ deps, rosters, terminals: listed.terminals, machineCtx, nowMs });
-  const skipLegacy = deps.skipLegacyLeadHealthNotices === true;
-  const quotaScan = skipLegacy
-    ? { notices: [], handledQuotaGroupIds: new Set<string>(), relaunchedGroupIds: new Set<string>() }
-    : await scanQuotaNotices({ deps, rosters, inboxes, terminals: listed.terminals, machineCtx, waitingBackgroundGroupIds, nowMs, nowIso });
-  const legacyHealthNotices = skipLegacy
-    ? []
-    : collectHealthAndStallNotices({
-      deps, rosters, terminals: listed.terminals, machineCtx, slots: slotsDoc.value?.scopes ?? [],
-      handledQuotaGroupIds: quotaScan.handledQuotaGroupIds, relaunchedGroupIds: quotaScan.relaunchedGroupIds,
-      waitingBackgroundGroupIds, nowMs, nowIso,
-    });
+  const quotaScan = await scanQuotaNotices({ deps, rosters, inboxes, terminals: listed.terminals, machineCtx, waitingBackgroundGroupIds, nowMs, nowIso });
+  const legacyHealthNotices = collectHealthAndStallNotices({
+    deps, rosters, terminals: listed.terminals, machineCtx, slots: slotsDoc.value?.scopes ?? [],
+    handledQuotaGroupIds: quotaScan.handledQuotaGroupIds, relaunchedGroupIds: quotaScan.relaunchedGroupIds,
+    waitingBackgroundGroupIds, nowMs, nowIso,
+  });
   const notices: SupervisorNotice[] = [
     ...reports.notices,
     ...quotaScan.notices,

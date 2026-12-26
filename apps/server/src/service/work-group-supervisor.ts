@@ -120,6 +120,7 @@ export class WorkGroupSupervisor {
   private readonly logger: ServerLogger;
   private readonly marks: DeliveredReportMarks;
   private readonly seenNoticeKeys = new Set<string>();
+  private readonly legacyCoveredLeadEvents = new Set<string>();
   private readonly liaison: LiaisonBacklog;
   private readonly patrolState = createWatchdogPatrolState();
   private readonly sessionEndStore = createWatchdogSessionEndStore();
@@ -231,14 +232,23 @@ export class WorkGroupSupervisor {
 
   /** 这一轮用的依赖。只挑三张表：当前配置里还有 limits 等别的项，那些改了要重启。 */
   private roundDeps(): SupervisorScanDeps {
-    const skipLegacy = this.pushOwner !== undefined;
-    if (this.getOrchestration === undefined) {
-      return skipLegacy ? { ...this.scanDeps, skipLegacyLeadHealthNotices: true } : this.scanDeps;
-    }
+    if (this.getOrchestration === undefined) return this.scanDeps;
     const { roles, aiPrograms, accountBindings } = this.getOrchestration();
-    return skipLegacy
-      ? { ...this.scanDeps, roles, aiPrograms, accountBindings, skipLegacyLeadHealthNotices: true }
-      : { ...this.scanDeps, roles, aiPrograms, accountBindings };
+    return { ...this.scanDeps, roles, aiPrograms, accountBindings };
+  }
+
+  private recordLegacyCoveredLeadEvents(notices: readonly SupervisorNotice[]): void {
+    for (const notice of notices) {
+      const ref = notice.terminal;
+      if (ref === undefined || ref.length === 0) continue;
+      if (notice.kind === "lead_stalled") this.legacyCoveredLeadEvents.add(`${ref}|silent_timeout`);
+      else if (notice.kind === "lead_error") this.legacyCoveredLeadEvents.add(`${ref}|terminal_error`);
+      else if (notice.kind === "lead_missing") this.legacyCoveredLeadEvents.add(`${ref}|unexpected_exit`);
+      else if (notice.kind === "quota_relaunched" || notice.kind === "quota_relaunch_failed") {
+        this.legacyCoveredLeadEvents.add(`${ref}|quota_prompt`);
+      }
+    }
+    trimSet(this.legacyCoveredLeadEvents, MAX_RETAINED_DEDUPE_KEYS);
   }
 
   private async executeSingleScan(includeMainAhead: boolean): Promise<void> {
@@ -260,6 +270,7 @@ export class WorkGroupSupervisor {
       );
       const leadCount = new Set(examined.filter((address) => address !== undefined)).size;
       this.lastScan = { at, examinedCount: leadCount };
+      this.recordLegacyCoveredLeadEvents(outcome.notices);
       this.marks.delivered(await this.liaison.push(this.ingestNotices(outcome.notices), outcome));
       this.wakeMatchingWaiters();
       await this.marks.flush();
@@ -275,6 +286,7 @@ export class WorkGroupSupervisor {
               limits: this.scanDeps.limits,
               state: this.patrolState,
               sessionEndStore: this.sessionEndStore,
+              legacyCoveredLeadEvents: this.legacyCoveredLeadEvents,
               pushOwner: this.pushOwner,
               logger: this.logger,
               nowMs: this.scanDeps.now().getTime(),
