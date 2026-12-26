@@ -11,7 +11,6 @@ const CHECK_PUSH_REL = "tools/quality/push/check-push.ts";
 const AUDIT_SCRIPTS_REL = "tools/quality/audit-scripts.ts";
 /** .githooks/pre-push 只认这个退出码为「查出毛病，拦下」；别的非零都是本程序自己坏了，照样放行。 */
 const BLOCK_EXIT_CODE = 10;
-/** check-push 并发跑 8 步，常规耗时约 15–45 秒；给足 3–4 倍余量，封顶 180 秒。 */
 const CHECK_PUSH_TIMEOUT_MS = 180_000;
 /** 里层 check-push 收到 SIGTERM 后还要等 TERM_WAIT_MS + KILL_WAIT_MS 清理子进程组，外层宽限要比它明显更长。 */
 const KILL_GRACE_MS = TERM_WAIT_MS + KILL_WAIT_MS + 1_500;

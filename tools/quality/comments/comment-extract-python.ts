@@ -17,6 +17,12 @@ const VALID_PREFIXES = new Set([
   "fr",
 ]);
 
+interface PythonScanState {
+  readonly content: string;
+  readonly lineStarts: readonly number[];
+  readonly comments: ExtractedComment[];
+}
+
 function isIdentChar(ch: string | undefined): boolean {
   return ch !== undefined && /[A-Za-z0-9_]/u.test(ch);
 }
@@ -52,51 +58,88 @@ function matchStringStart(
   return null;
 }
 
-function skipPythonFormatExpr(content: string, start: number): number {
+function consumePythonComment(state: PythonScanState, pos: number): number {
+  const end = scanLineEnd(state.content, pos);
+  state.comments.push(makeExtractedComment(state.content, state.lineStarts, pos, end));
+  return end;
+}
+
+interface FormatExprDepths {
+  brace: number;
+  paren: number;
+  bracket: number;
+  inFormatSpec: boolean;
+}
+
+function updateFormatExprDepths(depths: FormatExprDepths, ch: string | undefined): void {
+  if (ch === "(") depths.paren += 1;
+  else if (ch === ")" && depths.paren > 0) depths.paren -= 1;
+  else if (ch === "[") depths.bracket += 1;
+  else if (ch === "]" && depths.bracket > 0) depths.bracket -= 1;
+  else if (ch === "{") depths.brace += 1;
+  else if (ch === "}") depths.brace -= 1;
+  else if (ch === ":" && depths.brace === 1 && depths.paren === 0 && depths.bracket === 0) {
+    depths.inFormatSpec = true;
+  }
+}
+
+function skipPythonFormatExpr(state: PythonScanState, start: number): number {
+  const { content } = state;
   let pos = start;
-  let braceDepth = 1;
-  while (pos < content.length && braceDepth > 0) {
-    const strStart = matchStringStart(content, pos);
-    if (strStart !== null) {
-      pos = skipPythonString(content, strStart.quotePos, strStart.quote, strStart.isRaw, strStart.isFormat);
+  const depths: FormatExprDepths = {
+    brace: 1,
+    paren: 0,
+    bracket: 0,
+    inFormatSpec: false,
+  };
+
+  while (pos < content.length && depths.brace > 0) {
+    const ch = content[pos];
+    if (depths.inFormatSpec) {
+      if (ch === "}") return pos + 1;
+      pos = ch === "{" ? skipPythonFormatExpr(state, pos + 1) : pos + 1;
       continue;
     }
-    const ch = content[pos];
-    if (ch === "{") {
-      braceDepth += 1;
-    } else if (ch === "}") {
-      braceDepth -= 1;
+    const strStart = matchStringStart(content, pos);
+    if (strStart !== null) {
+      pos = skipPythonString(state, strStart.quotePos, strStart.quote, strStart.isRaw, strStart.isFormat);
+      continue;
     }
+    if (ch === "#") {
+      pos = consumePythonComment(state, pos);
+      continue;
+    }
+    updateFormatExprDepths(depths, ch);
     pos += 1;
   }
   return pos;
 }
 
 function advancePythonStringPos(
-  content: string,
+  state: PythonScanState,
   pos: number,
-  quote: string,
   isRaw: boolean,
   isFormat: boolean,
 ): number {
+  const { content } = state;
   const ch = content[pos];
   if (ch === "\\") {
-    const skipEscape = !isRaw || content[pos + 1] === quote[0];
-    return skipEscape ? pos + 2 : pos + 1;
+    return isRaw && isFormat && content[pos + 1] === "{" ? pos + 1 : pos + 2;
   }
   if (isFormat && ch === "{") {
-    return content[pos + 1] === "{" ? pos + 2 : skipPythonFormatExpr(content, pos + 1);
+    return content[pos + 1] === "{" ? pos + 2 : skipPythonFormatExpr(state, pos + 1);
   }
   return pos + 1;
 }
 
 function skipPythonString(
-  content: string,
+  state: PythonScanState,
   quotePos: number,
   quote: string,
   isRaw: boolean,
   isFormat: boolean,
 ): number {
+  const { content } = state;
   let pos = quotePos + quote.length;
   const isTriple = quote.length === 3;
   while (pos < content.length) {
@@ -106,36 +149,38 @@ function skipPythonString(
     if (!isTriple && content[pos] === "\n") {
       return pos;
     }
-    pos = advancePythonStringPos(content, pos, quote, isRaw, isFormat);
+    pos = advancePythonStringPos(state, pos, isRaw, isFormat);
   }
   return content.length;
 }
 
 export function extractPythonComments(content: string): readonly ExtractedComment[] {
   const lineStarts = buildLineStartOffsets(content);
-  const comments: ExtractedComment[] = [];
+  const state: PythonScanState = {
+    content,
+    lineStarts,
+    comments: [],
+  };
   let pos = 0;
 
   const shebang = extractLeadingShebang(content, lineStarts);
   if (shebang !== null) {
-    comments.push(shebang);
+    state.comments.push(shebang);
     pos = shebang.endOffset;
   }
 
   while (pos < content.length) {
     const strStart = matchStringStart(content, pos);
     if (strStart !== null) {
-      pos = skipPythonString(content, strStart.quotePos, strStart.quote, strStart.isRaw, strStart.isFormat);
+      pos = skipPythonString(state, strStart.quotePos, strStart.quote, strStart.isRaw, strStart.isFormat);
       continue;
     }
     if (content[pos] === "#") {
-      const end = scanLineEnd(content, pos);
-      comments.push(makeExtractedComment(content, lineStarts, pos, end));
-      pos = end;
+      pos = consumePythonComment(state, pos);
       continue;
     }
     pos += 1;
   }
 
-  return comments;
+  return state.comments;
 }

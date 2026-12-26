@@ -9,16 +9,24 @@ import type {
   ExtractedComment,
 } from "./comment-types.ts";
 
-const URL_PATTERN = /https?:\/\/[^\s"'`)>\]｝」』】、，；。]+/giu;
-const OWN_REPO_HOSTS = new Set(["github.com", "raw.githubusercontent.com"]);
-const OWN_REPO_PATH_RE = /^\/ng-organization\/orca-board(?:$|[/?#])/iu;
+const URL_PATTERN = /https?:\/\/[^\s"'`)>\]｝」』】、，；。）：！？＞”’》（]+/giu;
+const OWN_REPO_HOSTS = new Set([
+  "github.com",
+  "www.github.com",
+  "raw.githubusercontent.com",
+]);
+const OWN_REPO_PATH_RE = /^\/ng-organization\/orca-board(?:\.git)?(?:$|[/?#])/iu;
+const OWN_REPO_API_PATH_RE = /^\/repos\/ng-organization\/orca-board(?:\.git)?(?:$|[/?#])/iu;
+const VALID_HOSTNAME_RE = /^(?:\[[0-9a-f:]+\]|[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)$/iu;
+const JS_OR_TS_EXTS = new Set([".ts", ".tsx", ".js", ".mjs"]);
+const JS_ONLY_EXTS = new Set([".js", ".mjs"]);
 const PINNED_ACTION_PREFIX_RE = /^\s*(?:-\s*)?uses:\s*['"]?[^'"\s]+@[0-9a-f]{40}['"]?\s+$/iu;
 const VERSION_COMMENT_RE = /^v\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?(?:\s|$)/u;
 const SHELLCHECK_RE = /^shellcheck\s+(?:disable|enable|source|source-path|external-sources|shell)=/u;
 const READS_REAL_DOCS_RE = /^\/\/[ \t]@reads-real-docs:[ \t]*\S/u;
 const JSDOC_PUBLIC_RE = /(?:^|\n|\*)\s*@public(?=$|\s)/u;
 const JSDOC_TYPE_RE = /(?:^|\n|\*)\s*@type\s+\{[^}]+\}/u;
-const STOPGAP_WORD_RE = new RegExp(`(?<![A-Za-z])${["STOP", "GAP"].join("")}(?![A-Za-z])`, "iu");
+const TRANSITIONAL_KEYWORD_RE = new RegExp(`(?<![A-Za-z])${["STOP", "GAP"].join("")}(?![A-Za-z])`, "iu");
 
 function stripCommentSyntax(text: string): string {
   if (text.startsWith("//")) {
@@ -38,6 +46,14 @@ function isJsDocComment(text: string): boolean {
   return text.startsWith("/**") && text.endsWith("*/");
 }
 
+function isJsOrTsFile(filePath: string): boolean {
+  return !isGitHookFile(filePath) && JS_OR_TS_EXTS.has(extname(filePath).toLowerCase());
+}
+
+function isJsFile(filePath: string): boolean {
+  return !isGitHookFile(filePath) && JS_ONLY_EXTS.has(extname(filePath).toLowerCase());
+}
+
 function isShellLikeFile(filePath: string): boolean {
   return isGitHookFile(filePath) || extname(filePath).toLowerCase() === ".sh";
 }
@@ -46,51 +62,48 @@ function isYamlFile(filePath: string): boolean {
   return extname(filePath).toLowerCase() === ".yml";
 }
 
-function matchesStopgapComment(context: CommentMarkerContext): boolean {
-  const lines = context.comment.text.split(/\r?\n/u);
-  let hasValidMarker = false;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (line === undefined) continue;
-    const scanned = scanLineForStopgaps(context.filePath, context.comment.startLine + i, line);
-    if (scanned.violations.length > 0) {
-      return false;
-    }
-    if (scanned.markers.length > 0) {
-      hasValidMarker = true;
-    }
-  }
-  return hasValidMarker;
-}
-
-function hasInvalidStopgap(text: string, filePath: string, startLine: number): boolean {
-  if (!STOPGAP_WORD_RE.test(text)) {
-    return false;
+function scanTransitionalComment(
+  filePath: string,
+  startLine: number,
+  text: string,
+): { readonly hasValid: boolean; readonly hasInvalid: boolean } {
+  if (!TRANSITIONAL_KEYWORD_RE.test(text)) {
+    return { hasValid: false, hasInvalid: false };
   }
   const lines = text.split(/\r?\n/u);
+  let hasValid = false;
+  let hasInvalid = false;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     if (line === undefined) continue;
     const scanned = scanLineForStopgaps(filePath, startLine + i, line);
     if (scanned.violations.length > 0) {
-      return true;
+      hasInvalid = true;
+    }
+    if (scanned.markers.length > 0) {
+      hasValid = true;
     }
   }
-  return false;
+  return { hasValid, hasInvalid };
+}
+
+function matchesTransitionalComment(context: CommentMarkerContext): boolean {
+  const scanned = scanTransitionalComment(context.filePath, context.comment.startLine, context.comment.text);
+  return scanned.hasValid && !scanned.hasInvalid;
 }
 
 export const TOOL_COMMENT_MARKERS: readonly CommentMarkerRule[] = [
   {
     id: "@vitest-environment",
-    matches: (ctx) => /^@vitest-environment\s+\S/u.test(ctx.trimmedBody),
+    matches: (ctx) => isJsOrTsFile(ctx.filePath) && /^@vitest-environment\s+\S/u.test(ctx.trimmedBody),
   },
   {
     id: "stopgap",
-    matches: matchesStopgapComment,
+    matches: matchesTransitionalComment,
   },
   {
     id: "triple-slash-reference",
-    matches: (ctx) => /^\/\/\/\s*<reference\b/u.test(ctx.comment.text),
+    matches: (ctx) => isJsOrTsFile(ctx.filePath) && /^\/\/\/\s*<reference\b/u.test(ctx.comment.text),
   },
   {
     id: "shellcheck",
@@ -102,19 +115,19 @@ export const TOOL_COMMENT_MARKERS: readonly CommentMarkerRule[] = [
   },
   {
     id: "v8-ignore",
-    matches: (ctx) => /^v8\s+ignore\s+(?:next|start|stop|file)\b/u.test(ctx.trimmedBody),
+    matches: (ctx) => isJsOrTsFile(ctx.filePath) && /^v8\s+ignore\s+(?:next|start|stop|file)\b/u.test(ctx.trimmedBody),
   },
   {
     id: "vite-ignore",
-    matches: (ctx) => /^@vite-ignore\b/u.test(ctx.trimmedBody),
+    matches: (ctx) => isJsOrTsFile(ctx.filePath) && /^@vite-ignore\b/u.test(ctx.trimmedBody),
   },
   {
     id: "eslint-disable",
-    matches: (ctx) => /^eslint-(?:disable(?:-next-line|-line)?|enable)\b/u.test(ctx.trimmedBody),
+    matches: (ctx) => isJsOrTsFile(ctx.filePath) && /^eslint-(?:disable(?:-next-line|-line)?|enable)\b/u.test(ctx.trimmedBody),
   },
   {
     id: "ts-expect-error",
-    matches: (ctx) => /^@ts-expect-error\b/u.test(ctx.trimmedBody),
+    matches: (ctx) => isJsOrTsFile(ctx.filePath) && /^@ts-expect-error\b/u.test(ctx.trimmedBody),
   },
   {
     id: "shebang",
@@ -133,17 +146,23 @@ export const TOOL_COMMENT_MARKERS: readonly CommentMarkerRule[] = [
   {
     id: "@reads-real-docs",
     matches: (ctx) =>
-      ctx.linePrefix.trim().length === 0 && READS_REAL_DOCS_RE.test(ctx.comment.text),
+      isJsOrTsFile(ctx.filePath) &&
+      ctx.linePrefix.trim().length === 0 &&
+      READS_REAL_DOCS_RE.test(ctx.comment.text),
   },
   {
     id: "jsdoc-public",
     matches: (ctx) =>
-      isJsDocComment(ctx.comment.text) && JSDOC_PUBLIC_RE.test(ctx.comment.text.slice(3, -2)),
+      isJsOrTsFile(ctx.filePath) &&
+      isJsDocComment(ctx.comment.text) &&
+      JSDOC_PUBLIC_RE.test(ctx.comment.text.slice(3, -2)),
   },
   {
     id: "jsdoc-type",
     matches: (ctx) =>
-      isJsDocComment(ctx.comment.text) && JSDOC_TYPE_RE.test(ctx.comment.text.slice(3, -2)),
+      isJsFile(ctx.filePath) &&
+      isJsDocComment(ctx.comment.text) &&
+      JSDOC_TYPE_RE.test(ctx.comment.text.slice(3, -2)),
   },
 ];
 
@@ -170,13 +189,27 @@ function isToolMarkerComment(
   return TOOL_COMMENT_MARKERS.some((rule) => rule.matches(ctx));
 }
 
-function isOwnRepoUrl(rawUrl: string): boolean {
+function parseCandidateUrl(rawUrl: string): URL | null {
   const cleaned = rawUrl.replace(/[.,;:!?]+$/u, "");
   if (!URL.canParse(cleaned)) {
-    return false;
+    return null;
   }
   const parsed = new URL(cleaned);
+  if (
+    parsed.hostname.length === 0 ||
+    parsed.hostname.includes("..") ||
+    !VALID_HOSTNAME_RE.test(parsed.hostname)
+  ) {
+    return null;
+  }
+  return parsed;
+}
+
+function isOwnRepoUrl(parsed: URL): boolean {
   const host = parsed.hostname.toLowerCase();
+  if (host === "api.github.com") {
+    return OWN_REPO_API_PATH_RE.test(parsed.pathname);
+  }
   if (!OWN_REPO_HOSTS.has(host)) {
     return false;
   }
@@ -185,8 +218,11 @@ function isOwnRepoUrl(rawUrl: string): boolean {
 
 function containsExternalUrl(text: string): boolean {
   for (const match of text.matchAll(URL_PATTERN)) {
-    const rawUrl = match[0];
-    if (!isOwnRepoUrl(rawUrl)) {
+    const parsed = parseCandidateUrl(match[0]);
+    if (parsed === null) {
+      continue;
+    }
+    if (!isOwnRepoUrl(parsed)) {
       return true;
     }
   }
@@ -260,11 +296,11 @@ export function isAllowedCommentSegment(
   content: string,
   segment: CommentSegment,
 ): boolean {
+  if (scanTransitionalComment(filePath, segment.startLine, segment.text).hasInvalid) {
+    return false;
+  }
   if (containsExternalUrl(segment.text)) {
     return true;
-  }
-  if (hasInvalidStopgap(segment.text, filePath, segment.startLine)) {
-    return false;
   }
   return segment.comments.every((comment) => isToolMarkerComment(filePath, content, comment));
 }

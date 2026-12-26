@@ -17,8 +17,14 @@ const CHECKED_EXTENSIONS = new Set([
   ".yml",
 ]);
 
+const GENERATED_COMMENT_FILES = new Set([
+  "packages/outbound-args/src/gh/rules/generated-no-text-write-rules.ts",
+  "packages/outbound-args/src/gh/rules/generated-read-rules.ts",
+  "packages/outbound-args/src/git/generated-options.ts",
+]);
+
 function normalizeRepoPath(filePath: string): string {
-  return filePath.replace(/\\/gu, "/");
+  return filePath.replace(/\\/gu, "/").replace(/^(?:\.\/)+/u, "");
 }
 
 export function isGitHookFile(filePath: string): boolean {
@@ -27,6 +33,9 @@ export function isGitHookFile(filePath: string): boolean {
 }
 
 export function isCheckedCommentFile(filePath: string): boolean {
+  if (GENERATED_COMMENT_FILES.has(normalizeRepoPath(filePath))) {
+    return false;
+  }
   if (isGitHookFile(filePath)) {
     return true;
   }
