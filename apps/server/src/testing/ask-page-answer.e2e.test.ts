@@ -99,6 +99,7 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
 
         await press(undoBtn, IPHONE_DEVICE);
         await expect.poll(() => undoBtn.count(), WAIT).toBe(0);
+        await page.clock.fastForward(UNDO_SECONDS * 1_000 + 500);
         backend.advance(UNDO_SECONDS * 1_000 + 500);
         expect(backend.sentDeliveries.length, "撤回后到点也不送出").toBe(0);
 
@@ -227,6 +228,7 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
 
         backend.unreadable = [GROUP_A];
         await page.reload();
+        await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"], [data-testid="board-empty"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
         await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(0));
         expect(await page.getByText("暂无等你定的事").count(), "unreadable 不为空时不许写暂无").toBe(0);
       });

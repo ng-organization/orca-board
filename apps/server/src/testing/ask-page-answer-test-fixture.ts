@@ -498,7 +498,8 @@ const HorizontalOverflowSchema = z.object({ scrollWidth: z.number(), clientWidth
 /** 从总览入口走进「等你定」页。找不到入口时按业务断言失败（红在入口/页面不存在）。 */
 export async function openAskPageFromOverview(page: Page, device: AskDevice, press: (t: Locator, d: AskDevice) => Promise<void>, viewAllName: RegExp): Promise<void> {
   const overviewBtn = page.getByRole("button", { name: /进度总览|总览|Work overview/u }).filter({ visible: true }).first();
-  if ((await overviewBtn.count()) > 0) await press(overviewBtn, device);
+  await overviewBtn.waitFor({ state: "visible", timeout: 5_000 });
+  await press(overviewBtn, device);
   const viewAll = page.getByRole("button", { name: viewAllName }).filter({ visible: true }).first();
   await viewAll.waitFor({ state: "visible", timeout: 5_000 });
   await press(viewAll, device);
@@ -510,8 +511,10 @@ export async function readHorizontalOverflow(page: Page): Promise<{ readonly scr
   return HorizontalOverflowSchema.parse(raw);
 }
 
+declare function getComputedStyle(elt: unknown): { readonly fontSize: string };
+
 export async function readInputFontSizePx(locator: Locator): Promise<number> {
-  const raw: unknown = await locator.evaluate("(el) => Number.parseFloat(getComputedStyle(el).fontSize)");
+  const raw: unknown = await locator.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
   return z.number().parse(raw);
 }
 
