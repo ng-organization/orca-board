@@ -42,6 +42,7 @@ export interface WatchdogPatrolState {
   readonly liaisonWakeAtMs: Map<string, number>;
   readonly helperParentWakeAtMs: Map<string, number>;
   readonly pendingConfirmByAddress: Map<string, string>;
+  readonly pendingWakeEvidenceByKey: Map<string, WatchdogJudgement["evidence"]["waitingOn"]>;
   readonly suppressedHelperTerminalIds: Set<string>;
 }
 
@@ -52,6 +53,7 @@ export function createWatchdogPatrolState(): WatchdogPatrolState {
     liaisonWakeAtMs: new Map<string, number>(),
     helperParentWakeAtMs: new Map<string, number>(),
     pendingConfirmByAddress: new Map<string, string>(),
+    pendingWakeEvidenceByKey: new Map<string, WatchdogJudgement["evidence"]["waitingOn"]>(),
     suppressedHelperTerminalIds: new Set<string>(),
   };
 }
@@ -66,6 +68,7 @@ export interface WatchdogPatrolDeps {
   readonly limits: Pick<OrchestrationLimits, "stallMinutes" | "backgroundWaitMinutes" | "liaisonWaitMinutes"> & { readonly parentWaitMinutes?: number };
   readonly state: WatchdogPatrolState;
   readonly sessionEndStore?: WatchdogSessionEndStore;
+  readonly legacyCoveredLeadEvents?: ReadonlySet<string>;
   readonly locale?: Locale;
   readonly pushOwner?: (notice: WatchdogPushNotice) => Promise<boolean>;
   readonly logger: Pick<ServerLogger, "warn">;
@@ -378,11 +381,16 @@ function isOwnBackgroundJudgement(judgement: WatchdogJudgement): boolean {
   return judgement.actionKind === "wake_self" || judgement.reasonKind === "lost_background_wait";
 }
 
-function formatWakeMessage(terminal: HerdrTerminal, judgement: WatchdogJudgement, reasonKind: WatchdogReasonKind): string {
+function formatWakeMessage(
+  terminal: HerdrTerminal,
+  judgement: WatchdogJudgement,
+  reasonKind: WatchdogReasonKind,
+  fallbackWaitingOn?: WatchdogJudgement["evidence"]["waitingOn"],
+): string {
   const { evidence } = judgement;
   const tail = evidence.screenTailLines.slice(-5).join(" | ");
   const reason = t("en", reasonI18nKey(reasonKind, isOwnBackgroundJudgement(judgement)));
-  const waitingText = formatWaitingSummary(evidence.waitingOn);
+  const waitingText = formatWaitingSummary(evidence.waitingOn ?? fallbackWaitingOn ?? null);
   return `[orca:watchdog] ${displayName(terminal)} (${terminal.address}) ${reason} (silent ${String(evidence.silentMinutes)}m, cpu: ${evidence.cpuSummary}${waitingText})${tail.length > 0 ? `. Screen: ${tail}` : ""}`;
 }
 
@@ -404,15 +412,21 @@ async function sendWakeOnce(params: {
   readonly target: HerdrTerminal;
   readonly eventKey: string;
   readonly text: string;
+  readonly waitingOn?: WatchdogJudgement["evidence"]["waitingOn"];
   readonly deps: WatchdogPatrolDeps;
 }): Promise<{ readonly kind: "sent" } | { readonly kind: "failed"; readonly reason: "wake_failed" }> {
   if (params.deps.state.wokenKeys.has(params.eventKey)) return { kind: "sent" };
   try {
     await params.deps.herdrDispatch.sendToTerminal({ terminal: params.target.address, text: params.text });
     params.deps.state.wokenKeys.add(params.eventKey);
+    params.deps.state.pendingWakeEvidenceByKey.delete(params.eventKey);
     trimSet(params.deps.state.wokenKeys);
     return { kind: "sent" };
   } catch (err: unknown) {
+    if (params.waitingOn !== undefined && params.waitingOn !== null) {
+      params.deps.state.pendingWakeEvidenceByKey.set(params.eventKey, params.waitingOn);
+      trimMap(params.deps.state.pendingWakeEvidenceByKey);
+    }
     params.deps.logger.warn("watchdog_patrol_wake_failed", {
       terminal: params.target.address,
       eventKey: params.eventKey,
@@ -515,10 +529,12 @@ async function handleLiaisonJudgement(params: {
     return;
   }
   if (!scripted) {
+    const fallbackWaiting = deps.state.pendingWakeEvidenceByKey.get(eventKey);
     const wake = await sendWakeOnce({
       target: terminal,
       eventKey,
-      text: formatWakeMessage(terminal, judgement, reasonKind),
+      text: formatWakeMessage(terminal, judgement, reasonKind, fallbackWaiting),
+      waitingOn: judgement.evidence.waitingOn ?? fallbackWaiting ?? null,
       deps,
     });
     if (wake.kind !== "sent") return;
@@ -541,7 +557,14 @@ async function handleHelperOfProductJudgement(params: {
     await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground: false, subjectKind: "helper", parentName: displayName(parent), deps, maps });
     return;
   }
-  await sendWakeOnce({ target: parent, eventKey, text: formatWakeMessage(terminal, judgement, reasonKind), deps });
+  const fallbackWaiting = deps.state.pendingWakeEvidenceByKey.get(eventKey);
+  await sendWakeOnce({
+    target: parent,
+    eventKey,
+    text: formatWakeMessage(terminal, judgement, reasonKind, fallbackWaiting),
+    waitingOn: judgement.evidence.waitingOn ?? fallbackWaiting ?? null,
+    deps,
+  });
   if (reasonKind !== "approval_prompt") return;
   const waitMinutes = deps.limits.parentWaitMinutes ?? DEFAULT_PARENT_WAIT_MINUTES;
   const firstWakeAt = deps.state.helperParentWakeAtMs.get(eventKey);
@@ -555,6 +578,16 @@ async function handleHelperOfProductJudgement(params: {
   }
 }
 
+function isLegacyCoveredLeadEvent(
+  terminal: HerdrTerminal,
+  reasonKind: WatchdogReasonKind,
+  legacyCovered: ReadonlySet<string> | null,
+  maps: MachineMaps,
+): boolean {
+  if (legacyCovered === null) return false;
+  return legacyCovered.has(`${canonicalAddress(terminal.address, maps)}|${reasonKind}`);
+}
+
 async function routeJudgement(params: {
   readonly terminal: HerdrTerminal;
   readonly ownership: PatrolOwnership;
@@ -562,20 +595,32 @@ async function routeJudgement(params: {
   readonly reasonKind: WatchdogReasonKind;
   readonly eventKey: string;
   readonly activeLiaisons: ReadonlyMap<string, ActiveLiaisonInfo>;
+  readonly legacyCovered: ReadonlySet<string> | null;
   readonly deps: WatchdogPatrolDeps;
   readonly maps: MachineMaps;
 }): Promise<void> {
-  const { terminal, ownership, judgement, reasonKind, eventKey, activeLiaisons, deps, maps } = params;
+  const { terminal, ownership, judgement, reasonKind, eventKey, activeLiaisons, legacyCovered, deps, maps } = params;
   if (ownership.kind === "ignore") return;
   const ownBackground = isOwnBackgroundJudgement(judgement);
+  const fallbackWaiting = deps.state.pendingWakeEvidenceByKey.get(eventKey);
   switch (ownership.kind) {
     case "liaison":
       await handleLiaisonJudgement({ terminal, scripted: ownership.scripted, ambiguous: ownership.ambiguous, judgement, reasonKind, eventKey, deps, maps });
       return;
     case "product": {
+      if (isLegacyCoveredLeadEvent(terminal, reasonKind, legacyCovered, maps)) return;
       const target = findWakeableLiaisonForProject(ownership.project, activeLiaisons);
-      if (target !== null) await sendWakeOnce({ target, eventKey, text: formatWakeMessage(terminal, judgement, reasonKind), deps });
-      else await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "plain", deps, maps });
+      if (target !== null) {
+        await sendWakeOnce({
+          target,
+          eventKey,
+          text: formatWakeMessage(terminal, judgement, reasonKind, fallbackWaiting),
+          waitingOn: judgement.evidence.waitingOn ?? fallbackWaiting ?? null,
+          deps,
+        });
+      } else {
+        await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "plain", deps, maps });
+      }
       return;
     }
     case "helper_of_product":
@@ -585,9 +630,19 @@ async function routeJudgement(params: {
       await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "helper", parentName: displayName(ownership.parent), deps, maps });
       return;
     case "orphan_product": {
+      if (isLegacyCoveredLeadEvent(terminal, reasonKind, legacyCovered, maps)) return;
       const liaison = findWakeableLiaisonForProject(ownership.project, activeLiaisons);
-      if (liaison !== null) await sendWakeOnce({ target: liaison, eventKey, text: formatWakeMessage(terminal, judgement, reasonKind), deps });
-      else await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "orphan", deps, maps });
+      if (liaison !== null) {
+        await sendWakeOnce({
+          target: liaison,
+          eventKey,
+          text: formatWakeMessage(terminal, judgement, reasonKind, fallbackWaiting),
+          waitingOn: judgement.evidence.waitingOn ?? fallbackWaiting ?? null,
+          deps,
+        });
+      } else {
+        await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "orphan", deps, maps });
+      }
       return;
     }
     case "orphan_unknown":
@@ -697,6 +752,29 @@ function createPatrolScreenReader(
   };
 }
 
+function hasCandidateNeedingCpu(candidates: readonly PatrolCandidate[], deps: WatchdogPatrolDeps): boolean {
+  const thresholdMs = deps.limits.stallMinutes * MS_PER_MINUTE;
+  return candidates.some(({ snapshot }) => {
+    if (snapshot.terminal.state === "finished" || !snapshot.onThisMachine) return false;
+    const lastMs = snapshot.lastActivityAtMs ?? snapshot.terminal.status_ms ?? snapshot.terminal.created_ms;
+    return deps.nowMs - lastMs >= thresholdMs;
+  });
+}
+
+function buildCanonicalLegacyEvents(
+  raw: ReadonlySet<string> | undefined,
+  maps: MachineMaps,
+): ReadonlySet<string> | null {
+  if (raw === undefined || raw.size === 0) return null;
+  const normalized = new Set<string>();
+  for (const entry of raw) {
+    const sepIdx = entry.lastIndexOf("|");
+    if (sepIdx <= 0) continue;
+    normalized.add(`${canonicalAddress(entry.slice(0, sepIdx), maps)}${entry.slice(sepIdx)}`);
+  }
+  return normalized;
+}
+
 export async function runWholeMachinePatrol(
   deps: WatchdogPatrolDeps,
   terminals: readonly HerdrTerminal[],
@@ -709,11 +787,16 @@ export async function runWholeMachinePatrol(
   const candidates = collectPatrolCandidates(deps, terminals, byAddress, productRegistry, activeLiaisons, maps);
   if (candidates.length === 0) return 0;
 
+  const legacyCovered = buildCanonicalLegacyEvents(deps.legacyCoveredLeadEvents, maps);
+  const cpuProbe: ProcessTreeCpuProbe = deps.cpuProbe ?? (hasCandidateNeedingCpu(candidates, deps)
+    ? createProcessTreeCpuProbe()
+    : { sample: (roots) => Promise.resolve(roots.map(() => ({ active: false, summary: "not measured: not silent past stall threshold", processes: [] }))) });
+
   const judgements = await inspectTerminals({
     snapshots: candidates.map(({ snapshot }) => snapshot),
     probes: {
       readScreen: createPatrolScreenReader(deps, candidates),
-      cpu: deps.cpuProbe ?? createProcessTreeCpuProbe(),
+      cpu: cpuProbe,
       screenDeadline: AbortSignal.timeout(SCREEN_READ_BUDGET_MS),
     },
     stallMinutes: deps.limits.stallMinutes,
@@ -740,6 +823,7 @@ export async function runWholeMachinePatrol(
       reasonKind: judgement.reasonKind,
       eventKey,
       activeLiaisons,
+      legacyCovered,
       deps,
       maps,
     });
