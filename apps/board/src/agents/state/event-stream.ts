@@ -45,6 +45,21 @@ export interface BoardEventStreamOptions {
 const DEFAULT_INITIAL_BACKOFF_MS = 500;
 const DEFAULT_MAX_BACKOFF_MS = 10_000;
 
+const inboxChangedListeners = new Set<() => void>();
+
+export function subscribeInboxChanged(listener: () => void): () => void {
+  inboxChangedListeners.add(listener);
+  return () => {
+    inboxChangedListeners.delete(listener);
+  };
+}
+
+function notifyInboxChanged(): void {
+  for (const listener of inboxChangedListeners) {
+    listener();
+  }
+}
+
 const NOOP_REACHABILITY_PROBE: HostReachabilityProbe = {
   start: () => undefined,
   cancel: () => undefined,
@@ -151,6 +166,9 @@ async function consumeStreamOnce(
         store.resetCursorForResync();
         attemptController.abort();
         return { connected: true, resyncRequested: true };
+      }
+      if (parsed.kind === "inbox_changed") {
+        notifyInboxChanged();
       }
     }
     return { connected: true, resyncRequested: false };
