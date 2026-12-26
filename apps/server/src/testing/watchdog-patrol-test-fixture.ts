@@ -38,7 +38,7 @@ export { MIN, NOW, agyAt, claudeAt, herdrStatus, stopWatchdogScenes };
 
 /** 假脚本记号标签：主干尚未定义，先在此暂定。 */
 const SCRIPTED_LABEL = "orca.scripted";
-const PROJECT_ID = ProjectIdSchema.parse("repo:0123456789abcdef");
+export const PROJECT_ID = ProjectIdSchema.parse("repo:0123456789abcdef");
 const FAST_ALERT_RULES = {
   holdMs: { waiting: 20, error: 20, new_reply: 20 },
   mergeWindowMs: 25,
