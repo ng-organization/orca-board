@@ -1,5 +1,6 @@
 // 主干到过的最低测试重复率，记在远端单独一个 git 引用里（#1320）。读不要令牌，本机和 GitHub 上走同一条路。
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessByStdio } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
 import { killChildProcessGroup, type KillChildGroupOutcome } from "@orca-board/leak-scan";
 import { formatUnknownError } from "../check-shared.ts";
 import { formatLowestRecord, parseLowestRecord, type LowestDupReading } from "./dup-ceiling.ts";
@@ -89,16 +90,29 @@ function dropUrlCredentials(text: string): string {
   return text.replace(/(:\/\/)[^/\s]*@/gu, "$1");
 }
 
-function runGit(args: readonly string[], call: GitCall): Promise<GitOutcome> {
-  return new Promise((resolvePromise, rejectPromise) => {
-    const started: { git?: ChildProcess } = {};
-    const stopForwarding = killGitGroupOnSignal(() => started.git);
-    const child = spawn("git", args, {
+function spawnGit(
+  args: readonly string[],
+  call: GitCall,
+  stopForwarding: () => void,
+): ChildProcessByStdio<Writable, Readable, Readable> {
+  try {
+    return spawn("git", args, {
       cwd: call.cwd,
       env: { ...process.env, ...NO_PROMPT_ENV, ...call.env },
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
+  } catch (err: unknown) {
+    stopForwarding();
+    throw err;
+  }
+}
+
+function runGit(args: readonly string[], call: GitCall): Promise<GitOutcome> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const started: { git?: ChildProcess } = {};
+    const stopForwarding = killGitGroupOnSignal(() => started.git);
+    const child = spawnGit(args, call, stopForwarding);
     started.git = child;
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
