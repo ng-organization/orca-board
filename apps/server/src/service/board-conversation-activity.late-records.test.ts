@@ -55,13 +55,13 @@ it.each([
   await expectBackToRecord(scene, REMOTE.id);
 });
 
-it("改回来只退数据库带来的那一份：终端 30 分钟前变过状态，就停在 30 分钟前，不退到 61 分钟前的记录", async () => {
-  const scene = await startUnreachable({ terminalPatch: { status_ms: NOW - 30 * MIN } });
+it("改回来只退数据库带来的那一份：终端 60 分钟前变过状态，就停在 60 分钟前，不退到 61 分钟前的记录", async () => {
+  const scene = await startUnreachable({ terminalPatch: { status_ms: NOW - 60 * MIN } });
   expect(shown(scene, REMOTE.id)).toEqual(FROM_STORE);
   scene.core.machines = [BOX];
   await runFor(scene, 3 * ONE_ROUND_MS);
-  expect(shown(scene, REMOTE.id)).toEqual(stalledSince(NOW - 30 * MIN));
-  expect(lastPushed(scene, REMOTE.id)).toEqual(stalledSince(NOW - 30 * MIN));
+  expect(shown(scene, REMOTE.id)).toEqual(stalledSince(NOW - 60 * MIN));
+  expect(lastPushed(scene, REMOTE.id)).toEqual(stalledSince(NOW - 60 * MIN));
 });
 
 it("远端连着，但连着三轮读超时，先用了数据库里的时间；后来读到了，一样改回记录的时间", async () => {

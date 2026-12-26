@@ -20,14 +20,18 @@ it.each(PLACES)("$where：重启看板，数据库里存着被碰出来的时间
   expect(pushedTimes(scene, id)).toEqual([iso(recordMs)]);
 });
 
-it.each(PLACES.flatMap((place) => [
-  { ...place, later: "改动时间", modifiedMs: NOW - 30 * MIN, storedAtMs: NOW - 50 * MIN },
-  { ...place, later: "数据库里的", modifiedMs: NOW - 50 * MIN, storedAtMs: NOW - 30 * MIN },
-]))("$where：没有带时间的记录，$later 更晚，照旧取它", async ({ address, id, modifiedMs, storedAtMs }) => {
+it.each(PLACES.flatMap((place) => {
+  const laterMin = place.where === "remote" ? 60 : 30;
+  const earlierMin = place.where === "remote" ? 80 : 50;
+  return [
+    { ...place, later: "改动时间", modifiedMs: NOW - laterMin * MIN, storedAtMs: NOW - earlierMin * MIN },
+    { ...place, later: "数据库里的", modifiedMs: NOW - earlierMin * MIN, storedAtMs: NOW - laterMin * MIN },
+  ];
+}))("$where：没有带时间的记录，$later 更晚，照旧取它", async ({ address, id, modifiedMs, storedAtMs }) => {
   const filePath = newFile(untimed(), modifiedMs);
   const scene = await startRecordScene({ conversations: { [address]: { filePath, storedAtMs } } });
   await runFor(scene, 2 * ONE_ROUND_MS);
-  expect(shown(scene, id)).toEqual(stalledSince(NOW - 30 * MIN));
+  expect(shown(scene, id)).toEqual(stalledSince(Math.max(modifiedMs, storedAtMs)));
 });
 
 /** 目录打得开、读不出内容：本机读的时候报错，远端当成没有这份文件。 */
@@ -38,19 +42,21 @@ const UNREADABLE = [
 
 it.each(PLACES.flatMap((place) => UNREADABLE.map((unreadable) => ({ ...place, ...unreadable }))))(
   "$where：$why，读不到，照旧用数据库里的时间",
-  async ({ address, id, pathOf }) => {
+  async ({ where, address, id, pathOf }) => {
+    const storedAtMs = NOW - (where === "remote" ? 60 : 30) * MIN;
     const filePath = pathOf(newFile(timed(NOW - 61 * MIN), NOW - MIN));
-    const scene = await startRecordScene({ conversations: { [address]: { filePath, storedAtMs: NOW - 30 * MIN } } });
+    const scene = await startRecordScene({ conversations: { [address]: { filePath, storedAtMs } } });
     await runFor(scene, 4 * ONE_ROUND_MS);
-    expect(shown(scene, id)).toEqual(stalledSince(NOW - 30 * MIN));
+    expect(shown(scene, id)).toEqual(stalledSince(storedAtMs));
   },
 );
 
 it("远端机器连不上，照旧用数据库里的时间", async () => {
+  const storedAtMs = NOW - 60 * MIN;
   const scene = await startRecordScene({
-    conversations: { "box/t1": { filePath: newFile(timed(NOW - 61 * MIN), NOW - MIN), storedAtMs: NOW - 30 * MIN } },
+    conversations: { "box/t1": { filePath: newFile(timed(NOW - 61 * MIN), NOW - MIN), storedAtMs } },
     machines: [{ ...BOX, state: "unreachable" }],
   });
-  expect(shown(scene, "m2:t1")).toEqual(stalledSince(NOW - 30 * MIN));
+  expect(shown(scene, "m2:t1")).toEqual(stalledSince(storedAtMs));
   expect(scene.core.reads).toEqual([]);
 });

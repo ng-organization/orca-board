@@ -39,13 +39,15 @@ it.each(PLACES)("$where：看板起来之前就被碰过，61 分钟没有新记
   expect(pushedTimes(scene, id)).toEqual([iso(NOW - 61 * MIN)]);
 });
 
-it.each(PLACES)("$where：新记录的时间比改动时间早，写的是记录的时间", async ({ address, id }) => {
-  const filePath = newFile(timed(NOW - 50 * MIN), NOW - 50 * MIN);
+it.each(PLACES)("$where：新记录的时间比改动时间早，写的是记录的时间", async ({ where, address, id }) => {
+  const oldMs = NOW - (where === "remote" ? 80 : 50) * MIN;
+  const newMs = NOW - (where === "remote" ? 60 : 30) * MIN;
+  const filePath = newFile(timed(oldMs), oldMs);
   const scene = await startRecordScene({ conversations: { [address]: { filePath } } });
-  append(filePath, timed(NOW - 30 * MIN), NOW);
+  append(filePath, timed(newMs), NOW);
   await runFor(scene, 2 * ONE_ROUND_MS);
-  expect(shown(scene, id)).toEqual(stalledSince(NOW - 30 * MIN));
-  expect(pushedTimes(scene, id)).toEqual([iso(NOW - 50 * MIN), iso(NOW - 30 * MIN)]);
+  expect(shown(scene, id)).toEqual(stalledSince(newMs));
+  expect(pushedTimes(scene, id)).toEqual([iso(oldMs), iso(newMs)]);
 });
 
 it.each(PLACES)("$where：大小没变、改动时间变了，照旧重读：内容换成更晚的记录就跟着往前走", async ({ address, id }) => {
@@ -59,11 +61,12 @@ it.each(PLACES)("$where：大小没变、改动时间变了，照旧重读：内
 
 it.each(PLACES.flatMap((place) => [{ ...place, padBytes: 0 }, { ...place, padBytes: 40_000 }]))(
   "$where：一条带时间的记录都没有（每条垫 $padBytes 字节），照旧按改动时间；等有了带时间的，改认记录",
-  async ({ address, id, padBytes }) => {
-    const filePath = newFile(untimed(padBytes), NOW - 40 * MIN);
+  async ({ where, address, id, padBytes }) => {
+    const startMs = NOW - (where === "remote" ? 60 : 40) * MIN;
+    const filePath = newFile(untimed(padBytes), startMs);
     const scene = await startRecordScene({ conversations: { [address]: { filePath } } });
     await runFor(scene, 2 * ONE_ROUND_MS);
-    expect(shown(scene, id)).toEqual(stalledSince(NOW - 40 * MIN));
+    expect(shown(scene, id)).toEqual(stalledSince(startMs));
     const modifiedMs = Date.now();
     append(filePath, untimed(padBytes), modifiedMs);
     await runFor(scene, 2 * ONE_ROUND_MS);

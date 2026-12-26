@@ -10,7 +10,7 @@ import {
   MIN, NOW, agyAt, baseShellAt, bootPatrolRig, claudeAt, hasForbiddenStepOneAction,
   herdrStatus, liaisonAt, postSessionEnd, pushTexts, readPatrolStatus, stopWatchdogScenes, waitNextPatrolRound, waitUntil, writeProductRoster,
 } from "./watchdog-patrol-test-fixture.ts";
-import { AGY_QUOTA_BOX, AGY_WORKING, claudeBashApproval } from "./watchdog-screens-1168-test-fixture.ts";
+import { AGY_WORKING, LIAISON_ERROR, claudeBashApproval } from "./watchdog-screens-1168-test-fixture.ts";
 
 afterEach(stopWatchdogScenes);
 
@@ -138,7 +138,9 @@ it("巡检、随时查与看板停住三处一致：远端 45 分钟不标停住
 
   expect(pushTexts(rig.readPushes()), "父链必须识别 known_commands 自定义父 AI 并写明是谁的帮手").toContain("custom-parent-ai");
 
-  await rig.server.serviceParts.boardStallJudgementService.runRound();
+  const stallJudgement = rig.server.serviceParts.boardStallJudgementService;
+  if (stallJudgement === undefined) throw new Error("boardStallJudgementService is missing");
+  await stallJudgement.runRound();
   const inspectedAt45 = await inspectAll(rig.server);
   expect(verdictOf(inspectedAt45, "remote-box/t-remote-wait").verdict).toBe("healthy");
   expect(verdictOf(inspectedAt45, "t-hooked-exit").verdict).toBe("healthy");
@@ -157,7 +159,7 @@ it("巡检、随时查与看板停住三处一致：远端 45 分钟不标停住
     expect(pushTexts(rig.readPushes())).toContain("remote-wait-ai");
   }, "等待远端满 60 分钟后台巡检推手机");
 
-  await rig.server.serviceParts.boardStallJudgementService.runRound();
+  await stallJudgement.runRound();
   const inspectedAt60 = await inspectAll(rig.server);
   expect(verdictOf(inspectedAt60, "remote-box/t-remote-wait").verdict).toBe("stuck");
   const agentsAt60 = rig.server.boardService.listAgents({ kind: "owner" }).projects.flatMap((p) => p.agents);
@@ -191,7 +193,8 @@ it("提醒通道统一：终端名含私人词经隐私过滤脱敏、默认中�
       }),
     ],
     screens: { "t-private-stalled": AGY_WORKING, "t-live-err": AGY_WORKING },
-    prepareScene: (_scene, rootDir) => {
+    prepareScene: (scene, rootDir) => {
+      expect(scene.core).toBeDefined();
       privateConfigPath = join(rootDir, "private-gitleaks.toml");
       writeFileSync(privateConfigPath, "", "utf8");
     },
@@ -229,9 +232,9 @@ it("决定第 134 条与组长单次叫醒：产品帮手弹框先叫上级且�
       baseShellAt("t-base"),
       agyAt("t-lead", {
         parent: "t-base",
-        status: herdrStatus("error", "agy", { msg: "Quota exhausted" }),
+        status: herdrStatus("error", "agy", { msg: "API Error: 529 Overloaded" }),
         status_ms: NOW - 2 * MIN,
-        labels: { group: "wg-1965-lead01", "orca.role": "lead", "orca.project": proj, "orca.name": "lead-quota-err" },
+        labels: { group: "wg-1965-lead01", "orca.role": "lead", "orca.project": proj, "orca.name": "lead-api-err" },
       }),
       claudeAt("t-helper-perm", {
         parent: "t-lead",
@@ -248,7 +251,7 @@ it("决定第 134 条与组长单次叫醒：产品帮手弹框先叫上级且�
     ],
     screens: {
       "t-liaison": AGY_WORKING,
-      "t-lead": AGY_QUOTA_BOX,
+      "t-lead": LIAISON_ERROR,
       "t-helper-perm": claudeBashApproval("pnpm build"),
       "t-helper-login": AGY_WORKING,
     },
