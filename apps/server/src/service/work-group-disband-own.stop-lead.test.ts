@@ -92,4 +92,28 @@ describe("解散时关自起负责人终端失败不永久留残", () => {
     expect(await listedGroupIds(env), "工作组应已解散").toEqual([]);
     expect(await liveAddresses(env), "故障恢复后负责人终端与空闲底座不应永久残留").toEqual(["t1"]);
   });
+
+  it.each([
+    { what: "另一个组的组文档读不出来", corrupt: (env: MemorySpawn) => {
+      env.core.writeDocDirect("owg-index", { groups: ["wg-102-abc002"] });
+      env.core.writeDocDirect("owg-wg-102-abc002", { broken: true });
+    } },
+    { what: "组的索引读不出来", corrupt: (env: MemorySpawn) => { env.core.writeDocDirect("owg-index", { groups: "broken" }); } },
+  ])("巡检重试时$what：查不出还有没有别的组在用，负责人和底座都不关；读得出来以后再收", async ({ corrupt }) => {
+    let down = true;
+    const { env, groupId, leadAddress } = await bootWithLeadKillFault(() => down);
+    const disbanded = await env.send("POST", `/work-groups/${groupId}/disband`, {});
+    expect(disbanded.status, disbanded.text).toBe(200);
+    const before = await liveAddresses(env);
+    expect(before, "前提：负责人还没关掉").toContain(leadAddress);
+
+    corrupt(env);
+    down = false;
+    expect((await env.send("POST", "/work-groups/wait-all", { timeoutSeconds: 0.01 })).status).toBe(200);
+    expect(await liveAddresses(env)).toEqual(before);
+
+    env.core.writeDocDirect("owg-index", { groups: [] });
+    expect((await env.send("POST", "/work-groups/wait-all", { timeoutSeconds: 0.01 })).status).toBe(200);
+    expect(await liveAddresses(env)).toEqual(["t1"]);
+  });
 });

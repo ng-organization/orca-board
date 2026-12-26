@@ -4,17 +4,22 @@ import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
-import type { HerdrRunParams, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { HerdrMachineView, HerdrRunParams, HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { inspectAll, verdictOf } from "./watchdog-1168-test-fixture.ts";
 import {
-  MIN, NOW, bootPatrolRig, claudeAt, herdrStatus, postSessionEnd, pushTexts,
+  MIN, NOW, PROJECT_ID, agyAt, bootPatrolRig, claudeAt, herdrStatus, liaisonAt, postSessionEnd, pushTexts,
   stopWatchdogScenes, waitNextPatrolRound, waitUntil, writeProductRoster,
 } from "./watchdog-patrol-test-fixture.ts";
-import { AGY_WORKING, LIAISON_ERROR, claudeBashApproval } from "./watchdog-screens-1168-test-fixture.ts";
+import { AGY_QUOTA_BOX, AGY_WORKING, LIAISON_ERROR, claudeBashApproval } from "./watchdog-screens-1168-test-fixture.ts";
 
 afterEach(stopWatchdogScenes);
 
 const FAST_TOML = "[limits]\nsupervisor_interval_seconds = 1\nstall_minutes = 20\nbackground_wait_minutes = 60\n";
 const BACK_AT_SHELL: HerdrTerminal["foreground"] = { pid: 201, name: "zsh", argv: ["-zsh"], cwd: "/work/repo" };
+const REMOTE_MACHINE: HerdrMachineView = {
+  id: "core-remote-box", name: "remote-box", target: "remote-box", host: "remote-box", version: "1", state: "connected", why: null,
+};
+const ASKING_SCREEN = "Which database should we use?\n\n❯ 1. Postgres\n  2. SQLite\n  3. Type something.\n  4. Chat about this\n";
 const HookSettingsSchema = z.object({
   hooks: z.object({
     SessionEnd: z.array(z.object({ hooks: z.array(z.object({ command: z.string().min(1) })).min(1) })).min(1),
@@ -194,4 +199,89 @@ it("没有对接时，产品组长出错或意外退出要推手机，不因旧�
     expect(pushed).toContain("name-of-t-lead-error");
     expect(pushed).toContain("name-of-t-lead-gone");
   }, "等待没有对接的组长推手机");
+});
+
+it("别的电脑上的 Claude 自己退出、报过收尾：同样不推意外退出，没报过的照推", async () => {
+  const rig = await bootPatrolRig({
+    toml: FAST_TOML,
+    machines: [REMOTE_MACHINE],
+    terminals: ["t-exited", "t-crashed"].map((address) =>
+      claudeAt(`remote-box/${address}`, { status: null, reported: true, foreground: BACK_AT_SHELL, labels: hookedLabels(`name-of-${address}`) })),
+  });
+  const machineCode = rig.server.boardService.listMachineStates().find((machine) => machine.hcMachineName === "remote-box")?.machineCode ?? "";
+  expect(await postSessionEnd(rig.server, `${machineCode}:t-exited`, "prompt_input_exit")).toBe(200);
+  await waitUntil(() => { expect(pushTexts(rig.readPushes())).toContain("name-of-t-crashed"); }, "等待没报过收尾的推手机");
+  await waitNextPatrolRound(rig.server);
+  expect(pushTexts(rig.readPushes())).not.toContain("name-of-t-exited");
+  const inspected = await inspectAll(rig.server);
+  expect(["t-exited", "t-crashed"].map((address) => verdictOf(inspected, `remote-box/${address}`).verdict)).toEqual(["healthy", "stuck"]);
+});
+
+it("产品组长做完闲着报过一次以后，再开工又没动静：照样叫醒对接", async () => {
+  const rig = await bootPatrolRig({
+    toml: FAST_TOML,
+    terminals: [
+      liaisonAt("t-liaison", { project: PROJECT_ID, statusMs: NOW - MIN }),
+      claudeAt("t-lead", { status: herdrStatus("done", "claude-code"), status_ms: NOW - 30 * MIN, labels: { "orca.role": "lead", "orca.name": "lead-again" } }),
+    ],
+    screens: { "t-liaison": AGY_WORKING, "t-lead": AGY_WORKING },
+    prepareScene: (scene) => { writeProductRoster(scene, "wg-1965-again1", "t-lead"); },
+  });
+  await waitUntil(() => { expect(rig.sentTo("t-liaison").join("\n")).toContain("lead_stalled"); }, "等待旧扫描报组长闲着");
+  await rig.scene.core.setStatus("t-lead", herdrStatus("working", "claude-code"), rig.scene.core.clock.nowMs);
+  const told = rig.sentTo("t-liaison").length;
+  rig.advanceMinutes(25);
+  await waitUntil(() => { expect(rig.sentTo("t-liaison").slice(told).join("\n")).toContain("lead-again"); }, "等待组长再次没动静时叫醒对接");
+});
+
+it.each<{ readonly what: string; readonly screen: string; readonly status: HerdrStatus }>([
+  { what: "额度框、状态报出错", screen: AGY_QUOTA_BOX, status: herdrStatus("error", "agy", { msg: "quota exhausted" }) },
+  { what: "额度框、状态报等你", screen: AGY_QUOTA_BOX, status: herdrStatus("blocked", "agy", { msg: "quota exhausted" }) },
+  { what: "接口出错", screen: LIAISON_ERROR, status: herdrStatus("error", "agy", { msg: "API Error: 529 Overloaded" }) },
+])("自己开的 AI 停在同一件事上（$what）：状态提醒和巡检合起来只推一次", async ({ screen, status }) => {
+  const rig = await bootPatrolRig({
+    toml: FAST_TOML,
+    terminals: [agyAt("t-solo", { labels: { "orca.name": "solo-once" } })],
+    screens: { "t-solo": screen },
+  });
+  await rig.scene.core.setStatus("t-solo", status, NOW);
+  await waitUntil(() => { expect(pushTexts(rig.readPushes())).toContain("solo-once"); }, "等待推手机");
+  await waitNextPatrolRound(rig.server);
+  await waitNextPatrolRound(rig.server);
+  expect(rig.readPushes().map((push) => push.body)).toHaveLength(1);
+});
+
+it("状态提醒先推、巡检后到：同一次出错不再推第二遍", async () => {
+  const rig = await bootPatrolRig({
+    toml: FAST_TOML,
+    terminals: [claudeAt("t-solo", { labels: { "orca.name": "solo-late-patrol" } })],
+  });
+  const patrolMayRead = Promise.withResolvers<undefined>();
+  let reads = 0;
+  rig.scene.client.readTerminalScreen = async () => {
+    await patrolMayRead.promise;
+    reads += 1;
+    return { text: LIAISON_ERROR, complete: true, how: "fake-tail", why: null };
+  };
+  await rig.scene.core.setStatus("t-solo", herdrStatus("error", "claude-code", { msg: "API Error: 529 Overloaded" }), NOW);
+  await waitUntil(() => { expect(pushTexts(rig.readPushes())).toContain("solo-late-patrol"); }, "等待状态提醒先推");
+  patrolMayRead.resolve(undefined);
+  await waitNextPatrolRound(rig.server);
+  await waitNextPatrolRound(rig.server);
+  expect(reads).toBeGreaterThan(0);
+  expect(rig.readPushes()).toHaveLength(1);
+});
+
+it("第 134 条：产品帮手报「等你」、没说是哪一种，屏幕上是问题：照样先叫上级", async () => {
+  const rig = await bootPatrolRig({
+    toml: FAST_TOML,
+    terminals: [
+      claudeAt("t-lead", { labels: { "orca.role": "lead", "orca.name": "lead-asked" } }),
+      claudeAt("t-helper", { parent: "t-lead", labels: { "orca.name": "helper-asking" } }),
+    ],
+    screens: { "t-lead": AGY_WORKING, "t-helper": ASKING_SCREEN },
+    prepareScene: (scene) => { writeProductRoster(scene, "wg-1965-asking", "t-lead"); },
+  });
+  await rig.scene.core.setStatus("t-helper", herdrStatus("blocked", "claude-code", { msg: "Waiting for your input" }), NOW);
+  await waitUntil(() => { expect(rig.sentTo("t-lead").join("\n")).toContain("helper-asking"); }, "等待叫醒上级");
 });
