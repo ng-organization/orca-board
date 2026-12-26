@@ -13,6 +13,8 @@
 // - 收尾钩子入口：POST /api/watchdog/session-end，body: { terminalId, reason }
 //   reason: "prompt_input_exit" | "logout" | "clear" | "resume" | "other"
 // ─────────────────────────────────────────────────────────────────────────────────────────────
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, GetWatchdogStatusOutputSchema,
   ProjectIdSchema, SubscribePushOutputSchema, parseJson, workGroupRosterDocName,
@@ -20,9 +22,10 @@ import {
 } from "@orca-board/contract";
 import { expect, vi } from "vitest";
 import { z } from "zod";
-import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { HerdrClientHandlers, HerdrMachineView, HerdrRunParams, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { deviceApi, pairNamedDevice } from "../device-revoke-test-fixture.ts";
-import type { RunningServer } from "../index.ts";
+import { loadServerConfig, type RunningServer } from "../index.ts";
+import type { StartServerAlertsOptions } from "../service/alerts-service.ts";
 import { terminal } from "../service/board-activity-1124-test-fixture.ts";
 import {
   createPushInbox, createSubscription, openPush, subscribeBody, type FakeSubscription, type PushInbox, type PushPayload,
@@ -133,6 +136,71 @@ interface SentMessage {
   readonly text: string;
 }
 
+interface BootPatrolRigOptions {
+  readonly terminals: readonly HerdrTerminal[];
+  readonly screens?: Readonly<Record<string, string>>;
+  readonly machines?: readonly HerdrMachineView[];
+  readonly toml?: string;
+  readonly serverToml?: string;
+  readonly root?: string;
+  readonly alerts?: Partial<StartServerAlertsOptions>;
+  readonly onRunTerminal?: (params: HerdrRunParams) => HerdrTerminal;
+  readonly prepareScene?: (scene: WatchdogScene, root: string) => void;
+  readonly subscribeMobile?: boolean;
+}
+
+function installPatrolSceneHooks(params: {
+  readonly scene: WatchdogScene;
+  readonly options: BootPatrolRigOptions;
+  readonly sent: SentMessage[];
+}): { readonly clearStatus: (address: string, foreground?: HerdrTerminal["foreground"]) => Promise<void> } {
+  const { scene, options, sent } = params;
+  const machines = options.machines ?? [];
+  const statusOverrides = new Map<string, { readonly status: null; readonly foreground: HerdrTerminal["foreground"] }>();
+  let liveHandlers: HerdrClientHandlers | null = null;
+  let clearSeq = 50_000;
+  const origStart = scene.client.start.bind(scene.client);
+  const origList = scene.client.listTerminals.bind(scene.client);
+  const applyOverrides = (items: readonly HerdrTerminal[]): HerdrTerminal[] =>
+    items.map((item) => {
+      const ov = statusOverrides.get(item.address);
+      return ov === undefined ? item : { ...item, status: ov.status, foreground: ov.foreground, status_ms: scene.core.clock.nowMs };
+    });
+  scene.client.start = (handlers) => {
+    liveHandlers = handlers;
+    return origStart({
+      ...handlers,
+      onSnapshot: (snap) => handlers.onSnapshot({ ...snap, terminals: applyOverrides(snap.terminals), machines }),
+    });
+  };
+  scene.client.listTerminals = async (all) => {
+    const res = await origList(all);
+    return { ...res, terminals: applyOverrides(res.terminals), machines: [...machines] };
+  };
+  scene.client.listMachines = () => Promise.resolve([...machines]);
+  const origSend = scene.dispatch.sendToTerminal.bind(scene.dispatch);
+  scene.dispatch.sendToTerminal = (sendParams) => {
+    sent.push({ address: sendParams.terminal.replace(/^m1:/u, ""), text: sendParams.text });
+    return origSend(sendParams);
+  };
+  if (options.onRunTerminal !== undefined) {
+    const handler = options.onRunTerminal;
+    scene.dispatch.runTerminal = (runParams) => Promise.resolve(handler(runParams));
+  }
+  return {
+    clearStatus: async (address, foreground = null) => {
+      statusOverrides.set(address, { status: null, foreground });
+      clearSeq += 1;
+      await liveHandlers?.onEvent({
+        seq: clearSeq,
+        type: "status",
+        terminal: address,
+        data: { status: null, reported: true, status_ms: scene.core.clock.nowMs },
+      });
+    },
+  };
+}
+
 export interface PatrolRig extends WatchdogRig {
   readonly inbox: PushInbox;
   readonly sent: readonly SentMessage[];
@@ -140,36 +208,32 @@ export interface PatrolRig extends WatchdogRig {
   readonly actionsOn: (address: string) => readonly string[];
   readonly readPushes: () => readonly PushPayload[];
   readonly advanceMinutes: (minutes: number) => void;
+  readonly clearStatus: (address: string, foreground?: HerdrTerminal["foreground"]) => Promise<void>;
   readonly sub: FakeSubscription;
 }
 
 const rigScenes = new WeakMap<RunningServer, WatchdogScene>();
 
 /** 启动带假推送收件箱和消息记录的巡检测试后台，并自动配对一台手机订阅推送。 */
-export async function bootPatrolRig(options: {
-  readonly terminals: readonly HerdrTerminal[];
-  readonly screens?: Readonly<Record<string, string>>;
-  readonly toml?: string;
-  readonly root?: string;
-  readonly prepareScene?: (scene: WatchdogScene) => void;
-  readonly subscribeMobile?: boolean;
-}): Promise<PatrolRig> {
+export async function bootPatrolRig(options: BootPatrolRigOptions): Promise<PatrolRig> {
   const inbox = createPushInbox();
   const sent: SentMessage[] = [];
+  let clearStatusFn: (address: string, foreground?: HerdrTerminal["foreground"]) => Promise<void> = () => Promise.resolve();
   const rig = await bootWatchdog({
     terminals: options.terminals,
     ...(options.screens !== undefined ? { screens: options.screens } : {}),
     ...(options.toml !== undefined ? { toml: options.toml } : {}),
     ...(options.root !== undefined ? { root: options.root } : {}),
-    prepare: (scene) => {
-      options.prepareScene?.(scene);
-      const origSend = scene.dispatch.sendToTerminal.bind(scene.dispatch);
-      scene.dispatch.sendToTerminal = (params) => {
-        sent.push({ address: params.terminal.replace(/^m1:/u, ""), text: params.text });
-        return origSend(params);
-      };
+    prepare: (scene, configOptions) => {
+      const rootDir = join(configOptions.homeDir, "..");
+      if (options.serverToml !== undefined) {
+        const cfg = loadServerConfig(configOptions);
+        writeFileSync(cfg.paths.configFile, `${options.serverToml}\n`, "utf8");
+      }
+      options.prepareScene?.(scene, rootDir);
+      clearStatusFn = installPatrolSceneHooks({ scene, options, sent }).clearStatus;
       return Promise.resolve({
-        alerts: { pushFetch: inbox.fetch, rules: FAST_ALERT_RULES },
+        alerts: { pushFetch: inbox.fetch, rules: FAST_ALERT_RULES, ...options.alerts },
       });
     },
   });
@@ -199,6 +263,7 @@ export async function bootPatrolRig(options: {
     actionsOn: (address) => rig.scene.actionsOn(address),
     readPushes: () => inbox.to(sub.endpoint).map((req) => openPush(req, sub).payload),
     advanceMinutes: (minutes) => { rig.scene.core.clock.nowMs += minutes * MIN; },
+    clearStatus: (address, foreground) => clearStatusFn(address, foreground),
     sub,
   };
 }
@@ -245,12 +310,13 @@ export async function postSessionEnd(
   server: RunningServer,
   terminalId: string,
   reason: "prompt_input_exit" | "logout" | "clear" | "resume" | "other",
+  token = server.ownerToken,
 ): Promise<number> {
   const res = await fetch(`${server.baseUrl}${API_PREFIX}/watchdog/session-end`, {
     method: "POST",
     headers: {
       [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
-      authorization: `Bearer ${server.ownerToken}`,
+      authorization: `Bearer ${token}`,
       "content-type": "application/json",
     },
     body: JSON.stringify({ terminalId, reason }),

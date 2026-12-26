@@ -1,10 +1,14 @@
 import {
-  ListAgentsOutputSchema, OTHER_PROJECT_ID, ProjectIdSchema,
+  ListAgentsOutputSchema, MachineCodeSchema, OTHER_PROJECT_ID, ProjectIdSchema,
   type AgentWaitingOn, type ListAgentsOutput, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { TreeProcess } from "../adapters/process-cpu-probe.ts";
+import { CLAUDE_TRUST } from "../testing/watchdog-screens-1168-test-fixture.ts";
+import type { MachineRuntimeInfo } from "./board-machine-registry.ts";
 import { createWatchdogPatrolState, runWholeMachinePatrol, type WatchdogPushNotice } from "./watchdog-patrol.ts";
+import { createWatchdogSessionEndStore, type WatchdogSessionEndStore } from "./watchdog-session-end.ts";
 
 const MIN = 60_000;
 const NOW = Date.UTC(2026, 11, 26, 10);
@@ -64,6 +68,13 @@ function boardOutput(agents: readonly { readonly address: string; readonly lastA
 function makeDeps(options: {
   readonly nowMs: number;
   readonly cpuActive?: boolean;
+  readonly cpuSummary?: string;
+  readonly processes?: readonly TreeProcess[];
+  readonly screens?: Readonly<Record<string, string>>;
+  readonly machines?: readonly MachineRuntimeInfo[];
+  readonly sessionEndStore?: WatchdogSessionEndStore;
+  readonly failSendAddresses?: ReadonlySet<string>;
+  readonly failPush?: boolean;
   readonly agents?: readonly { readonly address: string; readonly lastActivityAt?: string; readonly waitingOn?: AgentWaitingOn }[];
   readonly state?: ReturnType<typeof createWatchdogPatrolState>;
   readonly pushes?: WatchdogPushNotice[];
@@ -77,23 +88,27 @@ function makeDeps(options: {
     deps: {
       herdrClient: {
         listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
-        readTerminalScreen: () => Promise.resolve({ text: "working", complete: true, how: "tail" as const, why: null }),
+        readTerminalScreen: ({ terminal }: { readonly terminal: string }) =>
+          Promise.resolve({ text: options.screens?.[terminal] ?? "working", complete: true, how: "tail" as const, why: null }),
       },
       herdrDispatch: {
         sendToTerminal: (params: { readonly terminal: string; readonly text: string }) => {
+          if (options.failSendAddresses?.has(params.terminal) === true) {
+            return Promise.reject(new Error("dispatch_failed"));
+          }
           sent.push(params);
           return Promise.resolve({ turn: 0 });
         },
       },
       boardService: {
-        listMachineStates: () => [],
+        listMachineStates: () => [...(options.machines ?? [])],
         listAgents: () => boardOutput(options.agents ?? []),
       },
       cpuProbe: {
         sample: (roots: readonly unknown[]) => Promise.resolve(roots.map(() => ({
           active: options.cpuActive ?? false,
-          summary: options.cpuActive === true ? "busy" : "idle",
-          processes: [],
+          summary: options.cpuSummary ?? (options.cpuActive === true ? "busy" : "idle"),
+          processes: [...(options.processes ?? [])],
         }))),
       },
       limits: {
@@ -102,7 +117,9 @@ function makeDeps(options: {
         liaisonWaitMinutes: 20,
       },
       state: options.state ?? createWatchdogPatrolState(),
+      ...(options.sessionEndStore !== undefined ? { sessionEndStore: options.sessionEndStore } : {}),
       pushOwner: (notice: WatchdogPushNotice) => {
+        if (options.failPush === true) return Promise.resolve(false);
         pushes.push(notice);
         return Promise.resolve(true);
       },
@@ -201,4 +218,176 @@ it("two helpers stalled at the same timestamp under one product lead each wake t
   const second = makeDeps({ nowMs: NOW + MIN, state, pushes, sent });
   await runWholeMachinePatrol(second.deps, terminals, [roster]);
   expect(sent).toHaveLength(2);
+});
+
+it("性质：多层父子归属不变式（脚本后代一律忽略；远端花名册、旁活与产品对接的多层帮手一律叫醒最近存活上级）", async () => {
+  const proj = ProjectIdSchema.parse("repo:0123456789abcdef");
+  const remoteMachine: MachineRuntimeInfo = {
+    machineCode: MachineCodeSchema.parse("m2"),
+    hcMachineName: "box",
+    hcMachineId: "core-box",
+    hcSession: "",
+    host: "box",
+    target: "box",
+    state: "connected",
+  };
+  const remoteRoster: WorkGroupRosterDoc = {
+    groupId: "wg-1965-remote",
+    projectId: proj,
+    issueNumber: 1965,
+    issueQueue: [1965],
+    completedIssues: [],
+    leadTerminalId: "m2:t-rlead",
+    configVersion: "a".repeat(64),
+    createdAt: iso(NOW - 120 * MIN),
+    members: [],
+    worktrees: [],
+    scratchDirs: [],
+    pendingCleanupDirs: [],
+    isolatedSessions: [],
+  };
+  const stalledAt = NOW - 65 * MIN;
+  const terminals: readonly HerdrTerminal[] = [
+    claudeTerminal("t-liaison", { status_ms: NOW - MIN, labels: { "orca.role": "liaison", "orca.project": proj, "orca.name": "prod-liaison" } }),
+    claudeTerminal("t-liaison-h1", { parent: "t-liaison", status_ms: NOW - MIN, labels: { "orca.name": "liaison-h1" } }),
+    claudeTerminal("t-liaison-h2", { parent: "t-liaison-h1", status_ms: stalledAt, labels: { "orca.name": "liaison-h2" } }),
+    claudeTerminal("box/t-rlead", { status_ms: stalledAt, labels: { group: "wg-1965-remote", "orca.role": "lead", "orca.project": proj, "orca.name": "remote-lead" } }),
+    claudeTerminal("box/t-rh1", { parent: "box/t-rlead", status_ms: NOW - MIN, labels: { "orca.name": "remote-h1" } }),
+    claudeTerminal("box/t-rh2", { parent: "box/t-rh1", status_ms: stalledAt, labels: { "orca.name": "remote-h2" } }),
+    claudeTerminal("t-side", { status_ms: NOW - MIN, labels: { group: "side", "orca.managed": "1", "orca.side": "1", "orca.project": proj, "orca.name": "side-root" } }),
+    claudeTerminal("t-side-h1", { parent: "t-side", status_ms: stalledAt, labels: { "orca.name": "side-h1" } }),
+    claudeTerminal("t-script", { status_ms: NOW - MIN, labels: { "orca.scripted": "1", "orca.name": "script-root" } }),
+    claudeTerminal("t-script-h1", { parent: "t-script", status_ms: NOW - MIN, labels: { "orca.name": "script-h1" } }),
+    claudeTerminal("t-script-h2", { parent: "t-script-h1", status_ms: stalledAt, labels: { "orca.name": "script-h2" } }),
+  ];
+  const { deps, pushes, sent } = makeDeps({ nowMs: NOW, machines: [remoteMachine] });
+  await runWholeMachinePatrol(deps, terminals, [remoteRoster]);
+
+  expect(pushes, "脚本后代与有存活上级的多层产品帮手/远端组长均不得误推手机").toEqual([]);
+  expect(sent.some((m) => m.terminal === "t-liaison-h1" && m.text.includes("liaison-h2"))).toBe(true);
+  expect(sent.some((m) => m.terminal === "t-liaison" && m.text.includes("remote-lead"))).toBe(true);
+  expect(sent.some((m) => m.terminal === "box/t-rh1" && m.text.includes("remote-h2"))).toBe(true);
+  expect(sent.some((m) => m.terminal === "t-side" && m.text.includes("side-h1"))).toBe(true);
+  expect(sent.some((m) => m.text.includes("script-h2"))).toBe(false);
+});
+
+it("送达失败下一轮补送、信任框跨 180 秒不重发、对接后台采样抖动仍满 20 分钟才推、收尾后重启再崩照推且叫醒带齐证据", async () => {
+  const proj = ProjectIdSchema.parse("repo:0123456789abcdef");
+  const roster: WorkGroupRosterDoc = {
+    groupId: "wg-1965-retry1",
+    projectId: proj,
+    issueNumber: 1965,
+    issueQueue: [1965],
+    completedIssues: [],
+    leadTerminalId: "t-lead",
+    configVersion: "a".repeat(64),
+    createdAt: iso(NOW - 120 * MIN),
+    members: [{ terminalId: "m1:t-trust", address: "t-trust", role: "worker", deliveredReportSeq: 0, aiProgram: "claude", model: "claude-sonnet-5-5" }],
+    worktrees: [],
+    scratchDirs: [],
+    pendingCleanupDirs: [],
+    isolatedSessions: [],
+  };
+  const state = createWatchdogPatrolState();
+  const sessionEndStore = createWatchdogSessionEndStore();
+  const pushes: WatchdogPushNotice[] = [];
+  const sent: { readonly terminal: string; readonly text: string }[] = [];
+  const screens = { "t-trust": CLAUDE_TRUST };
+  const waitProc: readonly TreeProcess[] = [{ pid: 101, ppid: 100, argv: ["orca-heavy", "pnpm", "test"] }];
+  const baseTerminals = (exitTerminal: HerdrTerminal): readonly HerdrTerminal[] => [
+    claudeTerminal("t-lead", { status_ms: NOW - MIN, labels: { "orca.name": "lead-r" } }),
+    claudeTerminal("t-trust", {
+      parent: "t-lead",
+      created_ms: NOW - 30_000,
+      status_ms: NOW - 30_000,
+      status: { state: "blocked", app: "claude-code", kind: "permission", msg: "trust this folder" },
+      labels: { "orca.name": "worker-trust" },
+    }),
+    claudeTerminal("t-helper-bg", { parent: "t-lead", status_ms: NOW - 61 * MIN, labels: { "orca.name": "helper-bg" } }),
+    claudeTerminal("t-liaison", { status_ms: NOW - 61 * MIN, labels: { "orca.role": "liaison", "orca.project": proj, "orca.name": "liaison-jitter" } }),
+    exitTerminal,
+  ];
+  const managedLabels = { "orca.managed": "1", "orca.provider": "claude_code", "orca.name": "reused-claude" };
+  sessionEndStore.record("m1:t-reused", "clear");
+
+  const r1 = makeDeps({
+    nowMs: NOW, state, sessionEndStore, pushes, sent, screens,
+    cpuActive: true, cpuSummary: "cpu 42.0%", processes: waitProc,
+    failSendAddresses: new Set(["t-lead"]), failPush: true,
+  });
+  await runWholeMachinePatrol(r1.deps, baseTerminals(claudeTerminal("t-reused", { status: null, reported: true, labels: managedLabels })), [roster]);
+  expect(sent.filter((m) => m.terminal === "t-lead")).toHaveLength(0);
+  expect(sent.filter((m) => m.terminal === "t-liaison")).toHaveLength(1);
+  expect(pushes).toHaveLength(0);
+
+  const r2 = makeDeps({
+    nowMs: NOW + MIN, state, sessionEndStore, pushes, sent, screens,
+    cpuActive: false, cpuSummary: "cpu 0.0%", processes: [],
+  });
+  await runWholeMachinePatrol(r2.deps, baseTerminals(claudeTerminal("t-reused", { status: { state: "working", app: "claude-code" }, status_ms: NOW + MIN, labels: managedLabels })), [roster]);
+  const leadMsgsAfterRecovery = sent.filter((m) => m.terminal === "t-lead");
+  expect(leadMsgsAfterRecovery, "送达失败未记成已送，下一轮补送").toHaveLength(2);
+  expect(pushes.some((p) => p.body.includes("liaison-jitter")), "对接 wake_self 后仅过 1 分钟采样空闲绝不得提前推手机").toBe(false);
+
+  const r3 = makeDeps({
+    nowMs: NOW + 5 * MIN, state, sessionEndStore, pushes, sent, screens,
+    cpuActive: true, cpuSummary: "cpu 38.0%", processes: waitProc,
+  });
+  await runWholeMachinePatrol(r3.deps, baseTerminals(claudeTerminal("t-reused", { status: null, reported: true, status_ms: NOW + 4 * MIN, labels: managedLabels })), [roster]);
+  expect(sent.filter((m) => m.terminal === "t-lead" && m.text.includes("worker-trust")), "信任框跨过 180 秒不得重复叫醒第二次").toHaveLength(1);
+
+  const r4 = makeDeps({
+    nowMs: NOW + 20 * MIN, state, sessionEndStore, pushes, sent, screens,
+    cpuActive: true, cpuSummary: "cpu 38.0%", processes: waitProc,
+  });
+  await runWholeMachinePatrol(r4.deps, baseTerminals(claudeTerminal("t-reused", { status: null, reported: true, status_ms: NOW + 4 * MIN, labels: managedLabels })), [roster]);
+  expect(pushes.filter((p) => p.body.includes("liaison-jitter")), "满 20 分钟推对接一次").toHaveLength(1);
+  expect(pushes.filter((p) => p.body.includes("reused-claude")), "重启新会话后再崩溃不被旧 clear 吞掉").toHaveLength(1);
+
+  const bgWake = sent.find((m) => m.terminal === "t-lead" && m.text.includes("helper-bg"))?.text ?? "";
+  expect(bgWake, "叫醒消息必须带上 CPU 摘要证据").toContain("cpu");
+  expect(bgWake, "叫醒消息必须带上在等什么的证据").toContain("orca-heavy");
+});
+
+it("多项目对接隔离、禁向脚本对接发话与脚本现任对接异常退出推手机", async () => {
+  const projA = ProjectIdSchema.parse("repo:aaaaaaaaaaaaaaaa");
+  const projB = ProjectIdSchema.parse("repo:bbbbbbbbbbbbbbbb");
+  const rosterB: WorkGroupRosterDoc = {
+    groupId: "wg-1965-projb1",
+    projectId: projB,
+    issueNumber: 1965,
+    issueQueue: [1965],
+    completedIssues: [],
+    leadTerminalId: "t-lead-b",
+    configVersion: "a".repeat(64),
+    createdAt: iso(NOW - 60 * MIN),
+    members: [],
+    worktrees: [],
+    scratchDirs: [],
+    pendingCleanupDirs: [],
+    isolatedSessions: [],
+  };
+  const terminals: readonly HerdrTerminal[] = [
+    claudeTerminal("t-liaison-a", { status_ms: NOW - MIN, labels: { "orca.role": "liaison", "orca.project": projA, "orca.name": "liaison-a" } }),
+    claudeTerminal("t-liaison-b-script", {
+      status_ms: NOW - MIN,
+      labels: { "orca.role": "liaison", project: projB, "orca.scripted": "1", "orca.name": "liaison-b-script" },
+    }),
+    claudeTerminal("t-lead-b", { status_ms: NOW - 30 * MIN, labels: { group: "wg-1965-projb1", "orca.role": "lead", "orca.project": projB, "orca.name": "lead-b" } }),
+    claudeTerminal("t-liaison-crashed", {
+      state: "finished",
+      exit_code: 1,
+      reason: "exited",
+      finished_ms: NOW - 2 * MIN,
+      status: null,
+      labels: { "orca.role": "liaison", project: "proj-c", "orca.scripted": "1", "orca.name": "liaison-crashed" },
+    }),
+  ];
+  const { deps, pushes, sent } = makeDeps({ nowMs: NOW });
+  await runWholeMachinePatrol(deps, terminals, [rosterB]);
+
+  expect(sent.filter((m) => m.terminal === "t-liaison-a"), "项目 B 组长不得跨项目叫醒项目 A 的对接").toEqual([]);
+  expect(sent.filter((m) => m.terminal === "t-liaison-b-script"), "不得往脚本起的对接终端里发话").toEqual([]);
+  expect(pushes.some((p) => p.body.includes("lead-b")), "同项目仅有脚本对接无法发话时退回推手机").toBe(true);
+  expect(pushes.some((p) => p.body.includes("liaison-crashed")), "脚本起的现任对接崩溃退出必须推手机").toBe(true);
 });
