@@ -618,6 +618,18 @@ async function measureBadge(page: Page, spot: keyof typeof BARS) {
   })(${JSON.stringify(BARS[spot])})`));
 }
 
+async function expectBadgeClear(page: Page, spot: keyof typeof BARS, what: string): Promise<void> {
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: PHONE.height });
+    const measured = await measureBadge(page, spot);
+    const where = `${what} ${String(width)} ${spot}`;
+    expect.soft(measured.iconCovered, `${where}：图标被角标盖掉的面积比例`).toBeLessThanOrEqual(0.25);
+    expect.soft(measured.coversLabel, `${where}：角标没压到字`).toBe(false);
+    expect.soft(measured.sticksOut, `${where}：角标伸出按钮的像素`).toBeLessThanOrEqual(0.5);
+  }
+  await page.setViewportSize(PHONE);
+}
+
 it("打回：手机 320 和 390，件数角标写得最长时也不盖住图标和字、不伸出自己的按钮，列表页和抽屉都一样", async () => {
   const { openPage } = getWorld();
   // 一次量完：中英文各开一页，每种长写法换一次应答。
@@ -629,17 +641,7 @@ it("打回：手机 320 和 390，件数角标写得最长时也不盖住图标�
         await page.setViewportSize(PHONE);
         await page.reload();
         await page.getByTestId("project-list").or(page.getByTestId("conversation-view")).first().waitFor({ state: "visible" });
-        const check = async (spot: keyof typeof BARS): Promise<void> => {
-          for (const width of [320, 390]) {
-            await page.setViewportSize({ width, height: PHONE.height });
-            const measured = await measureBadge(page, spot);
-            const where = `${locale} ${name} ${String(width)} ${spot}`;
-            expect.soft(measured.iconCovered, `${where}：图标被角标盖掉的面积比例`).toBeLessThanOrEqual(0.25);
-            expect.soft(measured.coversLabel, `${where}：角标没压到字`).toBe(false);
-            expect.soft(measured.sticksOut, `${where}：角标伸出按钮的像素`).toBeLessThanOrEqual(0.5);
-          }
-          await page.setViewportSize(PHONE);
-        };
+        const check = (spot: keyof typeof BARS): Promise<void> => expectBadgeClear(page, spot, `${locale} ${name}`);
         await check("page");
         const collapsed = page.locator('[data-testid="project-list"] [data-testid^="project-row-"] [aria-expanded="false"]');
         if ((await collapsed.count()) > 0) await collapsed.first().tap();
