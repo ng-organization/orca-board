@@ -2,7 +2,7 @@
 // 全表测试：当前对话 4 种模式 × 在不在看旧会话 × 当前对话缓存 4 种状态（共 32 格）。
 // 每格验证点自己的「等你」以后，真渲染出来的 terminal-input-proxy 还是不是同一个元素，
 // 与 ConversationView 导出的纯函数 isTerminalScreenVisible 的判断完全一致；
-// 同时校验扣住的半截字是否当场丢掉（保留就送到，丢掉就一个字也不送）。
+// 切走一律拖过扣字的时限：输入框还是原来那个，字就送到；换掉了或没了，一个字也不送。
 import {
   AgentIdSchema,
   AgentSummarySchema,
@@ -15,7 +15,7 @@ import {
   type TerminalScreenStreamEvent,
 } from "@orca-board/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { questionFocus } from "../../alerts/question-focus.ts";
 import { ComposerDraftStore } from "../../conversation/delivery/composer-draft-store.ts";
@@ -36,6 +36,7 @@ import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import type { TerminalScreenStreamAdapter } from "../../terminals/screen/terminal-screen-stream.ts";
 import {
   CURRENT_LATEST_TEXT,
+  OLD_BROKEN_BLOCK_ID,
   OLD_SESSION_ID,
   PUBLISHER_AGENT,
   resetAlertReturnScene,
@@ -71,21 +72,21 @@ const ALL_CACHE_STATES: readonly CacheState[] = ["miss", "empty", "conversation"
 const UNREACHABLE_REASON_LOADING_WITH_CACHE =
   "不在看旧会话时，useConversationLifecycle 会同步调用 hydrateOrResetCurrentConversation；只要当前对话缓存命中（empty/conversation/terminal_fallback），mode 会立刻水合成缓存状态，画面不可能停留在 loading。";
 
-const UNREACHABLE_REASON_OLD_SESSION_NO_MENU =
-  "看着旧会话时页头切成了「返回之前的对话」那一种，没有 conversation-menu-trigger，走不到手动打开终端画面；只有旧会话自身退成 terminal_fallback 时才会渲染终端输入框。";
+const UNREACHABLE_REASON_OLD_SESSION_NO_ENTRY =
+  "看着旧会话时页头没有菜单，能打开终端画面的只剩消息列表里坏掉的那一块；旧会话还没读回来或是空的，列表里没有这一块。";
 
-const OLD_SESSION_NON_TERMINAL_MODES: readonly ConversationViewMode[] = ["loading", "empty", "conversation"];
+const OLD_SESSION_MODES_WITHOUT_ENTRY: readonly ConversationViewMode[] = ["loading", "empty"];
 
 const UNREACHABLE_CELLS: readonly UnreachableCell[] = [
   { mode: "loading", viewingOldSession: false, cacheState: "empty", reason: UNREACHABLE_REASON_LOADING_WITH_CACHE },
   { mode: "loading", viewingOldSession: false, cacheState: "conversation", reason: UNREACHABLE_REASON_LOADING_WITH_CACHE },
   { mode: "loading", viewingOldSession: false, cacheState: "terminal_fallback", reason: UNREACHABLE_REASON_LOADING_WITH_CACHE },
-  ...OLD_SESSION_NON_TERMINAL_MODES.flatMap((mode) =>
+  ...OLD_SESSION_MODES_WITHOUT_ENTRY.flatMap((mode) =>
     ALL_CACHE_STATES.map((cacheState) => ({
       mode,
       viewingOldSession: true,
       cacheState,
-      reason: UNREACHABLE_REASON_OLD_SESSION_NO_MENU,
+      reason: UNREACHABLE_REASON_OLD_SESSION_NO_ENTRY,
     })),
   ),
 ];
@@ -157,16 +158,18 @@ function makePageForState(state: Exclude<CacheState, "miss">, sessionId: string 
     isCurrentSession,
     olderCursor: null,
     hasMoreOlder: false,
-    blocks: [{
-      id: isCurrentSession ? "b-cur-latest" : "b-old-1",
-      sessionId: resolvedSessionId,
-      timestamp: SERVER_TIME,
-      kind: "assistant_reply",
-      text: isCurrentSession ? CURRENT_LATEST_TEXT : "ARCHIVED_REVIEW_DONE",
-      isError: false,
-      truncated: false,
-      outputId: null,
-    }],
+    blocks: isCurrentSession
+      ? [{
+          id: "b-cur-latest",
+          sessionId: resolvedSessionId,
+          timestamp: SERVER_TIME,
+          kind: "assistant_reply",
+          text: CURRENT_LATEST_TEXT,
+          isError: false,
+          truncated: false,
+          outputId: null,
+        }]
+      : [{ id: OLD_BROKEN_BLOCK_ID, sessionId: resolvedSessionId, timestamp: SERVER_TIME, kind: "unreadable", count: 1 }],
   });
 }
 
@@ -236,6 +239,12 @@ function createTerminalAdapter(sentScreenInputs: SendTerminalScreenInput[]): Ter
       return Promise.resolve({ bytes: new TextEncoder().encode(input.data).byteLength });
     },
   };
+}
+
+/** 点下去先按眼前这段对话重画一次，再换到当前对话：两次都是终端画面，输入框才是原来那个。 */
+function expectSameInputAfterClick(cell: MatrixCell): boolean {
+  const beforeSwitch = isTerminalScreenVisible({ manualTerminalMode: false, sessionsOpen: false, mode: cell.mode, fallbackTerminalId: AGENT_ID });
+  return beforeSwitch && isTerminalScreenVisible(computeExpectedStateAfterClick(cell));
 }
 
 function computeExpectedStateAfterClick(cell: MatrixCell): TerminalScreenVisibilityInput {
@@ -334,7 +343,10 @@ async function mountMatrixScene(cell: MatrixCell): Promise<{
     await screen.findByTestId("conversation-subpage-back");
   }
 
-  if (cell.mode !== "terminal_fallback") {
+  if (cell.mode === "conversation" && cell.viewingOldSession) {
+    const brokenBlock = await screen.findByTestId(`block-unreadable-${OLD_BROKEN_BLOCK_ID}`);
+    fireEvent.click(within(brokenBlock).getByRole("button"));
+  } else if (cell.mode !== "terminal_fallback") {
     fireEvent.click(await screen.findByTestId("conversation-menu-trigger"));
     fireEvent.click(await screen.findByTestId("conversation-menu-terminal"));
   }
@@ -357,10 +369,10 @@ async function mountMatrixScene(cell: MatrixCell): Promise<{
   return { proxy, received: () => sentScreenInputs.map((item) => item.data) };
 }
 
-it("全表 32 格都有归属：17 格真渲染验证，15 格写明画面上到不了的原因", () => {
+it("全表 32 格都有归属：21 格真渲染验证，11 格写明画面上到不了的原因", () => {
   expect(ALL_CELLS).toHaveLength(32);
-  expect(REACHABLE_CELLS).toHaveLength(17);
-  expect(UNREACHABLE_CELLS).toHaveLength(15);
+  expect(REACHABLE_CELLS).toHaveLength(21);
+  expect(UNREACHABLE_CELLS).toHaveLength(11);
   for (const unreachable of UNREACHABLE_CELLS) {
     expect(unreachable.reason.length).toBeGreaterThan(0);
   }
@@ -370,12 +382,11 @@ it.each(REACHABLE_CELLS)(
   "mode=$mode viewingOld=$viewingOldSession cache=$cacheState：点自己的等你后终端画面与 isTerminalScreenVisible 一致",
   async (cell) => {
     const { proxy, received } = await mountMatrixScene(cell);
-    const expectedStays = isTerminalScreenVisible(computeExpectedStateAfterClick(cell));
+    const expectedStays = expectSameInputAfterClick(cell);
 
-    act(() => {
-      questionFocus.followAlert({ agentId: AGENT_ID, focus: "waiting", questionId: null });
-    });
+    // act 没收尾之前 React 不换画面：把切走拖到扣字的时限以后，漏丢的字就会送出去。
     await act(async () => {
+      questionFocus.followAlert({ agentId: AGENT_ID, focus: "waiting", questionId: null });
       await vi.advanceTimersByTimeAsync(PAST_HELD_DELAY_MS);
     });
     await act(async () => {
