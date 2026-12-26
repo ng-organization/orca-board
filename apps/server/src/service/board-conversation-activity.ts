@@ -28,6 +28,7 @@ const MAX_STARTER_LINE_BYTES = 8_388_608;
 const MAX_INITIAL_STARTER_SCAN_BYTES = 2_097_152;
 const MAX_STARTER_SCAN_BYTES_PER_ROUND = 4_194_304;
 const MAX_REMOTE_STARTER_TAIL_BYTES = 262_144;
+const REMOTE_BATCH_TAIL_BUDGET_BYTES = 1_048_576;
 const FUTURE_CLOCK_TOLERANCE_MS = 5_000;
 const DEFAULT_REMOTE_EXEC_TIMEOUT_SECONDS = 15;
 
@@ -53,7 +54,6 @@ export interface BoardConversationActivityProbeOptions {
 export interface ConversationActivityReading extends ConversationTimes {
   readonly kind: "read" | "failed" | "pending";
   readonly turnStarter?: ClaudeTurnStarterObservation | null;
-  readonly noTranscript?: boolean;
 }
 
 export interface RemoteActivityItem {
@@ -249,23 +249,18 @@ export class BoardConversationActivityProbe {
       ? (read.find((file) => file.lastTurnStarter !== null)?.lastTurnStarter ?? null)
       : undefined;
     const starterField = turnStarter !== undefined ? { turnStarter } : {};
-    const noTranscriptField =
-      session.provider === "claude_code" && kind === "read" && files.length > 0 && read.length === 0
-        ? { noTranscript: true }
-        : {};
     if (lastRecordIso !== null) {
       this.recordSessions.set(agentId, session.sessionId);
       return { kind, lastActivityAt: lastRecordIso, storedAt: null, ...starterField };
     }
     if (kind !== "read" || this.recordSessions.get(agentId) === session.sessionId) {
-      return { kind, lastActivityAt: null, ...starterField, ...noTranscriptField };
+      return { kind, lastActivityAt: null, ...starterField };
     }
     return {
       kind,
       lastActivityAt: maxIso(read.map((file) => clampValidTimestampToIso(file.mtimeMs, nowMs))),
       storedAt: this.storedActivityOf(agentId, session, nowMs) ?? undefined,
       ...starterField,
-      ...noTranscriptField,
     };
   }
 
@@ -494,7 +489,7 @@ export class BoardConversationActivityProbe {
       if (lookup.kind === "failed") return { kind: "failed", lastActivityAt: null };
       if (lookup.kind === "none") {
         this.fileCache.keepOnly(agentId, new Set());
-        return { kind: "read", lastActivityAt: null, ...(target.provider === "claude_code" ? { noTranscript: true } : {}) };
+        return { kind: "read", lastActivityAt: null };
       }
       const nowMs = now();
       const files: FileReading[] = [];
@@ -533,18 +528,41 @@ export class BoardConversationActivityProbe {
       }
     }
     const asked = this.fileCache.planRound([...pathByKey.keys()], TAIL_PROBE_BYTES);
+    let remainingBudget = REMOTE_BATCH_TAIL_BUDGET_BYTES;
+    for (const ask of asked) remainingBudget -= ask.tailBytes;
+    const expandedKeys = new Set<string>();
+    const requests = asked.map((ask): TailBatchRequest => {
+      const starterTail = this.fileCache.getStarterTail(ask.cacheKey);
+      const canExpand =
+        starterTail !== undefined &&
+        starterTail > ask.tailBytes &&
+        ask.known?.scanComplete === false &&
+        remainingBudget >= starterTail - ask.tailBytes;
+      if (canExpand) {
+        remainingBudget -= starterTail - ask.tailBytes;
+        expandedKeys.add(ask.cacheKey);
+      }
+      return {
+        filePath: pathByKey.get(ask.cacheKey) ?? "",
+        wantTail: true,
+        tailBytes: canExpand ? starterTail : ask.tailBytes,
+        known: canExpand ? null : (ask.known ?? null),
+      };
+    });
     const answers = await readRemoteFileTails({
       ...machine, herdrClient: this.herdrClient, queue: this.remoteQueue,
       timeoutSeconds: this.remoteExecTimeoutSeconds, maxTailBytes: TAIL_PROBE_BYTES,
-      requests: asked.map(({ cacheKey, known, tailBytes }): TailBatchRequest => ({
-        filePath: pathByKey.get(cacheKey) ?? "", wantTail: true, tailBytes, known: known ?? null,
-      })),
+      requests,
     });
     const nowMs = now();
-    const files = new Map(asked.map((ask, index) => [
-      ask.cacheKey,
-      this.absorbAnswer(ask, answers[index], providerByKey.get(ask.cacheKey) ?? null, nowMs),
-    ]));
+    const files = new Map(asked.map((ask, index) => {
+      const expanded = expandedKeys.has(ask.cacheKey);
+      const effectiveAsk = expanded ? { ...ask, tailBytes: requests[index]?.tailBytes ?? ask.tailBytes } : ask;
+      return [
+        ask.cacheKey,
+        this.absorbAnswer(effectiveAsk, answers[index], providerByKey.get(ask.cacheKey) ?? null, nowMs, expanded),
+      ];
+    }));
     return items.map(({ target, session }) => {
       const keys = sessionFilesOf(session).map((filePath) => fileKeyOf(machine.machineCode, filePath));
       this.keepFiles(target.agentId, keys);
@@ -557,6 +575,7 @@ export class BoardConversationActivityProbe {
     answer: TailBatchAnswer | undefined,
     provider: LocatedSession["provider"] | null,
     nowMs: number,
+    expandedStarter: boolean,
   ): FileReading {
     const { cacheKey, known, tailBytes } = ask;
     if (answer === undefined || answer.kind === "failed") return { kind: "failed" };
@@ -589,8 +608,22 @@ export class BoardConversationActivityProbe {
       provider, known, inode: fingerprint.inode, sizeBytes: fingerprint.sizeBytes, tailBytes, updated,
     });
     if (nextTailBytes !== null) {
-      this.fileCache.oweTail(cacheKey, nextTailBytes);
-      return { kind: "pending" };
+      const sameInodePrev = known?.starterCursor?.inode === fingerprint.inode;
+      const starterCursor = sameInodePrev ? (known.starterCursor ?? null) : null;
+      const lastTurnStarter =
+        sameInodePrev && known.lastTurnStarter !== null
+          ? { ...known.lastTurnStarter, scanComplete: false }
+          : null;
+      this.fileCache.set(cacheKey, {
+        ...fingerprint,
+        lastRecordIso,
+        skippedRecordMs,
+        lastTurnStarter,
+        starterCursor,
+        scanComplete: false,
+      });
+      this.fileCache.oweStarterTail(cacheKey, nextTailBytes, !expandedStarter && known?.inode === fingerprint.inode);
+      return { kind: "read", lastRecordIso, mtimeMs: fingerprint.mtimeMs, lastTurnStarter };
     }
     const scanComplete = provider !== "claude_code" || updated.gapBytes === 0;
     const lastTurnStarter = observationFromTurnStarterCursor(updated.cursor, { scanComplete });

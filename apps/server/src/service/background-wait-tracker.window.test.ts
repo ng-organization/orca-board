@@ -94,52 +94,9 @@ describe("BackgroundWaitTracker 时间窗不变性", () => {
     expect(run(false, true)).toBe(false);
     expect(run(true, true)).toBe(false);
   });
-
-  it("遗产游标回退路径：未答通知不吞人话、无基线保留上一轮停下时刻、无后台轮次清 sawEmptyTranscript", () => {
-    // 1. 未答复的非人起头不推进游标吞掉人话
-    const mid = new BackgroundWaitTracker();
-    mid.evaluate(AGENT, timedTerm("idle", NONE, 1_000), { starter: "human", inode: "1:1", byteOffset: 0 });
-    mid.evaluate(AGENT, timedTerm("working", NONE, 1_100), { starter: "human", inode: "1:1", byteOffset: 0 });
-    expect(mid.evaluate(AGENT, timedTerm("done", WAIT_ONLY, 1_500), null)).toBe(true);
-    expect(mid.evaluate(AGENT, timedTerm("done", WAIT_ONLY, 1_500), {
-      starter: "background", inode: "1:1", byteOffset: 200,
-      hasAssistantAfter: false, answeredHumanByteOffset: 0,
-      answeredNonHumanByteOffset: null, lastNonHumanByteOffset: 200,
-    })).toBe(true);
-    expect(mid.hasPendingHumanCheck(AGENT)).toBe(true);
-    expect(mid.evaluate(AGENT, timedTerm("done", WAIT_ONLY, 1_500), {
-      starter: "background", inode: "1:1", byteOffset: 200,
-      hasAssistantAfter: true, answeredHumanByteOffset: 100,
-      answeredNonHumanByteOffset: 200, lastNonHumanByteOffset: 200,
-    })).toBe(false);
-
-    // 2. 无基线异步重判保留上一轮停下时间戳
-    const noBase = new BackgroundWaitTracker();
-    noBase.evaluate(AGENT, timedTerm("idle", NONE, 10_000), null);
-    noBase.evaluate(AGENT, timedTerm("working", NONE, 11_000), null);
-    expect(noBase.evaluate(AGENT, timedTerm("done", WAIT_ONLY, 15_000), null)).toBe(true);
-    expect(noBase.evaluate(AGENT, timedTerm("done", WAIT_ONLY, 15_000), {
-      starter: "human", inode: "1:1", byteOffset: 200,
-      answeredHumanByteOffset: 200, answeredHumanTimestampMs: 12_000,
-    })).toBe(false);
-
-    // 3. 新会话首轮无后台结束后清掉 sawEmptyTranscript，次轮转发不误放行
-    const nextTurn = new BackgroundWaitTracker();
-    nextTurn.evaluate(AGENT, timedTerm("idle", NONE, 1_000), null);
-    nextTurn.observeNoTranscript(AGENT);
-    nextTurn.evaluate(AGENT, timedTerm("working", NONE, 1_100), null);
-    nextTurn.evaluate(AGENT, timedTerm("done", NONE, 1_200), null);
-    nextTurn.evaluate(AGENT, timedTerm("working", NONE, 1_300), null);
-    expect(nextTurn.evaluate(AGENT, timedTerm("done", WAIT_ONLY, 1_500), null)).toBe(true);
-    expect(nextTurn.evaluate(AGENT, timedTerm("done", WAIT_ONLY, 1_500), {
-      starter: "relayed", inode: "1:1", byteOffset: 200,
-      answeredHumanByteOffset: 0, answeredHumanTimestampMs: 1_000,
-      answeredNonHumanByteOffset: 200, lastNonHumanByteOffset: 200,
-    })).toBe(true);
-  });
 });
 
-describe("补读、忙时补跑、非 Claude 不多读、远端 noTranscript", () => {
+describe("补读、忙时补跑、非 Claude 不多读", () => {
   it("停下并挂新后台记录时马上补读，不等定时轮询", async () => {
     const { herdr, clock, filePath, reads, currentAgent } = await startBoardWithTranscript(() => "located");
     await vi.waitFor(() => { expect(reads.started).toBeGreaterThan(0); });
@@ -234,9 +191,10 @@ describe("补读、忙时补跑、非 Claude 不多读、远端 noTranscript", (
     }
   });
 
-  it("非 Claude 的 peekTurnStarter 返回 undefined，远端 locateRemote 找不到文件时传 noTranscript", async () => {
+  it("非 Claude 的 peekTurnStarter 返回 undefined，远端 locateRemote 找不到文件时不触发 turnStarter", async () => {
     const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
-    const events: { agentId: string; hasStarter: boolean; noTranscript: boolean }[] = [];
+    const events: { agentId: string; hasStarter: boolean }[] = [];
+    let locateCalls = 0;
     const options = {
       herdrClient: new FakeHerdrClient([], []),
       projectResolver: {
@@ -248,7 +206,12 @@ describe("补读、忙时补跑、非 Claude 不多读、远端 noTranscript", (
       store,
       eventBus: createBoardEventBus({ store, retentionMaxEvents: 100, retentionMaxHours: 24 }),
       logger: createNoopLogger(),
-      sessionLocator: { locate: () => Promise.resolve({ kind: "empty" as const }) },
+      sessionLocator: {
+        locate: () => {
+          locateCalls += 1;
+          return Promise.resolve({ kind: "empty" as const });
+        },
+      },
       activityThrottleMs: 0,
       crashedAgentRetentionHours: 24,
       machinePollIntervalMs: 60_000,
@@ -262,8 +225,8 @@ describe("补读、忙时补跑、非 Claude 不多读、远端 noTranscript", (
     const rounds = new BoardConversationRounds(
       options,
       new BoardActivityTracker(),
-      (agentId, starterObs, noTranscript) => {
-        events.push({ agentId, hasStarter: starterObs !== null, noTranscript: noTranscript === true });
+      (agentId, starterObs) => {
+        events.push({ agentId, hasStarter: starterObs !== null });
       },
     );
     try {
@@ -319,14 +282,16 @@ describe("补读、忙时补跑、非 Claude 不多读、远端 noTranscript", (
       const remoteRounds = new BoardConversationRounds(
         { ...options, logger },
         new BoardActivityTracker(),
-        (agentId, starterObs, noTranscript) => {
-        events.push({ agentId, hasStarter: starterObs !== null, noTranscript: noTranscript === true });
-      },
+        (agentId, starterObs) => {
+          events.push({ agentId, hasStarter: starterObs !== null });
+        },
       );
       remoteRounds.startRound(boardState);
       await vi.waitFor(() => {
-        expect(events, JSON.stringify(debugErrors)).toEqual([{ agentId: remoteClaudeId, hasStarter: false, noTranscript: true }]);
+        expect(locateCalls, JSON.stringify(debugErrors)).toBeGreaterThanOrEqual(1);
       });
+      expect(events).toEqual([]);
+      expect(debugErrors).toEqual([]);
       remoteRounds.stop();
     } finally {
       rounds.stop();

@@ -1,13 +1,13 @@
 import { parseJson } from "@orca-board/contract";
 import {
-  extractClaudeOwnerTextFromContent,
+  extractClaudeConversationOwnerFromContent,
   getClaudeRecordContent,
   isClaudeIgnoredMetaOrSidechain,
   isClaudeOwnerRecord,
 } from "@orca-board/host-runtime";
 import { isRoleMarkerOwnerMessage } from "@orca-board/leak-scan";
 import { z } from "zod";
-import { isClaudeHumanQueuedCommandAttachment } from "./claude-reader-queue.ts";
+import { hasClaudeHumanOrigin, isClaudeHumanQueuedCommandAttachment } from "./claude-reader-queue.ts";
 
 export type ClaudeTurnStarter = "human" | "background" | "relayed";
 
@@ -16,36 +16,16 @@ export interface ClaudeTurnStarterObservation {
   readonly inode: string;
   readonly byteOffset: number;
   readonly timestampMs?: number | null;
-  readonly hasAssistantAfter?: boolean;
-  readonly answeredHumanByteOffset?: number | null;
-  readonly answeredHumanTimestampMs?: number | null;
-  readonly answeredNonHumanByteOffset?: number | null;
-  readonly lastNonHumanByteOffset?: number | null;
-  /** Sorted, deduplicated timestamps (ms) of genuine human messages observed so far. */
   readonly humanTimestampsMs?: readonly number[];
-  /** False when scanning stopped before reaching EOF (e.g. per-round cap or remote tail gap). */
   readonly scanComplete?: boolean;
-  /** Monotonic ID assigned when the read that produced this observation started. */
   readonly readSeq?: number;
-}
-
-interface StarterMark {
-  readonly byteOffset: number;
-  readonly timestampMs: number | null;
 }
 
 export interface ClaudeTurnStarterCursor {
   readonly inode: string;
-  /** Exact byte offset immediately after the last complete newline scanned. */
   readonly scannedOffset: number;
-  /** True when skipping the remainder of an oversized line or a mid-line initial cut. */
   readonly skipUntilNewline: boolean;
-  readonly lastStarter: (StarterMark & { readonly starter: ClaudeTurnStarter }) | null;
-  readonly lastHuman: StarterMark | null;
-  readonly lastNonHumanByteOffset: number | null;
-  readonly answeredHuman: StarterMark | null;
-  readonly answeredNonHumanByteOffset: number | null;
-  /** Sorted, deduplicated timestamps (ms) of genuine human messages observed so far. */
+  readonly lastStarter: { readonly starter: ClaudeTurnStarter; readonly byteOffset: number; readonly timestampMs: number | null } | null;
   readonly humanTimestampsMs: readonly number[];
 }
 
@@ -60,6 +40,7 @@ const TurnStarterRecordSchema = z.object({
   isMeta: z.boolean().optional().catch(undefined),
   isSidechain: z.boolean().optional().catch(undefined),
   isCompactSummary: z.boolean().optional().catch(undefined),
+  origin: z.unknown().optional(),
   timestamp: z.unknown().optional(),
   content: z.unknown().optional(),
   attachment: z.record(z.string(), z.unknown()).optional().catch(undefined),
@@ -247,13 +228,16 @@ function isClaudeUserInterruptMessage(text: string): boolean {
   return CLAUDE_USER_INTERRUPT_RE.test(text.trim());
 }
 
-function classifyClaudeMessageContent(content: unknown): ClaudeTurnStarter | null {
-  const extracted = extractClaudeOwnerTextFromContent(content);
-  if (extracted !== null) {
-    if (isHcFromEnvelopeMessage(extracted) || isRoleMarkerOwnerMessage(extracted)) {
+function classifyClaudeMessageContent(content: unknown, hasHumanOrigin: boolean): ClaudeTurnStarter | null {
+  const owner = extractClaudeConversationOwnerFromContent(content);
+  if (owner !== null) {
+    if (owner.isSlashCommand) {
+      return hasHumanOrigin ? "human" : null;
+    }
+    if (isHcFromEnvelopeMessage(owner.text) || isRoleMarkerOwnerMessage(owner.text)) {
       return "relayed";
     }
-    if (isClaudeUserInterruptMessage(extracted)) {
+    if (isClaudeUserInterruptMessage(owner.text)) {
       return null;
     }
     return "human";
@@ -271,13 +255,13 @@ export function classifyClaudeTurnStarterRecord(rec: TurnStarterRecord): ClaudeT
   if (isClaudeIgnoredMetaOrSidechain(rec)) return null;
   if (rec.type === "user") {
     if (rec.isCompactSummary === true || !isClaudeOwnerRecord(rec)) return null;
-    return classifyClaudeMessageContent(getClaudeRecordContent(rec));
+    return classifyClaudeMessageContent(getClaudeRecordContent(rec), hasClaudeHumanOrigin(rec.origin));
   }
   if (rec.type === "attachment") {
     const att = rec.attachment;
     if (att === undefined || att["type"] !== "queued_command") return null;
     if (!isClaudeHumanQueuedCommandAttachment(att)) return "background";
-    return classifyClaudeMessageContent(att["prompt"]);
+    return classifyClaudeMessageContent(att["prompt"], hasClaudeHumanOrigin(att["origin"]));
   }
   return null;
 }
@@ -302,20 +286,17 @@ function parseRecordTimestampMs(raw: unknown): number | null {
 
 function classifyTurnStarterLine(
   line: Buffer,
-): { readonly kind: "starter"; readonly starter: ClaudeTurnStarter; readonly timestampMs: number | null } | { readonly kind: "assistant" } | null {
+): { readonly starter: ClaudeTurnStarter; readonly timestampMs: number | null } | null {
   const trimmed = line.toString("utf8").trim();
   if (!trimmed.startsWith("{")) return null;
   const parsed = tryParseTurnStarterRecord(trimmed);
   if (parsed === null) return null;
-  if (parsed.type === "assistant" && !isClaudeIgnoredMetaOrSidechain(parsed)) {
-    return { kind: "assistant" };
-  }
   const starter = classifyClaudeTurnStarterRecord(parsed);
   if (starter === null) return null;
   const outerTs = parseRecordTimestampMs(parsed.timestamp);
   const timestampMs =
     outerTs ?? (parsed.type === "attachment" ? parseRecordTimestampMs(parsed.attachment?.["timestamp"]) : null);
-  return { kind: "starter", starter, timestampMs };
+  return { starter, timestampMs };
 }
 
 function insertTimestampSorted(existing: readonly number[], ts: number): readonly number[] {
@@ -339,10 +320,6 @@ export function createEmptyTurnStarterCursor(
     scannedOffset,
     skipUntilNewline,
     lastStarter: null,
-    lastHuman: null,
-    lastNonHumanByteOffset: null,
-    answeredHuman: null,
-    answeredNonHumanByteOffset: null,
     humanTimestampsMs: [],
   };
 }
@@ -354,13 +331,6 @@ function applyLineToCursorState(
 ): ClaudeTurnStarterCursor {
   const classified = classifyTurnStarterLine(line);
   if (classified === null) return cursor;
-  if (classified.kind === "assistant") {
-    return {
-      ...cursor,
-      answeredHuman: cursor.lastHuman ?? cursor.answeredHuman,
-      answeredNonHumanByteOffset: cursor.lastNonHumanByteOffset ?? cursor.answeredNonHumanByteOffset,
-    };
-  }
   const lastStarter = {
     starter: classified.starter,
     byteOffset: lineByteOffset,
@@ -374,11 +344,10 @@ function applyLineToCursorState(
     return {
       ...cursor,
       lastStarter,
-      lastHuman: { byteOffset: lineByteOffset, timestampMs: classified.timestampMs },
       humanTimestampsMs,
     };
   }
-  return { ...cursor, lastStarter, lastNonHumanByteOffset: lineByteOffset };
+  return { ...cursor, lastStarter };
 }
 
 /**
@@ -419,20 +388,11 @@ export function observationFromTurnStarterCursor(
   options?: { readonly scanComplete?: boolean },
 ): ClaudeTurnStarterObservation | null {
   if (cursor === null || cursor.lastStarter === null) return null;
-  const hasAssistantAfter =
-    cursor.lastStarter.starter === "human"
-      ? cursor.answeredHuman?.byteOffset === cursor.lastStarter.byteOffset
-      : cursor.answeredNonHumanByteOffset === cursor.lastStarter.byteOffset;
   return {
     starter: cursor.lastStarter.starter,
     inode: cursor.inode,
     byteOffset: cursor.lastStarter.byteOffset,
     ...(cursor.lastStarter.timestampMs !== null ? { timestampMs: cursor.lastStarter.timestampMs } : {}),
-    hasAssistantAfter,
-    answeredHumanByteOffset: cursor.answeredHuman?.byteOffset ?? null,
-    answeredHumanTimestampMs: cursor.answeredHuman?.timestampMs ?? null,
-    answeredNonHumanByteOffset: cursor.answeredNonHumanByteOffset,
-    lastNonHumanByteOffset: cursor.lastNonHumanByteOffset,
     humanTimestampsMs: cursor.humanTimestampsMs,
     ...(options?.scanComplete !== undefined ? { scanComplete: options.scanComplete } : {}),
   };

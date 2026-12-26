@@ -40,11 +40,15 @@ function readTrimmedString(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+export function hasClaudeHumanOrigin(origin: unknown): boolean {
+  const parsedOrigin = ClaudeOriginSchema.safeParse(origin);
+  return parsedOrigin.success && parsedOrigin.data.kind === "human";
+}
+
 export function isClaudeHumanQueuedCommandAttachment(
   att: Readonly<Record<string, unknown>>,
 ): boolean {
-  const parsedOrigin = ClaudeOriginSchema.safeParse(att["origin"]);
-  if (!parsedOrigin.success || parsedOrigin.data.kind !== "human") {
+  if (!hasClaudeHumanOrigin(att["origin"])) {
     return false;
   }
   return att["commandMode"] !== "task-notification";

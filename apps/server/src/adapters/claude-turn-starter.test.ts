@@ -37,7 +37,22 @@ describe("classifyClaudeTurnStarterRecord", () => {
     })).toBe("human");
     expect(classifyClaudeTurnStarterRecord({
       type: "user",
+      origin: { kind: "human" },
+      message: { role: "user", content: "<command-message>grilling</command-message>\n<command-name>/grilling</command-name>\n<command-args>这个方案行不行</command-args>" },
+    })).toBe("human");
+    expect(classifyClaudeTurnStarterRecord({
+      type: "user",
+      origin: { kind: "human" },
+      message: { role: "user", content: "<command-message>askuserquestion</command-message>\n<command-name>/askuserquestion</command-name>" },
+    })).toBe("human");
+    expect(classifyClaudeTurnStarterRecord({
+      type: "user",
       message: { role: "user", content: "<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>" },
+    })).toBeNull();
+    expect(classifyClaudeTurnStarterRecord({
+      type: "user",
+      origin: { kind: "internal" },
+      message: { role: "user", content: "<command-name>/compact</command-name>\n<command-message>compact</command-message>" },
     })).toBeNull();
     expect(classifyClaudeTurnStarterRecord({
       type: "user",
@@ -76,7 +91,13 @@ describe("classifyClaudeTurnStarterRecord", () => {
 
     expect(classifyClaudeTurnStarterRecord({ type: "user", isMeta: true, message: { content: "meta" } })).toBeNull();
     expect(classifyClaudeTurnStarterRecord({ type: "user", isSidechain: true, message: { content: "side" } })).toBeNull();
-    expect(classifyClaudeTurnStarterRecord({ type: "user", isCompactSummary: true, message: { content: "cmp" } })).toBeNull();
+    expect(classifyClaudeTurnStarterRecord({
+      type: "user",
+      origin: { kind: "human" },
+      isCompactSummary: true,
+      message: { content: "cmp" },
+    })).toBeNull();
+    expect(classifyClaudeTurnStarterRecord({ type: "system", content: "compact_boundary" })).toBeNull();
     expect(classifyClaudeTurnStarterRecord({
       type: "user",
       message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] },
@@ -102,6 +123,10 @@ describe("classifyClaudeTurnStarterRecord", () => {
       type: "attachment",
       attachment: { type: "queued_command", origin: { kind: "task-notification" }, prompt: "done" },
     })).toBe("background");
+    expect(classifyClaudeTurnStarterRecord({
+      type: "attachment",
+      attachment: { type: "queued_command", origin: { kind: "human" }, prompt: "<command-name>/grilling</command-name>\n<command-args>再看一眼</command-args>" },
+    })).toBe("human");
     expect(classifyClaudeTurnStarterRecord({
       type: "attachment",
       attachment: { type: "queued_command", origin: { kind: "human" }, prompt: '<hc from="t2 lead">派活</hc>' },
@@ -131,12 +156,11 @@ describe("advanceTurnStarterCursor 增量游标与不变性", () => {
 
     const c1 = advanceTurnStarterCursor(createEmptyTurnStarterCursor("1:5", 0), part1, 0);
     expect(c1.scannedOffset).toBe(Buffer.byteLength(human + notify + reply + queued, "utf8"));
-    expect(observationFromTurnStarterCursor(c1, { scanComplete: true })).toMatchObject({
+    expect(observationFromTurnStarterCursor(c1, { scanComplete: true })).toEqual({
       starter: "human",
       inode: "1:5",
       byteOffset: Buffer.byteLength(human + notify + reply, "utf8"),
-      answeredHumanByteOffset: 0,
-      answeredNonHumanByteOffset: Buffer.byteLength(human, "utf8"),
+      timestampMs: Date.parse("2026-12-26T00:00:04.000Z"),
       humanTimestampsMs: [
         Date.parse("2026-12-26T00:00:01.000Z"),
         Date.parse("2026-12-26T00:00:04.000Z"),
@@ -147,20 +171,6 @@ describe("advanceTurnStarterCursor 增量游标与不变性", () => {
     const tailLine = Buffer.from('写完"}}\n', "utf8");
     const c2 = advanceTurnStarterCursor(c1, tailLine, c1.scannedOffset);
     expect(c2.scannedOffset).toBe(c1.scannedOffset + tailLine.length);
-  });
-
-  it("未答复的新人话不更新 answeredHumanByteOffset，且不把 hasAssistantAfter 标为 true", () => {
-    const h1 = `${JSON.stringify({ type: "user", message: { role: "user", content: "第一问" } })}\n`;
-    const a1 = `${JSON.stringify({ type: "assistant", message: { role: "assistant", content: "第一答" } })}\n`;
-    const h2 = `${JSON.stringify({ type: "user", message: { role: "user", content: "第二问" } })}\n`;
-    const buf = Buffer.from(h1 + a1 + h2, "utf8");
-    const cursor = advanceTurnStarterCursor(createEmptyTurnStarterCursor("1:8", 0), buf, 0);
-    expect(observationFromTurnStarterCursor(cursor)).toMatchObject({
-      starter: "human",
-      byteOffset: Buffer.byteLength(h1 + a1, "utf8"),
-      hasAssistantAfter: false,
-      answeredHumanByteOffset: 0,
-    });
   });
 
   it("性质：同一份对话记录按任意切分方式分多次扫描，结论完全一致", () => {

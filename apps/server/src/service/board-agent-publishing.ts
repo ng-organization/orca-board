@@ -134,9 +134,9 @@ export function createBoardRuntimeState(
     conversationActivityProbe: new BoardConversationRounds(
       options,
       activityTracker,
-      (agentId, turnStarter, noTranscript) => {
+      (agentId, turnStarter) => {
         const apply = () => {
-          reconcileTurnStarterOnBoard(state, agentId, turnStarter, noTranscript === true);
+          reconcileTurnStarterOnBoard(state, agentId, turnStarter);
         };
         if (callbacks.scheduleTurnStarter !== undefined) {
           callbacks.scheduleTurnStarter(() => {
@@ -227,11 +227,7 @@ function reconcileTurnStarterOnBoard(
   state: BoardRuntimeState,
   agentId: AgentId,
   turnStarter: ClaudeTurnStarterObservation | null,
-  noTranscript: boolean,
 ): void {
-  if (noTranscript) {
-    state.backgroundWaitTracker.observeNoTranscript(agentId);
-  }
   if (turnStarter === null) return;
   const address = state.addressByAgentId.get(agentId);
   const terminal = address !== undefined ? state.terminalsByAddress.get(address) : undefined;
@@ -240,7 +236,6 @@ function reconcileTurnStarterOnBoard(
   const stateWord = terminal.status?.state;
   if (stateWord !== "done" && stateWord !== "idle") return;
   if (!state.backgroundWaitTracker.hasPendingHumanCheck(agentId)) {
-    state.backgroundWaitTracker.observeStarter(agentId, turnStarter);
     return;
   }
   const waitingForBackground = state.backgroundWaitTracker.evaluate(

@@ -28,6 +28,7 @@ export class ConversationFileCache {
   private readonly files = new Map<string, CachedFileActivity>();
   /** Files whose tail is still owed, longest waiting first, with how many bytes to ask for. */
   private readonly owedTailBytes = new Map<string, number>();
+  private readonly owedStarterTailBytes = new Map<string, number>();
   private readonly fileKeysByAgent = new Map<AgentId, Set<string>>();
   private readonly agentsByFileKey = new Map<string, Set<AgentId>>();
 
@@ -38,11 +39,21 @@ export class ConversationFileCache {
   set(cacheKey: string, activity: CachedFileActivity): void {
     this.files.set(cacheKey, activity);
     this.owedTailBytes.delete(cacheKey);
+    this.owedStarterTailBytes.delete(cacheKey);
   }
 
   /** The changed file could not be judged this round; it goes ahead of the others in the next one. */
   oweTail(cacheKey: string, tailBytes: number): void {
     this.owedTailBytes.set(cacheKey, tailBytes);
+  }
+
+  oweStarterTail(cacheKey: string, tailBytes: number, keepLarger = false): void {
+    const existing = this.owedStarterTailBytes.get(cacheKey);
+    this.owedStarterTailBytes.set(cacheKey, keepLarger && existing !== undefined ? Math.max(existing, tailBytes) : tailBytes);
+  }
+
+  getStarterTail(cacheKey: string): number | undefined {
+    return this.owedStarterTailBytes.get(cacheKey);
   }
 
   /** The same files in the order to ask for them, those owed a tail first. */
@@ -57,6 +68,7 @@ export class ConversationFileCache {
   clear(): void {
     this.files.clear();
     this.owedTailBytes.clear();
+    this.owedStarterTailBytes.clear();
     this.fileKeysByAgent.clear();
     this.agentsByFileKey.clear();
   }
@@ -79,6 +91,7 @@ export class ConversationFileCache {
   evict(cacheKey: string): void {
     this.files.delete(cacheKey);
     this.owedTailBytes.delete(cacheKey);
+    this.owedStarterTailBytes.delete(cacheKey);
     const owners = this.agentsByFileKey.get(cacheKey);
     if (owners === undefined) return;
     this.agentsByFileKey.delete(cacheKey);
@@ -96,6 +109,7 @@ export class ConversationFileCache {
       this.agentsByFileKey.delete(cacheKey);
       this.files.delete(cacheKey);
       this.owedTailBytes.delete(cacheKey);
+      this.owedStarterTailBytes.delete(cacheKey);
     }
   }
 

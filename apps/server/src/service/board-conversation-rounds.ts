@@ -53,7 +53,7 @@ export class BoardConversationRounds {
   private readonly tracker: BoardActivityTracker;
   private readonly logger: ServerLogger;
   private readonly onTurnStarter:
-    | ((agentId: AgentId, turnStarter: ClaudeTurnStarterObservation | null, noTranscript?: boolean) => void)
+    | ((agentId: AgentId, turnStarter: ClaudeTurnStarterObservation | null) => void)
     | undefined;
   private readonly readsByAgent = new Map<AgentId, AgentReads>();
   private readonly busyLanes = new Set<string>();
@@ -65,7 +65,7 @@ export class BoardConversationRounds {
   constructor(
     options: BoardConversationActivityProbeOptions,
     tracker: BoardActivityTracker,
-    onTurnStarter?: (agentId: AgentId, turnStarter: ClaudeTurnStarterObservation | null, noTranscript?: boolean) => void,
+    onTurnStarter?: (agentId: AgentId, turnStarter: ClaudeTurnStarterObservation | null) => void,
   ) {
     this.files = new BoardConversationActivityProbe(options);
     this.tracker = tracker;
@@ -250,11 +250,9 @@ export class BoardConversationRounds {
       }
       item.reads.fallbackSession = lookup.kind === "found" ? lookup.session : null;
       if (lookup.kind === "found") continue;
-      const noTranscript = lookup.kind === "none" && item.target.provider === "claude_code";
       this.applyReadings(state, [item], [{
         kind: lookup.kind === "none" ? "read" : "failed",
         lastActivityAt: null,
-        ...(noTranscript ? { noTranscript: true } : {}),
       }]);
     }
   }
@@ -291,7 +289,6 @@ export class BoardConversationRounds {
     const starterUpdates: {
       readonly agentId: AgentId;
       readonly turnStarter: ClaudeTurnStarterObservation | null;
-      readonly noTranscript: boolean;
     }[] = [];
     items.forEach((item, index) => {
       const reading = readings[index];
@@ -307,16 +304,15 @@ export class BoardConversationRounds {
       const { lastActivityAt, storedAt } = reading;
       const standIn = unreadable && storedAt === undefined ? this.files.readStored(item.target, state.now().getTime()).storedAt : storedAt;
       item.reads.lastActivityAt = lastActivityAt ?? item.reads.lastActivityAt;
-      if (reading.kind === "read" && (reading.turnStarter !== undefined || reading.noTranscript === true)) {
+      if (reading.kind === "read" && reading.turnStarter !== undefined) {
         const stampedStarter =
-          reading.turnStarter !== undefined && reading.turnStarter !== null && readSeq !== undefined
+          reading.turnStarter !== null && readSeq !== undefined
             ? { ...reading.turnStarter, readSeq }
             : reading.turnStarter;
-        if (stampedStarter !== undefined) item.reads.lastTurnStarter = stampedStarter;
+        item.reads.lastTurnStarter = stampedStarter;
         starterUpdates.push({
           agentId,
-          turnStarter: stampedStarter ?? null,
-          noTranscript: reading.noTranscript === true,
+          turnStarter: stampedStarter,
         });
       }
       changes.push({ agentId, times: { lastActivityAt, storedAt: standIn }, settles: reading.kind === "read" || unreadable });
@@ -330,8 +326,8 @@ export class BoardConversationRounds {
     }
     if (prev !== null) emitLiveDiff(state, prev, true);
     if (this.onTurnStarter !== undefined) {
-      for (const { agentId, turnStarter, noTranscript } of starterUpdates) {
-        this.onTurnStarter(agentId, turnStarter, noTranscript);
+      for (const { agentId, turnStarter } of starterUpdates) {
+        this.onTurnStarter(agentId, turnStarter);
       }
     }
   }
