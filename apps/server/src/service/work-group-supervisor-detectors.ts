@@ -132,6 +132,7 @@ interface DetectStalledLeadsInput {
   readonly slots?: readonly SlotHolderLike[];
   readonly completedGroupIds?: IdCollection;
   readonly activeMergeGroupIds?: IdCollection;
+  readonly waitingBackgroundGroupIds?: IdCollection;
   readonly limits: { readonly stallMinutes: number };
   readonly nowMs: number;
   readonly matchesRef?: (address: string, leadTerminalId: string) => boolean;
@@ -143,6 +144,7 @@ export function detectStalledLeads(input: DetectStalledLeadsInput): readonly Lea
   for (const roster of input.rosters) {
     if (collectionHas(input.completedGroupIds, roster.groupId)) continue;
     if (collectionHas(input.activeMergeGroupIds, roster.groupId)) continue;
+    if (collectionHas(input.waitingBackgroundGroupIds, roster.groupId)) continue;
     const event = evaluateStalledLead({
       roster, terminals: input.terminals, slots: input.slots, thresholdMs, nowMs: input.nowMs,
       ...(input.matchesRef !== undefined ? { matchesRef: input.matchesRef } : {}),
@@ -250,6 +252,7 @@ interface DetectLeadQuotaExhaustionInput {
   readonly readScreen?: ScreenReaderFn;
   readonly quotaOutput?: ListQuotaOutput;
   readonly resolvedAccountAlias?: string;
+  readonly waitingForBackground?: boolean;
 }
 
 const NO_EXHAUSTION: QuotaExhaustionVerdict = { exhausted: false, source: null, reason: null };
@@ -275,7 +278,7 @@ export async function detectLeadQuotaExhaustion(
     const matchedPrompt = matchScreenQuotaPrompt(recentScreen);
     if (matchedPrompt !== null) return { exhausted: true, source: "screen_prompt", reason: matchedPrompt };
   }
-  if (!hasWorkingChild(input.terminals, input.lead.address)) {
+  if (input.waitingForBackground !== true && !hasWorkingChild(input.terminals, input.lead.address)) {
     const alias = input.resolvedAccountAlias ?? input.lead.labels["orca.account"];
     const account = findQuotaAccountByAlias(input.quotaOutput, alias);
     if (account !== null && isAccountQuotaExhausted(account)) {

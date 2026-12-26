@@ -33,6 +33,24 @@ export function findLeadTerminal(
   );
 }
 
+const MS_PER_MINUTE = 60_000;
+
+/**
+ * Checks whether a resting lead is still waiting on active background records within the
+ * configured wait cap. Missing `records` returns `false` (never treated as busy).
+ */
+export function isLeadWaitingOnBackground(params: {
+  readonly lead: HerdrTerminal;
+  readonly waitingByTracker: boolean;
+  readonly backgroundWaitMinutes: number;
+  readonly nowMs: number;
+}): boolean {
+  if (params.lead.records === undefined || !params.waitingByTracker) return false;
+  const statusMs = params.lead.status_ms;
+  if (statusMs === null || statusMs === undefined) return false;
+  return params.nowMs - statusMs < params.backgroundWaitMinutes * MS_PER_MINUTE;
+}
+
 /** A live, working terminal under the lead, or of its group: members hired by a previous lead stay under that one. */
 export function hasWorkingChild(
   terminals: readonly HerdrTerminal[],
