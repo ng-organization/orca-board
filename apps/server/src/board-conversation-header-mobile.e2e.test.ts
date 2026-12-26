@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import type { Locator, Page } from "playwright-core";
+import type { Locator, Page, Route } from "playwright-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { HerdrMachineView, HerdrStatus, HerdrTerminal } from "./adapters/herdr-types.ts";
@@ -44,6 +44,22 @@ const IDS = {
   remoteQuota: "m2:t3",
   narrowRemote: "m5:t1",
 } as const;
+type AgentId = (typeof IDS)[keyof typeof IDS];
+const AGENT_NAMES: Readonly<Record<AgentId, string>> = {
+  [IDS.lead]: "team-lead-alpha",
+  [IDS.childA]: CHILD_A_NAME,
+  [IDS.childB]: CHILD_B_NAME,
+  [IDS.stalled]: LONG_TITLE,
+  [IDS.quota]: "quota-worker-beta",
+  [IDS.normal]: "normal-worker-gamma",
+  [IDS.remote]: "remote-worker-delta",
+  [IDS.remoteStalled]: "remote-stalled-epsilon",
+  [IDS.shortRemote]: "short-remote-zeta",
+  [IDS.errorLead]: "error-lead-eta",
+  [IDS.midRemote]: "mid-remote-theta",
+  [IDS.remoteQuota]: "remote-quota-iota",
+  [IDS.narrowRemote]: "narrow-remote-kappa",
+};
 const SHORT_MACHINE = "nas";
 /** 五个字母的短电脑名：比三个字母的长一点，照样整个放得下。 */
 const MID_MACHINE = "mini1";
@@ -269,16 +285,25 @@ async function bootMobileHeaderScene(distDir: string): Promise<MobileHeaderScene
 async function withScene(body: (scene: {
   readonly server: RunningServer;
   readonly open: (viewport: { readonly width: number; readonly height: number }, locale: Locale, touch: boolean) => Promise<Page>;
+  readonly showModelEverywhere: (page: Page) => Promise<void>;
 }) => Promise<void>): Promise<void> {
   await withBoardTools(async (tools) => {
     const scene = await bootMobileHeaderScene(tools.distDir);
+    const cleanups: (() => Promise<void>)[] = [];
     try {
       await body({
         server: scene.server,
         open: (viewport, locale, hasTouch) => tools.openBoard(scene.server, locale, { viewport, hasTouch }),
+        showModelEverywhere: async (page) => {
+          cleanups.push(await installModelRoute(page));
+        },
       });
     } finally {
-      await scene.close();
+      try {
+        for (const cleanup of cleanups.reverse()) await cleanup();
+      } finally {
+        await scene.close();
+      }
     }
   });
 }
@@ -395,6 +420,22 @@ function commonLayoutProblems(audit: z.infer<typeof HeaderAuditSchema>, label: s
   return problems;
 }
 
+async function waitForHeaderAudit(
+  page: Page,
+  agentId: AgentId,
+  expectedParts: readonly string[],
+  message: string,
+): Promise<z.infer<typeof HeaderAuditSchema>> {
+  const expectedName = AGENT_NAMES[agentId];
+  await expect.poll(async () => {
+    const heading = await page.locator('[data-testid="conversation-view"] header h2').innerText();
+    if (heading.trim() !== expectedName) return false;
+    const audit = await readHeaderAudit(page);
+    return expectedParts.every((part) => audit.visibleMeta.includes(part));
+  }, { ...WAIT, message }).toBe(true);
+  return readHeaderAudit(page);
+}
+
 describe.each([
   ["390×844", PHONE_390],
   ["320×568", PHONE_320],
@@ -412,20 +453,31 @@ describe.each([
       const quotaText = t(locale, "board.anomaly_quota_exhausted");
       const workingWord = t(locale, "board.status_working");
       const errorWord = t(locale, "board.status_error");
+      const roleWorker = t(locale, "board.team_role_worker");
 
       // 1. 普通本机 AI：不写电脑名、不写哪家 AI、保留角色和模型简称
       await openConversation(page, IDS.normal, true);
-      const normal = await readHeaderAudit(page);
+      const normal = await waitForHeaderAudit(
+        page,
+        IDS.normal,
+        [roleWorker, "Opus 5.6", workingWord],
+        `${vpLabel} ${locale} normal 页头显示角色「${roleWorker}」、型号 Opus 5.6 和状态「${workingWord}」`,
+      );
       expect(commonLayoutProblems(normal, `${vpLabel} ${locale} normal`)).toEqual([]);
       expect(normal.visibleMeta, "手机普通页头不写本机名").not.toContain(LOCAL_MACHINE);
       expect(normal.visibleMeta, "手机普通页头不写哪家 AI").not.toContain("Claude Code");
-      expect(normal.visibleMeta).toContain(t(locale, "board.team_role_worker"));
+      expect(normal.visibleMeta).toContain(roleWorker);
       expect(normal.visibleMeta).toContain("Opus 5.6");
       expect(normal.visibleMeta).toContain(workingWord);
 
       // 2. 等手下（2 个）：顶替状态词、不列手下名、读屏与悬停完整
       await openConversation(page, IDS.lead, true);
-      const lead = await readHeaderAudit(page);
+      const lead = await waitForHeaderAudit(
+        page,
+        IDS.lead,
+        [waitingChildrenShort],
+        `${vpLabel} ${locale} lead 页头切换到 ${AGENT_NAMES[IDS.lead]} 并显示「${waitingChildrenShort}」`,
+      );
       expect(commonLayoutProblems(lead, `${vpLabel} ${locale} lead`)).toEqual([]);
       expect(lead.visibleMeta, "等手下（2 个）可见").toContain(waitingChildrenShort);
       expect(lead.visibleMeta, "等手下不与状态词并排").not.toContain(workingWord);
@@ -436,7 +488,12 @@ describe.each([
 
       // 3. 停住 1 小时 57 分钟 + 长标题：顶替状态词、无切断无省略号、读屏与悬停完整
       await openConversation(page, IDS.stalled, true);
-      const stalled = await readHeaderAudit(page);
+      const stalled = await waitForHeaderAudit(
+        page,
+        IDS.stalled,
+        [stalledText],
+        `${vpLabel} ${locale} stalled 页头切换到 ${AGENT_NAMES[IDS.stalled]} 并显示「${stalledText}」`,
+      );
       expect(commonLayoutProblems(stalled, `${vpLabel} ${locale} stalled`)).toEqual([]);
       expect(stalled.visibleMeta, "停住时长完整可见").toContain(stalledText);
       expect(stalled.visibleMeta, "停住不与状态词并排").not.toContain(workingWord);
@@ -446,7 +503,12 @@ describe.each([
 
       // 4. 额度已满：顶替「出错」、读屏与悬停完整
       await openConversation(page, IDS.quota, true);
-      const quota = await readHeaderAudit(page);
+      const quota = await waitForHeaderAudit(
+        page,
+        IDS.quota,
+        [quotaText],
+        `${vpLabel} ${locale} quota 页头切换到 ${AGENT_NAMES[IDS.quota]} 并显示「${quotaText}」`,
+      );
       expect(commonLayoutProblems(quota, `${vpLabel} ${locale} quota`)).toEqual([]);
       expect(quota.visibleMeta, "额度已满可见").toContain(quotaText);
       expect(quota.visibleMeta, "额度已满不与出错并排").not.toContain(errorWord);
@@ -455,7 +517,12 @@ describe.each([
 
       // 5. 别的电脑（长电脑名）：显示电脑名（省略后至少 3 个字），不写哪家 AI
       await openConversation(page, IDS.remote, true);
-      const remote = await readHeaderAudit(page);
+      const remote = await waitForHeaderAudit(
+        page,
+        IDS.remote,
+        [REMOTE_MACHINE.slice(0, 8)],
+        `${vpLabel} ${locale} remote 页头切换到 ${AGENT_NAMES[IDS.remote]} 并显示电脑名`,
+      );
       expect(commonLayoutProblems(remote, `${vpLabel} ${locale} remote`)).toEqual([]);
       expect(remote.visibleMeta, "手机远端页头写电脑名").toContain(REMOTE_MACHINE.slice(0, 8));
       expect(remote.visibleMeta, "手机远端页头不写哪家 AI").not.toContain("Claude Code");
@@ -468,29 +535,89 @@ it("#1611 电脑 1280×800：照旧写哪家 AI，本机不写电脑名、别的
     const page = await open(DESKTOP, "zh-CN", false);
 
     await openConversation(page, IDS.normal, false);
-    const local = await readHeaderAudit(page);
+    const local = await waitForHeaderAudit(
+      page,
+      IDS.normal,
+      ["Claude Code", "Opus 5.6"],
+      "电脑 1280×800 normal 页头显示「Claude Code」和型号 Opus 5.6",
+    );
     expect(local.visibleMeta, "电脑宽度本机页头不写本机名").not.toContain(LOCAL_MACHINE);
     expect(local.visibleMeta, "电脑宽度照旧写哪家 AI").toContain("Claude Code");
     expect(local.visibleMeta).toContain("Opus 5.6");
 
     await openConversation(page, IDS.remote, false);
-    const remote = await readHeaderAudit(page);
+    const remote = await waitForHeaderAudit(
+      page,
+      IDS.remote,
+      [REMOTE_MACHINE, "Claude Code"],
+      "电脑 1280×800 remote 页头切换到远端会话并显示电脑名和「Claude Code」",
+    );
     expect(remote.visibleMeta, "电脑宽度远端页头写电脑名").toContain(REMOTE_MACHINE);
     expect(remote.visibleMeta, "电脑宽度远端页头照旧写哪家 AI").toContain("Claude Code");
   });
 });
 
+const CONVERSATION_ROUTE_RE = /\/conversation\?/u;
+const TEARDOWN_CLOSED_ERROR_RE = /Response has been disposed|Target page, context or browser has been closed|Request context disposed|Browser closed|context closed|Route is already handled/iu;
+
+function isTeardownClosedError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return TEARDOWN_CLOSED_ERROR_RE.test(message);
+}
+
 /** 真实手机上页头总带着型号；假会话记录只给一个终端（给多了会把停住判活），这里在会话接口上补。 */
-async function showModelEverywhere(page: Page): Promise<void> {
-  await page.route(/\/conversation\?/u, async (route) => {
-    const response = await route.fetch();
-    const body = parseJson(await response.text(), z.looseObject({}));
-    const telemetry = {
-      modelId: "claude-opus-5-6", modelShortName: "Opus 5.6", modelFullName: "Claude Opus 5.6", effort: null,
-      contextUsage: { usedTokens: 90_000, maxTokens: 1_000_000, usedPct: 9 },
-    };
-    await route.fulfill({ response, body: JSON.stringify({ ...body, telemetry }) });
-  });
+async function installModelRoute(page: Page): Promise<() => Promise<void>> {
+  const inFlight = new Set<Promise<undefined>>();
+  let closing = false;
+  let stopping: Promise<void> | null = null;
+  const isClosing = (): boolean => closing;
+  const handler = async (route: Route): Promise<void> => {
+    const done = Promise.withResolvers<undefined>();
+    inFlight.add(done.promise);
+    try {
+      if (isClosing()) {
+        await route.abort();
+        return;
+      }
+      const response = await route.fetch();
+      if (isClosing()) {
+        await response.dispose();
+        await route.abort();
+        return;
+      }
+      const body = parseJson(await response.text(), z.looseObject({}));
+      if (isClosing()) {
+        await response.dispose();
+        await route.abort();
+        return;
+      }
+      const telemetry = {
+        modelId: "claude-opus-5-6", modelShortName: "Opus 5.6", modelFullName: "Claude Opus 5.6", effort: null,
+        contextUsage: { usedTokens: 90_000, maxTokens: 1_000_000, usedPct: 9 },
+      };
+      await route.fulfill({ response, body: JSON.stringify({ ...body, telemetry }) });
+    } catch (error: unknown) {
+      if (!isClosing() || !isTeardownClosedError(error)) throw error;
+    } finally {
+      inFlight.delete(done.promise);
+      done.resolve(undefined);
+    }
+  };
+  await page.route(CONVERSATION_ROUTE_RE, handler);
+  return () => {
+    if (stopping !== null) return stopping;
+    closing = true;
+    stopping = (async () => {
+      try {
+        await page.unroute(CONVERSATION_ROUTE_RE, handler);
+      } catch (error: unknown) {
+        if (!isTeardownClosedError(error)) throw error;
+      } finally {
+        await Promise.all(inFlight);
+      }
+    })();
+    return stopping;
+  };
 }
 
 const SubtitleLayoutSchema = z.object({
@@ -582,6 +709,16 @@ function maxLines(width: number, locale: Locale, id: string): number {
   return width === PHONE_320.width && FAR_IDS.has(id) ? 3 : 2;
 }
 
+async function waitForSubtitleModel(page: Page, agentId: AgentId, where: string): Promise<z.infer<typeof SubtitleLayoutSchema>> {
+  const expectedName = AGENT_NAMES[agentId];
+  await expect.poll(async () => {
+    const heading = await page.locator('[data-testid="conversation-view"] header h2').innerText();
+    if (heading.trim() !== expectedName) return false;
+    return (await readSubtitleLayout(page)).lines.join(" ").includes("Opus 5.6");
+  }, { ...WAIT, message: `${where} 页头切换到 ${expectedName} 并显示型号 Opus 5.6` }).toBe(true);
+  return readSubtitleLayout(page);
+}
+
 describe.each([
   ["390×844", PHONE_390],
   ["320×568", PHONE_320],
@@ -589,15 +726,14 @@ describe.each([
   it.each([
     ["zh-CN", "本机"], ["zh-CN", "别的电脑"], ["en", "本机"], ["en", "别的电脑"],
   ] as const)("%s %s：带型号时第二行不挂孤零零的分隔点、分隔点两边一样宽、长电脑名缩短而不是独占一行", async (locale, group) => {
-    await withScene(async ({ open }) => {
+    await withScene(async ({ open, showModelEverywhere }) => {
       const page = await open(viewport, locale, true);
       await showModelEverywhere(page);
       const found: string[] = [];
       for (const id of LAYOUT_GROUPS[group]) {
         await openConversation(page, id, true);
-        await expect.poll(async () => (await readSubtitleLayout(page)).lines.join(" "), WAIT).toContain("Opus 5.6");
-        const layout = await readSubtitleLayout(page);
         const where = `${vpLabel} ${locale} ${id}`;
+        const layout = await waitForSubtitleModel(page, id, where);
         found.push(...layout.problems.map((p) => `${where}：${p}`));
         if (layout.overflow) found.push(`${where}：撑出页头`);
         if (layout.lines.length > maxLines(viewport.width, locale, id)) found.push(`${where}：第二行折成 ${JSON.stringify(layout.lines)}`);
@@ -610,15 +746,14 @@ describe.each([
 const LONG_WAIT = "等后台：pnpm run test --project e2e apps/server/src/board-conversation-header-mobile.e2e.test.ts，1 小时 57 分钟";
 
 it.each([1024, 1280] as const)("#1611 打回 电脑 %d 宽：分隔点两边一样宽；很长的等待文案省略在页头里，不撑出、不把哪家 AI 挤没", async (width) => {
-  await withScene(async ({ open }) => {
+  await withScene(async ({ open, showModelEverywhere }) => {
     const page = await open({ width, height: 800 }, "zh-CN", false);
     await showModelEverywhere(page);
     await openConversation(page, IDS.shortRemote, false);
-    await expect.poll(async () => (await readSubtitleLayout(page)).lines.join(" "), WAIT).toContain("Opus 5.6");
-    expect((await readSubtitleLayout(page)).problems, "短电脑名").toEqual([]);
+    expect((await waitForSubtitleModel(page, IDS.shortRemote, `电脑 ${String(width)} 短电脑名`)).problems, "短电脑名").toEqual([]);
 
     await openConversation(page, IDS.remoteStalled, false);
-    await expect.poll(async () => (await readSubtitleLayout(page)).lines.join(" "), WAIT).toContain("Opus 5.6");
+    await waitForSubtitleModel(page, IDS.remoteStalled, `电脑 ${String(width)} 远端停住`);
     await page.evaluate(`document.querySelector('[data-testid="conversation-header-waiting-or-anomaly"]').textContent = ${JSON.stringify(LONG_WAIT)}`);
     const layout = await readSubtitleLayout(page);
     expect({ overflow: layout.overflow, lines: layout.lines.length }, "长等待文案").toEqual({ overflow: false, lines: 1 });
@@ -678,14 +813,14 @@ it.each([
   [900, true],
   [1280, false],
 ] as const)("#1611 打回二 %d 宽：任意长短、宽窄的电脑名和角色名分隔点两边一样宽，行里还空着时不省略电脑名", async (width, touch) => {
-  await withScene(async ({ open }) => {
+  await withScene(async ({ open, showModelEverywhere }) => {
     const page = await open({ width, height: 800 }, "zh-CN", touch);
     await showModelEverywhere(page);
     const found: string[] = [];
     for (const id of [IDS.shortRemote, IDS.midRemote, IDS.narrowRemote, IDS.remote]) {
       await openConversation(page, id, touch);
-      await expect.poll(async () => (await readSubtitleLayout(page)).lines.join(" "), WAIT).toContain("Opus 5.6");
-      found.push(...(await readSubtitleLayout(page)).problems.map((p) => `${id}：${p}`));
+      const layout = await waitForSubtitleModel(page, id, `${String(width)} ${id}`);
+      found.push(...layout.problems.map((p) => `${id}：${p}`));
       const fit = await readMachineFit(page);
       if (fit.full > fit.shown + 1 && fit.freeOnLine > MAX_FREE_WHEN_CLIPPED_PX) {
         found.push(`${id}：电脑名省略成 ${String(fit.shown)}/${String(fit.full)}px，同一行还空 ${fit.freeOnLine.toFixed(0)}px`);
@@ -700,11 +835,11 @@ it.each([
   { scene: "停住", id: IDS.remoteStalled, text: t("zh-CN", "board.anomaly_stalled", { duration: "1 小时 57 分钟" }) },
   { scene: "长角色名、额度已满", id: IDS.remoteQuota, text: t("zh-CN", "board.anomaly_quota_exhausted") },
 ])("#1611 打回二 电脑 1024 宽 别的电脑$scene：长名字先缩短，状态整句看得见", async ({ id, text }) => {
-  await withScene(async ({ open }) => {
+  await withScene(async ({ open, showModelEverywhere }) => {
     const page = await open({ width: 1024, height: 800 }, "zh-CN", false);
     await showModelEverywhere(page);
     await openConversation(page, id, false);
-    await expect.poll(async () => (await readSubtitleLayout(page)).lines.join(" "), WAIT).toContain("Opus 5.6");
+    await waitForSubtitleModel(page, id, `电脑 1024 ${id}`);
     expect(await page.getByTestId("conversation-header-waiting-or-anomaly").innerText()).toBe(text);
     expect((await readStatusCut(page)).cut, "状态被切掉了").toBe(false);
   });
