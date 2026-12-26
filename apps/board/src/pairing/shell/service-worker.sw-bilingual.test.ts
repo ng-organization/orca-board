@@ -1,9 +1,3 @@
-// #963 第 3 条：Service Worker 错误页拼中英两句时，只有带 {hint} 占位符的那条
-// （shell_recovery.unreachable_sw_body）该把 {hint} 换成 Tailscale 提示；其余词条原样输出。
-// 现有词条里只有 unreachable_sw_body 带 {hint}，所以要临时给 sw_heading、sw_body、unreachable_heading、
-// reload_action 的值放进字面量 {hint}，才看得出其余词条有没有被误替换。
-// 做法：测试里临时改词典对象上的这几个值（测完还原），Service Worker 和词典模块都是真的，不替换任何模块；
-// 只看 handleFetch 给出的错误页输出，不看内部函数名。
 import { enMessages, enShellRecovery, zhCnMessages, zhCnShellRecovery } from "@orca-board/i18n";
 import { afterEach, expect, it } from "vitest";
 import { createBoardServiceWorkerController, type ServiceWorkerHost } from "./service-worker.ts";
@@ -45,7 +39,6 @@ function overrideEntries(dictionary: object, overrides: Readonly<Record<string, 
   }
 }
 
-/** 中英词典（分组词典和合并后的整本词典）上同时放进字面量 {hint}，不管 SW 从哪一份读词条都生效。 */
 function putLiteralHintsIntoNonPlaceholderEntries(): void {
   overrideEntries(zhCnShellRecovery, ZH_OVERRIDES);
   overrideEntries(zhCnMessages, ZH_OVERRIDES);
@@ -55,7 +48,6 @@ function putLiteralHintsIntoNonPlaceholderEntries(): void {
 
 const resolved = <T>(value: T): Promise<T> => Promise.resolve(value);
 
-/** SW 手里一个旧壳都没有：所有桶都是空的。 */
 function emptyCacheStorage(): CacheStorage {
   const emptyBucket: Cache = {
     match: () => resolved(undefined),

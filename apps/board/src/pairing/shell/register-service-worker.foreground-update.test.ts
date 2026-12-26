@@ -2,9 +2,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as RegisterModule from "./register-service-worker.ts";
 
-// 验收 #843 AC3：注册成功后切回页面检查新版 Service Worker，失败静默，监听不叠加、可取消。
-// 契约（工单「提供清理订阅的返回值」）：startBoardServiceWorkerRegistration() 的返回值是取消订阅函数。
-// 每条用例重新加载模块，避免模块里的注册状态串到下一条。
 
 let mod: typeof RegisterModule;
 const pendingCleanups: Array<() => void> = [];
@@ -30,7 +27,6 @@ function returnToForegroundViaVisibility(): void {
   setDocumentVisibility("visible");
 }
 
-/** 让出一整轮事件循环（不是按毫秒等）：之前排队的微任务全部跑完，Node 也已上报未处理的 Promise 拒绝。 */
 function drainEventLoopTurn(): Promise<void> {
   return new Promise<void>((resolve) => {
     const channel = new MessageChannel();
@@ -152,7 +148,6 @@ it.each([
   { label: "update() 返回 rejected Promise", update: (): Promise<void> => Promise.reject(new Error("update-async-failure")) },
 ])("AC3：$label 时静默：不产生未处理异常，注册结果仍成功，下次切回页面照常再检查", async ({ update: impl }) => {
   const capture = captureUncaught();
-  // 不用 vi.fn 包：它会给返回的 Promise 挂处理器记录结果，把「没人接住的拒绝」掩盖掉。
   let calls = 0;
   const update = (): Promise<void> => {
     calls += 1;

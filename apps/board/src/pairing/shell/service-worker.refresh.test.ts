@@ -2,8 +2,6 @@ import { expect, it } from "vitest";
 import { createBoardServiceWorkerController, type ServiceWorkerHost } from "./service-worker.ts";
 import { buildShellCacheName } from "./shell-assets.ts";
 
-// 验收 #843：AC1（拉页面壳绕过 HTTP 缓存）、AC2（换新不留旧壳）。
-// 只看外面看得到的行为：host.fetch 实际收到的 Request.cache，以及 CacheStorage 里留下了什么。
 
 const TEST_ORIGIN = ["http:", "", "board.local"].join("/");
 const NEW_VERSION = "2026-12-19";
@@ -52,7 +50,6 @@ class FakeCacheStorage implements CacheStorage {
 interface RouteEntry { readonly status?: number; readonly body: string; readonly contentType: string }
 interface RecordedFetch { readonly path: string; readonly cache: RequestCache }
 
-/** 把 host.fetch 收到的 (input, init) 还原成浏览器真正会发出的 Request，读它的 cache。 */
 function toEffectiveRequest(input: RequestInfo | URL, init?: RequestInit): Request {
   if (input instanceof Request) return new Request(input, init);
   return new Request(input instanceof URL ? input : new URL(input, TEST_ORIGIN), init);
@@ -99,7 +96,6 @@ function shellHtml(tag: string, opts: { readonly withAppleIcon: boolean }): stri
   ].join("");
 }
 
-/** 放进 routes：tag 这一版的页面壳（首页与 /index.html 同一份 HTML）及其引用的资产。 */
 function putShellVersion(routes: Record<string, RouteEntry>, tag: string, opts: { readonly withAppleIcon: boolean }): void {
   const html: RouteEntry = { body: shellHtml(tag, opts), contentType: "text/html" };
   routes["/"] = html;

@@ -7,12 +7,7 @@ import { createBoardApiClient, type BoardApiClientBundle } from "../../shared/ap
 import { SidebarIssuesPage } from "./SidebarIssuesPage.tsx";
 import type { SelectedIssueTarget } from "./use-issue-detail.ts";
 
-// #930 验收测试夹具（组件层，happy-dom）：假的 issues.list、渲染工单页、按约定的结构读页面。
-// 约定：项目卡片 data-testid="issues-project-<项目号>"；标题行是 <h3> 里的原生 <button type="button">，
-// 带 aria-expanded / aria-controls；展开后各组组名是 <h4>。不认类名、不认 localStorage 的键名和格式。
-// 项目名、单的标题由测试文件给（这里只放机制）。
 
-/** 五组组名（中文词典），按固定顺序。 */
 const LABELS: readonly string[] = ISSUE_GROUP_KEYS.map((key) => zhCnMessages[`board.issues_group_${key}`]);
 
 export type Counts = readonly [number, number, number, number, number];
@@ -51,7 +46,6 @@ export const githubTimeout: Answer = () => jsonResponse({
 }, 502);
 export const neverAnswers: Answer = () => Promise.withResolvers<Response>().promise;
 
-/** 按路径里的项目号回答 issues.list；calls 记下每次请求的路径。 */
 export function apiFor(answers: ReadonlyMap<ProjectId, Answer>, calls: string[] = []): BoardApiClientBundle {
   return createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130",
@@ -93,7 +87,6 @@ export function issuesPage(options: PageOptions): ReactElement {
 
 export const cardOf = (spec: CollapseSpec): HTMLElement => screen.getByTestId(`issues-project-${spec.id}`);
 
-/** 标题行：<h3> 里的那个按钮（找不到或不止一个就直接报错）。 */
 export function toggleOf(spec: CollapseSpec): HTMLElement {
   return within(within(cardOf(spec)).getByRole("heading", { level: 3 })).getByRole("button");
 }
@@ -109,7 +102,6 @@ function isHiddenSelf(el: Element): boolean {
   return el.hasAttribute("hidden") || el.classList.contains("hidden") || (el instanceof HTMLElement && el.style.display === "none");
 }
 
-/** 不在文档里、或自己 / 某个外层带 hidden，都算看不见。 */
 export function isHidden(el: Element | null): boolean {
   if (el === null || !el.isConnected) return true;
   for (let node: Element | null = el; node !== null; node = node.parentElement) {
@@ -118,7 +110,6 @@ export function isHidden(el: Element | null): boolean {
   return false;
 }
 
-/** root 里看得见的字（跳过 hidden 的部分）。 */
 export function visibleText(root: Element): string {
   const parts: string[] = [];
   const walk = (node: Node): void => {
@@ -133,7 +124,6 @@ export function visibleText(root: Element): string {
 const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 const countRe = (label: string): RegExp => new RegExp(`${escapeRe(label)}\\s*[:：·]?\\s*(\\d+)(?!\\d)`, "u");
 
-/** 文字里每个出现的「组名 数目」。 */
 export function headerCounts(text: string): Record<string, number> {
   return Object.fromEntries(LABELS.flatMap((label) => {
     const match = countRe(label).exec(text);
@@ -144,11 +134,9 @@ export function headerCounts(text: string): Record<string, number> {
 export const nonZero = (spec: CollapseSpec): Record<string, number> =>
   Object.fromEntries(LABELS.flatMap((label, gi) => ((spec.counts[gi] ?? 0) > 0 ? [[label, spec.counts[gi] ?? 0]] : [])));
 
-/** 文字里出现的组名，按出现先后排。 */
 export const labelOrder = (text: string): readonly string[] =>
   LABELS.filter((label) => text.includes(label)).sort((a, b) => text.indexOf(a) - text.indexOf(b));
 
-/** el 的读屏名（Testing Library 按 ARIA 规则算的 accessible name）。 */
 export function accessibleNameOf(el: HTMLElement): string {
   let found = "";
   within(el.parentElement ?? document.body).getByRole("button", {
@@ -159,7 +147,6 @@ export function accessibleNameOf(el: HTMLElement): string {
 
 export interface GroupReading { readonly label: string; readonly count: number; readonly rows: number }
 
-/** 每个 <h4> 往上找「只含这一个 <h4> 的最大外层」当这一组，数组里带「#号」的按钮或链接。 */
 export function groupsIn(root: HTMLElement | null): readonly GroupReading[] {
   if (root === null) return [];
   return within(root).getAllByRole("heading", { level: 4 }).map((h4) => {
@@ -172,11 +159,9 @@ export function groupsIn(root: HTMLElement | null): readonly GroupReading[] {
   });
 }
 
-/** 照数据该看到的五组：五组列全，0 组也留组名和 0，组名旁的数目等于条数。 */
 export const expectedGroups = (spec: CollapseSpec): readonly GroupReading[] =>
   LABELS.map((label, gi) => ({ label, count: spec.counts[gi] ?? 0, rows: spec.counts[gi] ?? 0 }));
 
-/** 等标题行按数据显示出各非零组的单数。 */
 export async function waitForSummary(spec: CollapseSpec): Promise<void> {
   await waitFor(() => { expect(headerCounts(toggleOf(spec).textContent)).toEqual(nonZero(spec)); });
 }
@@ -197,7 +182,6 @@ const THROWING_STORAGE: Storage = {
   clear: blocked, getItem: blocked, key: blocked, removeItem: blocked, setItem: blocked,
 };
 
-/** "getter"：一取 localStorage 就抛 SecurityError；"methods"：取得到，但读写都抛。 */
 export function breakLocalStorage(kind: "getter" | "methods"): void {
   const get = kind === "getter" ? blocked : (): Storage => THROWING_STORAGE;
   Object.defineProperty(globalThis, "localStorage", { configurable: true, get });

@@ -11,11 +11,6 @@ import { mountBoardApp } from "../../mount.tsx";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { createBrowserCredentialStore } from "./auth.ts";
 
-// 验收 #816：标准 1（构建产物根下是固定无哈希的 service-worker.js）、标准 3（index.html 引入独立于主 bundle 的
-// 外置兜底脚本/样式，主 bundle 挂不上时显示看得懂的说明和「重新载入」按钮，按钮清 orca-board-shell:* 缓存后刷新、
-// 不删配对凭证，挂载成功后不出现或撤销）、标准 5（兜底提示的触控高度、字号、安全区）。
-// 照发布方式用 vite 打包 apps/board，在 happy-dom 里按页面顺序执行产物里的兜底脚本；主 JS 失败用 happy-dom 自己的
-// 脚本加载失败（error 事件，复现里 403/404/503 在浏览器上都是这一个事件），不假设兜底脚本的文件名和源码放哪。
 
 const BOARD_DIR = resolve(import.meta.dirname, "../../..");
 const OWNER_TOKEN_KEY = "orca-board.owner-token";
@@ -92,7 +87,6 @@ it("标准 3：构建出的 index.html 引入 /assets/ 之外、独立于主 bun
   expect(d.html).not.toMatch(/<[a-z][^>]*\s(?:style|on[a-z]+)\s*=/iu);
 });
 
-// —— 在 happy-dom 里照页面顺序跑兜底脚本 ——
 
 type MainScript = "load-error" | "loaded" | "absent";
 interface PageHooks { readonly beforeLoad?: () => Promise<void>; readonly runtimeError?: boolean }
@@ -124,7 +118,6 @@ function interceptNavigation(): void {
 let listenerSpy: MockInstance<EventTarget["addEventListener"]> | null = null;
 let observerSpy: MockInstance<MutationObserver["observe"]> | null = null;
 
-/** 记下兜底脚本（和之后挂载的看板）加的事件监听与 MutationObserver，测完拆掉，免得串到下一条。 */
 function trackFallbackSideEffects(): void {
   listenerSpy = vi.spyOn(EventTarget.prototype, "addEventListener");
   observerSpy = vi.spyOn(MutationObserver.prototype, "observe");
@@ -159,11 +152,6 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-/**
- * 照真实页面顺序：页面骨架 → 兜底脚本 → DOMContentLoaded →（主 JS 加载失败 / 载入了 / 迟迟不来）→ load，再等 60 秒。
- * 主 bundle 的 CSS 一律不放进来（复现 V7：CSS 和 JS 都 403），兜底不能靠它。happy-dom 拦下主 JS 时会在输出里打一行
- * NotSupportedError，那就是这里模拟的「加载失败」。
- */
 async function openBuiltPage(main: MainScript, hooks: PageHooks = {}): Promise<void> {
   const d = requireDist();
   vi.useFakeTimers();
@@ -296,7 +284,6 @@ function toPx(value: string, fontPx: number): number | null {
   return Number(m[1]) * (m[2] === "px" ? 1 : m[2] === "rem" ? 16 : fontPx);
 }
 
-/** 没有排版引擎，按声明估算按钮高度：min-height/height，或 line-height + 上下 padding + 上下边框。 */
 function estimateTouchHeight(el: Element): number {
   const cs = getComputedStyle(el);
   const font = toPx(cs.fontSize, 16) ?? 16;

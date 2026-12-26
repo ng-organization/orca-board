@@ -70,10 +70,6 @@ function transitionToRefreshing(prev: CiListState): CiListState {
   return prev;
 }
 
-/**
- * Fetches CI runs and runners on mount, whenever `selectedProjectId` changes,
- * and on explicit manual `refresh()` calls. No periodic polling is performed.
- */
 export function useCiList(params: UseCiListParams): CiListController {
   const { apiBundle, selectedProjectId } = params;
   const [state, setState] = useState<CiListState>({ status: "loading" });

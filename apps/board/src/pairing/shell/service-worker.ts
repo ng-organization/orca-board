@@ -225,8 +225,6 @@ async function respondImmutableShellAsset(
   const cache = await host.caches.open(cacheName);
   const cached = await cache.match(canonicalUrl);
   if (cached !== undefined) return cached;
-  // Pass through uncached immutable assets without writing to the shared shell bucket;
-  // only commitStagedShell promotes a complete versioned set atomically.
   return host.fetch(request);
 }
 
