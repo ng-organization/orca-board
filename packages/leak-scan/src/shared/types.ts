@@ -336,13 +336,34 @@ function trySignalProcessGroup(
   platform: NodeJS.Platform,
   signal: (target: number, sig: NodeJS.Signals) => void,
 ): { readonly done: true } | { readonly done: false; readonly groupError: unknown } {
-  if (pid === undefined || platform === "win32") return { done: false, groupError: null };
+  if (pid === undefined || pid <= 0 || platform === "win32") return { done: false, groupError: null };
   try {
     signal(-pid, "SIGKILL");
     return { done: true };
   } catch (err: unknown) {
     if (getErrorCode(err) === "ESRCH") return { done: true };
     return { done: false, groupError: err };
+  }
+}
+
+function tryKillChildProcess(
+  pid: number | undefined,
+  platform: NodeJS.Platform,
+  signal: (target: number, sig: NodeJS.Signals) => void,
+  fallbackKill: () => unknown,
+): { readonly done: true } | { readonly done: false; readonly error: unknown } {
+  try {
+    if (platform !== "win32" && pid !== undefined && pid > 0) {
+      signal(pid, "SIGKILL");
+      return { done: true };
+    }
+    if (fallbackKill() === false) {
+      return { done: false, error: new Error("child kill returned false") };
+    }
+    return { done: true };
+  } catch (err: unknown) {
+    if (getErrorCode(err) === "ESRCH") return { done: true };
+    return { done: false, error: err };
   }
 }
 
@@ -365,12 +386,13 @@ function buildChildKillFailure(groupError: unknown, childError: unknown): KillCh
  * Kills a detached child process group (and its descendants).
  * - `ESRCH` means the group has already exited.
  * - `EPERM` on macOS can mean either a recently exited zombie group or a real permission error;
- *   fall back to killing the child directly, and report failure if that also fails.
+ *   fall back to killing the child directly via `signal(pid, "SIGKILL")` on non-Windows so
+ *   `EPERM` throws synchronously instead of emitting an `error` event on the child.
  * - Other errors also fall back to killing the child directly, and are still reported as failures.
  */
 export function killChildProcessGroup(
   pid: number | undefined,
-  fallbackKill: () => void,
+  fallbackKill: () => unknown,
   deps: KillChildGroupDeps = {},
 ): KillChildGroupOutcome {
   const signal = deps.signal ?? process.kill.bind(process);
@@ -378,12 +400,9 @@ export function killChildProcessGroup(
   const groupResult = trySignalProcessGroup(pid, platform, signal);
   if (groupResult.done) return { ok: true };
   const { groupError } = groupResult;
-  try {
-    fallbackKill();
-  } catch (err: unknown) {
-    if (getErrorCode(err) !== "ESRCH") {
-      return buildChildKillFailure(groupError, err);
-    }
+  const childResult = tryKillChildProcess(pid, platform, signal, fallbackKill);
+  if (!childResult.done) {
+    return buildChildKillFailure(groupError, childResult.error);
   }
   if (groupError !== null && getErrorCode(groupError) !== "EPERM") {
     return {

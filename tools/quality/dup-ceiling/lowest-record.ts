@@ -215,7 +215,8 @@ function pushAuthEnv(): Readonly<Record<string, string>> {
 async function gitOrThrow(step: string, args: readonly string[], call: Omit<GitCall, "deadline">): Promise<string> {
   const res = await runGit(args, { ...call, deadline: Date.now() + WRITE_STEP_TIMEOUT_MS });
   if (res.code === 0) return res.stdout.trim();
-  throw new Error(`${step}${res.timedOut ? "超过时限" : "失败"}：${res.stderr}`);
+  const cleanup = res.cleanupError !== undefined ? `（${res.cleanupError}）` : "";
+  throw new Error(`${step}${res.timedOut ? "超过时限" : "失败"}${cleanup}：${res.stderr}`);
 }
 
 /** 做一个没有父提交、只装着记录文件的提交，不碰工作目录、暂存区和 HEAD。 */
