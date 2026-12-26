@@ -15,6 +15,7 @@ export const enQuota = defineTranslation<typeof zhCnQuota>()({
   "quota.stale_banner": "{reason} · {time} data",
   "quota.stale_banner_no_time": "{reason}",
   "quota.stale_banner_aria": "{provider} refresh failed: {reason}",
+  "quota.stale_banner_aria_with_time": "{provider} refresh failed ({time} data): {reason}",
   "quota.provider_count": { one: "{count} account", other: "{count} accounts" },
   "quota.provider_not_configured": "Unavailable · Not configured",
   "quota.provider_no_public_tool": "No public query tool available yet",

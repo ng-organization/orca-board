@@ -63,7 +63,9 @@ function ConversationQuestionFeedback(props: {
               <div className="flex min-w-0 flex-1 items-center gap-2">
                 <CoralErrorGlyph />
                 <span className="min-w-0 wrap-anywhere text-danger-fg">
-                  {formatBoardApiError(locale, errorCode, { suppressTailscaleHint })}
+                  {errorCode === "INTERNAL_ERROR"
+                    ? t(locale, "errors.step.questions_list")
+                    : formatBoardApiError(locale, errorCode, { suppressTailscaleHint })}
                 </span>
               </div>
               {errorActions}

@@ -24,7 +24,7 @@ export function MainStageSubpageFrame(props: {
                 <span aria-hidden="true" className="hidden">
                   {t(props.locale, "conversation.header_meta_separator")}
                 </span>
-                <p className="m-0 min-w-0 truncate text-caption leading-tight text-text-muted">
+                <p className="m-0 min-w-0 truncate text-caption leading-tight text-text-muted" title={subtitle}>
                   {subtitle}
                 </p>
               </>

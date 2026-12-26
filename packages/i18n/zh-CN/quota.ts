@@ -16,6 +16,7 @@ export const zhCnQuota = {
   "quota.stale_banner": "{reason} · {time} 的数据",
   "quota.stale_banner_no_time": "{reason}",
   "quota.stale_banner_aria": "{provider} 刷新失败：{reason}",
+  "quota.stale_banner_aria_with_time": "{provider} 刷新失败（{time} 的数据）：{reason}",
   "quota.provider_count": { other: "{count} 个账号" },
   "quota.provider_not_configured": "查不到 · 未配置",
   "quota.provider_no_public_tool": "暂时没有公开的查询工具",
