@@ -1,4 +1,3 @@
-// 验收测试：#542（#427-2）第 3 条——词典侧：errors.github.* 只有共用 6 种失败原因各一条，没有 CI 另起的第二套。
 import { expect, it } from "vitest";
 import { enMessages, zhCnMessages } from "./index.ts";
 

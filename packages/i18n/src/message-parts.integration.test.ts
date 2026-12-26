@@ -1,10 +1,3 @@
-// 验收测试：在临时目录里放一份词典包的副本，往里加词典小文件（`*.part.ts`），别的一概不改。
-// 标准 1：Node 直接跑、打包后都读得到；键和占位符有类型，键写错、少传占位符都报类型错。
-// 标准 2：小文件不成对时，一加载词典包就报错，写明文件（各种错法在 message-parts.test.ts 里测）。
-// 标准 3：一份小文件都没有时，两份词典跟旧词典相同（守护，现在就绿）。
-// 标准 4：打包产物里没有 node:fs（守护，现在就绿）。
-// 标准 5：认小文件的筛选，跟后台服务的加载程序、放置检查、发版打包对同一批文件名结论一致。
-// 还没有的文件一律在运行时按路径加载：功能未写时测试跑不过，但能过类型检查与 lint，补齐后无需改动。
 import { execFile } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -47,7 +40,6 @@ const SAMPLE_PART_FILES: Readonly<Record<string, string>> = {
   ].join("\n"),
 };
 
-/** 该收的和不该收的混在一起放进两个语言目录；每份带一条自己的词条，收没收看词条在不在。 */
 const COLLECTED_NAMES = ["contest.part.ts", "plain.part.ts", "plain.testing.part.ts", "work-groups.part.ts"] as const;
 const LEFT_OUT_NAMES = [
   "coverage/in-coverage.part.ts",
@@ -63,7 +55,6 @@ const LEFT_OUT_NAMES = [
   "testing/in-testing.part.ts",
   "unlisted.ts",
 ] as const;
-/** 词典只收语言目录里直接放的；后台服务各层都收，所以这一份不拿去跟它比。 */
 const NESTED_NAME = "nested/in-nested.part.ts";
 const PROBE_NAMES: readonly string[] = [...COLLECTED_NAMES, ...LEFT_OUT_NAMES];
 
@@ -117,7 +108,6 @@ const COMPARE_WITH_OLD = [
   "",
 ].join("\n");
 
-/** 每份只有一处写错；类型检查该恰好点名这几份，别的文件都干净。 */
 const WRONG_USAGES: Readonly<Record<string, string>> = {
   "app/wrong-key-type.ts":
     'import type { MessageKey } from "@orca-board/i18n";\nexport const key: MessageKey = "sample_notice.savd";\n',
@@ -164,7 +154,6 @@ function toLines(text: string): readonly string[] {
   return text.split("\n").filter((line) => line.length > 0);
 }
 
-/** 建一个小工作区：词典包的副本（不带测试和已有的小文件）加上给定的文件。 */
 async function makeWorkspace(name: string, files: Readonly<Record<string, string>>): Promise<string> {
   const root = join(tempRoot, name);
   await cp(join(REPO_ROOT, PACKAGE_REL), join(root, PACKAGE_REL), {
@@ -198,7 +187,6 @@ async function loadRepoFunction(file: string, name: string): Promise<(...args: r
   };
 }
 
-/** 从 `[{ [field]: string }]` 这样的列表里取出一列。 */
 function pluck(list: unknown, field: string): readonly unknown[] {
   if (!Array.isArray(list)) throw new Error("返回的不是列表");
   return list.map((entry: unknown): unknown =>

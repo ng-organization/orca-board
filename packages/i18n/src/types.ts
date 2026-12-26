@@ -1,9 +1,5 @@
 declare const ORCA_LOCALIZED_TEXT_BRAND: unique symbol;
 
-/**
- * 经过 `@orca-board/i18n` 词典或 `Intl` 格式化产出的界面文字类型。
- * 普通 `string` 不能直接赋值或塞进 JSX，防止绕过词典写死文案（ADR 0012）。
- */
 export type LocalizedText = string & {
   readonly [ORCA_LOCALIZED_TEXT_BRAND]: "LocalizedText";
 };
@@ -146,11 +142,6 @@ export interface LocaleBundle<
   readonly en: TEn;
 }
 
-/**
- * 约束英文词典满足中文词典推导出的精确键集与占位符集合：
- * 漏键、多键、少占位符、多占位符或占位符拼错都在类型检查阶段报错，
- * 并在占位符不一致时直接暴露 `__placeholderMismatch`（expected / actual）。
- */
 export function defineTranslation<const Source extends MessageDictionary>(): <
   const Target extends Readonly<Record<keyof Source, MessageValue>>,
 >(
@@ -167,9 +158,6 @@ function assertLocalizedText(value: unknown): asserts value is LocalizedText {
   }
 }
 
-/**
- * 仅供 `@orca-board/i18n` 内部给词典与 `Intl` 产出打标，绝不从包入口导出。
- */
 export function stampLocalizedText(value: string): LocalizedText {
   assertLocalizedText(value);
   return value;

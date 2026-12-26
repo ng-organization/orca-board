@@ -1,6 +1,5 @@
 import type {} from "../src/message-parts.ts";
 
-/** 左栏「要批准」行的中文操作类别与悬停提示文案。 */
 export const part = {
   "board_approval.run_command": "跑命令",
   "board_approval.write_file": "写文件",

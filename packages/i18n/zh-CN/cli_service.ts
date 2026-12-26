@@ -1,6 +1,3 @@
-/**
- * 中文 CLI 常驻服务调度级别体检文案（按功能拆分的 cli_service 词典）。
- */
 export const zhCnCliService = {
   "cli_service.doctor_scheduling_ok": "常驻服务调度级别正常（ProcessType={processType}）",
   "cli_service.doctor_scheduling_not_interactive": "常驻服务调度级别 ProcessType 为 {processType}（应为 {expected}）；请运行 orca service restart 自动更新并重启。",

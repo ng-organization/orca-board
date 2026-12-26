@@ -1,7 +1,6 @@
 import { expect, it } from "vitest";
 import { enMessages, zhCnMessages } from "./index.ts";
 
-// #458（#422 第 3 步，照决定第 74 条）：状态换叫法。只读两份词典导出的内容，不管词典文件怎么拆。
 
 const STATUS_KEYS = {
   working: "board.status_working",
@@ -56,14 +55,11 @@ it("#458 标准 1 词典：英文词典里四个状态叫 Processing、To review
   expect(statusTexts("en")).toEqual(WANTED.en);
 });
 
-// 旧叫法：中文四个原词；英文四个原词（不分大小写、整词），加上状态的内部名 new_reply，
-// 以及「不报状态」在英文词典里的对应说法 not reporting status（小单点名要改的发话框锁住那句）。
 const OLD_WORDS: Readonly<Record<"zh-CN" | "en", RegExp>> = {
   "zh-CN": /在干活|有新回复|空着|不报状态/u,
   en: /\bworking\b|\bnew[ _]reply\b|\bidle\b|\bunreported\b|\bnot reporting status\b/iu,
 };
 
-// 用到同一个英文词、但说的不是 AI 状态的条目（AI 的工作目录、CI 自托管机器的闲置状态）。
 const NOT_ABOUT_STATUS: ReadonlySet<string> = new Set([
   "cli.help.option_run_cwd",
   "board.ci_runner_idle",

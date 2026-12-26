@@ -1,6 +1,5 @@
 import type {} from "../src/message-parts.ts";
 
-/** 看板「进度总览」页的界面文字。 */
 export const part = {
   "work_overview.title": "进度总览",
   "work_overview.loading": "正在读取进度…",

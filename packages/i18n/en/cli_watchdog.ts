@@ -1,6 +1,3 @@
-/**
- * English help text for the patrol commands (orca watchdog).
- */
 export const enCliWatchdog = {
   "cli_watchdog.help.command.status": "Show whether the patrol is running, its last scan time, and terminals covered",
   "cli_watchdog.help.command.inspect": "Check whether each AI is stuck, with evidence and the action to take",

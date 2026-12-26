@@ -1,7 +1,3 @@
-/**
- * 中文对话、发话、叫停与终端画面文案（按功能模块拆分的 conversation 词典）。
- * 键名统一以 `conversation.` 开头，使用 `lower_snake_case`。
- */
 export const zhCnConversation = {
   "conversation.loading": "正在读取对话…",
   "conversation.updating_cached": "更新中…",

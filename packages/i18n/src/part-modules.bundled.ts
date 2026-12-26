@@ -1,7 +1,6 @@
 /// <reference types="vite/types/importMeta.d.ts" />
 import type { MessagePartModule } from "./message-parts.ts";
 
-/** The excluded names are the ones part-modules.node.ts leaves out. */
 const modulesByPath = import.meta.glob(
   [
     "../{zh-CN,en}/*.part.ts",
