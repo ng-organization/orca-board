@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { parseJson } from "@orca-board/contract";
+import { killChildProcessGroup } from "@orca-board/leak-scan";
 import { parseGhRepoRef, type ParsedGhRepoRef } from "@orca-board/outbound-args";
 import { z } from "zod";
 import { formatUnknownError } from "../scan/types.ts";
@@ -89,25 +90,7 @@ export function isVerifiedPrivateRepoResponse(
   return { isPrivate: true, repo: target.canonical };
 }
 
-function isEsrchError(err: unknown): boolean {
-  return err instanceof Error && "code" in err && err.code === "ESRCH";
-}
 
-function killChildTree(pid: number | undefined, fallbackKill: () => void): void {
-  if (pid !== undefined && process.platform !== "win32") {
-    try {
-      process.kill(-pid, "SIGKILL");
-      return;
-    } catch (err: unknown) {
-      if (!isEsrchError(err)) throw err;
-    }
-  }
-  try {
-    fallbackKill();
-  } catch (err: unknown) {
-    if (!isEsrchError(err)) throw err;
-  }
-}
 
 export function runGhVisibilityCommand(params: {
   readonly ghBin: string;
@@ -133,16 +116,18 @@ export function runGhVisibilityCommand(params: {
       resolvePromise(outcome);
     };
     const timer = setTimeout(() => {
-      killChildTree(child.pid, () => { child.kill("SIGKILL"); });
-      finish({ ok: false, reason: `查询仓库可见性超时（${String(params.timeoutMs)}ms）` });
+      const killRes = killChildProcessGroup(child.pid, () => { child.kill("SIGKILL"); });
+      const baseReason = `查询仓库可见性超时（${String(params.timeoutMs)}ms）`;
+      finish({ ok: false, reason: killRes.ok ? baseReason : `${baseReason}；${killRes.reason}` });
     }, params.timeoutMs);
 
     child.stdout.on("data", (chunk: Buffer) => {
       if (settled) return;
       totalBytes += chunk.length;
       if (totalBytes > MAX_VISIBILITY_STDOUT_BYTES) {
-        killChildTree(child.pid, () => { child.kill("SIGKILL"); });
-        finish({ ok: false, reason: "gh 输出超过大小上限" });
+        const killRes = killChildProcessGroup(child.pid, () => { child.kill("SIGKILL"); });
+        const baseReason = "gh 输出超过大小上限";
+        finish({ ok: false, reason: killRes.ok ? baseReason : `${baseReason}；${killRes.reason}` });
         return;
       }
       chunks.push(chunk);
