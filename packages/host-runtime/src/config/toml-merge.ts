@@ -123,10 +123,6 @@ function readNextKeySegment(
   return bare.value.length > 0 ? bare : null;
 }
 
-/**
- * Parses a TOML dotted key path (supporting bare, basic double-quoted, and
- * literal single-quoted segments) into unquoted segment strings.
- */
 export function parseTomlKeyPath(raw: string): readonly string[] | null {
   const segments: string[] = [];
   let i = skipSpaces(raw, 0);
@@ -221,7 +217,6 @@ interface TomlScanState {
   readonly arrayCounters: Map<string, number>;
 }
 
-/** Inserts the current element index after every array-of-tables segment a nested header passes through. */
 function resolveHeaderPath(path: readonly string[], arrayCounters: ReadonlyMap<string, number>): readonly string[] {
   const resolved: string[] = [];
   path.forEach((segment, index) => {
@@ -252,10 +247,6 @@ function applyTableHeader(
   }
 }
 
-/**
- * Locates the 1-based line number of a config field path inside a TOML source
- * string so Zod validation errors can point directly to the offending line.
- */
 export function findTomlPathLine(
   tomlText: string,
   path: readonly PropertyKey[],

@@ -1,4 +1,3 @@
-// 常见安装目录逐个认得：PATH 里没有时，nvm、fnm、Volta、pnpm、Linuxbrew、Nix 里的程序也找得到。
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";

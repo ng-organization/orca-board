@@ -1,5 +1,3 @@
-// 读配置时就查借号：开了 allow_borrow_expiring 的角色（含备选），有可借且适配这个程序的换号账号、
-// 命令第一个词对不上换号工具会起的程序，读配置直接失败。
 import { describe, expect, it } from "vitest";
 import { OrchestrationConfigError, loadOrchestrationConfig, type OrchestrationConfigIssue } from "../index.ts";
 

@@ -85,11 +85,6 @@ function resolveMatchingCloseIndex(
   return findBalancedCloseTokenIndex(tokens, openIdx, openTok.id);
 }
 
-/**
- * Unwraps only outermost paired `<pasted_content ...>...</pasted_content ...>`
- * blocks while preserving nested `<pasted_content>` examples and leaving
- * unclosed or mismatched tags verbatim.
- */
 export function unwrapOutermostClaudePastedContent(text: string): string {
   const tokens = scanPastedTagTokens(text);
   if (tokens.length === 0) return text;

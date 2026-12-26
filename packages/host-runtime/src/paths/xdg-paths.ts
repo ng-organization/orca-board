@@ -53,11 +53,6 @@ export function resolveOptionalAbsDir(
   return raw !== undefined ? resolve(raw) : fallback;
 }
 
-/**
- * Returns the OS account home directory from passwd/userInfo, immune to empty,
- * whitespace, or relative `HOME` values (falling back to `homedir()` only when
- * `userInfo()` is unavailable, e.g. unmapped container UIDs).
- */
 export function resolveSystemHomeDir(): string {
   try {
     const dir = userInfo().homedir.trim();
@@ -144,11 +139,6 @@ export function resolveXdgCacheHome(
   );
 }
 
-/**
- * Account-level config directory (never follows `ORCA_HOME`): honors
- * `XDG_CONFIG_HOME` only when absolute per XDG Base Directory Spec 0.8,
- * otherwise falls back to `<effectiveHome>/.config/orca-board`.
- */
 export function resolveAccountConfigDir(
   options?: ResolveAccountConfigDirOptions,
 ): string {
@@ -161,11 +151,6 @@ export function resolvePrivateGitleaksConfigFile(
   return join(resolveAccountConfigDir(options), PRIVATE_GITLEAKS_CONFIG_FILE_NAME);
 }
 
-/**
- * Default account-level config/data/state directories for `orca-board` in the
- * current environment (ignores `ORCA_HOME`, `ORCA_DATA_DIR`, `ORCA_STATE_DIR`,
- * and `ORCA_LOG_DIR`).
- */
 export function resolveDefaultAppDirs(
   options?: ResolveAccountConfigDirOptions,
 ): DefaultAppDirs {
@@ -176,22 +161,12 @@ export function resolveDefaultAppDirs(
   };
 }
 
-/**
- * Account-level install directory for outbound leak-guard shims (never follows
- * `ORCA_HOME`): `<XDG_DATA_HOME>/orca-board-shims`, or
- * `<effectiveHome>/.local/share/orca-board-shims` when `XDG_DATA_HOME` is
- * unset or relative.
- */
 export function resolveShimsInstallDir(
   options?: ResolveAccountConfigDirOptions,
 ): string {
   return join(resolveXdgDataHome(options), SHIMS_APP_DIR_NAME);
 }
 
-/**
- * Legacy shims install directory (`<XDG_DATA_HOME>/orca-board/shims`), kept
- * solely so the installer can detect and migrate old installations.
- */
 export function resolveLegacyShimsInstallDir(
   options?: ResolveAccountConfigDirOptions,
 ): string {

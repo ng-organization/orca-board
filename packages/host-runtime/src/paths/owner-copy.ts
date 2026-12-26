@@ -60,10 +60,6 @@ interface OwnerCopyLocations {
   readonly darwinPlistFile: string;
 }
 
-/**
- * Checks whether the current process is running in isolated mode.
- * Reads ONLY `process.env` — caller-supplied environment objects are ignored.
- */
 export function isIsolatedRun(): boolean {
   const raw = process.env[ORCA_ISOLATED_RUN_ENV];
   return raw !== undefined && raw.trim().length > 0;

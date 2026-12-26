@@ -1,5 +1,3 @@
-// #205 验收测试第 4 条：标记名和交办人那份的清单只在 host-runtime 里定；后台和命令工具从 @orca-board/host-runtime 引。
-// 扫源码（只读仓库里的文件），不起进程。测试文件、测试替身和 *-helper 不算源码。
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -49,7 +47,6 @@ function namesImportedFromHostRuntime(file: string): string[] {
 
 const MARKER_LITERAL = /(["'`])ORCA_ISOLATED_RUN\1|\.ORCA_ISOLATED_RUN\b/u;
 
-/** Runtime names exported by the host-runtime file(s) that define the marker or the judgment function, plus the assumed names. */
 function guardExportNames(): string[] {
   const guardFiles = productionFiles(HOST_RUNTIME_SRC).filter((file) => {
     const text = readFileSync(file, "utf8");
@@ -98,7 +95,6 @@ describe("#205 4 交办人那份的清单只在 host-runtime 里定", () => {
   });
 
   it("#205 4 后台的源码里没有自己写的 macOS 标签、单元文件名", () => {
-    // 后台已有代码把 "orca-board" 当目录名用（与守门无关），这里只查服务名一类的写法。
     const serverFiles = productionFiles(join(REPO_ROOT, "apps/server/src"));
     expect(matching(serverFiles, /(["'`])(?:io\.orca-board\.server|orca-board\.service|io\.orca-board\.server\.plist)\1/u)).toEqual([]);
   });

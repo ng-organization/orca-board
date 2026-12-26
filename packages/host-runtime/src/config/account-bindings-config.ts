@@ -29,10 +29,6 @@ export type NormalizedAccountBindingsResult =
   | { readonly ok: true; readonly items: readonly Record<string, unknown>[] }
   | { readonly ok: false; readonly issue: NormalizedAccountBindingsError };
 
-/**
- * Normalizes an `[[account_bindings]]` TOML array-of-tables section into camelCase
- * records while preserving array positions for exact error line lookup.
- */
 export function normalizeAccountBindingsSection(
   raw: unknown,
   source: string,
@@ -101,10 +97,6 @@ export interface AccountBindingSourceContext {
   readonly defaultsToml: string;
 }
 
-/**
- * Resolves the source file and 1-based TOML line for a validation error inside
- * `account_bindings.<index>[.<field>]`.
- */
 export function locateAccountBindingIssueSource(
   tomlPath: readonly string[],
   ctx: AccountBindingSourceContext,

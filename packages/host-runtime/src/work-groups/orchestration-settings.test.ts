@@ -1,59 +1,3 @@
-// 看和改编排设置的公共函数：验收测试。约定写在这里，工人照做；测试文件和夹具不改。
-//
-// 模块 packages/host-runtime/src/work-groups/orchestration-settings.ts，两个函数，都从包入口 index.ts 导出：
-//
-//   readOrchestrationSettings(options): Promise<OrchestrationSettingsReadResult>
-//   editOrchestrationSettings(options & { changes, actor, expectedVersion?, now?, fileActions?, waitForLock? })
-//     : Promise<OrchestrationSettingsEditResult>
-//
-// options：configDir（覆盖文件是里面的 orchestration.toml）、stateDir，另有 defaultsToml、defaultsSource、localCoreId、env，
-//   原样交给 loadOrchestrationConfig。两个目录都可以还不存在。
-//
-// 「项」用 TOML 键路径指：path 是字符串数组，如 ["roles", "lead", "model"]、["limits", "stall_minutes"]、
-//   ["roles", "worker", "fallbacks", "<备选名>", "model"]。角色名、项目名里可以有点和斜杠，所以不拼成一个字符串。
-//
-// 看，成功：{ ok: true, version, roles, choices }
-//   version：加载函数给的版本号。
-//   roles[]：{ id, minModelTier（没写是 null）, settings[] }，settings[] 是 { path, value, defaultValue, origin }。
-//     列出加载出来的角色带着的每一项（备选逐项列）；id、rootRoleId、extends 和按模型算出来的 modelTier
-//     （角色和备选都有）不是能单独改的值，不列。
-//     value、defaultValue 用 TOML 的写法，键名带下划线。defaultValue 是「没有本机覆盖文件时」的值，那时没有这一项就是 null。
-//     origin：{ layer: "defaults" | "override" | "env", inheritedFrom }；inheritedFrom 是真正写着这一项的角色，不是继承来的为 null。
-//     哪里都没写、由程序补上的值算 "defaults"。"env" 只在 ORCA_ROLE_* 真的生效时出现（起角色时现在就认它）。
-//   choices：aiPrograms 是程序名；models 是默认表和现在的配置里，各角色主配置和备选用到的全部模型，不重复；
-//     accounts[] 是 { alias, aiPrograms }，含绑定表里的和角色用到的。能配哪些程序用 isAccountBindingCompatibleWithProgram 判断，
-//     多台机器上各有绑定时，有一条对得上就算；一条绑定都没有的账号起角色时会被拒，所以是空数组。
-//
-// 改，changes[]：{ path, action: "set", value } 或 { path, action: "reset" }。actor 是谁改的，now 返回当前时间（Date）。
-//   成功：{ ok: true, version, changes, backupFile, backupPathLocalOnly }
-//     changes[] 是 { path, from, to }，都是真正生效的值，没有就是 null。一项都没变时 changes 为空，不写文件、不留备份和记录。
-//     backupFile 只是文件名；backupPathLocalOnly 是完整路径，只给本机命令用，不许传给网页。原来没有覆盖文件时两个都是 null。
-//   退回：{ ok: false, code, ... }
-//     "VERSION_CONFLICT"：currentVersion。
-//     "INVALID_SETTINGS"：itemIssues[]（{ path, message, hint }，path 是这次改的那一项）和 otherIssues[]（path 是加载函数给的原文），
-//       不给行号：要写的内容没落盘，行号对不上任何文件。
-//     "OVERRIDE_FILE_INVALID"：issues[]（{ path, line, message, hint }），行号是磁盘上那份原文件的。看的时候也是这个形状。
-//       改的时候，原文件本来就过不了检查，分两种：语法写坏了，一律退回；语法没坏、只是有启动时不认的值，先在内存里改好再检查，
-//       整份能过就照常写（改前那份、记录都照留，changes 的 from 是文件里原来写着的那个值），还过不了就退回，issues 只列剩下的那几处。
-//       这时原文件算不出版本号：带了 expectedVersion 的也退回这个 code，不放行，因为文件跟看的时候已经不一样了。
-//     "WRITE_FAILED"：step（"backup" | "write" | "verify" | "rename" | "record"）和 errorCode（如 "ENOSPC"，没有就是 null）。
-//     "LOCK_BUSY"：等锁等到上限。
-//   加载函数的 source 是绝对路径，TOML 语法报错会带出文件里的邻近几行，文件系统的报错带路径：都不能原样放进返回值。
-//
-// 一项设成的值，如果不写进文件时本来就是它，就不写（原来写着的删掉）。否则要写，哪怕它等于 defaultValue：
-//   父角色在本机改过时，子角色想用回默认值，只能写出来。
-//
-// 磁盘上的东西：
-//   <stateDir>/orchestration-backups/   改前那份，每次成功的改动一份，内容逐字节相同，文件名不重
-//   <stateDir>/orchestration-history.jsonl   每次成功的改动一行：{ at, actor, changes, backupFile }，changes 同返回值
-//   锁和临时文件放 configDir（跟覆盖文件在一起，换名才是一步），用完就删。锁用 files/exclusive-pid-lock.ts 现成的那套，
-//   持有者已经不在就接管。
-//
-// fileActions 可以只给一部分，没给的用真的：
-//   writeFile(path, text)、readFile(path)、rename(from, to)、appendFile(path, text)，都返回 Promise。
-//   改前那份和临时文件走 writeFile；临时文件写完用 readFile 读回来，跟要写的逐字比；换名走 rename；记录走 appendFile。
-//   哪一步失败都要回到改之前的样子：原文件逐字节不变，不留临时文件、改前那份和半行记录。记录是换名以后写的，写不成就把原文件换回去。
-// waitForLock()：每次发现锁被别人拿着就等它一次，再去抢。不给时自己隔一会儿试一次，有上限。
 import { readFileSync } from "node:fs";
 import { resolveRoleCandidates } from "@orca-board/contract";
 import { afterEach, describe, expect, it } from "vitest";
@@ -72,7 +16,6 @@ import {
 type SettingsView = Extract<OrchestrationSettingsReadResult, { readonly ok: true }>;
 type Setting = SettingsView["roles"][number]["settings"][number];
 
-// scout 整个写在覆盖文件里，scout_deep 继承它，scout_deeper 再继承 scout_deep 并换了 AI 程序（所以不带上父角色的账号）。
 const OVERRIDE = `
 [roles.lead]
 effort = "high"
@@ -160,7 +103,6 @@ function toTomlShape(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).map(([key, inner]) => [snake(key), toTomlShape(inner)]));
 }
 
-/** 加载函数给出的每个角色每一项，按约定的路径摊平：键是路径，值是 TOML 写法的值。 */
 function flattenRoles(config: LoadedOrchestrationConfig): Readonly<Record<string, unknown>> {
   const out: Record<string, unknown> = {};
   const add = (prefix: readonly string[], row: object, skip: readonly string[]): void => {
@@ -261,7 +203,6 @@ describe("标准 1：每一项来自哪一层", () => {
 });
 
 describe("标准 1：驼峰写法的来源", () => {
-  // 驼峰写法启动时也认、值真的生效，所以来源不能说成默认表。
   it.each([
     ["display_name", "min_model_tier"],
     ["displayName", "minModelTier"],
@@ -283,7 +224,6 @@ describe("标准 1：驼峰写法的来源", () => {
 
 describe("标准 1：能选的东西", () => {
   it("标准 1：能选的 AI 程序、模型和各角色的最低档位，跟加载出来的一致", async () => {
-    // 默认表里只有 night_worker 用 claude-haiku-4-5，本机又把它换掉了：默认的那个仍然要能选回去。
     const defaultsToml = `${shippedToml}\n[roles.night_worker]\nextends = "worker"\nmodel = "claude-haiku-4-5"\n`;
     const dirs = makeSettingsDirs(`${OVERRIDE}\n[roles.night_worker]\nmodel = "claude-opus-4-8"\n`);
     const view = await readOk(dirs, { defaultsToml });

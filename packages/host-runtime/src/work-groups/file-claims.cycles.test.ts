@@ -17,7 +17,6 @@ const change = (issueNumber: number, path: string): FileClaimState["changes"][nu
   issueNumber, machineCode: "m1", worktreePath: `/work/wt-${String(issueNumber)}`, paths: [path],
 });
 
-/** 把其中一张单改掉几项，别的不动。 */
 const patched = (state: FileClaimState, issueNumber: number, over: Partial<FileClaimTicket>): FileClaimState => ({
   ...state, tickets: state.tickets.map((entry) => (entry.issueNumber === issueNumber ? { ...entry, ...over } : entry)),
 });
@@ -29,20 +28,17 @@ const comesAfter = (from: number, to: number): WaitEdge => ({ from, to, kind: "a
 
 interface SeenCycle { readonly walk: readonly number[]; readonly edges: readonly string[] }
 
-/** walk：一路走过的单；edges：排好序的等待，两张单之间有几条时谁先谁后不管。 */
 const cycleOf = (edges: readonly WaitEdge[]): SeenCycle => ({
   walk: [...new Set(edges.map(({ from }) => from))],
   edges: edges.map(({ from, to, kind, path }) => `${String(from)}>${String(to)} ${kind} ${path ?? "-"}`).sort(),
 });
 
-/** 圈跟圈之间谁先谁后没有规定，按起头的单号排好再比。 */
 const cyclesOf = (state: FileClaimState): readonly SeenCycle[] =>
   findWaitCycles(state).map(({ edges }) => cycleOf(edges)).sort((a, b) => (a.walk[0] ?? 0) - (b.walk[0] ?? 0));
 
 interface CycleCase {
   readonly name: string;
   readonly state: FileClaimState;
-  /** 从单号最小的那张写起，按走的次序。 */
   readonly edges: readonly WaitEdge[];
   readonly broken: Readonly<Record<string, FileClaimState>>;
 }
@@ -145,7 +141,6 @@ describe("谁在等谁绕成圈（标准 6）", () => {
   });
 });
 
-/** 合成一组的圈里怎么走没有规定，只认从单号最小的那张写起、组里的等待一条不少。 */
 const groupsOf = (state: FileClaimState): readonly { readonly first: number | undefined; readonly edges: readonly string[] }[] =>
   findWaitCycles(state)
     .map(({ edges }) => ({ first: edges[0]?.from, edges: cycleOf(edges).edges }))
@@ -186,7 +181,6 @@ describe("不该报成圈的（标准 4、5、6、8）", () => {
   });
 });
 
-/** 跑几遍取最快的一遍：机器忙的时候不误报。 */
 const fastestMs = (run: () => unknown): number =>
   Math.min(...Array.from({ length: 5 }, () => {
     const startMs = performance.now();

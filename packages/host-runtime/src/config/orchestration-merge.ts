@@ -64,7 +64,6 @@ export function normalizeKeyedSection(raw: unknown, sectionName: string): Normal
 export interface MergedFieldOrigin {
   readonly layer: "defaults" | "override";
   readonly arrayIndex: number | null;
-  /** Set when the field came through `extends`: the role whose table actually contains it. */
   readonly inheritedFrom?: string;
 }
 
@@ -82,7 +81,6 @@ export function rowOriginKey(sectionName: string, id: string): string {
   return fieldOriginKey(sectionName, id);
 }
 
-/** Records where a row's fields come from, descending into nested tables so each leaf keeps its own layer. */
 function recordFieldOrigins(
   origins: Map<string, MergedFieldOrigin>, path: readonly string[], row: Readonly<Record<string, unknown>>, origin: MergedFieldOrigin,
 ): void {
@@ -93,11 +91,6 @@ function recordFieldOrigins(
   }
 }
 
-/**
- * Merges a keyed section from defaults and an optional local override TOML,
- * supporting `remove = true` and tracking exact origin/array index per field and row.
- * `mergeRow` combines a default row with its local patch.
- */
 export function mergeKeyedSection(
   sectionName: string,
   base: NormalizedSection,
@@ -169,7 +162,6 @@ const SECTION_TO_TOML_KEY: Readonly<Record<string, string>> = {
 
 export interface OrchestrationPathLookup {
   readonly idsBySection: Readonly<Record<string, readonly string[]>>;
-  /** Fallback ids per role, in the array order handed to the contract schema. */
   readonly fallbackIdsByRole: Readonly<Record<string, readonly string[]>>;
   readonly fieldOrigins: ReadonlyMap<string, MergedFieldOrigin>;
   readonly rowOrigins: ReadonlyMap<string, MergedFieldOrigin>;
@@ -208,7 +200,6 @@ export function mapIssuePathToTomlPath(
   return [tomlSection, ...path.slice(1).map(mapSegment)];
 }
 
-/** Line of the longest prefix of `path` written in the text, never climbing above the row's own fields. */
 function findDeepestFieldLine(tomlText: string, path: readonly string[]): number | null {
   for (let depth = path.length; depth >= 3; depth -= 1) {
     const line = findTomlPathLine(tomlText, path.slice(0, depth));
@@ -229,7 +220,6 @@ function findLineWithArrayFallback(tomlText: string, path: readonly string[]): n
   return null;
 }
 
-/** Header line of a single-table section, where a required key that is missing altogether is reported. */
 function findSectionHeaderLine(tomlText: string, section: string | undefined): number | null {
   const index = tomlText.split(/\r?\n/u).findIndex((line) => {
     const path = parseTomlTableHeader(line)?.path;

@@ -1,4 +1,3 @@
-// 键名的写法：用户自己起的键名照原样；启动时也认的驼峰写法，看和改都不能弄错。
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -121,7 +120,6 @@ describe("改 lead 的一项，其他角色加载出来的值全都不变", () =
   });
 });
 
-// 两种写法都认，加载时赢的是展开后那一行里排在后面的那个；来源要指向它。
 describe("看：驼峰写法遇上继承时的来源", () => {
   const SCOUT = '[roles.scout]\nlayer = 2\ndisplay_name = "Scout"\nsummary = "Looks."\ninvocation = "cli"\nai_program = "agy"\nmodel = "gemini-4-neon-high"\ntool_policy = "read_only"\n';
   const own = (value: string) => ({ value, origin: { layer: "override", inheritedFrom: null } });

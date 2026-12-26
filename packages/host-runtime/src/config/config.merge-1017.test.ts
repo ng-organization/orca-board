@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { OrchestrationConfigError, loadOrchestrationConfig } from "../index.ts";
 
-// #1017 验收测试（编排表 [merge] 段与 [projects."owner/repo"] 合入方式覆写 · 加载部分）。
-// 小单写明了字段名与默认值，没写死的地方这样定：
-// - loadOrchestrationConfig() 的返回值上新增 merge（camelCase 四个字段）；预写时还没有，按名字现取。
-// - 本机覆写用 localOverrideToml 传入，不给 localOverridePath 时报错来源记为 "orchestration.toml"。
-// - 报错 path 沿用现有写法：TOML 路径用点连接、字段用 snake_case（如 merge.poll_interval_seconds）；
-//   项目键含斜杠，接受 projects.example/repo.merge_method 或 projects."example/repo".merge_method。
 
 const DEFAULT_MERGE = {
   defaultWaitMinutes: 120,
@@ -39,7 +33,6 @@ async function firstIssue(localOverrideToml: string): Promise<IssueLocation> {
   throw new Error("预期抛 OrchestrationConfigError，实际加载成功");
 }
 
-// 第 5 行放一个合法字段（避开被测字段，免得重复键变成 TOML 语法错误），第 6 行放被测字段。
 function mergeOverride(key: string, fieldLine: string): string {
   const validFiller = key === "default_wait_minutes" ? "poll_interval_seconds = 30" : "default_wait_minutes = 90";
   return [
@@ -95,7 +88,6 @@ describe("验收 2：配置非法值报来源、行号与字段路径", () => {
   });
 });
 
-// #1546：项目设置里的 generated_files（程序生成、几张单可以同时改的文件）。
 const loadProjects = (lines: readonly string[]): ReturnType<typeof loadOrchestrationConfig> =>
   loadOrchestrationConfig({ localOverrideToml: `${lines.join("\n")}\n` });
 
@@ -106,7 +98,6 @@ const generated = (...entries: readonly string[]): readonly string[] => [HEAD, "
 
 const entryFor = (path: string): string => `{ path = ${JSON.stringify(path)}, command = "make gen" }`;
 
-/** 第一条是好的，第二条是被测的那条；报错要指到第二条，行号落在 generated_files 这一块里。 */
 async function loadSecondEntry(entry: string): Promise<{ readonly issue: IssueLocation; readonly lineCount: number }> {
   const lines = generated(OPENAPI, entry);
   return { issue: await firstIssue(`${lines.join("\n")}\n`), lineCount: lines.length };

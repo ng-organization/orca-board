@@ -22,7 +22,6 @@ export function errorCodeOf(err: unknown): string | null {
   return err instanceof Error && "code" in err && typeof err.code === "string" ? err.code : null;
 }
 
-/** The file to replace: for a symbolic link the one it leads to, so that the link itself stays. */
 export function realOverrideFilePath(options: OrchestrationSettingsOptions): string {
   const path = overrideFilePath(options);
   if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() !== true) return path;
@@ -49,12 +48,10 @@ function readOverrideBytes(options: OrchestrationSettingsOptions): Buffer | null
   }
 }
 
-/** Text of the override file as startup reads it, `null` when there is none. */
 export function readOverrideText(options: OrchestrationSettingsOptions): string | null {
   return readOverrideBytes(options)?.toString("utf8") ?? null;
 }
 
-/** Refuses bytes that are not UTF-8: decoding replaces them, so neither the new file nor the backup could keep them. */
 export function readOverrideForEdit(options: OrchestrationSettingsOptions): string | null {
   const bytes = readOverrideBytes(options);
   if (bytes === null || isUtf8(bytes)) return bytes?.toString("utf8") ?? null;
@@ -69,7 +66,6 @@ export function readOverrideForEdit(options: OrchestrationSettingsOptions): stri
   }]);
 }
 
-/** Runs the startup loader on override text; what startup would refuse comes back as issues. */
 export async function loadSettings(options: OrchestrationSettingsOptions, overrideText: string | null): Promise<SettingsLoad> {
   try {
     const loaded = await loadOrchestrationConfigWithOrigins({
@@ -82,7 +78,6 @@ export async function loadSettings(options: OrchestrationSettingsOptions, overri
   }
 }
 
-/** The loader labels lines of the default table with another source: those mean nothing in the override file. */
 export async function overrideFileInvalid(issues: readonly OrchestrationConfigIssue[]): Promise<OverrideFileInvalid> {
   const hidePrivate = await loadPrivacyFilter();
   return {

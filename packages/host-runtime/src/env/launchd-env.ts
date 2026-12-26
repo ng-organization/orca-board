@@ -7,10 +7,6 @@ function unescapeXml(value: string): string {
     .replaceAll("&amp;", "&");
 }
 
-/**
- * Parses the `<key>EnvironmentVariables</key><dict>...</dict>` section of a
- * macOS launchd XML plist into a plain key/value record.
- */
 export function parseLaunchdPlistEnvironment(
   plistText: string,
 ): Readonly<Record<string, string>> {

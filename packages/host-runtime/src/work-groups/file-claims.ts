@@ -1,7 +1,3 @@
-/**
- * 两张单要改的文件撞不撞：文件清单的写法和检查、能不能占上、谁在等谁绕成圈。
- * 只算不读，不碰文件系统和进程。设计见 ADR 0040「同一个文件同一时间只许一个 AI 改」。
- */
 
 export type RejectedPathReason = "empty" | "absolute" | "parent" | "wildcard";
 
@@ -20,15 +16,12 @@ export type ClaimWidthResult =
 
 export interface FileClaimTicket {
   readonly issueNumber: number;
-  /** 已经占着的；null 是还没占过。 */
   readonly holds: readonly string[] | null;
   readonly wants: readonly string[];
   readonly machineCodes: readonly string[];
   readonly openDependencies: readonly number[];
-  /** 接在谁后面，只列还没合入的。 */
   readonly after: readonly number[];
   readonly jumpsQueue: boolean;
-  /** 会改文件的请求交了没有。 */
   readonly requested: boolean;
 }
 
@@ -40,7 +33,6 @@ export interface TicketChanges {
 }
 
 export interface FileClaimState {
-  /** 从前到后就是排队的先后。 */
   readonly tickets: readonly FileClaimTicket[];
   readonly changes: readonly TicketChanges[];
   readonly unreachable: readonly { readonly machineCode: string; readonly reason: string }[];
@@ -69,13 +61,11 @@ export interface WaitEdge {
   readonly path: string | null;
 }
 
-/** path 是统一过写法的原样；key 抹掉大小写和 Unicode 写法的差别，只拿来比。 */
 interface ClaimPath {
   readonly path: string;
   readonly key: string;
 }
 
-/** 去掉 "./"、多余的和结尾的 "/" 以后的各层名字。 */
 function segmentsOf(raw: string): readonly string[] {
   return raw.split("/").filter((segment) => segment !== "" && segment !== ".");
 }
@@ -85,7 +75,6 @@ function toClaimPath(raw: string): ClaimPath {
   return { path, key: path.toLowerCase().normalize("NFC") };
 }
 
-/** 自己和每一层上级文件夹。 */
 function selfAndParents(key: string): readonly string[] {
   const parents = [...key.matchAll(/\//gu)].map((slash) => key.slice(0, slash.index));
   return [...parents, key];
@@ -100,7 +89,6 @@ function compareText(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
-/** 只认 `*`、`?` 和带逗号的 `{a,b}`：方括号是真有的文件名。 */
 const WILDCARD = /[*?]|\{[^{}]*,[^{}]*\}/u;
 
 function rejectionOf(raw: string): RejectedPathReason | null {
@@ -127,7 +115,6 @@ export function claimPathsOverlap(a: string, b: string): boolean {
   return isCovered(first, new Set([second])) || isCovered(second, new Set([first]));
 }
 
-/** existingFiles：最新主干上的全部文件。只数文件夹里面的，几个文件夹重叠的总数只算一次。 */
 export function checkClaimWidth(paths: readonly string[], existingFiles: readonly string[], maxFiles: number): ClaimWidthResult {
   const folders = new Map(paths.map(toClaimPath).map(({ path, key }) => [key, { path, fileCount: 0 }]));
   let fileCount = 0;
@@ -146,21 +133,18 @@ export function findMissingGeneratedFiles(generatedFiles: readonly string[], exi
   return generatedFiles.filter((generated) => !present.has(toClaimPath(generated).key));
 }
 
-/** 一处别人拿着的文件；position 是它的单在队里第几个，只有预留用得到。 */
 interface Occupied {
   readonly blocker: FileClaimBlocker;
   readonly key: string;
   readonly position: number;
 }
 
-/** 按路径查：exact 是正好这条，below 是它里面的。 */
 interface ClaimIndex {
   readonly exact: Map<string, Occupied[]>;
   readonly below: Map<string, Occupied[]>;
   readonly generated: ReadonlySet<string>;
 }
 
-/** 去掉程序生成的文件，它们不用占、也不算撞。 */
 function handWritten(paths: readonly string[], generated: ReadonlySet<string>): readonly ClaimPath[] {
   return paths.map(toClaimPath).filter(({ key }) => !isCovered(key, generated));
 }
@@ -188,7 +172,6 @@ function addTicket(index: ClaimIndex, ticket: FileClaimTicket, position: number)
   }
 }
 
-/** 同一张单占着的里面已经有的改动，只按占着报，不再报一遍「改过」。 */
 function addChanges(index: ClaimIndex, change: TicketChanges, held: ReadonlySet<string>): void {
   const { issueNumber, machineCode, worktreePath } = change;
   for (const { path, key } of handWritten(change.paths, index.generated)) {
@@ -210,24 +193,20 @@ function buildIndex(state: FileClaimState): ClaimIndex {
   return index;
 }
 
-/** 跟 want 撞的每一处。 */
 function overlapping(index: ClaimIndex, key: string): readonly Occupied[] {
   const same = selfAndParents(key).flatMap((prefix) => index.exact.get(prefix) ?? []);
   return [...same, ...(index.below.get(key) ?? [])];
 }
 
-/** 一处撞车：key 是报出来那条路径的比对写法。 */
 interface Hit {
   readonly blocker: FileClaimBlocker;
   readonly key: string;
 }
 
-/** 几个比法依次看，第一个分出先后的算数。 */
 function firstDifference(...orders: readonly number[]): number {
   return orders.find((order) => order !== 0) ?? 0;
 }
 
-/** 没单号的排最后。 */
 function compareHits(a: Hit, b: Hit): number {
   const first = a.blocker.issueNumber ?? Number.MAX_SAFE_INTEGER;
   const second = b.blocker.issueNumber ?? Number.MAX_SAFE_INTEGER;
@@ -239,7 +218,6 @@ function identityOf({ blocker, key }: Hit): string {
   return JSON.stringify([blocker.kind, blocker.issueNumber, ...where, key]);
 }
 
-/** 队里第 position 张单的 wants 撞上了谁。报两条里更具体的那条；一样具体就报它自己的写法。 */
 function hitsFor(index: ClaimIndex, ticket: FileClaimTicket, position: number): readonly Hit[] {
   const hits: Hit[] = [];
   for (const want of handWritten(ticket.wants, index.generated)) {
@@ -255,7 +233,6 @@ function hitsFor(index: ClaimIndex, ticket: FileClaimTicket, position: number): 
   return [...unique.values()];
 }
 
-/** 这张单能不能占上它的 wants。先看撞不撞，再看查不查得到。 */
 export function judgeFileClaim(state: FileClaimState, issueNumber: number): FileClaimVerdict {
   const position = state.tickets.findIndex((ticket) => ticket.issueNumber === issueNumber);
   const asker = state.tickets[position];
@@ -267,7 +244,6 @@ export function judgeFileClaim(state: FileClaimState, issueNumber: number): File
   return machines.length > 0 ? { state: "unknown", machines } : { state: "pass" };
 }
 
-/** 这张单在等队里的哪几张，按单号、种类、路径排好。 */
 function edgesFrom(
   index: ClaimIndex,
   ticket: FileClaimTicket,
@@ -292,7 +268,6 @@ function edgesFrom(
 
 type Neighbors = (node: number) => readonly number[];
 
-/** 深度优先走一遍；entered 按进入的先后记，left 按离开的先后记。 */
 function walk(start: number, next: Neighbors, seen: Set<number>, entered: number[], left: number[]): void {
   if (seen.has(start)) return;
   seen.add(start);
@@ -301,7 +276,6 @@ function walk(start: number, next: Neighbors, seen: Set<number>, entered: number
   left.push(start);
 }
 
-/** 互相绕得到的单分成一组（Kosaraju 算法）。 */
 function mutuallyWaiting(nodes: readonly number[], next: Neighbors): readonly (readonly number[])[] {
   const finished: number[] = [];
   const visited = new Set<number>();
@@ -318,7 +292,6 @@ function mutuallyWaiting(nodes: readonly number[], next: Neighbors): readonly (r
   });
 }
 
-/** 每个圈从单号最小的那张写起；几个圈共用单子的合成一组只报一条。 */
 export function findWaitCycles(state: FileClaimState): readonly { readonly edges: readonly WaitEdge[] }[] {
   const index = buildIndex(state);
   const queued = new Set(state.tickets.map((ticket) => ticket.issueNumber));

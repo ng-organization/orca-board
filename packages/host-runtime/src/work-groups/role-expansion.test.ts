@@ -36,7 +36,6 @@ function roleOf(config: LoadedOrchestrationConfig, id: string): RoleEntry {
 
 const fallbackIds = (role: RoleEntry): readonly string[] => (role.fallbacks ?? []).map((fallback) => fallback.id);
 
-/** 1-based line of `line`, searched from the line `after` onwards. */
 function lineNo(text: string, line: string, after?: string): number {
   const lines = text.split("\n");
   const from = after === undefined ? 0 : lines.indexOf(after);

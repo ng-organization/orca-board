@@ -1,6 +1,3 @@
-// 验收测试：readLatestSqliteSchemaVersion(migrationsDir?) 只看迁移文件夹里的文件名取最大号。
-// 标准 6：最新版本号不再手写，从文件算；一份都没有时是旧清单封住时的号。
-// 新函数经运行时属性读取：功能未写时测试跑不过，但能过类型检查与 lint，补齐后无需改动。
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -24,7 +21,6 @@ function readLatest(migrationsDir: string): number {
   return z.number().int().positive().parse(read(migrationsDir));
 }
 
-/** 内容故意写成不能执行的：只该看文件名。 */
 function makeDir(files: readonly string[]): string {
   const root = mkdtempSync(join(tmpdir(), "orca-latest-schema-"));
   roots.push(root);

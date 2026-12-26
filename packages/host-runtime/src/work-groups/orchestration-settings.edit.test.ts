@@ -1,4 +1,3 @@
-// 改编排设置：标准 2、3、4、6、7、8。接口约定见 orchestration-settings.test.ts 开头。
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import { join } from "node:path";
@@ -106,7 +105,6 @@ describe("标准 2：改一项", () => {
     const result = await editOk(dirs, [set(LEAD_MODEL, to)]);
     expect(readOverrideDoc(dirs)).toEqual(withValue(docBefore, LEAD_MODEL, to));
     const after = await loadAsStartup(dirs);
-    // 版本号本来就该变；projectMergeMethodOrigins 带文件行号，重写以后行号会变。modelTier 是按模型算出来的，跟着新模型走。
     const modelTier = resolveModelTier(to, before.modelTiers);
     const ignored = { version: "", projectMergeMethodOrigins: {} };
     expect({ ...after, ...ignored }).toEqual({
@@ -220,7 +218,6 @@ describe("标准 4：改成启动时会拒绝的值", () => {
 });
 
 describe("标准 6：同时改、带版本号改", () => {
-  /** 第一条命令停在写临时文件那一步，等第二条要么在等锁、要么已经做完，再往下走。没有锁的话第二条的改动会被盖掉。 */
   async function overlap(dirs: SettingsDirs, second: Partial<EditOrchestrationSettingsOptions>): Promise<OrchestrationSettingsEditResult> {
     const firstDone = Promise.withResolvers<undefined>();
     const secondSettled = Promise.withResolvers<undefined>();

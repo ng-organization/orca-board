@@ -12,13 +12,6 @@ import {
   type LoadedOrchestrationConfig,
 } from "../index.ts";
 
-// #859 预写测试（M4 · 账号短名按机器 id 绑定 · 三层配置部分）。测试即约定，工单没写死的地方这样定：
-// - 本机覆盖 orchestration.toml 用 [[account_bindings]] 区块，字段 snake_case：machine_id、account_alias、
-//   adapter、account_ref、command、extra_args；加载结果 LoadedOrchestrationConfig.accountBindings 是
-//   camelCase 绑定数组（machineId、accountAlias、adapter、accountRef、command、extraArgs）。
-// - 报错沿用 OrchestrationConfigError.issues：source 是本机覆盖文件路径，path 形如
-//   account_bindings.<第几块，从 0 数>.<字段>，line 是该 TOML 行号，hint 写怎么改。
-// - 包装命令时调用契约的 wrapCommandWithAccountBinding（约定见 packages/contract/src/config/config.account-bindings.test.ts）。
 
 const REMOTE_A = "mach-7f3a9c";
 const REMOTE_B = "mach-2b81d0";

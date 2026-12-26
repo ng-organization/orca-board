@@ -5,11 +5,6 @@ import {
 } from "../paths/data-locations.ts";
 import { ORCA_ISOLATED_RUN_ENV } from "../paths/owner-copy.ts";
 
-/**
- * Minimal non-secret environment variables safe to pass to managed subprocesses
- * (`hc connect`, `orca serve`), excluding key sockets, cloud/git/orca tokens,
- * and terminal/trace handles.
- */
 export const BASE_SUBPROCESS_ENV_KEYS: readonly string[] = [
   "PATH",
   "HOME",
@@ -58,11 +53,6 @@ export function filterAllowedEnv(
   return out;
 }
 
-/**
- * Filters parent environment variables through a strict minimal allowlist
- * before spawning helper subprocesses (e.g. `hc connect`), preventing SSH/DBus
- * key sockets, cloud/git/orca tokens, and terminal/trace vars from leaking.
- */
 export function buildScrubbedSubprocessEnv(
   sourceEnv: Readonly<Record<string, string | undefined>> = process.env,
 ): Record<string, string> {

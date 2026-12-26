@@ -1,8 +1,3 @@
-// #825 验收预写：AC4（统一 ORCA_INSTALL_ROOT 与隔离路径跟随）。
-// 小单没写死新的路径函数叫什么、长什么样，本测试按行为找，不绑函数名：
-// 取 data-locations / owner-copy 导出的 resolve*/get*/derive* 函数，加上包入口导出的、名字跟安装位置有关
-// （install / launcher / shim / bin）的同类函数，用几种常见入参（{ env }、{ env, homeDir }、env、(env, homeDir)）
-// 各调一遍，收集返回值里的全部路径字符串（含对象字段、数组元素）。纯计算，不读写任何文件。
 import { describe, expect, it } from "vitest";
 import * as hostRuntime from "../index.ts";
 import * as dataLocations from "./data-locations.ts";
@@ -58,7 +53,6 @@ function collectStrings(value: unknown, depth: number, out: Set<string>): void {
   for (const item of Object.values(value)) collectStrings(item, depth - 1, out);
 }
 
-/** Every path string any install-location helper returns for `env`, across the usual call shapes. */
 function resolvedPaths(env: Readonly<Record<string, string>>): Set<string> {
   const shapes: readonly (readonly unknown[])[] = [[{ env }], [{ env, homeDir: HOME }], [env], [env, HOME]];
   const out = new Set<string>();

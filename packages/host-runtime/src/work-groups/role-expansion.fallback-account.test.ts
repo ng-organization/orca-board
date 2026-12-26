@@ -1,4 +1,3 @@
-// #1366 验收测试（三）：子角色写同名备选、只换 AI 程序不写账号时，不带父角色那条备选的账号（账号只绑在一个程序上）。
 import { resolveRoleCandidates } from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
 import { loadOrchestrationConfig } from "../config/orchestration-config.ts";
@@ -7,7 +6,6 @@ import {
 } from "../index.ts";
 import { expandRoleInheritance } from "./role-expansion.ts";
 
-/** 父角色 worker 的备选 sonnet_agy（程序 agy）带两个账号；子角色 worker_complex 用同名备选覆盖几项。返回两边这条备选实际生效的账号。 */
 async function accountsOf(childLines: readonly string[]): Promise<{ readonly parent: unknown; readonly child: unknown }> {
   const config = await loadOrchestrationConfig({
     localOverridePath: "override.toml",
@@ -70,7 +68,6 @@ it("父备选未写 ai_program 时按主配置程序判断：子角色同名备�
   expect(typeof changed === "object" && changed !== null ? Reflect.get(changed, "account_alias") : undefined).toBeUndefined();
 });
 
-// 验收测试：`command_sandbox` 开关能开在谁身上（标准 2，和标准 9 里「给 read_only 一起开、别的角色也能开、旁审跟着开」）。
 
 const LOCAL = "/virtual/command-sandbox/orchestration.toml";
 const ON = "command_sandbox = true";
@@ -99,7 +96,6 @@ function switchOf(config: LoadedOrchestrationConfig, id: string): unknown {
   return Reflect.get(role, "commandSandbox") ?? false;
 }
 
-/** 这个角色的开关那一项报了什么：报在哪一行，说没说出是哪个角色、哪一项、只有谁能开。 */
 function refusalOf(issues: readonly OrchestrationConfigIssue[], role: string): readonly Readonly<Record<string, unknown>>[] {
   return issues.filter((issue) => issue.path === `roles.${role}.command_sandbox`).map((issue) => {
     const said = `${issue.message} ${issue.hint}`;
@@ -110,7 +106,6 @@ function refusalOf(issues: readonly OrchestrationConfigIssue[], role: string): r
   });
 }
 
-/** 正好报一条，在写开关的那一行。 */
 const REFUSED = [{ line: 2, source: LOCAL, namesRole: true, namesSwitch: true, namesReviewer: true }];
 
 describe("出厂与审查", () => {

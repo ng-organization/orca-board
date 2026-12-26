@@ -39,7 +39,6 @@ function formatMergeRangeHint(pathText: string): string {
   return "Check that the [merge] setting is a positive integer within the allowed range (default_wait_minutes: 1..1440, poll_interval_seconds: 1..600, github_retry_attempts: 1..20, github_retry_backoff_seconds: 1..120).";
 }
 
-/** Hint carried by the contract issue itself, or the allowed field list for an unknown fallback key. */
 function findSpecificHint(issue: z.core.$ZodIssue, pathText: string): string | null {
   const ownHint: unknown = issue.code === "custom" ? issue.params?.["hint"] : undefined;
   if (typeof ownHint === "string") return ownHint;
@@ -106,7 +105,6 @@ export function mergeSingleTableSection(
   return { row: mergeConfigRecords(baseRow, overrideRow), fieldOrigins };
 }
 
-/** Holds every `generated_files` path to the rules of a ticket's file claim and returns it in the same spelling. */
 export function normalizeGeneratedFiles(projects: ProjectOverridesTable): {
   readonly projects: ProjectOverridesTable;
   readonly issues: readonly z.core.$ZodIssue[];

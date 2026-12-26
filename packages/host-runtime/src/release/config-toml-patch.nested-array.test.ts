@@ -1,5 +1,3 @@
-// 验收测试：#1019（#1014 子单 1）AC4——通用 TOML 补丁器支持点分节名与字符串数组值，已有同名键绝不覆盖，重跑幂等。
-// 只看导出函数的返回值与落盘结果；键名用通用的 tool_argv，本文件刻意不写服务端专用的键名。
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +16,6 @@ afterEach(() => {
   while (tempDirs.length > 0) rmSync(tempDirs.pop() ?? "", { recursive: true, force: true });
 });
 
-/** 以扩展后的签名调用（value 可为字符串数组）；返回补丁后的文本或 null。 */
 function applyEntries(existing: string, entries: readonly unknown[]): string | null {
   const result: unknown = Reflect.apply(applyMissingConfigTomlEntries, undefined, [existing, entries]);
   if (result === null || typeof result === "string") return result;

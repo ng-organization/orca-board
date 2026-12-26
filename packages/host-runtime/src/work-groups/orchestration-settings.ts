@@ -1,7 +1,3 @@
-/**
- * Reading and editing the orchestration settings (ADR 0033 section 6). The settings page and the commands both go through these
- * two functions, and they work without a running server. Every check is the startup loader's own.
- */
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { OrchestrationConfigError } from "../config/orchestration-config.ts";
@@ -22,7 +18,6 @@ export type {
   OrchestrationSettingsReadResult,
 } from "./orchestration-settings-types.ts";
 
-/** Reads the file only now, inside the lock, so an edit made while waiting is kept. */
 async function editWhileLocked(options: EditOrchestrationSettingsOptions): Promise<OrchestrationSettingsEditResult> {
   const original = readOverrideForEdit(options);
   const plan = await planSettingsEdit(options, original);
@@ -44,7 +39,6 @@ export async function editOrchestrationSettings(options: EditOrchestrationSettin
     try {
       return await editWhileLocked(options);
     } finally {
-      // The result stands: a lock that cannot be removed is taken over once this process is gone.
       attempt(release);
     }
   } catch (err: unknown) {

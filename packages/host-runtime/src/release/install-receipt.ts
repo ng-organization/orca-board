@@ -68,10 +68,6 @@ export async function readInstallReceipt(installRoot: string): Promise<ReadInsta
   }
 }
 
-/**
- * Atomically writes `<install_root>/install-receipt.json`:
- * same-directory temp file -> fsync -> chmod -> rename -> directory fsync.
- */
 export async function writeInstallReceiptAtomic(installRoot: string, receipt: InstallReceipt): Promise<string> {
   const receiptPath = resolveInstallReceiptPath(installRoot);
   assertNotOwnerCopyInIsolatedRun({ dirs: [installRoot], files: [receiptPath] });

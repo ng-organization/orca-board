@@ -93,11 +93,6 @@ function collectServeMountTargets(
   return [...found.values()].sort(compareMountTargets);
 }
 
-/**
- * Parses `tailscale serve status --json` and selects ONLY Web handlers
- * forwarding to `127.0.0.1:<orcaPort>` or `localhost:<orcaPort>`.
- * Never generates `tailscale serve reset`.
- */
 export async function parseTailscaleServeTargetsForPort(
   serveStatusJson: string,
   orcaPort: number,

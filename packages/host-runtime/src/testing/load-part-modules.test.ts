@@ -1,7 +1,3 @@
-// 验收测试：按文件名约定找小文件（`*.part.ts`）的 loadPartModules(dir)。
-// 标准 2：按相对路径（用 `/`）排序，依次加载。
-// 标准 6：测试文件、夹具不会被当成小文件加载；筛选跟发版包 tools/release/packaging/staging.ts 一致。
-// loadPartModules 一律经运行时属性读取：功能未写时测试跑不过，但能过类型检查与 lint，补齐后无需改动。
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -31,7 +27,6 @@ async function loadPartModules(dir: string): Promise<LoadedParts> {
 async function makePartsDir(files: Readonly<Record<string, string>>): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "orca-hr-parts-"));
   tempDirs.push(root);
-  // 上级目录故意叫 testing：只看相对路径，仓库或安装目录放在哪不该影响结果。
   const dir = join(root, "testing", "parts");
   await mkdir(dir, { recursive: true });
   for (const [file, source] of Object.entries(files)) {
@@ -65,7 +60,6 @@ it("标准 2：找出各层的 *.part.ts，按相对路径排序，连同加载�
 });
 
 it("标准 6：测试文件、夹具、测试辅助文件和发版包不带的目录都不加载，普通源码也不算小文件", async () => {
-  // 每份都是一加载就报错：混进来的不光会多出一条，还会让整次加载失败。
   const mustNotLoad = `throw new Error("不该被加载：" + import.meta.url);\n`;
   const ignored = [
     "real.part.test.ts", "real.test.part.ts", "real.part.integration.test.ts",

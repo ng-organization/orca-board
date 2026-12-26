@@ -33,14 +33,6 @@ export interface ResolvedInstallPaths {
   readonly claudeStatuslineWrapperFile: string;
 }
 
-/**
- * Resolves managed program install, launcher, and outbound leak-guard shim paths.
- * Normal mode defaults to `<XDG_DATA_HOME>/orca-board` (or `ORCA_INSTALL_ROOT`),
- * `<HOME>/.local/bin/{orca,git,gh,orca-claude-statusline}`, and
- * `<XDG_DATA_HOME>/orca-board-shims`.
- * Isolated mode (`ORCA_HOME` or `orcaHomeOverride`) anchors all paths under
- * `<ORCA_HOME>/{install,bin,shims}` so they never fall back to owner defaults.
- */
 export function resolveInstallPaths(
   options?: ResolveInstallPathsOptions,
 ): ResolvedInstallPaths {
