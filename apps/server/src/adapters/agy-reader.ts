@@ -2,7 +2,7 @@ import { ConversationBlockSchema, parseJson, type OutputRefId, type ToolCallStat
 import { extractAgyOwnerMessageFromStep, isAgyOwnerStep } from "@orca-board/host-runtime";
 import {
   AgyStepSchema, extractAgyLoadedSkill, extractAgyPlannerTelemetry,
-  resolveAgyFullOutput, stripAgyUserWrappers, type AgyStep,
+  resolveAgyFullOutput, serializeAgyToolArgs, stripAgyUserWrappers, type AgyStep,
 } from "./agy-full-output.ts";
 import {
   extractFileEditDiff, extractToolSummary, makeBlockId, normalizeIsoTimestamp, sanitizeRecordTypeToken,
@@ -40,7 +40,7 @@ function buildAgyToolCallEffect(
   blockIdx: number, timestamp: string | null, ctx: ParseLineContext,
 ): ParsedLineEffect {
   const argsObj = tc.args ?? tc.arguments ?? {};
-  const argsJson = Object.keys(argsObj).length > 0 ? JSON.stringify(argsObj) : "";
+  const argsJson = Object.keys(argsObj).length > 0 ? serializeAgyToolArgs(tc.name, argsObj) : "";
   const fullRef = hasTruncatedField(step, "tool_calls") ? registerAgyFullRef(step, "tool_input", ctx, toolIndex) : null;
   const inputTrunc = argsJson.length > 0 || fullRef !== null ? truncateToolInput(argsJson, ctx, fullRef) : null;
   const stepTag = step.step_index ?? ctx.byteOffset;

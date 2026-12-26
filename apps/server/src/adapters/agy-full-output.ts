@@ -101,6 +101,24 @@ export function extractAgyPlannerTelemetry(step: AgyStep): RawTelemetryUpdate | 
   };
 }
 
+const AskQuestionsArraySchema = z.array(z.unknown());
+
+export function serializeAgyToolArgs(
+  toolName: string,
+  args: Readonly<Record<string, unknown>>,
+): string {
+  if (toolName !== "ask_question") return JSON.stringify(args);
+  const rawQuestions = args["questions"];
+  if (typeof rawQuestions !== "string") return JSON.stringify(args);
+  try {
+    const parsedQuestions = parseJson(rawQuestions, AskQuestionsArraySchema);
+    return JSON.stringify({ ...args, questions: parsedQuestions });
+  } catch (err: unknown) {
+    if (err instanceof Error) return JSON.stringify(args);
+    throw err;
+  }
+}
+
 function extractAgyFullField(
   step: AgyStep,
   field: AgyFullField,
@@ -115,7 +133,7 @@ function extractAgyFullField(
       return step.thinking ?? null;
     case "tool_input": {
       const tc = step.tool_calls?.[toolCallIndex ?? 0];
-      return tc !== undefined ? JSON.stringify(tc.args ?? tc.arguments ?? {}) : null;
+      return tc !== undefined ? serializeAgyToolArgs(tc.name, tc.args ?? tc.arguments ?? {}) : null;
     }
     case "diff_before":
     case "diff_after": {
