@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const EXIT_TIMEOUT_MS = 5_000;
 const POLL_INTERVAL_MS = 5;
+// https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html
 const STAT_THREADS = 17;
 const STAT_START_TICKS = 19;
 

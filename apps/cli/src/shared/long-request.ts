@@ -289,6 +289,7 @@ function sendNodeRequest(params: {
     }
     params.signal.addEventListener("abort", onAbort, { once: true });
 
+    // https://nodejs.org/api/http.html
     const req = requestFn(params.url, { method: params.method, headers: params.headers }, (res) => {
       markConnected();
       clearTimer(headersTimer);

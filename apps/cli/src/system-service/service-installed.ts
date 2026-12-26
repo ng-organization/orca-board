@@ -176,6 +176,7 @@ function mergeRecordIntoMap(
   }
 }
 
+// https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html
 async function collectLinuxUnitEnvironment(
   unitText: string,
   ctx: ServiceOpContext,
