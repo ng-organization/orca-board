@@ -16,9 +16,10 @@ import {
   makeSeg3BoardSnapshot,
 } from "../conversation/board-conversation-test-fixture.ts";
 import { backToBoardList, moreMenuTexts, openBoardPage, openMoreMenu } from "./open-board-page-test-fixture.ts";
+import { labelOf } from "./sidebar-issues-test-fixture.tsx";
 
 // #457 标准 7（按 #648 U11 / #771 更新，组件测试，宽屏 1280px）：左栏顶部不再有 role=tablist / role=tab，顶部标题为「对话」/「Conversations」，
-// 底部单行入口为「工单」「更多」（英文为「Issues」「More」），排在项目列表后面；CI、额度、设备、切换界面语言在「更多」里。文字均来自共享词典键。
+// 底部单行入口为「总览」「工单」「更多」（英文为「Work」「Issues」「More」），排在项目列表后面；CI、额度、设备、切换界面语言在「更多」里。文字均来自共享词典键。
 
 const OPEN_AGENT = "m1:t2";
 const BASE_ORIGIN = `${["http", "://"].join("")}127.0.0.1:47130`;
@@ -105,7 +106,7 @@ function readSidebarChrome(sidebar: Element): SidebarChrome {
     disabled: buttons.some((el) => el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true"),
     afterProjects: bar !== undefined && projects.length > 0
       && projects.every((el) => (el.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0),
-    texts: buttons.map((el) => el.textContent.trim()),
+    texts: buttons.map(labelOf),
   };
 }
 
@@ -140,15 +141,15 @@ afterEach(() => {
   setViewportWidth(1024);
 });
 
-it("#457 标准 7（按 #648 U11 / #771 更新）：左栏彻底移除 role=tablist，顶部显示对话标题，底部一排「工单、更多」排在项目列表下方，CI、额度、设备、语言切换在「更多」里，文字来自两份词典的同一个键", async () => {
+it("#457 标准 7（按 #648 U11 / #771 更新）：左栏彻底移除 role=tablist，顶部显示对话标题，底部一排「总览、工单、更多」排在项目列表下方，CI、额度、设备、语言切换在「更多」里，文字来自两份词典的同一个键", async () => {
   const zh = await openConversationAndReadSidebar("zh-CN");
   const en = await openConversationAndReadSidebar("en");
   const shape = {
     tabLists: 0,
     tabs: 0,
     bottomBars: 1,
-    entryCount: 2,
-    pressed: ["false", "false"],
+    entryCount: 3,
+    pressed: ["false", "false", "false"],
     disabled: false,
     afterProjects: true,
   };
@@ -156,8 +157,8 @@ it("#457 标准 7（按 #648 U11 / #771 更新）：左栏彻底移除 role=tabl
   expect({ ...en, headerTitle: undefined, texts: undefined, moreTexts: undefined }).toEqual(shape);
   expect(zh.headerTitle).toBe("对话");
   expect(en.headerTitle).toBe("Conversations");
-  expect([zh.texts, zh.moreTexts]).toEqual([["工单", "更多"], ["CI", "额度", "设备", "切换界面语言", "中/EN"]]);
-  expect([en.texts, en.moreTexts]).toEqual([["Issues", "More"], ["CI", "Quota", "Devices", "Switch display language", "EN/ZH"]]);
+  expect([zh.texts, zh.moreTexts]).toEqual([["总览", "工单", "更多"], ["CI", "额度", "设备", "切换界面语言", "中/EN"]]);
+  expect([en.texts, en.moreTexts]).toEqual([["Work", "Issues", "More"], ["CI", "Quota", "Devices", "Switch display language", "EN/ZH"]]);
 
   const pairs: readonly [string, string][] = [
     [zh.headerTitle, en.headerTitle],
@@ -171,12 +172,12 @@ it("#457 标准 7（按 #648 U11 / #771 更新）：左栏彻底移除 role=tabl
   }
 });
 
-it("手机窄屏（390px）在加载态、空态与列表态底栏都是「对话、工单、更多」，「更多」里都有 CI、额度、设备、语言切换", async () => {
+it("手机窄屏（390px）在加载态、空态与列表态底栏都是「对话、总览、工单、更多」，「更多」里都有 CI、额度、设备、语言切换", async () => {
   const { user, boardStream } = mountBoardForViewport(390, "zh-CN");
   const expectNarrowEntries = async (): Promise<void> => {
     expect(document.querySelector(".board-narrow-home"), "还是满屏列表").not.toBeNull();
     const nav = screen.getByTestId("sidebar-bottom-entries");
-    expect(within(nav).getAllByRole("button").map((el) => el.textContent.trim())).toEqual(["对话", "工单", "更多"]);
+    expect(within(nav).getAllByRole("button").map(labelOf)).toEqual(["对话", "总览", "工单", "更多"]);
     expect(moreMenuTexts(await openMoreMenu((el) => user.click(el)))).toEqual(["CI", "额度", "设备", "切换界面语言", "中/EN"]);
     await user.keyboard("{Escape}");
     await waitFor(() => { expect(screen.queryByTestId("more-menu-popup")).toBeNull(); });

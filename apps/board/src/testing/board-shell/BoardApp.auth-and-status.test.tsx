@@ -7,6 +7,7 @@ import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { createBrowserCredentialStore, type StorageLike } from "../../pairing/shell/auth.ts";
 import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
 import { BoardApp } from "../../BoardApp.tsx";
+import { overview as emptyOverview } from "../../work-groups/work-overview-test-fixture.ts";
 
 function createMemoryStorage(): StorageLike {
   const map = new Map<string, string>();
@@ -212,6 +213,9 @@ it("falls back to existing stored credential when a stale #code= fails exchange 
       const jsonHeaders = { "content-type": "application/json" };
       if (path === "/api/questions") {
         return Promise.resolve(new Response(JSON.stringify({ serverTime: "2026-12-06T12:15:00.000Z", totalCount: 0, questions: [], groups: [] }), { status: 200, headers: jsonHeaders }));
+      }
+      if (path === "/api/work-overview") {
+        return Promise.resolve(new Response(JSON.stringify(emptyOverview({})), { status: 200, headers: jsonHeaders }));
       }
       return Promise.resolve(new Response(JSON.stringify({ code: "INVALID_ONE_TIME_CODE", message: "INVALID_ONE_TIME_CODE", data: { params: {}, retryable: false, aiHint: "refresh_one_time_code" } }), { status: 401, headers: jsonHeaders }));
     },

@@ -26,12 +26,13 @@ import {
   readFilter,
   selectedTreeItem,
   setViewportWidth,
+  labelOf,
   textOf,
   toggleOf,
 } from "./sidebar-issues-test-fixture.tsx";
 import { moreMenuTexts, openBoardPage, openMoreMenu } from "./open-board-page-test-fixture.ts";
 
-// #532 验收标准 1–5、7（按 #648 U11 / #771 更新，组件测试，宽屏 1280px）：左栏底部「工单、更多」接通主区「工单」与「CI」子页（CI、额度、设备、语言切换在「更多」里），左栏始终保留对话列表，工单页带按项目筛选控件。
+// #532 验收标准 1–5、7（按 #648 U11 / #771 更新，组件测试，宽屏 1280px）：左栏底部「总览、工单、更多」接通主区「工单」与「CI」子页（CI、额度、设备、语言切换在「更多」里），左栏始终保留对话列表，工单页带按项目筛选控件。
 
 afterEach(() => {
   cleanup();
@@ -54,7 +55,7 @@ async function readDefaultEntries(locale: Locale): Promise<EntriesSeen> {
   const seen: Omit<EntriesSeen, "moreLabels"> = {
     tabCount: sidebar.querySelectorAll('[role="tablist"], [role="tab"]').length,
     headerTitle: sidebar.querySelector('[data-testid="sidebar-header"]')?.textContent.trim() ?? "",
-    labels: entries.map(textOf),
+    labels: entries.map(labelOf),
     pressed: entries.map((el) => el.getAttribute("aria-pressed")),
     listShown: conversationListShown(sidebar),
     issuesShown: issuesPage() !== null,
@@ -64,13 +65,13 @@ async function readDefaultEntries(locale: Locale): Promise<EntriesSeen> {
   return { ...seen, moreLabels };
 }
 
-it("#532 第 1 条（按 #648 U11 / #771 更新）：左栏无 tablist，顶部显示对话标题，底部有「工单、更多」，「更多」里有 CI、额度、设备、语言切换，默认均未按下且左栏始终显示对话列表", async () => {
+it("#532 第 1 条（按 #648 U11 / #771 更新）：左栏无 tablist，顶部显示对话标题，底部有「总览、工单、更多」，「更多」里有 CI、额度、设备、语言切换，默认均未按下且左栏始终显示对话列表", async () => {
   const zh = await readDefaultEntries("zh-CN");
   const en = await readDefaultEntries("en");
-  const defaults = { tabCount: 0, pressed: ["false", "false"], listShown: true, issuesShown: false };
-  expect(zh).toEqual({ headerTitle: "对话", labels: ["工单", "更多"], moreLabels: ["CI", "额度", "设备", "切换界面语言", "中/EN"], ...defaults });
-  expect(en).toEqual({ headerTitle: enMessages["board.conversations_title"], labels: ["Issues", "More"], moreLabels: ["CI", "Quota", "Devices", "Switch display language", "EN/ZH"], ...defaults });
-  const enIssues = en.labels[0] ?? "";
+  const defaults = { tabCount: 0, pressed: ["false", "false", "false"], listShown: true, issuesShown: false };
+  expect(zh).toEqual({ headerTitle: "对话", labels: ["总览", "工单", "更多"], moreLabels: ["CI", "额度", "设备", "切换界面语言", "中/EN"], ...defaults });
+  expect(en).toEqual({ headerTitle: enMessages["board.conversations_title"], labels: ["Work", "Issues", "More"], moreLabels: ["CI", "Quota", "Devices", "Switch display language", "EN/ZH"], ...defaults });
+  const enIssues = en.labels[1] ?? "";
   expect(enIssues).toMatch(/^[A-Za-z][A-Za-z -]*$/u);
   const zhKeys = keysWithValue("zh-CN", "工单");
   expect(keysWithValue("en", enIssues).filter((key) => zhKeys.includes(key))).not.toEqual([]);
