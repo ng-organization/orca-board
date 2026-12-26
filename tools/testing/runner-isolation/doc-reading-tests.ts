@@ -236,6 +236,46 @@ function importedConstants(
   });
 }
 
+function leadingQuotedSegments(args: readonly string[]): readonly string[] {
+  const segments: string[] = [];
+  for (const part of args) {
+    const seg = QUOTED_SEG.exec(part);
+    if (seg === null) break;
+    segments.push((seg[1] ?? "").replace(TEMPLATE_PART, "x"));
+  }
+  return segments;
+}
+
+function joinCallUsesDoc(
+  code: string,
+  isRoot: (id: string) => boolean,
+  docs: ReadonlySet<string>,
+): boolean {
+  for (const [, rootId = "", rawArgs = ""] of code.matchAll(JOIN_CALL)) {
+    if (!isRoot(rootId)) continue;
+    const args = rawArgs.split(",").map((part) => part.trim());
+    const idMatch = LEADING_ID.exec(args[0] ?? "");
+    if (idMatch !== null && docs.has(idMatch[1] ?? "")) return true;
+    const segments = leadingQuotedSegments(args);
+    if (segments.length > 0 && isExplicitDocPath(segments.join("/"))) return true;
+  }
+  return false;
+}
+
+function templateUsesDoc(
+  code: string,
+  isRoot: (id: string) => boolean,
+  docs: ReadonlySet<string>,
+): boolean {
+  for (const [, rootId = "", rawSuffix = ""] of code.matchAll(TEMPLATE_WITH_ROOT)) {
+    if (!isRoot(rootId)) continue;
+    const wholeId = /^\$\{\s*(\w+)\s*\}(?:\/|$)/u.exec(rawSuffix);
+    if (wholeId !== null && docs.has(wholeId[1] ?? "")) return true;
+    if (isExplicitDocPath(rawSuffix.replace(TEMPLATE_PART, "x"))) return true;
+  }
+  return false;
+}
+
 function joinsRootWithDoc(
   code: string,
   rootNames: readonly string[],
@@ -244,27 +284,7 @@ function joinsRootWithDoc(
   const roots = new Set(rootNames);
   const docs = new Set(docConstNames);
   const isRoot = (id: string): boolean => id === "process.cwd()" || roots.has(id);
-  for (const [, rootId = "", rawArgs = ""] of code.matchAll(JOIN_CALL)) {
-    if (!isRoot(rootId)) continue;
-    const args = rawArgs.split(",").map((part) => part.trim());
-    const first = args[0] ?? "";
-    const idMatch = LEADING_ID.exec(first);
-    if (idMatch !== null && docs.has(idMatch[1] ?? "")) return true;
-    const segments: string[] = [];
-    for (const part of args) {
-      const seg = QUOTED_SEG.exec(part);
-      if (seg === null) break;
-      segments.push((seg[1] ?? "").replace(TEMPLATE_PART, "x"));
-    }
-    if (segments.length > 0 && isExplicitDocPath(segments.join("/"))) return true;
-  }
-  for (const [, rootId = "", rawSuffix = ""] of code.matchAll(TEMPLATE_WITH_ROOT)) {
-    if (!isRoot(rootId)) continue;
-    const wholeId = /^\$\{\s*(\w+)\s*\}(?:\/|$)/u.exec(rawSuffix);
-    if (wholeId !== null && docs.has(wholeId[1] ?? "")) return true;
-    if (isExplicitDocPath(rawSuffix.replace(TEMPLATE_PART, "x"))) return true;
-  }
-  return false;
+  return joinCallUsesDoc(code, isRoot, docs) || templateUsesDoc(code, isRoot, docs);
 }
 
 function readFacts(file: string, source: string): SourceFacts {
