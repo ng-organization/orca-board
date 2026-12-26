@@ -70,9 +70,18 @@ const READ_HEADER_SCRIPT = `((scopeSelector, projectName) => {
   const accessibleCountText = [ariaLabel, (countNode.textContent ?? '').replace(/\\s+/g, ' ').trim()].filter(Boolean).join(' ');
   const spinner = [...countNode.querySelectorAll('svg')].find((svg) => svg.classList.contains('animate-spin')) ?? null;
 
-  const range = document.createRange();
-  range.selectNodeContents(countNode);
-  const textRects = [...range.getClientRects()].filter((r) => r.width > 1 && r.height > 1);
+  const textRects = [];
+  const walker = document.createTreeWalker(countNode, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const parent = node.parentElement;
+    if (parent && parent.closest('.sr-only, [aria-hidden="true"], [hidden]') !== null) continue;
+    if ((node.textContent ?? '').trim().length === 0) continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    for (const r of range.getClientRects()) {
+      if (r.width > 1 && r.height > 1) textRects.push(r);
+    }
+  }
   const lineTops = new Set(textRects.map((r) => Math.round(r.top / 6)));
   const countRect = countNode.getBoundingClientRect();
   const headerRect = header.getBoundingClientRect();
@@ -138,16 +147,19 @@ export async function readWaitingAndStalledColors(
   return ColorFactsSchema.parse(raw);
 }
 
-export async function toggleProjectCard(
+export async function setProjectExpanded(
   page: Page,
   mode: ViewMode,
   projectName: string,
+  expanded: boolean,
 ): Promise<void> {
   const { scope, hasTouch } = VIEW_CONFIG[mode];
   const trigger = page
     .locator(`${scope} section[data-project-name="${projectName}"] [data-testid^="project-row-"] button`)
     .first();
   await trigger.waitFor({ state: "visible", timeout: 5_000 });
+  const current = await trigger.getAttribute("aria-expanded");
+  if (current === String(expanded)) return;
   if (hasTouch) {
     await trigger.tap();
   } else {
