@@ -81,24 +81,9 @@ export interface TinyHitTargetExemption {
   readonly reason: string;
 }
 
-export const MAX_TINY_HIT_TARGET_EXCEPTIONS = 2;
+export const MAX_TINY_HIT_TARGET_EXCEPTIONS = 0;
 
-export const TINY_HIT_TARGET_EXCEPTIONS: readonly TinyHitTargetExemption[] = [
-  {
-    page: "project_list",
-    labelPattern: /(?:\u51fa\u9519\u8bb0\u5f55|Recent errors)/u,
-    reasonKind: "pending_fix",
-    issue: "#2082",
-    reason: "Recent errors header button is smaller than 44px on narrow viewports.",
-  },
-  {
-    page: "project_list",
-    labelPattern: /(?:\u5c55\u5f00\u6216\u6536\u8d77\u9879\u76ee|Toggle project)/u,
-    reasonKind: "pending_fix",
-    issue: "#2082",
-    reason: "Project disclosure toggle is smaller than 44px on narrow viewports.",
-  },
-];
+export const TINY_HIT_TARGET_EXCEPTIONS: readonly TinyHitTargetExemption[] = [];
 
 export interface HitTargetPartition {
   readonly unexpected: readonly string[];

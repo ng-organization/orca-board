@@ -32,10 +32,8 @@ it("小热区待修例外表只许变短，且每条都带真实 #数字 单号"
     expect(entry.reason.trim().length).toBeGreaterThan(0);
   }
   const hit = partitionTinyHitTargets("project_list", ["Recent errors (80x30)", "Toggle project (24x24)"]);
-  expect(hit.unexpected).toEqual([]);
+  expect(hit.unexpected).toEqual(["Recent errors (80x30)", "Toggle project (24x24)"]);
   expect(hit.resolved).toEqual([]);
-  const stale = partitionTinyHitTargets("project_list", ["Toggle project (24x24)"]);
-  expect(stale.resolved).toHaveLength(1);
 });
 
 it("测量判定能区分切断无省略号、省略后不足三个字、热区小于 44px 三类问题", () => {
@@ -131,14 +129,24 @@ it("伪元素扩热区不因非对称定位与高度双重叠加而误判达标"
   expect(expanded.height).toBeCloseTo(35, 1);
 });
 
-it("小热区例外按条消耗：同页出现第二个匹配同一正则的小热区必须报为新增", () => {
+it("小热区例外按条消耗：空表下所有小热区均报为新增，共享按条消耗逻辑仍生效", () => {
   const result = partitionTinyHitTargets("project_list", [
     "Recent errors (80x30)",
     "Toggle project (24x24)",
     "Toggle project (20x20)",
   ]);
-  expect(result.unexpected).toEqual(["Toggle project (20x20)"]);
+  expect(result.unexpected).toEqual([
+    "Recent errors (80x30)",
+    "Toggle project (24x24)",
+    "Toggle project (20x20)",
+  ]);
   expect(result.resolved).toEqual([]);
+  const sharedRuleCheck = partitionClippedTexts("work_overview", [
+    "In progress (61>58)",
+    "In progress (70>58)",
+  ]);
+  expect(sharedRuleCheck.unexpected).toEqual(["In progress (70>58)"]);
+  expect(sharedRuleCheck.resolved).toEqual([]);
 });
 
 it("伪元素扩热区忽略 pointer-events: none 的装饰层", () => {
