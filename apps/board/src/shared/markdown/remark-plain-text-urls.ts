@@ -53,12 +53,33 @@ interface MicromarkExtension {
   readonly text?: Readonly<Record<number, MicromarkConstruct | readonly MicromarkConstruct[]>>;
 }
 
+interface MdastNode {
+  type?: string;
+  value?: string;
+  children?: MdastNode[];
+}
+
+interface FromMarkdownContext {
+  readonly stack: MdastNode[];
+  enter: (node: MdastNode, token: MicromarkToken) => void;
+  exit: (token: MicromarkToken) => void;
+  sliceSerialize: (token: MicromarkToken) => string;
+}
+
+interface FromMarkdownExtension {
+  readonly enter?: Readonly<Record<string, (this: FromMarkdownContext, token: MicromarkToken) => void>>;
+  readonly exit?: Readonly<Record<string, (this: FromMarkdownContext, token: MicromarkToken) => void>>;
+}
+
 interface ProcessorLike {
   data: () => object;
 }
 
 const HTTP_SCHEME_PREFIX_RE = /^https?:\/\//iu;
 const WWW_PREFIX_RE = /^www\./iu;
+
+const REJECTED_URL_TOKEN = "plainTextRejectedUrl";
+const SCAN_TOKEN = "plainTextUrlScan";
 
 const CODE_UPPER_H = 72;
 const CODE_LOWER_H = 104;
@@ -129,6 +150,11 @@ function evaluateCandidate(raw: string, result: CandidateScanResult): boolean {
   return false;
 }
 
+function isPartialPrefix(value: string): boolean {
+  const lower = value.toLowerCase();
+  return "https://".startsWith(lower) || "http://".startsWith(lower) || "www.".startsWith(lower);
+}
+
 function createPrefixScanner(result: CandidateScanResult): MicromarkConstruct {
   return {
     partial: true,
@@ -137,8 +163,14 @@ function createPrefixScanner(result: CandidateScanResult): MicromarkConstruct {
       let prefixLen = 0;
       const scanState = createUrlScanState();
 
+      const reject: MicromarkState = (code) => {
+        effects.exit(SCAN_TOKEN);
+        return nok(code);
+      };
+
       const start: MicromarkState = (code) => {
         if (code === CODE_UPPER_H || code === CODE_LOWER_H || code === CODE_UPPER_W || code === CODE_LOWER_W) {
+          effects.enter(SCAN_TOKEN);
           buffer = String.fromCodePoint(code);
           effects.consume(code);
           return readPrefix;
@@ -147,16 +179,10 @@ function createPrefixScanner(result: CandidateScanResult): MicromarkConstruct {
       };
 
       const readPrefix: MicromarkState = (code) => {
-        if (code === null || code < 0) return nok(code);
+        if (code === null || code < 0) return reject(code);
         const ch = String.fromCodePoint(code);
         const next = `${buffer}${ch}`;
-        if (HTTP_SCHEME_PREFIX_RE.test(next)) {
-          buffer = next;
-          prefixLen = next.length;
-          effects.consume(code);
-          return readBody;
-        }
-        if (WWW_PREFIX_RE.test(next)) {
+        if (HTTP_SCHEME_PREFIX_RE.test(next) || WWW_PREFIX_RE.test(next)) {
           buffer = next;
           prefixLen = next.length;
           effects.consume(code);
@@ -167,7 +193,7 @@ function createPrefixScanner(result: CandidateScanResult): MicromarkConstruct {
           effects.consume(code);
           return readPrefix;
         }
-        return nok(code);
+        return reject(code);
       };
 
       const readBody: MicromarkState = (code) => {
@@ -180,18 +206,16 @@ function createPrefixScanner(result: CandidateScanResult): MicromarkConstruct {
       };
 
       const finish: MicromarkState = (code) => {
-        if (buffer.length <= prefixLen) return nok(code);
-        return evaluateCandidate(buffer, result) ? ok(code) : nok(code);
+        if (buffer.length <= prefixLen || !evaluateCandidate(buffer, result)) {
+          return reject(code);
+        }
+        effects.exit(SCAN_TOKEN);
+        return ok(code);
       };
 
       return start;
     },
   };
-}
-
-function isPartialPrefix(value: string): boolean {
-  const lower = value.toLowerCase();
-  return "https://".startsWith(lower) || "http://".startsWith(lower) || "www.".startsWith(lower);
 }
 
 function consumeExactUtf16Length(
@@ -217,22 +241,22 @@ const tokenizePlainTextUrl: MicromarkTokenizer = function tokenizePlainTextUrl(e
     accepted: false,
   };
 
-  const afterCheck: MicromarkState = () => {
+  const afterCheck: MicromarkState = (code) => {
     if (!result.accepted) {
-      effects.enter("data");
-      return consumeExactUtf16Length(effects, result.rawLength, (code) => {
-        effects.exit("data");
-        return ok(code);
-      });
+      effects.enter(REJECTED_URL_TOKEN);
+      return consumeExactUtf16Length(effects, result.rawLength, (nextCode) => {
+        effects.exit(REJECTED_URL_TOKEN);
+        return ok(nextCode);
+      })(code);
     }
     const tokenType = result.kind === "www" ? "literalAutolinkWww" : "literalAutolinkHttp";
     effects.enter("literalAutolink");
     effects.enter(tokenType);
-    return consumeExactUtf16Length(effects, result.trimmedLength, (code) => {
+    return consumeExactUtf16Length(effects, result.trimmedLength, (nextCode) => {
       effects.exit(tokenType);
       effects.exit("literalAutolink");
-      return ok(code);
-    });
+      return ok(nextCode);
+    })(code);
   };
 
   return (code) => {
@@ -261,18 +285,55 @@ function createPlainTextUrlMicromarkExtension(): MicromarkExtension {
   };
 }
 
-/**
- * Remark plugin that parses bare http/https and www URLs directly during micromark
- * tokenization using the shared CJK-aware boundary rules, disabling GFM's built-in
- * protocolAutolink and wwwAutolink constructs.
- */
-export function remarkPlainTextUrls(this: ProcessorLike): void {
-  const data = this.data();
-  const existing: unknown = Reflect.get(data, "micromarkExtensions");
-  const extension = createPlainTextUrlMicromarkExtension();
+function createRejectedUrlFromMarkdownExtension(): FromMarkdownExtension {
+  return {
+    enter: {
+      [REJECTED_URL_TOKEN](token) {
+        this.enter({ type: REJECTED_URL_TOKEN, value: "" }, token);
+      },
+    },
+    exit: {
+      [REJECTED_URL_TOKEN](token) {
+        const node = this.stack.at(-1);
+        if (node !== undefined) {
+          node.value = this.sliceSerialize(token);
+        }
+        this.exit(token);
+      },
+    },
+  };
+}
+
+function unwrapRejectedUrlNodes(node: MdastNode): void {
+  if (node.children === undefined) return;
+  for (const child of node.children) {
+    if (child.type === REJECTED_URL_TOKEN) {
+      child.type = "text";
+    } else {
+      unwrapRejectedUrlNodes(child);
+    }
+  }
+}
+
+function pushDataExtension(data: object, key: string, extension: unknown): void {
+  const existing: unknown = Reflect.get(data, key);
   if (Array.isArray(existing)) {
     existing.push(extension);
   } else {
-    Reflect.set(data, "micromarkExtensions", [extension]);
+    Reflect.set(data, key, [extension]);
   }
+}
+
+/**
+ * Remark plugin that parses bare http/https and www URLs directly during micromark
+ * tokenization using the shared CJK-aware boundary rules, disabling GFM's built-in
+ * protocolAutolink and wwwAutolink constructs. Rejected URL spans are emitted under
+ * a custom node type so GFM's post-parse autolink regex skips them before being
+ * restored as plain text.
+ */
+export function remarkPlainTextUrls(this: ProcessorLike): (tree: MdastNode) => void {
+  const data = this.data();
+  pushDataExtension(data, "micromarkExtensions", createPlainTextUrlMicromarkExtension());
+  pushDataExtension(data, "fromMarkdownExtensions", createRejectedUrlFromMarkdownExtension());
+  return unwrapRejectedUrlNodes;
 }
