@@ -165,6 +165,12 @@ export async function setProjectExpanded(
   } else {
     await trigger.click();
   }
+  await page
+    .locator(
+      `${scope} section[data-project-name="${projectName}"] [data-testid^="project-row-"] button[aria-expanded="${String(expanded)}"]`,
+    )
+    .first()
+    .waitFor({ state: "visible", timeout: 5_000 });
 }
 
 interface WorkingCountSceneOptions {
