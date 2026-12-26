@@ -124,6 +124,7 @@ const NOT_REPORTED: readonly { readonly name: string; readonly line: string }[] 
   { name: "newfstatat 兄弟目录 orca-board-shims 本身", line: line.newfstatat(NEW_SHIMS) },
   { name: "readlink orca-board-shims/current", line: line.readlink(`${NEW_SHIMS}/current`) },
   { name: "stat 数据目录的上级 <HOME>/.local/share", line: line.newfstatat(`${HOME}/.local/share`) },
+  { name: "execve 只在 argv 里带数据目录路径", line: `execve("/usr/bin/env", ["env", "${DATA}/db"], 0x7ffd5e8c1a38 /* 31 vars */) = 0` },
 ];
 
 for (const item of NOT_REPORTED) {

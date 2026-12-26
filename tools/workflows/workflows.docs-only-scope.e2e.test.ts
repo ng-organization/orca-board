@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -187,6 +187,7 @@ interface Change {
   readonly remove?: readonly string[];
   readonly rename?: Readonly<Record<string, string>>;
   readonly link?: Readonly<Record<string, string>>;
+  readonly chmodExec?: readonly string[];
 }
 
 function applyChange(change: Change): void {
@@ -194,6 +195,7 @@ function applyChange(change: Change): void {
   for (const [path, content] of Object.entries(change.write ?? {})) write(path, content);
   for (const [from, to] of Object.entries(change.rename ?? {})) renameSync(join(repo, from), join(repo, to));
   for (const [path, target] of Object.entries(change.link ?? {})) symlinkSync(target, join(repo, path));
+  for (const path of change.chmodExec ?? []) chmodSync(join(repo, path), 0o755);
 }
 
 const EDITED = "**结论。**改过了，见 README。\n";
@@ -214,6 +216,7 @@ const FULL_CHANGES: Readonly<Record<string, Change>> = {
   文档加删掉一个代码文件: { write: { "README.md": EDITED }, remove: ["packages/sample/code.ts"] },
   ".md 变成软链接": { link: { "docs/guide/a.md": "../../packages/sample/code.ts" } },
   "新加一个 .md 软链接": { link: { "docs/link.md": "../packages/sample/code.ts" } },
+  ".md 变成可执行文件": { chmodExec: ["docs/guide/a.md"] },
 };
 
 describe("#1256 第 3 件：判是不是纯文档（真 git 仓库，不装依赖）", () => {

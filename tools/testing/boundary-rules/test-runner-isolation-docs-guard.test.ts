@@ -2,12 +2,12 @@
 // 复制整个目录、经软链接读、子进程原有的 NODE_OPTIONS 保留。
 // 另加一条：整次运行收尾时，端口守卫、迟到的读文档记录、残留三样同时出错，三样都报得出来。
 // 不起子进程：把一个临时目录登记成汇报目录，看守卫往里记了哪些文档。
-import { cp as cpCallback, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cp as cpCallback, cpSync, mkdirSync, mkdtempSync, readFile as readFileCallback, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { cp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
-import { installDocsGuard, withDocsGuardPreload } from "../runner-isolation/test-runner-isolation-docs-guard.ts";
+import { installDocsGuard, assertNoLateDocReads, withDocsGuardPreload } from "../runner-isolation/test-runner-isolation-docs-guard.ts";
 import setupTestRunnerIsolation from "../runner-isolation/test-runner-isolation-global-setup.ts";
 
 const REPO = resolve(import.meta.dirname, "..", "..", "..");
@@ -165,4 +165,53 @@ it("#1265 整次运行收尾：端口守卫、测试结束后子进程才读的�
   expect(report).toContain(`${missedTest} reads real docs`);
   expect(report).toContain("docs/ui-copy.md");
   expect(report).toContain("orca-left-behind-");
+});
+
+it("assertNoLateDocReads 取走汇报文件后会删掉，再调一次不会重复报错", () => {
+  const missedTest = join(REPO, "tools/testing/runner-isolation/test-runner-isolation-cache.test.ts");
+  const base = mkdtempSync(join(work, "late-once-"));
+  const fileDir = join(base, "file-1");
+  mkdirSync(fileDir, { recursive: true });
+  writeFileSync(join(fileDir, "test-file"), missedTest, "utf8");
+  writeFileSync(join(fileDir, "1.txt"), "docs/ui-copy.md\n", "utf8");
+  expect(() => { assertNoLateDocReads(base, () => false); }).toThrow(/docs\/ui-copy\.md/u);
+  expect(() => { assertNoLateDocReads(base, () => false); }).not.toThrow();
+});
+
+it("读取不存在的 .md 文件时仍经原调用报 ENOENT，不因守卫同步抛错且不记为已读文档", async () => {
+  const missingDoc = join(work, "does-not-exist.md");
+  let caughtCode: unknown;
+  const docs = await docsRecordedBy(async () => {
+    caughtCode = await new Promise<unknown>((resolveCode) => {
+      readFileCallback(missingDoc, "utf8", (err) => {
+        resolveCode(err !== null && "code" in err ? err.code : undefined);
+      });
+    });
+  });
+  expect({ caughtCode, docs }).toEqual({ caughtCode: "ENOENT", docs: [] });
+});
+
+it("汇报目录已删除时读真实文档不往 stderr 打印写入失败告警", () => {
+  installDocsGuard(childReports);
+  const removedDir = mkdtempSync(join(work, "gone-report-"));
+  rmSync(removedDir, { recursive: true, force: true });
+  const dirs = getReportDirs();
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  dirs.add(removedDir);
+  let output: string;
+  try {
+    readFileSync(join(REPO, "docs/agents/domain.md"), "utf8");
+    output = stderr.mock.calls.map(([chunk]) => String(chunk)).join("");
+  } finally {
+    dirs.delete(removedDir);
+    stderr.mockRestore();
+  }
+  expect(output).not.toContain("Docs guard could not report");
+});
+
+it("收尾时若 temp-ledger.log 无法读取，必须报错而不是当作无泄漏", async () => {
+  const report = await closeRunAfter((runRoot) => {
+    rmSync(join(runRoot, "temp-ledger.log"), { force: true });
+  });
+  expect(report).toMatch(/ledger|ENOENT/iu);
 });
