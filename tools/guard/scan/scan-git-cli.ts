@@ -1,5 +1,6 @@
-import { homedir } from "node:os";
+import { cpus, homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { extractGitRangeContent } from "@orca-board/leak-scan";
 import {
   checkPrivateConfigReadable,
   findRealBinary,
@@ -7,14 +8,15 @@ import {
   verifyGitBinary,
 } from "./fs-binary.ts";
 import {
-  extractGitCommitFiles,
   extractGitStagedFiles,
   extractPrePushFiles,
   formatFullHistoryNotice,
   scanVirtualFilesWithGitleaks,
   type ExtractFilesOutcome,
+  type GitleaksRuleTiming,
 } from "./virtual-scan.ts";
 import {
+  DEFAULT_FULL_HISTORY_GITLEAKS_TIMEOUT_MS,
   DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
   formatUnknownError,
   parsePrePushUpdates,
@@ -28,6 +30,37 @@ import { GIT_WRAPPER_MARKERS } from "../git-push/shim-config.ts";
 export const SCAN_GIT_USAGE =
   "用法：node tools/guard-shared.ts scan-git --staged|--pre-push|--all [--config <path>] [--private] [-- <remote> [<url>]]\n";
 
+export interface FullHistoryTimingStats {
+  readonly extractMs: number;
+  readonly defaultRuleMs: number;
+  readonly privateRuleMs?: number;
+  readonly commitCount: number;
+  readonly totalBytes: number;
+  readonly cpuModel: string;
+  readonly cpuCores: number;
+}
+
+function formatDurationMs(durationMs: number): string {
+  const safeMs = Number.isFinite(durationMs) && durationMs >= 0 ? durationMs : 0;
+  return `${safeMs.toFixed(1)}ms`;
+}
+
+/**
+ * 格式化全历史扫描的分段用时与规模日志（写到 stdout，不含机器名、账号或路径）。
+ */
+export function formatFullHistoryTimingLog(stats: FullHistoryTimingStats): string {
+  const normalizedModel = stats.cpuModel.replace(/\s+/g, " ").trim();
+  const model = normalizedModel.length > 0 ? normalizedModel : "未知";
+  const timingParts = [
+    `取内容 ${formatDurationMs(stats.extractMs)}`,
+    `默认规则 ${formatDurationMs(stats.defaultRuleMs)}`,
+    ...(stats.privateRuleMs !== undefined
+      ? [`私人词规则 ${formatDurationMs(stats.privateRuleMs)}`]
+      : []),
+  ];
+  return `[全历史扫描] ${timingParts.join("，")}；提交 ${String(stats.commitCount)} 个，字节 ${String(stats.totalBytes)}；处理器 ${model}，核数 ${String(stats.cpuCores)}\n`;
+}
+
 interface ParsedScanGitArgs {
   readonly mode: "staged" | "pre-push" | "all";
   readonly configPath?: string;
@@ -35,6 +68,16 @@ interface ParsedScanGitArgs {
   readonly remoteName?: string;
   readonly remoteUrl?: string;
 }
+
+interface FullHistoryExtractMeta {
+  readonly extractMs: number;
+  readonly commitCount: number;
+  readonly totalBytes: number;
+}
+
+type ExtractWithMetaOutcome =
+  | (ExtractFilesOutcome & { readonly ok: true; readonly fullHistoryMeta?: FullHistoryExtractMeta })
+  | ExtractFilesOutcome & { readonly ok: false };
 
 const MODE_FLAGS: Readonly<Record<string, "staged" | "pre-push" | "all">> = {
   "--staged": "staged",
@@ -85,21 +128,44 @@ function parseScanGitArgs(
   };
 }
 
+async function extractAllHistory(params: {
+  readonly realGit: string;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}): Promise<ExtractWithMetaOutcome> {
+  const startMs = performance.now();
+  const gitErr = await verifyGitBinary(params.realGit, params.cwd, params.env);
+  if (gitErr !== null) return { ok: false, message: gitErr };
+  const res = await extractGitRangeContent({
+    gitBin: params.realGit,
+    cwd: params.cwd,
+    env: params.env,
+    revArgs: ["--all"],
+  });
+  if (!res.ok) return { ok: false, message: res.message };
+  return {
+    ok: true,
+    files: res.virtualFiles,
+    fullHistoryMeta: {
+      extractMs: performance.now() - startMs,
+      commitCount: res.commits.length,
+      totalBytes: res.totalFileBytes,
+    },
+  };
+}
+
 async function extractForMode(params: {
   readonly parsed: ParsedScanGitArgs;
   readonly realGit: string;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
-}): Promise<ExtractFilesOutcome> {
+}): Promise<ExtractWithMetaOutcome> {
   const { parsed, realGit, cwd, env } = params;
   if (parsed.mode === "staged") {
     return extractGitStagedFiles({ gitBin: realGit, cwd, env });
   }
   if (parsed.mode === "all") {
-    const gitErr = await verifyGitBinary(realGit, cwd, env);
-    return gitErr !== null
-      ? { ok: false, message: gitErr }
-      : extractGitCommitFiles({ gitBin: realGit, cwd, env, revArgs: ["--all"] });
+    return extractAllHistory({ realGit, cwd, env });
   }
   const stdinText = (await readStreamToBuffer(process.stdin)).toString("utf8");
   let updates: readonly PrePushUpdate[];
@@ -137,6 +203,53 @@ function reportCliOutcome(outcome: Awaited<ReturnType<typeof scanVirtualFilesWit
     ].join("\n"),
   );
   return 1;
+}
+
+async function executeAndReportScan(params: {
+  readonly parsed: ParsedScanGitArgs;
+  readonly extracted: ExtractWithMetaOutcome & { readonly ok: true };
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly gitleaksBin: string;
+  readonly privateConfigPath?: string;
+}): Promise<number> {
+  const { parsed, extracted, env, gitleaksBin, privateConfigPath } = params;
+  const isFullHistory = parsed.mode === "all";
+  let defaultRuleMs = 0;
+  let privateRuleMs = 0;
+  const onRuleTiming = isFullHistory
+    ? (timing: GitleaksRuleTiming): void => {
+        if (timing.mode === "default") defaultRuleMs += timing.durationMs;
+        else privateRuleMs += timing.durationMs;
+      }
+    : undefined;
+
+  const outcome = await scanVirtualFilesWithGitleaks({
+    files: extracted.files,
+    env,
+    gitleaksBin,
+    timeoutMs: isFullHistory
+      ? DEFAULT_FULL_HISTORY_GITLEAKS_TIMEOUT_MS
+      : DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
+    ...(onRuleTiming !== undefined ? { onRuleTiming } : {}),
+    ...(parsed.configPath !== undefined ? { defaultConfigPath: parsed.configPath } : {}),
+    ...(privateConfigPath !== undefined ? { privateConfigPath } : {}),
+  });
+
+  if (extracted.fullHistoryMeta !== undefined) {
+    const cpuList = cpus();
+    process.stdout.write(
+      formatFullHistoryTimingLog({
+        extractMs: extracted.fullHistoryMeta.extractMs,
+        defaultRuleMs,
+        ...(privateConfigPath !== undefined ? { privateRuleMs } : {}),
+        commitCount: extracted.fullHistoryMeta.commitCount,
+        totalBytes: extracted.fullHistoryMeta.totalBytes,
+        cpuModel: cpuList[0]?.model ?? "",
+        cpuCores: cpuList.length,
+      }),
+    );
+  }
+  return reportCliOutcome(outcome);
 }
 
 /**
@@ -196,13 +309,11 @@ export async function runScanGitCli(
     return 1;
   }
 
-  const outcome = await scanVirtualFilesWithGitleaks({
-    files: extracted.files,
+  return executeAndReportScan({
+    parsed,
+    extracted,
     env,
     gitleaksBin,
-    timeoutMs: DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
-    ...(parsed.configPath !== undefined ? { defaultConfigPath: parsed.configPath } : {}),
     ...(privateConfigPath !== undefined ? { privateConfigPath } : {}),
   });
-  return reportCliOutcome(outcome);
 }

@@ -224,5 +224,6 @@ export {
   scanContentItems,
   scanLines,
   scanVirtualFiles,
+  type GitleaksRuleTiming,
   type ScanContentItem,
 } from "./leak-guard/virtual-scan.ts";

@@ -8,6 +8,7 @@ import {
   scanVirtualFiles,
   type DiffLocationFormatter,
   type ExtractFilesOutcome,
+  type GitleaksRuleTiming,
   type LeakCategory,
   type LeakFinding,
   type LeakScanResult,
@@ -21,6 +22,7 @@ export {
   extractGitStagedFiles,
   extractPrePushFiles,
   type ExtractFilesOutcome,
+  type GitleaksRuleTiming,
 };
 
 /** 推送检查为什么不能跳过本地记着的「远端已有」；跟 extractPrePushFiles 回报的原因逐个对应。 */
@@ -114,6 +116,7 @@ export async function scanVirtualFilesWithGitleaks(params: {
   readonly defaultConfigPath?: string;
   readonly privateConfigPath?: string;
   readonly timeoutMs?: number;
+  readonly onRuleTiming?: (timing: GitleaksRuleTiming) => void;
 }): Promise<LinesScanResult> {
   return toLinesScanResult(await scanVirtualFiles(params));
 }
@@ -125,6 +128,7 @@ export async function scanLinesWithGitleaks(params: {
   readonly defaultConfigPath?: string;
   readonly privateConfigPath?: string;
   readonly timeoutMs?: number;
+  readonly onRuleTiming?: (timing: GitleaksRuleTiming) => void;
 }): Promise<LinesScanResult> {
   return toLinesScanResult(await scanLines(params));
 }

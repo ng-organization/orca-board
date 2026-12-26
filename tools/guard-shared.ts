@@ -18,6 +18,7 @@ export {
 } from "./guard/scan/fs-binary.ts";
 export {
   ArgvSchema,
+  DEFAULT_FULL_HISTORY_GITLEAKS_TIMEOUT_MS,
   DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
   MAX_WRAPPER_DEPTH,
   PrePushUpdateSchema,
