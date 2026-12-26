@@ -1275,21 +1275,31 @@ it("跨视口不变量：不管什么视口和键盘高度，只要屏幕上有�
   expect([...screenSweep.violations, ...preSweep.violations], "任何时候只要允许按钮可见可点，正文此刻都已露够门槛").toEqual([]);
 });
 
-it("命令和参数两个原文框：命令露够 4 行、参数先露不够时，允许按钮同样拿掉", async () => {
+it("命令和参数两个原文框：命令露全、参数露不够 4 行时，允许按钮同样拿掉", async () => {
   await withHookApprovalPage(
     DESKTOP_NORMAL,
-    { ...STANDARD_SIX_LINE_HOOK, command: EIGHT_LINE_COMMANDS.join("\n"), inputPreview: SIX_LINE_INPUT_PREVIEW },
+    {
+      ...STANDARD_SIX_LINE_HOOK,
+      command: EIGHT_LINE_COMMANDS.slice(0, 2).join("\n"),
+      inputPreview: SIX_LINE_INPUT_PREVIEW,
+    },
     async ({ questionId, session }) => {
       let last = await inspectApprovalDock(session.page, questionId);
       expect(last.enabledAllowCount).toBe(2);
-      for (let height = DESKTOP_NORMAL.height - 12; height > DESKTOP_SHORT.height; height -= 12) {
+      let blocked = false;
+      for (let height = DESKTOP_NORMAL.height - 6; height > DESKTOP_SHORT.height; height -= 6) {
         await resizeWindowHeight(session.page, DESKTOP_NORMAL.width, height);
         const next = await inspectApprovalDock(session.page, questionId);
-        if (next.enabledAllowCount === 0) break;
+        if (next.enabledAllowCount === 0) {
+          blocked = true;
+          break;
+        }
         last = next;
       }
+      expect(blocked, "继续缩小后确实拿掉了允许按钮").toBe(true);
       const [commandLines = 0, previewLines = 0] = last.blocks.map((block) => block.visibleLines);
-      expect(commandLines, "最后还给点的那一刻，命令比 4 行多，说明卡住的是参数").toBeGreaterThan(4.5);
+      expect(commandLines, "最后还给点的那一刻，命令两行露全").toBeGreaterThanOrEqual(1.95);
+      expect(commandLines).toBeLessThan(2.5);
       expect(previewLines, "参数此刻刚好还够 4 行").toBeGreaterThanOrEqual(3.95);
       expect(previewLines).toBeLessThan(4.5);
     },
