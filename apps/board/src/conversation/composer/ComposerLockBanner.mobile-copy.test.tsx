@@ -179,7 +179,7 @@ describe("#1612 第 3 处：退出、额度用完、旧对话与空对话去重"
   });
 
   it("额度用完时底部写「额度已满」", () => {
-    const quotaAgent = makeAgent({ status: "error", activity: "quota_exhausted" });
+    const quotaAgent = makeAgent({ status: "error", anomaly: { kind: "quota_exhausted", since: "2026-12-25T10:00:00.000Z" } });
     const zhLock = getComposerLockInfo("zh-CN", quotaAgent, false);
     expect(zhLock?.reason).toBe(t("zh-CN", "board.anomaly_quota_exhausted"));
     expect(zhLock?.reason).toBe("额度已满");
@@ -401,6 +401,7 @@ describe("#1612 第 20 处：叫停确认框只问「确认叫停？」", () => 
     const dialog = await screen.findByRole("alertdialog");
     const title = within(dialog).getByText("确认叫停？");
     expect(title).toBeTruthy();
+    expect(screen.queryByRole("alertdialog", { name: new RegExp(LONG_AGENT_NAME, "u") }), "读屏念得出要叫停的是哪个 AI").not.toBeNull();
     expect(dialog.textContent).not.toContain(LONG_AGENT_NAME);
     expect(dialog.textContent).not.toContain("这会发送停止按键");
     expect(dialog.textContent).not.toContain("不会杀掉进程");

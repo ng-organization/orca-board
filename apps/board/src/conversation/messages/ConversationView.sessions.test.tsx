@@ -17,6 +17,7 @@ import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { QueueStream, createMemoryStorage } from "../../testing/conversation/board-conversation-test-fixture.ts";
 import { createFakeSeg5Fetch, type FakeSeg5ServerState } from "../../testing/conversation/board-questions-test-fixture.ts";
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
+import { formatSessionStartedAt } from "../session/SessionSelector.tsx";
 
 const TS = "2026-12-11T10:10:00.000Z";
 const SESS1_STARTED = "2026-03-04T09:15:00.000Z";
@@ -186,6 +187,16 @@ async function openAlphaConversation(user: ReturnType<typeof userEvent.setup>): 
   });
 }
 
+function readHeaderMeta(): string {
+  return screen.getByTestId("conversation-header-meta").textContent.replace(/\s+/gu, "");
+}
+
+function expectedPreviousMeta(order: number, startedAt: string): string {
+  const time = formatSessionStartedAt("zh-CN", startedAt);
+  if (time === null) throw new Error(`unreadable startedAt: ${startedAt}`);
+  return `第 ${String(order)} 次对话·${time}·只读`.replace(/\s+/gu, "");
+}
+
 afterEach(() => {
   cleanup();
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
@@ -213,7 +224,7 @@ it("returns from old session via header back to previous sessions and again via 
   await waitFor(() => {
     expect(screen.getByTestId("block-assistant-s1-r1").textContent).toContain(SESS1_REPLY);
   });
-  expect(screen.getByTestId("conversation-header-meta").textContent).toBe("第 1 次对话·只读");
+  expect(readHeaderMeta(), "旧对话标题写第几次、开始时间、只读").toBe(expectedPreviousMeta(1, SESS1_STARTED));
   expect(screen.queryByTestId("composer-textarea")).toBeNull();
   expect(screen.getByTestId("composer-lock-banner")).toBeTruthy();
 
@@ -278,7 +289,7 @@ it("refetches sessions when jumping from a session-switched divider to a newly e
   });
   expect(server.listSessionsCalls).toBe(2);
   await waitFor(() => {
-    expect(screen.getByTestId("conversation-header-meta").textContent).toBe("第 2 次对话·只读");
+    expect(readHeaderMeta(), "从分隔线跳过去的旧对话也写开始时间").toBe(expectedPreviousMeta(2, SESS2_STARTED));
   });
   expect(screen.getByTestId("back-to-current-session-button")).toBeTruthy();
   expect(screen.queryByTestId("previous-session-banner")).toBeNull();
