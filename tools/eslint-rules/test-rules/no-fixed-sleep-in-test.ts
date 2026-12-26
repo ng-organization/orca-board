@@ -69,7 +69,7 @@ export const noFixedSleepInTestRule = createOrcaRule<[], MessageId>({
     schema: [],
     messages: {
       noFixedSleep:
-        "测试中禁止按固定毫秒等待（{{name}}）。请改为等待具体事件或 Promise 条件就绪，或使用 vi.useFakeTimers() 配合 vi.advanceTimersByTime()（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "测试中禁止按固定毫秒等待（{{name}}）。请改为等待具体事件或 Promise 条件就绪，或使用 vi.useFakeTimers() 配合 vi.advanceTimersByTime()；确实需要固定等待（如 waitForTimeout）时，请在其上一行单独写 `// test-guard-reason: <非空理由>`（见 docs/adr/0012-code-standards-layout-docs.md）。",
     },
   },
   create(context) {
