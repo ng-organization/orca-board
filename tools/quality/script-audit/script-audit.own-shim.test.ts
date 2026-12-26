@@ -335,18 +335,22 @@ describe("script-audit-own-shim 边界", () => {
     await installSyntheticShims();
     const extraDir = join(releaseDir, "extra");
     await mkdir(extraDir, { recursive: true });
-    await Promise.all(
-      Array.from({ length: 260 }, (_, index) => writeText(join(extraDir, `f-${String(index)}.txt`), "a")),
-    );
+    const fileWrites: Promise<void>[] = [];
+    for (let index = 0; index < 260; index += 1) {
+      fileWrites.push(writeText(join(extraDir, `f-${String(index)}.txt`), "a"));
+    }
+    await Promise.all(fileWrites);
     const fileCountLines = linesAbout((await audit()).output, ".local/bin/git");
     expect(fileCountLines).toEqual([expect.stringMatching(/替身被改过.*文件数超过上限.*256/u)]);
     expect(fileCountLines[0]).not.toContain("file count");
 
     await rm(extraDir, { recursive: true, force: true });
     await mkdir(extraDir, { recursive: true });
-    await Promise.all(
-      Array.from({ length: 5 }, (_, index) => writeSparse(join(extraDir, `chunk-${String(index)}.bin`), 7 * 1024 * 1024)),
-    );
+    const chunkWrites: Promise<void>[] = [];
+    for (let index = 0; index < 5; index += 1) {
+      chunkWrites.push(writeSparse(join(extraDir, `chunk-${String(index)}.bin`), 7 * 1024 * 1024));
+    }
+    await Promise.all(chunkWrites);
     const totalLines = linesAbout((await audit()).output, ".local/bin/git");
     expect(totalLines).toEqual([expect.stringMatching(/替身被改过.*总大小超过上限.*字节/u)]);
     expect(totalLines[0]).not.toMatch(/total size >|bytes/u);
@@ -506,41 +510,43 @@ describe("script-audit-own-shim 边界", () => {
     expect(linesAbout(manifestDirRes.output, "own-tool.sh")).toEqual([expect.stringContaining("没有记号")]);
     await rm(manifestPath, { recursive: true });
     await writeText(manifestPath, originalManifest);
+  });
 
-    // 3. 安装记录路径不可访问、登记路径父目录无权限、快照目录无权限（root 不受权限限制）
-    if (!IS_ROOT) {
-      const noAccessDir = join(root, "no-access-dir");
-      await mkdir(noAccessDir);
-      await chmod(noAccessDir, 0o000);
-      try {
-        await writeShimInstallRecordAtomic(shimsDir, {
-          version: 1,
-          shims: { ...record.shims, git: { ...record.shims.git, path: join(noAccessDir, "git") } },
-        });
-        const eaccesPathRes = await audit();
-        expect(eaccesPathRes.exitCode).toBe(0);
-        expect(linesAbout(eaccesPathRes.output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
-        expect(linesAbout(eaccesPathRes.output, ".local/bin/gh")).toEqual([]);
-        expect(linesAbout(eaccesPathRes.output, "own-tool.sh")).toEqual([expect.stringContaining("没有记号")]);
+  it.skipIf(IS_ROOT)("无权限（EACCES）读记录、登记路径父目录或快照目录时，只算对应替身「替身被改过」", async () => {
+    const { record } = await installSyntheticShims();
+    const ownTool = join(binDir, "own-tool.sh");
+    await writeText(ownTool, script("echo own"), 0o755);
+    const noAccessDir = join(root, "no-access-dir");
+    await mkdir(noAccessDir);
+    await chmod(noAccessDir, 0o000);
+    try {
+      await writeShimInstallRecordAtomic(shimsDir, {
+        version: 1,
+        shims: { ...record.shims, git: { ...record.shims.git, path: join(noAccessDir, "git") } },
+      });
+      const eaccesPathRes = await audit();
+      expect(eaccesPathRes.exitCode).toBe(0);
+      expect(linesAbout(eaccesPathRes.output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
+      expect(linesAbout(eaccesPathRes.output, ".local/bin/gh")).toEqual([]);
+      expect(linesAbout(eaccesPathRes.output, "own-tool.sh")).toEqual([expect.stringContaining("没有记号")]);
 
-        await writeShimInstallRecordAtomic(shimsDir, record);
-        await chmod(releaseDir, 0o000);
-        const eaccesSnapRes = await audit();
-        expect(eaccesSnapRes.exitCode).toBe(0);
-        expect(linesAbout(eaccesSnapRes.output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
-        expect(linesAbout(eaccesSnapRes.output, "own-tool.sh")).toEqual([expect.stringContaining("没有记号")]);
-        await chmod(releaseDir, 0o755);
+      await writeShimInstallRecordAtomic(shimsDir, record);
+      await chmod(releaseDir, 0o000);
+      const eaccesSnapRes = await audit();
+      expect(eaccesSnapRes.exitCode).toBe(0);
+      expect(linesAbout(eaccesSnapRes.output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
+      expect(linesAbout(eaccesSnapRes.output, "own-tool.sh")).toEqual([expect.stringContaining("没有记号")]);
+      await chmod(releaseDir, 0o755);
 
-        await chmod(shimsDir, 0o000);
-        const eaccesRecRes = await audit();
-        expect(eaccesRecRes.exitCode).toBe(0);
-        expect(linesAbout(eaccesRecRes.output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
-        expect(linesAbout(eaccesRecRes.output, "own-tool.sh")).toEqual([expect.stringContaining("没有记号")]);
-      } finally {
-        await chmod(shimsDir, 0o755);
-        await chmod(releaseDir, 0o755);
-        await chmod(noAccessDir, 0o755);
-      }
+      await chmod(shimsDir, 0o000);
+      const eaccesRecRes = await audit();
+      expect(eaccesRecRes.exitCode).toBe(0);
+      expect(linesAbout(eaccesRecRes.output, ".local/bin/git")).toEqual([expect.stringContaining("替身被改过")]);
+      expect(linesAbout(eaccesRecRes.output, "own-tool.sh")).toEqual([expect.stringContaining("没有记号")]);
+    } finally {
+      await chmod(shimsDir, 0o755);
+      await chmod(releaseDir, 0o755);
+      await chmod(noAccessDir, 0o755);
     }
   });
 });
