@@ -196,6 +196,11 @@ const INDEPENDENT_CHECK_JS = String.raw`((questionId) => {
   let targetBottom = null;
   let uncountable = false;
 
+  const expandBottom = (top, bottom, lh) => {
+    const glyphH = Math.max(0, bottom - top);
+    return bottom + Math.max(0, (lh - glyphH) / 2);
+  };
+
   for (const field of bodyFields) {
     const valueEl = field.querySelector('[data-field-value="true"]');
     if (!valueEl) {
@@ -204,6 +209,7 @@ const INDEPENDENT_CHECK_JS = String.raw`((questionId) => {
     if (uncountable) continue;
     const fullText = valueEl.textContent || "";
     if (fullText.length === 0) continue;
+    const valueLh = Number.parseFloat(getComputedStyle(valueEl).lineHeight) || 20.8;
     const hasNewline = fullText.includes("\n");
     const spans = [...valueEl.children].filter((child) => child.tagName === "SPAN");
     const targets = spans.length > 0 ? spans : [valueEl];
@@ -215,7 +221,7 @@ const INDEPENDENT_CHECK_JS = String.raw`((questionId) => {
         if (lineCount >= 4) {
           const r = part.getBoundingClientRect();
           if (r.height > 0) {
-            targetBottom = r.bottom + scrollTop;
+            targetBottom = expandBottom(r.top, r.bottom, valueLh) + scrollTop;
           } else {
             uncountable = true;
           }
@@ -230,17 +236,20 @@ const INDEPENDENT_CHECK_JS = String.raw`((questionId) => {
         uncountable = true;
         break;
       }
+      let lineTop = Infinity;
       let lineBottom = -Infinity;
       for (const rect of rects) {
         if (lineBottom === -Infinity || rect.top >= lineBottom - 1) {
           lineCount += 1;
+          lineTop = rect.top;
           lineBottom = rect.bottom;
           if (lineCount >= 4) {
-            targetBottom = lineBottom + scrollTop;
+            targetBottom = expandBottom(lineTop, lineBottom, valueLh) + scrollTop;
             break;
           }
-        } else if (rect.bottom > lineBottom) {
-          lineBottom = rect.bottom;
+        } else {
+          lineTop = Math.min(lineTop, rect.top);
+          lineBottom = Math.max(lineBottom, rect.bottom);
         }
       }
       if (targetBottom !== null) break;
@@ -314,4 +323,72 @@ it.each(GENERATED_CASES)("固定种子随机分项批准内容 × 多视口（�
 
   expect(checkedAllowStates).toBeGreaterThanOrEqual(0);
   expect(failures, failures.join("\n")).toEqual([]);
+});
+
+it("卡外层先不显示再显示、内容露不够：显示后从第一帧起都没有可见可点的允许", async () => {
+  const ai = makeHookWaitingAi("t2", "random-hidden-reveal", 190_099);
+  const input = JSON.stringify({
+    file_path: "/workspace/release/deploy.ts",
+    content: [...Array(10).keys()].map((idx) => `export const line_${String(idx + 1)} = ${String(idx + 1)};`).join("\n"),
+  });
+  await withObservedBoard([ai], boardDist?.distDir ?? "", async (board) => {
+    await reportByHook(
+      board,
+      "m1:t2",
+      buildHookApprovalPayload({
+        toolName: "Write",
+        summary: "写入发布脚本",
+        command: null,
+        inputPreview: input,
+        suggestionLabel: null,
+      }),
+    );
+    const card = await pullUntil(board, "m1:t2");
+    await withApprovalBoardPage(
+      board.server,
+      {
+        boardToken: board.boardToken,
+        preset: { ...DESKTOP_NORMAL, height: 320 },
+        agentId: "m1:t2",
+        agentName: ai.name,
+        questionId: card.id,
+      },
+      async ({ page }) => {
+        const sawAllowAfterReveal = await page.evaluate(`(async (questionId) => {
+          const dock = document.querySelector('[data-testid="approval-dock"]');
+          if (!dock) throw new Error("missing approval dock");
+          const prevDisplay = dock.style.display;
+          dock.style.display = "none";
+          await new Promise((r) => requestAnimationFrame(r));
+          await new Promise((r) => requestAnimationFrame(r));
+
+          const countVisibleAllow = () => {
+            const cardEl = document.querySelector('[data-testid="approval-dock-' + questionId + '"]');
+            if (!cardEl) return 0;
+            return [...cardEl.querySelectorAll('[data-testid^="question-allow-once-"], [data-testid^="question-allow-suggestion-"]')].filter((el) => {
+              if (el.disabled || el.closest('[aria-hidden="true"], [hidden]')) return false;
+              const r = el.getBoundingClientRect();
+              const st = getComputedStyle(el);
+              return r.width > 0.5 && r.height > 0.5 && st.display !== "none" && st.visibility !== "hidden";
+            }).length;
+          };
+
+          let sawAllow = false;
+          const observer = new MutationObserver(() => {
+            if (countVisibleAllow() > 0) sawAllow = true;
+          });
+          observer.observe(dock, { childList: true, subtree: true, attributes: true });
+          dock.style.display = prevDisplay;
+          if (countVisibleAllow() > 0) sawAllow = true;
+          for (let i = 0; i < 6; i += 1) {
+            await new Promise((r) => requestAnimationFrame(r));
+            if (countVisibleAllow() > 0) sawAllow = true;
+          }
+          observer.disconnect();
+          return sawAllow;
+        })(${JSON.stringify(card.id)})`);
+        expect(sawAllowAfterReveal).toBe(false);
+      },
+    );
+  });
 });
