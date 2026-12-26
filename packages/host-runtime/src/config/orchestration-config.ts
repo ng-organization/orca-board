@@ -136,10 +136,6 @@ function rolesToArray(rows: ExpandedRoles["rows"]): ReturnType<typeof rowsToArra
   return { ids: list.ids, items, fallbackIdsByRole };
 }
 
-/**
- * Synchronously resolves effective role IDs from bundled defaults merged with
- * an optional local `orchestration.toml` override, without loading `@orca-board/contract`.
- */
 export function resolveEffectiveOrchestrationRoleIds(options?: {
   readonly localOverrideToml?: string;
   readonly localOverridePath?: string;
