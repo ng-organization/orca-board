@@ -3,6 +3,7 @@
 import { PendingQuestionSchema } from "@orca-board/contract";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
+import { resolveApprovalExplanation } from "./approval-readonly-reason.ts";
 import { ApprovalDockPanel } from "./ApprovalDockPanel.tsx";
 
 const SAID = "answer: 可以继续吗？ (先停下 · 继续)";
@@ -28,4 +29,11 @@ it.each(["question", "permission"])("%s 卡没读到画面：正文还是 AI 问
   const paragraphs = Array.from(panel.querySelectorAll("p"), (el) => el.textContent.trim()).filter((s) => s.length > 0);
   expect(paragraphs).toEqual([SAID, "这个 AI 不是用 orca run 起的，请回终端答"]);
   expect(panel.querySelector("pre")).toBeNull();
+});
+
+it("只有没读到画面的卡拿带着的话当正文，空白的话不算", () => {
+  const sentence = (reason: "screen-unavailable" | "pending", inputPreview: string | null): string =>
+    resolveApprovalExplanation("zh-CN", { toolName: "question", summary: reason, command: null, inputPreview, suggestions: [] }, reason);
+  expect(sentence("screen-unavailable", "  ")).toBe(sentence("screen-unavailable", null));
+  expect(sentence("pending", SAID)).toBe(sentence("pending", null));
 });

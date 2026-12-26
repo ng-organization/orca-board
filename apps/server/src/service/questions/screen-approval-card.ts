@@ -170,7 +170,7 @@ async function resolveFallbackText(
   boardService: BoardService,
   terminalId: TerminalId,
   homeDir: string | undefined,
-  readContext: ObservedScreenReadContext | undefined,
+  readContext: ObservedScreenReadContext,
   alreadyReadContent?: string,
 ): Promise<string | null> {
   if (alreadyReadContent !== undefined) {
@@ -184,7 +184,7 @@ async function resolveFallbackText(
 async function readFullScreenOnce(
   boardService: BoardService,
   terminalId: TerminalId,
-  readContext: ObservedScreenReadContext | undefined,
+  readContext: ObservedScreenReadContext,
 ): Promise<ScreenReadAttempt> {
   try {
     const res = await readTerminalScreenForObserved(boardService, terminalId, undefined, readContext);
@@ -209,7 +209,7 @@ async function buildVerifiedScreenApprovalOutcome(params: {
   readonly targetFromStatus: string | null;
   readonly box: ApprovalBox;
   readonly screenContent: string;
-  readonly readContext: ObservedScreenReadContext | undefined;
+  readonly readContext: ObservedScreenReadContext;
 }): Promise<ScreenApprovalBuildOutcome> {
   const { agent, boardService, homeDir, blocks, hasMoreOlder, fullInputs, terminal, statusMs, box, screenContent, readContext } = params;
   const normalizedTool = box.tool === "Update" ? "Edit" : box.tool;
@@ -250,7 +250,7 @@ export async function readClaudeScreenApprovalCard(params: {
   readonly blocks: readonly ConversationBlock[];
   readonly hasMoreOlder: boolean;
   readonly fullInputs: ReadonlyMap<string, string>;
-  readonly readContext?: ObservedScreenReadContext;
+  readonly readContext: ObservedScreenReadContext;
 }): Promise<ScreenApprovalBuildOutcome> {
   const { agent, boardService, homeDir, canPressKeys, recordAvailable, blocks, hasMoreOlder, fullInputs, readContext } = params;
   const terminal = boardService.getAgentRuntime(agent.id)?.terminal ?? null;

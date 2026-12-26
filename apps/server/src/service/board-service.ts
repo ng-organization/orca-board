@@ -266,10 +266,10 @@ class BoardServiceImpl implements BoardService {
     return () => { this.state.lifecycleListeners.delete(listener); };
   }
 
-  readTerminalScreen(terminalId: TerminalId, lines?: number, options?: ReadTerminalScreenOptions): Promise<ReadTerminalScreenResult> {
+  readTerminalScreen(terminalId: TerminalId, lines: number | undefined, options: ReadTerminalScreenOptions): Promise<ReadTerminalScreenResult> {
     return executeReadTerminalScreen({
       target: this.getTerminalRuntime(terminalId), terminalId, lines,
-      lane: options?.lane ?? "view",
+      lane: options.lane,
       herdrClient: this.state.options.herdrClient, now: this.state.now,
     });
   }

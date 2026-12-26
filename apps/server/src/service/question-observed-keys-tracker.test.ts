@@ -126,9 +126,9 @@ async function makeTrackerFixture(options: {
     notifyConversationUpdated: () => undefined,
     notifyQuestionsChanged: vi.fn(),
     onAgentLifecycleChange: () => () => undefined,
-    readTerminalScreen: (terminalId, lines) =>
+    readTerminalScreen: (terminalId, lines, readOptions) =>
       clickPhase
-        ? options.onRead(terminalId, lines)
+        ? options.onRead(terminalId, lines, readOptions)
         : Promise.resolve({
             ok: true,
             output: { terminalId: termId, serverTime: STOPPED_AT, cols: 120, rows: 40, content: VALID_APPROVAL_SCREEN, incomplete: false, incompleteReason: null },
@@ -138,7 +138,7 @@ async function makeTrackerFixture(options: {
   const conversationService = makeBashConversation();
   const collectNow = () => collectObservedQuestions({
     boardService, conversationService, homeDir: HOME_DIR,
-    agentsWithActiveHook: new Set(), startingQuestionNumber: 1, nowIso: STOPPED_AT,
+    agentsWithActiveHook: new Set(), startingQuestionNumber: 1, nowIso: STOPPED_AT, screenReads: { screenLane: "lookup" },
   });
   const tracker = new ObservedQuestionTracker();
   const initialReading = options.question !== undefined ? readingOf(options.question) : await collectNow();

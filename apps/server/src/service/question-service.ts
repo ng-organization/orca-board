@@ -4,7 +4,7 @@ import type { AuthenticatedCredential } from "./auth-service.ts";
 import { questionAgentNameProps } from "./question-agent-name.ts";
 import { canAuthAccessOwnedQuestion, createRoleEscalationPredicate, normalizeQuestionCaller, resolveQuestionCallerMetadata, shouldCancelHookOnNonWaiting, type AnswerQuestionResult, type CancelQuestionResult, type QuestionCaller, type QuestionService, type QuestionServiceError, type QuestionServiceOptions, type RegisterQuestionResult, type RoleEscalationPredicate, type WaitQuestionResult } from "./question-caller-meta.ts";
 import { compareQuestionsOldestFirst, groupQuestionsByProject, makeObservedQuestionId, normalizeApprovalDetailForRole, validateAndBuildQuestionAnswer } from "./question-helpers.ts";
-import { collectObservedQuestions, type CollectObservedQuestionsParams, type CollectedObservedQuestions, type SlowScreenReadsPort } from "./question-observed-builder.ts";
+import { collectObservedQuestions, type CollectedObservedQuestions, type ObservedScreenReads, type SlowScreenReadsPort } from "./question-observed-builder.ts";
 import { ObservedQuestionTracker } from "./question-observed-keys.ts";
 import { readObservedAgentRecord } from "./questions/observed-record-read.ts";
 import { ObservedSlowScreenReads } from "./questions/observed-screen-read.ts";
@@ -64,7 +64,7 @@ class QuestionServiceImpl implements QuestionService {
       boardService: options.boardService,
       logger: options.logger,
       isAgentHookActive: (agentId) => this.activeHookAgents().has(agentId),
-      rereadAgent: (agentId) => this.readObserved(this.now().toISOString(), agentId),
+      rereadAgent: (agentId) => this.readObserved(this.now().toISOString(), agentId, { screenLane: "reread" }),
       peekAnswerableId: (observed) => this.observedTracker.peekAnswerableId(observed),
       onCardChanged: (questionId, agentId) => {
         this.slowScreenReads.dropReady(agentId);
@@ -276,8 +276,8 @@ class QuestionServiceImpl implements QuestionService {
 
   private readObserved(
     nowIso: string,
-    onlyAgentId?: AgentId,
-    screenReads: Pick<CollectObservedQuestionsParams, "slowScreenReads" | "screenLane"> = {},
+    onlyAgentId: AgentId | undefined,
+    screenReads: ObservedScreenReads,
   ): Promise<CollectedObservedQuestions> {
     const { boardService, conversationService, homeDir, logger } = this.options;
     return collectObservedQuestions({
@@ -285,7 +285,7 @@ class QuestionServiceImpl implements QuestionService {
       ...(conversationService !== undefined ? { conversationService } : {}),
       ...(homeDir !== undefined ? { homeDir } : {}),
       ...(onlyAgentId !== undefined ? { onlyAgentId } : {}),
-      ...screenReads,
+      screenReads,
     });
   }
 
@@ -313,7 +313,7 @@ class QuestionServiceImpl implements QuestionService {
   async readPendingQuestionIdForAgent(agentId: AgentId): Promise<QuestionId | null> {
     const held = this.findPendingQuestionIdForAgent(agentId);
     if (held !== null && this.records.has(held)) return held;
-    return this.observedTracker.peekAnswerableId(await this.readObserved(this.now().toISOString(), agentId));
+    return this.observedTracker.peekAnswerableId(await this.readObserved(this.now().toISOString(), agentId, { screenLane: "lookup" }));
   }
 
   async listQuestions(): Promise<ListQuestionsOutput> {

@@ -50,7 +50,7 @@ class HerdrClientImpl implements HerdrClientPort {
   private readonly dispatcher: HerdrEventDispatcher;
   private readonly watchdog: HerdrReconnectWatchdog;
   private readonly remoteExecPool: HerdrRemoteExecPool;
-  readonly readTerminalScreen = createHerdrScreenReader(() => this.openLabeledConnection("screen", {}));
+  readonly readTerminalScreen: NonNullable<HerdrClientPort["readTerminalScreen"]>;
   private readonly framedClientBySession = new WeakMap<HerdrAttachSession, HerdrFramedClient>();
   private handlers: HerdrClientHandlers | null = null;
   private eventsConn: HerdrConnection | null = null;
@@ -83,6 +83,7 @@ class HerdrClientImpl implements HerdrClientPort {
       isStopped: () => this.scope.isClosed(),
       logger: options.logger,
     });
+    this.readTerminalScreen = createHerdrScreenReader(() => this.openLabeledConnection("screen", {}), options.logger);
   }
 
   private isStale(gen: number): boolean {

@@ -1,7 +1,9 @@
 // #1588 同一个终端的读屏连接：画面变了要拿到新画面，关连接慢时不卡住读屏，终端不答时不越堆越多连接。
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createHerdrClient } from "./herdr-client.ts";
 import { startSlowScreenTerminal } from "./herdr-slow-screen-test-fixture.ts";
 import type { ScreenReadLane } from "./herdr-types.ts";
+import { createNoopLogger, type ServerLogger } from "./logger.ts";
 
 const RPC_TIMEOUT_MS = 10_000;
 
@@ -71,4 +73,15 @@ it("各种用途各排各的队：同时读不互相等，连接最多一种用�
   await vi.advanceTimersByTimeAsync(150);
   expect(answered).toHaveBeenCalledTimes(LANES.length);
   await Promise.all(reads);
+});
+
+it("读屏连接关不掉时，客户端的日志里记得下来", async () => {
+  const debug = vi.fn<ServerLogger["debug"]>();
+  const client = createHerdrClient({
+    bin: "hc", reconnectInitialMs: 20, reconnectMaxMs: 100, heartbeatTimeoutMs: 10_000, logger: { ...createNoopLogger(), debug },
+    openConnection: () => ({ call: () => Promise.reject(new Error("timed out")), isClosed: () => false, close: () => Promise.reject(new Error("still there")) }),
+  });
+  await expect(client.readTerminalScreen?.({ terminal: "t2" })).rejects.toThrow("timed out");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(debug).toHaveBeenCalledWith("herdr_screen_connection_close_failed", expect.anything());
 });

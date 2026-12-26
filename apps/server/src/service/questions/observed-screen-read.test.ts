@@ -113,3 +113,50 @@ it("没等到就走了的那次读屏最后断了：也要通知看板再拉一�
   await board.answer(1, "whole");
   expect(await next).toBe("whole");
 });
+
+it("到点之前这一题就了结了的那次读屏，以后到点、读到都不算数，也不影响后一次", async () => {
+  const board = pulls();
+  const first = board.pull();
+  await vi.advanceTimersByTimeAsync(100);
+  board.reads.forgetAgent(AGENT);
+  await vi.advanceTimersByTimeAsync(50);
+  const second = board.pull();
+  // 头一次已经到点走了，后一次还在肯等的时间里。
+  await vi.advanceTimersByTimeAsync(LEFT_AFTER_MS - 100);
+  await board.answer(1, "next");
+  expect(await second).toBe("next");
+  await board.answer(0, "answered");
+  expect(await first).toBeNull();
+  expect(board.noticed).not.toHaveBeenCalled();
+
+  const third = board.pull();
+  await vi.advanceTimersByTimeAsync(LEFT_AFTER_MS);
+  expect(await third).toBeNull();
+});
+
+it("没等到就走了的那次读屏最后报错了：照样通知看板一次", async () => {
+  const reads = new ObservedSlowScreenReads();
+  const noticed = vi.fn<() => void>();
+  const { promise, reject } = Promise.withResolvers<ReadTerminalScreenResult>();
+  const pull = reads.read({
+    boardService: { readTerminalScreen: () => promise }, terminalId: TERMINAL, lines: undefined,
+    ctx: { agentId: AGENT, stopToken: "stop", isCurrentStop: () => true, onLateReady: noticed },
+  });
+  await vi.advanceTimersByTimeAsync(LEFT_AFTER_MS);
+  expect(await pull).toBeNull();
+  reject(new Error("connection closed"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(noticed).toHaveBeenCalledTimes(1);
+});
+
+it("停服以后，停服前起的和停服后起的读屏都不通知", async () => {
+  const board = pulls();
+  const before = board.pull();
+  board.reads.close();
+  const after = board.pull();
+  await vi.advanceTimersByTimeAsync(LEFT_AFTER_MS);
+  expect(await Promise.all([before, after])).toEqual([null, null]);
+  await board.answer(0, "late");
+  await board.lose(1);
+  expect(board.noticed).not.toHaveBeenCalled();
+});

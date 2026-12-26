@@ -77,7 +77,7 @@ export type PinTerminalResult =
   | { readonly ok: false; readonly code: "BACKEND_UNAVAILABLE" };
 
 export interface ReadTerminalScreenOptions {
-  readonly lane?: ScreenReadLane;
+  readonly lane: ScreenReadLane;
 }
 
 export interface BoardService {
@@ -104,7 +104,7 @@ export interface BoardService {
   updateWorkGroupContext?(context: WorkGroupBoardContext): void;
   notifyQuestionsChanged?(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void;
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void;
-  readTerminalScreen(terminalId: TerminalId, lines?: number, options?: ReadTerminalScreenOptions): Promise<ReadTerminalScreenResult>;
+  readTerminalScreen(terminalId: TerminalId, lines: number | undefined, options: ReadTerminalScreenOptions): Promise<ReadTerminalScreenResult>;
   watchTerminalScreen(
     terminalId: TerminalId,
     signal?: AbortSignal,
@@ -275,7 +275,7 @@ export async function executeReadTerminalScreen(params: {
   readonly target: TerminalRuntimeTarget | null;
   readonly terminalId: TerminalId;
   readonly lines: number | undefined;
-  readonly lane?: ScreenReadLane;
+  readonly lane: ScreenReadLane;
   readonly herdrClient: HerdrClientPort;
   readonly now: () => Date;
 }): Promise<ReadTerminalScreenResult> {
@@ -294,7 +294,7 @@ export async function executeReadTerminalScreen(params: {
     res = await params.herdrClient.readTerminalScreen({
       terminal: target.hcAddress,
       ...(params.lines !== undefined ? { lines: params.lines } : {}),
-      ...(params.lane !== undefined ? { lane: params.lane } : {}),
+      lane: params.lane,
     });
   } catch (err: unknown) {
     if (extractHerdrRpcErrorKind(err) === "not_found") {
