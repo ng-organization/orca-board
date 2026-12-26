@@ -512,7 +512,7 @@ export async function withAskPageBoard(
 const HorizontalOverflowSchema = z.object({ scrollWidth: z.number(), clientWidth: z.number() });
 
 export async function openAskPageFromOverview(page: Page, device: AskDevice, press: (t: Locator, d: AskDevice) => Promise<void>, viewAllName: RegExp): Promise<void> {
-  const overviewBtn = page.getByRole("button", { name: /^(?:总览|进度总览|返回总览|Work|Work overview|Back to overview)$/u }).filter({ visible: true }).first();
+  const overviewBtn = page.getByRole("button", { name: /^(?:总览(?:\s*(?:\d+|至少\s*\d+|查不到))?|Work(?:\s*(?:\d+|At least\s*\d+|Unavailable))?|返回总览|Back to overview)$/u }).filter({ visible: true }).first();
   await overviewBtn.waitFor({ state: "visible", timeout: 5_000 });
   await press(overviewBtn, device);
   const viewAll = page.getByRole("button", { name: viewAllName }).filter({ visible: true }).first();
