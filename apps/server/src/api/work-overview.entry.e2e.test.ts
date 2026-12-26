@@ -288,8 +288,19 @@ async function readBlockTops(page: Page, locale: Locale): Promise<readonly { rea
   })(${JSON.stringify(names)})`));
 }
 
+/** 页面里那层滚动区横向藏着滚不出来，内容撑宽了整个文档也量不出来：两层都量，取大的。 */
 async function readPageOverflow(page: Page): Promise<number> {
-  return z.number().parse(await page.evaluate(`document.documentElement.scrollWidth - document.documentElement.clientWidth`));
+  return z.number().parse(await page.evaluate(`Math.max(...[document.documentElement, ...document.querySelectorAll(".main-subpage-scroll")]
+    .map((el) => el.scrollWidth - el.clientWidth))`));
+}
+
+/** 总览页里看得见、却小于 44×44 的按钮。 */
+async function readSmallTargets(page: Page): Promise<readonly string[]> {
+  return z.array(z.string()).parse(await page.evaluate(`[...document.querySelectorAll(".main-subpage-scroll button")]
+    .filter((el) => el.checkVisibility())
+    .map((el) => ({ el, box: el.getBoundingClientRect() }))
+    .filter(({ box }) => Math.min(box.width, box.height) < ${String(MIN_TAP - 0.01)})
+    .map(({ el, box }) => (el.getAttribute("aria-label") ?? el.textContent.trim()) + " " + box.width + "x" + box.height)`));
 }
 
 async function measureFourButtonBar(page: Page, spot: keyof typeof BARS): Promise<z.infer<typeof FourButtonBarSchema>> {
@@ -474,6 +485,8 @@ it.each(LOCALES)("手机 390（.tap()，%s）：从入口进、四块上下排�
 
     expect(await pageBar(page).getByTestId("overview-open-button").getAttribute("aria-pressed")).toBe("true");
     expect(await readPageOverflow(page), `${locale} 390 总览页无横向滚动条`).toBeLessThanOrEqual(0);
+
+    expect.soft(await readSmallTargets(page), `${locale} 390 总览页里的按钮热区 ≥ 44`).toEqual([]);
 
     // 四块上下排
     const blocks = await readBlockTops(page, locale);
