@@ -16,7 +16,6 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { useState, type ReactElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { BoardMainView, type BoardSelection } from "../../BoardMainView.tsx";
-import { PageAlertStack } from "../../alerts/PageAlertStack.tsx";
 import type { BoardStoreSnapshot } from "../../agents/state/board-store.ts";
 import type { QuoteDraftsController } from "../../conversation/composer/composer-quote-format.ts";
 import { ComposerDraftStore } from "../../conversation/delivery/composer-draft-store.ts";
@@ -264,10 +263,9 @@ function holdCompositionAfterBlur(proxy: HTMLTextAreaElement, text: string): voi
 
 function DelayedBoardLeaveHarness(props: {
   readonly sent: string[];
-  readonly showAlertForBeta: boolean;
   readonly onSwitchStarted: (completeSwitch: () => void) => void;
 }): ReactElement {
-  const { projects, agentB, terminal } = createProjectsFixture();
+  const { projects, terminal } = createProjectsFixture();
   const [selection, setSelection] = useState<BoardSelection>({ kind: "terminal", terminalId: terminal.id });
   const [apiBundle] = useState(() => createStubApiBundle());
   const [terminalAdapter] = useState(() => createRecordingTerminalAdapter(props.sent));
@@ -303,30 +301,6 @@ function DelayedBoardLeaveHarness(props: {
     });
   };
 
-  const alertsNode = props.showAlertForBeta ? (
-    <PageAlertStack
-      locale="zh-CN"
-      summary={{
-        kind: "single",
-        item: {
-          agentId: agentB.id,
-          agent: agentB,
-          status: "waiting",
-        },
-      }}
-      pushDeliveryAlerts={[]}
-      showEnablePushPrompt={false}
-      showDeniedPushHint={false}
-      canReenableOnThisDevice={() => false}
-      onOpenAlertAgent={(agentId) => {
-        if (agentId === agentB.id) startDelayedAgentSwitch(agentB);
-      }}
-      onDismissSummary={vi.fn()}
-      onDismissPushDeliveryAlert={vi.fn()}
-      onRequestPushPermission={vi.fn()}
-    />
-  ) : null;
-
   return (
     <QueryClientProvider client={queryClient}>
       <BoardMainView
@@ -345,7 +319,6 @@ function DelayedBoardLeaveHarness(props: {
         isDisconnected={false}
         versionMismatch={false}
         isWideViewport={true}
-        alertsNode={alertsNode}
         snapshot={snapshot}
         referenceNowMs={NOW_MS}
         selection={selection}
@@ -363,7 +336,6 @@ function DelayedBoardLeaveHarness(props: {
 }
 
 async function runDelayedLeaveCase(params: {
-  readonly showAlertForBeta: boolean;
   readonly draft: string;
   readonly triggerLeave: () => void;
 }): Promise<readonly string[]> {
@@ -377,7 +349,6 @@ async function runDelayedLeaveCase(params: {
   render(
     <DelayedBoardLeaveHarness
       sent={sent}
-      showAlertForBeta={params.showAlertForBeta}
       onSwitchStarted={onSwitchStarted}
     />,
   );
@@ -430,20 +401,8 @@ async function mountStandaloneTerminalForHold(text: string): Promise<{
   return { sent, proxy };
 }
 
-it("discards held composition when tapping alert to leave even if unmount takes longer than 350ms", async () => {
-  const sent = await runDelayedLeaveCase({
-    showAlertForBeta: true,
-    draft: "draft-alert",
-    triggerLeave: () => {
-      fireEvent.click(screen.getByTestId("page-alert-summary-open"));
-    },
-  });
-  expect(sent).toEqual([]);
-});
-
 it("discards held composition when clicking another AI even if unmount takes longer than 350ms", async () => {
   const sent = await runDelayedLeaveCase({
-    showAlertForBeta: false,
     draft: "draft-agent",
     triggerLeave: () => {
       const sidebar = screen.getByTestId("sidebar-project-list");

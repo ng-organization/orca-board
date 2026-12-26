@@ -241,6 +241,23 @@ function buildConversationReply(rawAgentId: string, sessionId: string | null): R
   );
 }
 
+/** 对话记录读不出来：整页退成这个 AI 的终端画面。 */
+function buildUnreadableConversationReply(rawAgentId: string): Response {
+  return jsonResponse(
+    GetConversationOutputSchema.parse({
+      agentId: rawAgentId,
+      serverTime: SERVER_TIME,
+      conversationSeq: 2,
+      hasPreviousSessions: true,
+      mode: "terminal_fallback",
+      sessionId: null,
+      isCurrentSession: true,
+      fallbackReason: "unreadable_format",
+      terminalId: rawAgentId,
+    }),
+  );
+}
+
 function buildSessionsReply(rawAgentId: string): Response {
   const agentId = AgentIdSchema.parse(rawAgentId);
   return jsonResponse(
@@ -297,6 +314,7 @@ function buildAgentQuotaReply(rawAgentId: string): Response {
 function createSceneFetch(
   alertsServer: AlertsFakeServer,
   sentMessages: SentAgentMessage[],
+  conversationUnreadable: boolean,
 ): typeof globalThis.fetch {
   return async (input, init) => {
     const req = input instanceof Request ? input : new Request(input, init);
@@ -318,6 +336,7 @@ function createSceneFetch(
     }
     const convMatch = /^\/api\/agents\/([^/]+)\/conversation$/u.exec(path);
     if (req.method === "GET" && convMatch !== null) {
+      if (conversationUnreadable) return buildUnreadableConversationReply(convMatch[1] ?? "");
       return buildConversationReply(convMatch[1] ?? "", url.searchParams.get("sessionId"));
     }
     const msgMatch = /^\/api\/agents\/([^/]+)\/messages$/u.exec(path);
@@ -458,6 +477,7 @@ export async function mountAlertReturnScene(options: {
   readonly device: "iphone_standalone" | "desktop";
   readonly questions: readonly PendingQuestion[];
   readonly dropPostMessage?: boolean;
+  readonly conversationUnreadable?: boolean;
 }): Promise<ReturnSceneHandle> {
   const viewport = options.device === "desktop" ? DESKTOP_VIEWPORT : IPHONE_VIEWPORT;
   setViewport(viewport.width, viewport.height);
@@ -466,7 +486,7 @@ export async function mountAlertReturnScene(options: {
   alertsServer.setQuestions(options.questions);
   const sentMessages: SentAgentMessage[] = [];
   const sentScreenInputs: SendTerminalScreenInput[] = [];
-  const sceneFetch = createSceneFetch(alertsServer, sentMessages);
+  const sceneFetch = createSceneFetch(alertsServer, sentMessages, options.conversationUnreadable === true);
   vi.stubGlobal("fetch", sceneFetch);
 
   const { sw, credentialStore } = await bootReturnServiceWorker({
