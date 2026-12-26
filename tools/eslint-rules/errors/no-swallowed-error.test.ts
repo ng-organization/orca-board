@@ -274,6 +274,7 @@ runOrcaRuleTest({
       'try { work(); } catch { return { kind: "unreachable", [key]: undefined }; }',
       'try { work(); } catch { return { kind: "unreachable", "kind": "" }; }',
       'try { work(); } catch { switch (mode) { default: return { kind: "a" }; case "b": } }',
+      'try { work(); } catch { switch (mode) { case "a": try { if (other()) break; } catch (e: unknown) { report(e); } return { kind: "a" }; default: return { kind: "b" }; } }',
     ].map(discardedErrorCase),
   ],
 });

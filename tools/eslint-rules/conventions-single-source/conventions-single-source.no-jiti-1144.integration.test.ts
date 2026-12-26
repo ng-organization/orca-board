@@ -63,7 +63,10 @@ it("#1144 根因：createCheckOnlyEslint 不去磁盘找 eslint.config.ts，和 
 });
 
 it("#1144 根因：在全新的空 TMPDIR 下第一次用 createCheckOnlyEslint 检查，不落任何 jiti 冷转译缓存", async () => {
+  const cached = createCheckOnlyEslint(checkRuleIds);
   const fresh = createCheckOnlyEslint(new Set([...checkRuleIds, FRESH_INSTANCE_MARKER]));
+  expect(fresh).not.toBe(cached);
+  expect(createCheckOnlyEslint(checkRuleIds)).toBe(cached);
   expect(await fresh.findConfigFile(), "仍会自己找到 eslint.config.ts（第一次检查必走 jiti）").toBeUndefined();
   const isolatedTmp = await mkdtemp(join(tmpdir(), "orca-1144-jiti-"));
   try {
