@@ -9,6 +9,7 @@ import { recognizeAgentProvider } from "./agent-recognition.ts";
 import { ORCA_NAME_LABEL, buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import type { BoardService } from "./board-service.ts";
 import { inspectTerminals, type WatchdogJudgement, type WatchdogTerminalSnapshot } from "./watchdog-engine.ts";
+import { hasActiveBackgroundRecords } from "./watchdog-wait-commands.ts";
 
 interface InspectedTerminal extends Omit<WatchdogJudgement, "prompt" | "backgroundHold" | "hasOwnBackground"> {
   readonly terminalId: TerminalId;
@@ -160,7 +161,7 @@ async function collectAiTerminals(options: WatchdogInspectOptions): Promise<Coll
     const agent = boardAgents.get(terminalId);
     const waitingForBackground =
       agent !== undefined && (terminal.status?.state === "done" || terminal.status?.state === "idle")
-        ? agent.status === "working"
+        ? agent.status === "working" && hasActiveBackgroundRecords(terminal.records)
         : undefined;
     return [{
       terminalId,

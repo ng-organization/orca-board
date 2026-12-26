@@ -3,7 +3,7 @@ import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ProcessTreeCpuProbe, ProcessTreeCpuReading } from "../adapters/process-cpu-probe.ts";
 import { isKnownExternalWait } from "./agent-waiting-on.ts";
 import { classifyTerminalExit } from "./status-calculator.ts";
-import { findBackgroundTasks, findWaitCommand } from "./watchdog-wait-commands.ts";
+import { findBackgroundTasks, findWaitCommand, hasActiveBackgroundRecords } from "./watchdog-wait-commands.ts";
 import { readParkedWait, type ParkedWait } from "./watchdog-parked.ts";
 import { matchTerminalPrompt, type WatchdogPromptKind, type WatchdogPromptMatch } from "./watchdog-prompt-rules.ts";
 
@@ -185,11 +185,13 @@ function findSilentTimeout(observation: WatchdogObservation, limits: WatchdogLim
   const state = observation.terminal.status?.state;
   const lost = parked !== null && parked.alive !== null && parked.alive < parked.onScreen &&
     (state === undefined || state === "working" || state === "done" || state === "idle");
+  const hasRecords = hasActiveBackgroundRecords(observation.terminal.records);
+  const releasedPersistent = hasRecords && observation.waitingForBackground === false;
   const backgroundWaiting =
     observation.waitingForBackground ?? findBackgroundTasks(observation.terminal).length > 0;
   const silenceCounts =
     state === "working" ||
-    (parked !== null && state === "done") ||
+    (parked !== null && state === "done" && !releasedPersistent) ||
     (backgroundWaiting && (state === "done" || state === "idle"));
   if ((!lost && !silenceCounts) || observation.activityUnread) return null;
   const silent = silentMs(observation, limits.nowMs);

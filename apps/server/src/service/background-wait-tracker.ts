@@ -5,7 +5,9 @@ import { listActiveBackgroundRecords } from "./watchdog-wait-commands.ts";
 interface AgentBackgroundHistory {
   lastStopActiveIds: ReadonlySet<string> | null;
   lastStopWaiting: boolean;
-  inActivePhase: boolean;
+  workedSinceLastStop: boolean;
+  endedSinceLastStop: boolean;
+  seenActiveIdsSinceLastStop: Set<string>;
 }
 
 function hasAnyNew(current: ReadonlySet<string>, previous: ReadonlySet<string>): boolean {
@@ -26,13 +28,26 @@ function isRestingState(state: string | undefined): boolean {
   return state === "done" || state === "idle";
 }
 
+function addAll(target: Set<string>, source: ReadonlySet<string>): void {
+  for (const id of source) {
+    target.add(id);
+  }
+}
+
 /**
  * In-memory per-agent tracker deciding whether active background records still count as
  * "waiting" when the terminal stops (`done` or `idle`), so long-lived dev servers do not
  * keep the board stuck on `working` forever.
  *
- * Only updates the stop baseline on the first resting observation or on a real active -> resting
- * transition, so record removals and delayed `turn` events while resting cannot consume a round.
+ * Rules:
+ * 1. Only `working` counts as working (`blocked`, `error`, and `null` do not).
+ * 2. Seeing a new record while resting counts as waiting.
+ * 3. If any record ended since the last stop, remaining active records still count as waiting.
+ * 4. Only after genuine `working` with no record added or ended is the terminal released.
+ *
+ * Only replaces the stop baseline on the first resting observation or on a real `working` ->
+ * resting transition; repeated resting events (`done`/`idle`, delayed `turn`, returns from
+ * `blocked`/`error`/`null`, or missed snapshots) only record into the ledger.
  * Only affects board status and alerts; reclamation uses `listActiveBackgroundRecords` directly.
  */
 export class BackgroundWaitTracker {
@@ -42,16 +57,29 @@ export class BackgroundWaitTracker {
   evaluate(agentId: AgentId, terminal: Pick<HerdrTerminal, "status" | "records">): boolean {
     const activeIds = new Set(listActiveBackgroundRecords(terminal.records).map(([id]) => id));
     const history = this.getOrCreate(agentId);
+    const state = terminal.status?.state;
 
-    if (!isRestingState(terminal.status?.state)) {
-      history.inActivePhase = true;
+    if (
+      (history.lastStopActiveIds !== null && hasAnyMissing(history.lastStopActiveIds, activeIds)) ||
+      hasAnyMissing(history.seenActiveIdsSinceLastStop, activeIds)
+    ) {
+      history.endedSinceLastStop = true;
+    }
+
+    if (!isRestingState(state)) {
+      if (state === "working") {
+        history.workedSinceLastStop = true;
+      }
+      addAll(history.seenActiveIdsSinceLastStop, activeIds);
       return activeIds.size > 0;
     }
 
     if (activeIds.size === 0) {
       history.lastStopActiveIds = activeIds;
       history.lastStopWaiting = false;
-      history.inActivePhase = false;
+      history.workedSinceLastStop = false;
+      history.endedSinceLastStop = false;
+      history.seenActiveIdsSinceLastStop.clear();
       return false;
     }
 
@@ -59,20 +87,29 @@ export class BackgroundWaitTracker {
       // Service just started or no prior stop history: treat active records as waiting.
       history.lastStopActiveIds = activeIds;
       history.lastStopWaiting = true;
-      history.inActivePhase = false;
+      history.workedSinceLastStop = false;
+      history.endedSinceLastStop = false;
+      history.seenActiveIdsSinceLastStop.clear();
       return true;
     }
 
-    if (!history.inActivePhase) {
+    const hasNew = hasAnyNew(activeIds, history.lastStopActiveIds);
+
+    if (!history.workedSinceLastStop) {
+      addAll(history.seenActiveIdsSinceLastStop, activeIds);
+      if (hasNew || history.endedSinceLastStop) {
+        history.lastStopWaiting = true;
+        return true;
+      }
       return history.lastStopWaiting;
     }
 
-    const waiting =
-      hasAnyNew(activeIds, history.lastStopActiveIds) ||
-      hasAnyMissing(history.lastStopActiveIds, activeIds);
+    const waiting = hasNew || history.endedSinceLastStop;
     history.lastStopActiveIds = activeIds;
     history.lastStopWaiting = waiting;
-    history.inActivePhase = false;
+    history.workedSinceLastStop = false;
+    history.endedSinceLastStop = false;
+    history.seenActiveIdsSinceLastStop.clear();
     return waiting;
   }
 
@@ -86,7 +123,9 @@ export class BackgroundWaitTracker {
     const created: AgentBackgroundHistory = {
       lastStopActiveIds: null,
       lastStopWaiting: false,
-      inActivePhase: false,
+      workedSinceLastStop: false,
+      endedSinceLastStop: false,
+      seenActiveIdsSinceLastStop: new Set(),
     };
     this.historyByAgent.set(agentId, created);
     return created;
