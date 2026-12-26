@@ -214,6 +214,23 @@ describe("「等你定」页写的跟实际一致", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("核对没发出去的提示，刷新后看到新的核对记录就收掉", async () => {
+    const before = { askedAt: isoAt(-60_000), notFoundAt: isoAt(-30_000), notFoundText: null };
+    const after = { askedAt: isoAt(0), notFoundAt: null, notFoundText: null };
+    const lists = [listOf([makeEntry({ check: before })]), listOf([makeEntry({ check: before })])];
+    const { pushInboxChanged } = renderPage({
+      listAsks: () => Promise.resolve(lists.shift() ?? listOf([makeEntry({ check: after })])),
+      checkAnswer: () => Promise.reject(new TypeError("Failed to fetch")),
+    });
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "标为已回答" }));
+    await settle();
+    await pushInboxChanged();
+    expect(screen.queryByRole("alert")).not.toBeNull();
+    await pushInboxChanged();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("刚收起的 0.35 秒里提交「其他」被忽略时，写的字还在", async () => {
     const { api } = renderPage({ listAsks: () => Promise.resolve(listOf([makeEntry(), makeEntry({ id: "t1#2", seq: 2 })])) });
     await settle();
@@ -231,6 +248,7 @@ describe("「等你定」页写的跟实际一致", () => {
 
   it.each([
     ["machine_offline", "连不上"],
+    ["no_liaison", "没有可用的对接"],
     ["read_failed", "读不到"],
     ["send_failed", "未送出"],
   ])("没送出的原因是 %s 时，卡片写「%s」，不写已关闭", async (reason, expected) => {

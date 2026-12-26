@@ -57,6 +57,13 @@ describe("「等你定」页卡片写的提问人是真正提问的那个 AI", (
     expect(card.textContent).not.toContain("别的机器上的 AI");
   });
 
+  it("提问人的编号不带机器时，只认本机的那个 AI", async () => {
+    renderAsksPage("t1", [makeAgent("m1:t1", "m1", "提问的负责人"), makeAgent("m2:t1", "m2", "别的机器上的 AI")]);
+    const card = await screen.findByTestId("ask-card");
+    expect(card.textContent).toContain("提问的负责人");
+    expect(card.textContent).not.toContain("别的机器上的 AI");
+  });
+
   it("提问的 AI 已关闭时，不写成别的机器上编号一样的 AI", async () => {
     renderAsksPage("m1:t1", [makeAgent("m2:t1", "m2", "别的机器上的 AI")]);
     const card = await screen.findByTestId("ask-card");
