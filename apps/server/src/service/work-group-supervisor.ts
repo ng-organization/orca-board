@@ -14,7 +14,7 @@ import {
 } from "@orca-board/contract";
 import type { KnownCommandRule } from "../adapters/config-schema.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type { HerdrClientPort } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { GitRunner } from "../adapters/project-resolver-git.ts";
 import { getWatchdogSessionEndsIfPresent } from "../adapters/sqlite/sqlite-watchdog-session-ends.ts";
@@ -32,15 +32,20 @@ import { DeliveredReportMarks } from "./work-group-inbox-read.ts";
 import { LiaisonBacklog } from "./work-group-liaison-backlog.ts";
 import { findLeadTerminal } from "./work-group-supervisor-quota.ts";
 import { QuotaRelaunchThrottle } from "./work-group-supervisor-relaunch.ts";
-import { runSupervisorScan, type SupervisorScanDeps } from "./work-group-supervisor-scan.ts";
-import { sameTerminalRef } from "./work-group-terminal-address.ts";
+import { runSupervisorScan, type SupervisorScanDeps, type SupervisorScanOutput } from "./work-group-supervisor-scan.ts";
+import { resolveTerminalRef, sameTerminalRef } from "./work-group-terminal-address.ts";
+import {
+  createWatchdogNotificationLedger,
+  isHelperWaitingHandledByPatrol,
+  type NotificationCategory,
+  type WatchdogNotificationLedger,
+} from "./watchdog-notification-ledger.ts";
 import { createWatchdogPatrolState, runWholeMachinePatrol, type WatchdogPushNotice } from "./watchdog-patrol.ts";
 import { createWatchdogSessionEndStore, type WatchdogSessionEndReason } from "./watchdog-session-end.ts";
 
 const MAX_RETAINED_DEDUPE_KEYS = 5_000;
 const MS_PER_SECOND = 1_000;
 
-/** 继承的几样是巡检里关人和清理及过信任框要用的：现查对话编号；正在起、还没送到任务的人不关；桌面工人注册表路径；查项目的解析器。 */
 export interface WorkGroupSupervisorOptions extends Pick<SupervisorScanDeps, "sessionLocator" | "activeSpawningAgentIds" | "desktopRegistryPath" | "projectResolver"> {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
@@ -49,7 +54,6 @@ export interface WorkGroupSupervisorOptions extends Pick<SupervisorScanDeps, "se
   readonly roles: readonly RoleEntry[];
   readonly aiPrograms: readonly AiProgramEntry[];
   readonly accountBindings: readonly AccountBindingEntry[];
-  /** 当前生效的编排配置；给了就每一轮开头取一次，上面三张表不再看。 */
   readonly getOrchestration?: () => Pick<LiveOrchestrationTables, "roles" | "aiPrograms" | "accountBindings">;
   readonly quotaService?: QuotaService;
   readonly quoteSync?: WorkGroupQuoteSync;
@@ -65,6 +69,7 @@ export interface WorkGroupSupervisorOptions extends Pick<SupervisorScanDeps, "se
   readonly knownCommands?: readonly KnownCommandRule[];
   readonly runGit?: GitRunner;
   readonly enablePeriodicPatrol?: boolean;
+  readonly notificationLedger?: WatchdogNotificationLedger;
   readonly logger: ServerLogger;
   readonly now?: () => Date;
 }
@@ -113,6 +118,40 @@ function noticeMatchesFilter(notice: SupervisorNotice, filter: WaitAllNoticeFilt
   return true;
 }
 
+function classifyLeadNotice(kind: SupervisorNotice["kind"]): {
+  readonly category: NotificationCategory;
+  readonly reasonKind: string;
+} | null {
+  if (kind === "lead_stalled") return { category: "stalled", reasonKind: "silent_timeout" };
+  if (kind === "lead_error") return { category: "specific", reasonKind: "terminal_error" };
+  if (kind === "lead_missing") return { category: "specific", reasonKind: "unexpected_exit" };
+  if (kind === "quota_relaunched" || kind === "quota_relaunch_failed") {
+    return { category: "specific", reasonKind: "quota_prompt" };
+  }
+  return null;
+}
+
+function timingForLeadNotice(
+  notice: SupervisorNotice,
+  terminal: HerdrTerminal | undefined,
+): {
+  readonly statusMs: number | null;
+  readonly statusState: string | null;
+  readonly lastOutputMs: number | null;
+} {
+  if (terminal !== undefined && terminal.state === "finished") {
+    const finishedMs = terminal.finished_ms ?? null;
+    return { statusMs: finishedMs, statusState: "finished", lastOutputMs: finishedMs };
+  }
+  const metaStatusMs = typeof notice.meta?.["statusMs"] === "number" ? notice.meta["statusMs"] : null;
+  const statusState = terminal?.status?.state ?? null;
+  const rawStatusMs = terminal?.status_ms ?? metaStatusMs;
+  if (statusState === "working" || statusState === null) {
+    return { statusMs: null, statusState, lastOutputMs: rawStatusMs };
+  }
+  return { statusMs: rawStatusMs, statusState, lastOutputMs: rawStatusMs };
+}
+
 export class WorkGroupSupervisor {
   private readonly scanDeps: SupervisorScanDeps;
   private readonly store: WorkGroupSupervisorOptions["store"];
@@ -121,7 +160,7 @@ export class WorkGroupSupervisor {
   private readonly logger: ServerLogger;
   private readonly marks: DeliveredReportMarks;
   private readonly seenNoticeKeys = new Set<string>();
-  private readonly legacyCoveredLeadEvents = new Set<string>();
+  private readonly notificationLedger: WatchdogNotificationLedger;
   private readonly liaison: LiaisonBacklog;
   private readonly patrolState = createWatchdogPatrolState();
   private readonly sessionEndStore: ReturnType<typeof createWatchdogSessionEndStore>;
@@ -141,6 +180,7 @@ export class WorkGroupSupervisor {
     const now = options.now ?? (() => new Date());
     this.logger = options.logger;
     this.store = options.store;
+    this.notificationLedger = options.notificationLedger ?? createWatchdogNotificationLedger();
     this.sessionEndStore = createWatchdogSessionEndStore(
       getWatchdogSessionEndsIfPresent(options.store),
     );
@@ -234,25 +274,39 @@ export class WorkGroupSupervisor {
     }
   }
 
-  /** 这一轮用的依赖。只挑三张表：当前配置里还有 limits 等别的项，那些改了要重启。 */
   private roundDeps(): SupervisorScanDeps {
     if (this.getOrchestration === undefined) return this.scanDeps;
     const { roles, aiPrograms, accountBindings } = this.getOrchestration();
     return { ...this.scanDeps, roles, aiPrograms, accountBindings };
   }
 
-  private recordLegacyCoveredLeadEvents(notices: readonly SupervisorNotice[]): void {
+  private recordDeliveredLeadNotifications(
+    notices: readonly SupervisorNotice[],
+    outcome: SupervisorScanOutput,
+  ): void {
+    const nowMs = this.scanDeps.now().getTime();
+    const machineCtx = outcome.machineCtx;
+    const matchesRef = machineCtx !== undefined
+      ? (address: string, ref: string) => sameTerminalRef(address, ref, machineCtx)
+      : undefined;
     for (const notice of notices) {
+      const classified = classifyLeadNotice(notice.kind);
       const ref = notice.terminal;
-      if (ref === undefined || ref.length === 0) continue;
-      if (notice.kind === "lead_stalled") this.legacyCoveredLeadEvents.add(`${ref}|silent_timeout`);
-      else if (notice.kind === "lead_error") this.legacyCoveredLeadEvents.add(`${ref}|terminal_error`);
-      else if (notice.kind === "lead_missing") this.legacyCoveredLeadEvents.add(`${ref}|unexpected_exit`);
-      else if (notice.kind === "quota_relaunched" || notice.kind === "quota_relaunch_failed") {
-        this.legacyCoveredLeadEvents.add(`${ref}|quota_prompt`);
-      }
+      if (classified === null || ref === undefined || ref.length === 0) continue;
+      const terminalId = machineCtx !== undefined ? resolveTerminalRef(ref, machineCtx).terminalId : ref;
+      const terminal = findLeadTerminal(outcome.terminals, ref, matchesRef);
+      const timing = timingForLeadNotice(notice, terminal);
+      this.notificationLedger.markReported({
+        terminalId,
+        statusMs: timing.statusMs,
+        audience: "supervisor",
+        category: classified.category,
+        statusState: timing.statusState,
+        reasonKind: classified.reasonKind,
+        reportedAtMs: nowMs,
+        lastOutputMsAtReport: timing.lastOutputMs,
+      });
     }
-    trimSet(this.legacyCoveredLeadEvents, MAX_RETAINED_DEDUPE_KEYS);
   }
 
   private async executeSingleScan(includeMainAhead: boolean): Promise<void> {
@@ -275,7 +329,7 @@ export class WorkGroupSupervisor {
       const leadCount = new Set(examined.filter((address) => address !== undefined)).size;
       this.lastScan = { at, examinedCount: leadCount };
       const pushedToLiaison = await this.liaison.push(this.ingestNotices(outcome.notices), outcome);
-      this.recordLegacyCoveredLeadEvents(pushedToLiaison);
+      this.recordDeliveredLeadNotifications(pushedToLiaison, outcome);
       this.marks.delivered(pushedToLiaison);
       this.wakeMatchingWaiters();
       await this.marks.flush();
@@ -290,8 +344,8 @@ export class WorkGroupSupervisor {
               ...(this.knownCommands !== undefined ? { knownCommands: this.knownCommands } : {}),
               limits: this.scanDeps.limits,
               state: this.patrolState,
+              notificationLedger: this.notificationLedger,
               sessionEndStore: this.sessionEndStore,
-              legacyCoveredLeadEvents: this.legacyCoveredLeadEvents,
               pushOwner: this.pushOwner,
               logger: this.logger,
               nowMs: this.scanDeps.now().getTime(),
@@ -312,10 +366,6 @@ export class WorkGroupSupervisor {
     }
   }
 
-  /**
-   * Serializes patrol runs while guaranteeing callers observe a full scan
-   * executed after they requested it (coalescing concurrent queued callers).
-   */
   patrol(options: { readonly includeMainAhead: boolean }): Promise<void> {
     if (this.closed) return Promise.resolve();
     if (this.inFlightScan === null) {
@@ -335,7 +385,6 @@ export class WorkGroupSupervisor {
     return this.queuedScan;
   }
 
-  /** A scan examines each group's lead terminal, so the count covers leads found in the last completed scan. */
   readStatus(): GetWatchdogStatusOutput {
     return {
       running: this.timer !== null,
@@ -359,7 +408,7 @@ export class WorkGroupSupervisor {
   }
 
   shouldSuppressHelperDialogPush(terminalId: string, waitingKind: string | null): boolean {
-    return waitingKind !== "login" && this.patrolState.suppressedHelperTerminalIds.has(terminalId);
+    return isHelperWaitingHandledByPatrol(waitingKind) && this.patrolState.suppressedHelperTerminalIds.has(terminalId);
   }
 
   setOwnerPush(push: (notice: WatchdogPushNotice) => Promise<boolean>): void {

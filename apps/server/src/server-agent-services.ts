@@ -23,6 +23,7 @@ import type { BoardEventBus } from "./service/event-bus.ts";
 import { createOwnerSendService, type OwnerSendService } from "./service/owner-send-service.ts";
 import { createQuestionService, type QuestionService } from "./service/question-service.ts";
 import { StagedImageStore } from "./service/staged-image-store.ts";
+import type { WatchdogNotificationLedger } from "./service/watchdog-notification-ledger.ts";
 
 interface AgentServicesOptions {
   readonly configOptions?: LoadConfigOptions; readonly localFileReader?: FileSliceReaderPort;
@@ -31,11 +32,13 @@ interface AgentServicesOptions {
 
 function createRuntimeAlertsService(params: {
   readonly config: ServerConfig; readonly store: StoragePort; readonly authService: AuthService; readonly boardService: BoardService; readonly questionService: QuestionService;
-  readonly eventBus: BoardEventBus; readonly logger: ServerLogger; readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date }; readonly options?: AgentServicesOptions;
+  readonly eventBus: BoardEventBus; readonly notificationLedger?: WatchdogNotificationLedger; readonly logger: ServerLogger; readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date }; readonly options?: AgentServicesOptions;
 }): AlertsService {
   return createAlertsService({
     dataDir: params.config.paths.dataDir, defaultLocale: params.config.board.defaultLocale, store: params.store, authService: params.authService,
-    boardService: params.boardService, questionService: params.questionService, eventBus: params.eventBus, logger: params.logger, ...params.homeOpt, ...params.nowOpt,
+    boardService: params.boardService, questionService: params.questionService, eventBus: params.eventBus,
+    ...(params.notificationLedger !== undefined ? { notificationLedger: params.notificationLedger } : {}),
+    logger: params.logger, ...params.homeOpt, ...params.nowOpt,
     ...(params.options?.configOptions?.env !== undefined ? { env: params.options.configOptions.env } : {}), ...(params.options?.alerts !== undefined ? { alerts: params.options.alerts } : {}),
   });
 }
@@ -53,11 +56,11 @@ export function createRuntimeAgentAndAlertsServices(params: {
   readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
   readonly remoteQueue: PerMachineSerialQueue; readonly sessionLocator: SessionLocatorPort;
   readonly store: StoragePort; readonly authService: AuthService; readonly boardService: BoardService;
-  readonly eventBus: BoardEventBus; readonly logger: ServerLogger; readonly boundPortRef: { port: number };
+  readonly eventBus: BoardEventBus; readonly notificationLedger?: WatchdogNotificationLedger; readonly logger: ServerLogger; readonly boundPortRef: { port: number };
   readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date };
   readonly options?: AgentServicesOptions;
 }): AgentServices {
-  const { config, orchestration, getOrchestration, herdrClient, herdrDispatch, remoteQueue, sessionLocator, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, options } = params;
+  const { config, orchestration, getOrchestration, herdrClient, herdrDispatch, remoteQueue, sessionLocator, store, authService, boardService, eventBus, notificationLedger, logger, boundPortRef, homeOpt, nowOpt, options } = params;
   const conversationService = createConversationService({
     boardService, herdrClient, store, sessionLocator, logger, remoteQueue, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
     ...(options?.localFileReader !== undefined ? { localFileReader: options.localFileReader } : {}), ...homeOpt, ...nowOpt,
@@ -68,7 +71,7 @@ export function createRuntimeAgentAndAlertsServices(params: {
   const agentFilesService = createAgentFilesService({ boardService, herdrClient, logger, gitTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, ...nowOpt });
   const ownerSendService = createOwnerSendService({ boardService, conversationService, stagedImages, herdrClient, herdrDispatch, agentSlashCommandsService, logger, remoteQueue, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, ...nowOpt });
   const questionService = createQuestionService({ boardService, conversationService, herdrDispatch, store, logger, roles: orchestration.roles, getOrchestration, ...homeOpt, ...nowOpt });
-  const alertsService = createRuntimeAlertsService({ config, store, authService, boardService, questionService, eventBus, logger, homeOpt, nowOpt, ...(options !== undefined ? { options } : {}) });
+  const alertsService = createRuntimeAlertsService({ config, store, authService, boardService, questionService, eventBus, ...(notificationLedger !== undefined ? { notificationLedger } : {}), logger, homeOpt, nowOpt, ...(options !== undefined ? { options } : {}) });
   const agentLaunchService = createAgentLaunchService({
     authService, boardService, herdrClient, herdrDispatch, store, logger, hookBaseDir: join(config.paths.stateDir, "hooks"),
     getLocalApiBaseUrl: () => `http://${config.server.host}:${String(boundPortRef.port)}${API_PREFIX}`, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,

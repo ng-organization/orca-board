@@ -33,10 +33,6 @@ const SUPPRESSED_REASONS: ReadonlySet<WatchdogSessionEndReason> = new Set([
   "resume",
 ]);
 
-function normalizeTerminalKey(terminalId: string): string {
-  return terminalId.replace(/^m1:/u, "");
-}
-
 export function isSuppressedSessionEndReason(reason: WatchdogSessionEndReason | null): boolean {
   return reason !== null && SUPPRESSED_REASONS.has(reason);
 }
@@ -51,7 +47,11 @@ export function createWatchdogSessionEndStore(
   persistence?: WatchdogSessionEndPersistence,
 ): WatchdogSessionEndStore {
   const byTerminal = new Map<string, StoredState>();
-  if (persistence !== undefined) {
+  let loaded = false;
+  const ensureLoaded = (): void => {
+    if (loaded) return;
+    loaded = true;
+    if (persistence === undefined) return;
     for (const item of persistence.listAll()) {
       byTerminal.set(item.terminalKey, {
         reason: item.reason,
@@ -59,7 +59,7 @@ export function createWatchdogSessionEndStore(
         sawNonWorking: false,
       });
     }
-  }
+  };
   const evictOverflow = (): void => {
     while (byTerminal.size > MAX_SESSION_END_ENTRIES) {
       const first = byTerminal.keys().next().value;
@@ -70,33 +70,34 @@ export function createWatchdogSessionEndStore(
   };
   return {
     record(terminalId, reason, recordedAtMs) {
-      const key = normalizeTerminalKey(terminalId);
+      ensureLoaded();
       const entryRecordedAtMs = recordedAtMs ?? null;
-      byTerminal.delete(key);
-      byTerminal.set(key, {
+      byTerminal.delete(terminalId);
+      byTerminal.set(terminalId, {
         reason,
         recordedAtMs: entryRecordedAtMs,
         sawNonWorking: false,
       });
       persistence?.upsert({
-        terminalKey: key,
+        terminalKey: terminalId,
         reason,
         recordedAtMs: entryRecordedAtMs ?? Date.now(),
       });
       evictOverflow();
     },
     get(terminalId) {
-      return byTerminal.get(normalizeTerminalKey(terminalId))?.reason ?? null;
+      ensureLoaded();
+      return byTerminal.get(terminalId)?.reason ?? null;
     },
     clear(terminalId) {
-      const key = normalizeTerminalKey(terminalId);
-      if (byTerminal.delete(key)) {
-        persistence?.remove(key);
+      ensureLoaded();
+      if (byTerminal.delete(terminalId)) {
+        persistence?.remove(terminalId);
       }
     },
     observeStatus(terminalId, statusState, statusMs) {
-      const key = normalizeTerminalKey(terminalId);
-      const entry = byTerminal.get(key);
+      ensureLoaded();
+      const entry = byTerminal.get(terminalId);
       if (entry === undefined) return;
       if (statusState !== "working") {
         entry.sawNonWorking = true;
@@ -106,8 +107,8 @@ export function createWatchdogSessionEndStore(
         entry.sawNonWorking ||
         (entry.recordedAtMs !== null && statusMs !== null && statusMs > entry.recordedAtMs);
       if (restartedAfterRecord) {
-        byTerminal.delete(key);
-        persistence?.remove(key);
+        byTerminal.delete(terminalId);
+        persistence?.remove(terminalId);
       }
     },
   };

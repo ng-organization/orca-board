@@ -28,6 +28,7 @@ import type { MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
 import type { LiveOrchestrationTables } from "./orchestration-config-holder.ts";
 import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
 import type { QuoteSyncOutcome } from "./work-group-quote-sync-remote.ts";
+import type { WatchdogNotificationLedger } from "./watchdog-notification-ledger.ts";
 import type { WatchdogPushNotice } from "./watchdog-patrol.ts";
 import type { WatchdogSessionEndReason } from "./watchdog-session-end.ts";
 
@@ -53,6 +54,7 @@ export interface WorkGroupServiceOptions {
   readonly getApiBaseUrl?: () => string; readonly getRemoteApiBaseUrl?: () => string | null;
   /** 收件箱变了往看板推；不给就不推。 */
   readonly eventBus?: Pick<BoardEventBus, "publishInboxChanged">;
+  readonly notificationLedger?: WatchdogNotificationLedger;
   readonly allowInsecureRemoteSpawnUrl?: boolean; readonly logger: ServerLogger; readonly now?: () => Date;
 }
 

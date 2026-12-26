@@ -18,6 +18,12 @@ import {
   inspectTerminals, type WatchdogJudgement, type WatchdogReasonKind, type WatchdogTerminalSnapshot,
 } from "./watchdog-engine.ts";
 import { buildAiTerminalSnapshot, recognizeWatchdogProvider } from "./watchdog-inspect.ts";
+import {
+  createWatchdogNotificationLedger,
+  isHelperWaitingHandledByPatrol,
+  type NotificationCategory,
+  type WatchdogNotificationLedger,
+} from "./watchdog-notification-ledger.ts";
 import type { WatchdogSessionEndStore } from "./watchdog-session-end.ts";
 
 const SCRIPTED_TERMINAL_LABEL = "orca.scripted";
@@ -34,12 +40,13 @@ export interface WatchdogPushNotice {
   readonly agentName?: string;
   readonly parentName?: string;
   readonly reasonKind?: WatchdogReasonKind;
+  readonly statusMs?: number | null;
+  readonly statusState?: string | null;
+  readonly lastOutputMs?: number | null;
   readonly formatBody?: (filteredAgentName: string, locale: Locale, filteredParentName?: string) => string;
 }
 
 export interface WatchdogPatrolState {
-  readonly wokenKeys: Set<string>;
-  readonly pushedKeys: Set<string>;
   readonly liaisonWakeAtMs: Map<string, number>;
   readonly helperParentWakeAtMs: Map<string, number>;
   readonly pendingConfirmByAddress: Map<string, string>;
@@ -49,14 +56,24 @@ export interface WatchdogPatrolState {
 
 export function createWatchdogPatrolState(): WatchdogPatrolState {
   return {
-    wokenKeys: new Set<string>(),
-    pushedKeys: new Set<string>(),
     liaisonWakeAtMs: new Map<string, number>(),
     helperParentWakeAtMs: new Map<string, number>(),
     pendingConfirmByAddress: new Map<string, string>(),
     pendingWakeEvidenceByKey: new Map<string, WatchdogJudgement["evidence"]["waitingOn"]>(),
     suppressedHelperTerminalIds: new Set<string>(),
   };
+}
+
+const fallbackLedgerByState = new WeakMap<WatchdogPatrolState, WatchdogNotificationLedger>();
+
+function resolvePatrolLedger(deps: WatchdogPatrolDeps): WatchdogNotificationLedger {
+  if (deps.notificationLedger !== undefined) return deps.notificationLedger;
+  let ledger = fallbackLedgerByState.get(deps.state);
+  if (ledger === undefined) {
+    ledger = createWatchdogNotificationLedger();
+    fallbackLedgerByState.set(deps.state, ledger);
+  }
+  return ledger;
 }
 
 export interface WatchdogPatrolDeps {
@@ -68,8 +85,8 @@ export interface WatchdogPatrolDeps {
   readonly cpuProbe?: ProcessTreeCpuProbe;
   readonly limits: Pick<OrchestrationLimits, "stallMinutes" | "backgroundWaitMinutes" | "liaisonWaitMinutes"> & { readonly parentWaitMinutes?: number };
   readonly state: WatchdogPatrolState;
+  readonly notificationLedger?: WatchdogNotificationLedger;
   readonly sessionEndStore?: WatchdogSessionEndStore;
-  readonly legacyCoveredLeadEvents?: ReadonlySet<string>;
   readonly locale?: Locale;
   readonly pushOwner?: (notice: WatchdogPushNotice) => Promise<boolean>;
   readonly logger: Pick<ServerLogger, "warn">;
@@ -97,12 +114,11 @@ interface MachineMaps {
   readonly codeByName: ReadonlyMap<string, MachineCode>;
 }
 
-function trimSet(set: Set<string>, limit = MAX_PATROL_ENTRIES): void {
-  while (set.size > limit) {
-    const first = set.values().next().value;
-    if (first === undefined) break;
-    set.delete(first);
-  }
+interface NotificationTiming {
+  readonly terminalId: string;
+  readonly statusMs: number | null;
+  readonly statusState: string | null;
+  readonly lastOutputMs: number | null;
 }
 
 function trimMap<V>(map: Map<string, V>, limit = MAX_PATROL_ENTRIES): void {
@@ -382,6 +398,28 @@ function isOwnBackgroundJudgement(judgement: WatchdogJudgement): boolean {
   return judgement.actionKind === "wake_self" || judgement.reasonKind === "lost_background_wait";
 }
 
+function notificationCategoryOf(reasonKind: WatchdogReasonKind): NotificationCategory {
+  return reasonKind === "silent_timeout" ? "stalled" : "specific";
+}
+
+function resolveNotificationTiming(
+  terminal: HerdrTerminal,
+  lastActivityAtMs: number | null,
+  maps: MachineMaps,
+): NotificationTiming {
+  const terminalId = scopedAgentIdOf(terminal, maps);
+  if (terminal.state === "finished") {
+    const finishedMs = terminal.finished_ms ?? null;
+    return { terminalId, statusMs: finishedMs, statusState: "finished", lastOutputMs: finishedMs };
+  }
+  const statusState = terminal.status?.state ?? null;
+  const lastOutputMs = lastActivityAtMs ?? terminal.status_ms ?? null;
+  if (statusState === "working" || statusState === null) {
+    return { terminalId, statusMs: null, statusState, lastOutputMs };
+  }
+  return { terminalId, statusMs: terminal.status_ms ?? null, statusState, lastOutputMs };
+}
+
 function formatWakeMessage(
   terminal: HerdrTerminal,
   judgement: WatchdogJudgement,
@@ -412,16 +450,37 @@ function buildLiaisonWaitKey(terminal: HerdrTerminal, judgement: WatchdogJudgeme
 async function sendWakeOnce(params: {
   readonly target: HerdrTerminal;
   readonly eventKey: string;
+  readonly reasonKind: WatchdogReasonKind;
+  readonly timing: NotificationTiming;
   readonly text: string;
   readonly waitingOn?: WatchdogJudgement["evidence"]["waitingOn"];
   readonly deps: WatchdogPatrolDeps;
+  readonly ledger: WatchdogNotificationLedger;
 }): Promise<{ readonly kind: "sent" } | { readonly kind: "failed"; readonly reason: "wake_failed" }> {
-  if (params.deps.state.wokenKeys.has(params.eventKey)) return { kind: "sent" };
+  const category = notificationCategoryOf(params.reasonKind);
+  if (params.ledger.hasReported({
+    terminalId: params.timing.terminalId,
+    statusMs: params.timing.statusMs,
+    audience: "supervisor",
+    category,
+    statusState: params.timing.statusState,
+    currentLastOutputMs: params.timing.lastOutputMs,
+  })) {
+    return { kind: "sent" };
+  }
   try {
     await params.deps.herdrDispatch.sendToTerminal({ terminal: params.target.address, text: params.text });
-    params.deps.state.wokenKeys.add(params.eventKey);
+    params.ledger.markReported({
+      terminalId: params.timing.terminalId,
+      statusMs: params.timing.statusMs,
+      audience: "supervisor",
+      category,
+      statusState: params.timing.statusState,
+      reasonKind: params.reasonKind,
+      reportedAtMs: params.deps.nowMs,
+      lastOutputMsAtReport: params.timing.lastOutputMs,
+    });
     params.deps.state.pendingWakeEvidenceByKey.delete(params.eventKey);
-    trimSet(params.deps.state.wokenKeys);
     return { kind: "sent" };
   } catch (err: unknown) {
     if (params.waitingOn !== undefined && params.waitingOn !== null) {
@@ -441,15 +500,28 @@ async function pushOwnerOnce(params: {
   readonly terminal: HerdrTerminal;
   readonly eventKey: string;
   readonly reasonKind: WatchdogReasonKind;
+  readonly timing: NotificationTiming;
   readonly ownBackground: boolean;
   readonly subjectKind: "liaison" | "helper" | "orphan" | "orphan_unknown" | "plain";
   readonly ambiguous?: boolean;
   readonly parentName?: string;
   readonly deps: WatchdogPatrolDeps;
+  readonly ledger: WatchdogNotificationLedger;
   readonly maps: MachineMaps;
 }): Promise<void> {
-  const { terminal, eventKey, reasonKind, ownBackground, subjectKind, ambiguous, parentName, deps, maps } = params;
-  if (deps.pushOwner === undefined || deps.state.pushedKeys.has(eventKey)) return;
+  const { terminal, eventKey, reasonKind, timing, ownBackground, subjectKind, ambiguous, parentName, deps, ledger, maps } = params;
+  const category = notificationCategoryOf(reasonKind);
+  if (deps.pushOwner === undefined) return;
+  if (ledger.hasReported({
+    terminalId: timing.terminalId,
+    statusMs: timing.statusMs,
+    audience: "owner",
+    category,
+    statusState: timing.statusState,
+    currentLastOutputMs: timing.lastOutputMs,
+  })) {
+    return;
+  }
   const locale: Locale = deps.locale ?? "zh-CN";
   const agentName = displayName(terminal);
   const formatBody = (filteredName: string, loc: Locale, filteredParent?: string): string => {
@@ -471,15 +543,26 @@ async function pushOwnerOnce(params: {
       title: t(locale, "alerts.push.brand_title"),
       body: formatBody(agentName, locale, parentName),
       tag: `watchdog:${canonicalAddress(terminal.address, maps)}`,
-      agentId: scopedAgentIdOf(terminal, maps),
+      agentId: timing.terminalId,
       agentName,
       ...(parentName !== undefined ? { parentName } : {}),
       reasonKind,
+      statusMs: timing.statusMs,
+      statusState: timing.statusState,
+      lastOutputMs: timing.lastOutputMs,
       formatBody,
     });
     if (delivered) {
-      deps.state.pushedKeys.add(eventKey);
-      trimSet(deps.state.pushedKeys);
+      ledger.markReported({
+        terminalId: timing.terminalId,
+        statusMs: timing.statusMs,
+        audience: "owner",
+        category,
+        statusState: timing.statusState,
+        reasonKind,
+        reportedAtMs: deps.nowMs,
+        lastOutputMsAtReport: timing.lastOutputMs,
+      });
     }
   } catch (err: unknown) {
     deps.logger.warn("watchdog_patrol_push_failed", {
@@ -512,22 +595,24 @@ async function handleLiaisonJudgement(params: {
   readonly ambiguous: boolean;
   readonly judgement: WatchdogJudgement;
   readonly reasonKind: WatchdogReasonKind;
+  readonly timing: NotificationTiming;
   readonly eventKey: string;
   readonly deps: WatchdogPatrolDeps;
+  readonly ledger: WatchdogNotificationLedger;
   readonly maps: MachineMaps;
 }): Promise<void> {
-  const { terminal, scripted, ambiguous, judgement, reasonKind, eventKey, deps, maps } = params;
+  const { terminal, scripted, ambiguous, judgement, reasonKind, timing, eventKey, deps, ledger, maps } = params;
   const ownBackground = isOwnBackgroundJudgement(judgement);
   const waitKey = buildLiaisonWaitKey(terminal, judgement, maps);
   const wakeAt = deps.state.liaisonWakeAtMs.get(waitKey);
   if (wakeAt !== undefined) {
     if (deps.nowMs - wakeAt >= deps.limits.liaisonWaitMinutes * MS_PER_MINUTE) {
-      await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground: true, subjectKind: "liaison", ambiguous, deps, maps });
+      await pushOwnerOnce({ terminal, eventKey, reasonKind, timing, ownBackground: true, subjectKind: "liaison", ambiguous, deps, ledger, maps });
     }
     return;
   }
   if (!ownBackground) {
-    await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground: false, subjectKind: "liaison", ambiguous, deps, maps });
+    await pushOwnerOnce({ terminal, eventKey, reasonKind, timing, ownBackground: false, subjectKind: "liaison", ambiguous, deps, ledger, maps });
     return;
   }
   if (!scripted) {
@@ -535,9 +620,12 @@ async function handleLiaisonJudgement(params: {
     const wake = await sendWakeOnce({
       target: terminal,
       eventKey,
+      reasonKind,
+      timing,
       text: formatWakeMessage(terminal, judgement, reasonKind, fallbackWaiting),
       waitingOn: judgement.evidence.waitingOn ?? fallbackWaiting ?? null,
       deps,
+      ledger,
     });
     if (wake.kind !== "sent") return;
   }
@@ -550,22 +638,27 @@ async function handleHelperOfProductJudgement(params: {
   readonly parent: HerdrTerminal;
   readonly judgement: WatchdogJudgement;
   readonly reasonKind: WatchdogReasonKind;
+  readonly timing: NotificationTiming;
   readonly eventKey: string;
   readonly deps: WatchdogPatrolDeps;
+  readonly ledger: WatchdogNotificationLedger;
   readonly maps: MachineMaps;
 }): Promise<void> {
-  const { terminal, parent, judgement, reasonKind, eventKey, deps, maps } = params;
+  const { terminal, parent, judgement, reasonKind, timing, eventKey, deps, ledger, maps } = params;
   if (isLoginDialog(terminal)) {
-    await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground: false, subjectKind: "helper", parentName: displayName(parent), deps, maps });
+    await pushOwnerOnce({ terminal, eventKey, reasonKind, timing, ownBackground: false, subjectKind: "helper", parentName: displayName(parent), deps, ledger, maps });
     return;
   }
   const fallbackWaiting = deps.state.pendingWakeEvidenceByKey.get(eventKey);
   await sendWakeOnce({
     target: parent,
     eventKey,
+    reasonKind,
+    timing,
     text: formatWakeMessage(terminal, judgement, reasonKind, fallbackWaiting),
     waitingOn: judgement.evidence.waitingOn ?? fallbackWaiting ?? null,
     deps,
+    ledger,
   });
   if (reasonKind !== "approval_prompt" && reasonKind !== "trust_prompt" && reasonKind !== "quota_prompt") return;
   const waitMinutes = deps.limits.parentWaitMinutes ?? DEFAULT_PARENT_WAIT_MINUTES;
@@ -576,18 +669,8 @@ async function handleHelperOfProductJudgement(params: {
     return;
   }
   if (deps.nowMs - firstWakeAt >= waitMinutes * MS_PER_MINUTE) {
-    await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground: false, subjectKind: "helper", parentName: displayName(parent), deps, maps });
+    await pushOwnerOnce({ terminal, eventKey, reasonKind, timing, ownBackground: false, subjectKind: "helper", parentName: displayName(parent), deps, ledger, maps });
   }
-}
-
-function isLegacyCoveredLeadEvent(
-  terminal: HerdrTerminal,
-  reasonKind: WatchdogReasonKind,
-  legacyCovered: ReadonlySet<string> | null,
-  maps: MachineMaps,
-): boolean {
-  if (legacyCovered === null) return false;
-  return legacyCovered.has(`${canonicalAddress(terminal.address, maps)}|${reasonKind}`);
 }
 
 function isClosedOwnTerminalExit(terminal: HerdrTerminal, reasonKind: WatchdogReasonKind): boolean {
@@ -600,28 +683,31 @@ async function wakeLiaisonOrPushOwner(params: {
   readonly subjectKind: "plain" | "orphan";
   readonly judgement: WatchdogJudgement;
   readonly reasonKind: WatchdogReasonKind;
+  readonly timing: NotificationTiming;
   readonly ownBackground: boolean;
   readonly eventKey: string;
   readonly activeLiaisons: ReadonlyMap<string, ActiveLiaisonInfo>;
-  readonly legacyCovered: ReadonlySet<string> | null;
   readonly fallbackWaiting: WatchdogJudgement["evidence"]["waitingOn"];
   readonly deps: WatchdogPatrolDeps;
+  readonly ledger: WatchdogNotificationLedger;
   readonly maps: MachineMaps;
 }): Promise<void> {
-  const { terminal, project, subjectKind, judgement, reasonKind, ownBackground, eventKey, activeLiaisons, legacyCovered, fallbackWaiting, deps, maps } = params;
-  if (isLegacyCoveredLeadEvent(terminal, reasonKind, legacyCovered, maps)) return;
+  const { terminal, project, subjectKind, judgement, reasonKind, timing, ownBackground, eventKey, activeLiaisons, fallbackWaiting, deps, ledger, maps } = params;
   const target = findWakeableLiaisonForProject(project, activeLiaisons);
   if (target !== null) {
     await sendWakeOnce({
       target,
       eventKey,
+      reasonKind,
+      timing,
       text: formatWakeMessage(terminal, judgement, reasonKind, fallbackWaiting),
       waitingOn: judgement.evidence.waitingOn ?? fallbackWaiting ?? null,
       deps,
+      ledger,
     });
     return;
   }
-  await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind, deps, maps });
+  await pushOwnerOnce({ terminal, eventKey, reasonKind, timing, ownBackground, subjectKind, deps, ledger, maps });
 }
 
 async function routeJudgement(params: {
@@ -629,39 +715,41 @@ async function routeJudgement(params: {
   readonly ownership: PatrolOwnership;
   readonly judgement: WatchdogJudgement;
   readonly reasonKind: WatchdogReasonKind;
+  readonly timing: NotificationTiming;
   readonly eventKey: string;
   readonly activeLiaisons: ReadonlyMap<string, ActiveLiaisonInfo>;
-  readonly legacyCovered: ReadonlySet<string> | null;
   readonly deps: WatchdogPatrolDeps;
+  readonly ledger: WatchdogNotificationLedger;
   readonly maps: MachineMaps;
 }): Promise<void> {
-  const { terminal, ownership, judgement, reasonKind, eventKey, activeLiaisons, legacyCovered, deps, maps } = params;
+  const { terminal, ownership, judgement, reasonKind, timing, eventKey, activeLiaisons, deps, ledger, maps } = params;
   if (ownership.kind === "ignore") return;
   const ownBackground = isOwnBackgroundJudgement(judgement);
   const fallbackWaiting = deps.state.pendingWakeEvidenceByKey.get(eventKey) ?? null;
   switch (ownership.kind) {
     case "liaison":
-      await handleLiaisonJudgement({ terminal, scripted: ownership.scripted, ambiguous: ownership.ambiguous, judgement, reasonKind, eventKey, deps, maps });
+      await handleLiaisonJudgement({ terminal, scripted: ownership.scripted, ambiguous: ownership.ambiguous, judgement, reasonKind, timing, eventKey, deps, ledger, maps });
       return;
     case "product":
-      await wakeLiaisonOrPushOwner({ terminal, project: ownership.project, subjectKind: "plain", judgement, reasonKind, ownBackground, eventKey, activeLiaisons, legacyCovered, fallbackWaiting, deps, maps });
+      await wakeLiaisonOrPushOwner({ terminal, project: ownership.project, subjectKind: "plain", judgement, reasonKind, timing, ownBackground, eventKey, activeLiaisons, fallbackWaiting, deps, ledger, maps });
       return;
     case "helper_of_product":
-      await handleHelperOfProductJudgement({ terminal, parent: ownership.parent, judgement, reasonKind, eventKey, deps, maps });
+      await handleHelperOfProductJudgement({ terminal, parent: ownership.parent, judgement, reasonKind, timing, eventKey, deps, ledger, maps });
       return;
     case "helper_of_owner":
       if (isClosedOwnTerminalExit(terminal, reasonKind)) return;
-      await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "helper", parentName: displayName(ownership.parent), deps, maps });
+      await pushOwnerOnce({ terminal, eventKey, reasonKind, timing, ownBackground, subjectKind: "helper", parentName: displayName(ownership.parent), deps, ledger, maps });
       return;
     case "orphan_product":
-      await wakeLiaisonOrPushOwner({ terminal, project: ownership.project, subjectKind: "orphan", judgement, reasonKind, ownBackground, eventKey, activeLiaisons, legacyCovered, fallbackWaiting, deps, maps });
+      await wakeLiaisonOrPushOwner({ terminal, project: ownership.project, subjectKind: "orphan", judgement, reasonKind, timing, ownBackground, eventKey, activeLiaisons, fallbackWaiting, deps, ledger, maps });
       return;
     case "orphan_unknown":
-      await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "orphan_unknown", deps, maps });
+      if (isClosedOwnTerminalExit(terminal, reasonKind)) return;
+      await pushOwnerOnce({ terminal, eventKey, reasonKind, timing, ownBackground, subjectKind: "orphan_unknown", deps, ledger, maps });
       return;
     case "self_opened":
       if (isClosedOwnTerminalExit(terminal, reasonKind)) return;
-      await pushOwnerOnce({ terminal, eventKey, reasonKind, ownBackground, subjectKind: "plain", deps, maps });
+      await pushOwnerOnce({ terminal, eventKey, reasonKind, timing, ownBackground, subjectKind: "plain", deps, ledger, maps });
       return;
   }
 }
@@ -692,6 +780,7 @@ interface PatrolCandidate {
 
 function toPatrolCandidate(params: {
   readonly deps: WatchdogPatrolDeps;
+  readonly ledger: WatchdogNotificationLedger;
   readonly terminal: HerdrTerminal;
   readonly byAddress: ReadonlyMap<string, HerdrTerminal>;
   readonly productRegistry: ProductRegistry;
@@ -699,11 +788,16 @@ function toPatrolCandidate(params: {
   readonly boardAgents: ReadonlyMap<TerminalId, AgentSummary>;
   readonly maps: MachineMaps;
 }): PatrolCandidate | null {
-  const { deps, terminal, byAddress, productRegistry, activeLiaisons, boardAgents, maps } = params;
-  deps.sessionEndStore?.observeStatus(terminal.address, terminal.status?.state ?? null, terminal.status_ms ?? null);
+  const { deps, ledger, terminal, byAddress, productRegistry, activeLiaisons, boardAgents, maps } = params;
   const { hcMachineName, rawLocalId } = parseHerdrAddress(terminal.address);
   const machineCode = hcMachineName === null ? LOCAL_MACHINE_CODE : (maps.codeByName.get(hcMachineName) ?? null);
   const scoped = machineCode !== null ? buildScopedIds(machineCode, rawLocalId) : null;
+  if (scoped !== null) {
+    deps.sessionEndStore?.observeStatus(scoped.terminalId, terminal.status?.state ?? null, terminal.status_ms ?? null);
+    if (terminal.status?.state === "working") {
+      ledger.observeWorking(scoped.terminalId, terminal.status_ms ?? null);
+    }
+  }
   const persistedProvider = scoped !== null ? (deps.store?.getAgentRecord?.(scoped.agentId)?.provider ?? null) : null;
   const provider = recognizeWatchdogProvider({
     terminal,
@@ -717,7 +811,7 @@ function toPatrolCandidate(params: {
     deps.state.suppressedHelperTerminalIds.add(scoped.terminalId);
   }
   const agent = scoped !== null ? boardAgents.get(scoped.terminalId) : undefined;
-  const sessionEndReason = deps.sessionEndStore?.get(terminal.address) ?? null;
+  const sessionEndReason = scoped !== null ? (deps.sessionEndStore?.get(scoped.terminalId) ?? null) : null;
   return {
     terminal,
     ownership,
@@ -727,6 +821,7 @@ function toPatrolCandidate(params: {
 
 function collectPatrolCandidates(
   deps: WatchdogPatrolDeps,
+  ledger: WatchdogNotificationLedger,
   terminals: readonly HerdrTerminal[],
   byAddress: ReadonlyMap<string, HerdrTerminal>,
   productRegistry: ProductRegistry,
@@ -737,7 +832,7 @@ function collectPatrolCandidates(
   const candidates: PatrolCandidate[] = [];
   deps.state.suppressedHelperTerminalIds.clear();
   for (const terminal of terminals) {
-    const candidate = toPatrolCandidate({ deps, terminal, byAddress, productRegistry, activeLiaisons, boardAgents, maps });
+    const candidate = toPatrolCandidate({ deps, ledger, terminal, byAddress, productRegistry, activeLiaisons, boardAgents, maps });
     if (candidate !== null) candidates.push(candidate);
   }
   return candidates;
@@ -762,33 +857,19 @@ function createPatrolScreenReader(
   };
 }
 
-function buildCanonicalLegacyEvents(
-  raw: ReadonlySet<string> | undefined,
-  maps: MachineMaps,
-): ReadonlySet<string> | null {
-  if (raw === undefined || raw.size === 0) return null;
-  const normalized = new Set<string>();
-  for (const entry of raw) {
-    const sepIdx = entry.lastIndexOf("|");
-    if (sepIdx <= 0) continue;
-    normalized.add(`${canonicalAddress(entry.slice(0, sepIdx), maps)}${entry.slice(sepIdx)}`);
-  }
-  return normalized;
-}
-
 export async function runWholeMachinePatrol(
   deps: WatchdogPatrolDeps,
   terminals: readonly HerdrTerminal[],
   rosters: readonly WorkGroupRosterDoc[],
 ): Promise<number> {
+  const ledger = resolvePatrolLedger(deps);
   const maps = await resolveMachineCodes(deps, terminals);
   const byAddress = new Map<string, HerdrTerminal>(terminals.map((term) => [canonicalAddress(term.address, maps), term]));
   const productRegistry = buildProductRegistry(rosters, terminals, maps);
   const activeLiaisons = resolveActiveLiaisons(terminals, maps);
-  const candidates = collectPatrolCandidates(deps, terminals, byAddress, productRegistry, activeLiaisons, maps);
+  const candidates = collectPatrolCandidates(deps, ledger, terminals, byAddress, productRegistry, activeLiaisons, maps);
   if (candidates.length === 0) return 0;
 
-  const legacyCovered = buildCanonicalLegacyEvents(deps.legacyCoveredLeadEvents, maps);
   const cpuProbe: ProcessTreeCpuProbe = deps.cpuProbe ?? createProcessTreeCpuProbe();
 
   const judgements = await inspectTerminals({
@@ -807,6 +888,7 @@ export async function runWholeMachinePatrol(
     const candidate = candidates[idx];
     const judgement = judgements[idx];
     if (candidate === undefined || judgement === undefined) continue;
+    const timing = resolveNotificationTiming(candidate.terminal, candidate.snapshot.lastActivityAtMs, maps);
     if (judgement.verdict !== "stuck" || judgement.reasonKind === null || judgement.eventKey === null) {
       deps.state.pendingConfirmByAddress.delete(canonicalAddress(candidate.terminal.address, maps));
       const { terminal, ownership } = candidate;
@@ -814,17 +896,19 @@ export async function runWholeMachinePatrol(
         ownership.kind === "helper_of_product" &&
         terminal.state === "live" &&
         terminal.status?.state === "blocked" &&
-        terminal.status.kind === "question"
+        isHelperWaitingHandledByPatrol(terminal.status.kind)
       ) {
-        const atMs = terminal.status_ms ?? terminal.created_ms;
-        const eventKey = `${canonicalAddress(terminal.address, maps)}|question@${new Date(atMs).toISOString()}`;
+        const atMs = timing.statusMs ?? timing.lastOutputMs ?? deps.nowMs;
+        const eventKey = `${canonicalAddress(terminal.address, maps)}|${terminal.status.kind ?? "waiting"}@${new Date(atMs).toISOString()}`;
         await handleHelperOfProductJudgement({
           terminal,
           parent: ownership.parent,
           judgement,
           reasonKind: "approval_prompt",
+          timing,
           eventKey,
           deps,
+          ledger,
           maps,
         });
       }
@@ -839,10 +923,11 @@ export async function runWholeMachinePatrol(
       ownership: candidate.ownership,
       judgement,
       reasonKind: judgement.reasonKind,
+      timing,
       eventKey,
       activeLiaisons,
-      legacyCovered,
       deps,
+      ledger,
       maps,
     });
   }

@@ -2,10 +2,6 @@ import { ORPCError } from "@orpc/server";
 import { requireAuth } from "./orpc-shared.ts";
 import { defineRoutePart } from "./route-parts.ts";
 
-function normalizeSelfRef(ref: string): string {
-  return ref.replace(/^m1:/u, "");
-}
-
 export const part = defineRoutePart({
   contractPart: "work-groups/watchdog-session-end",
   build({ guarded, workGroupService, logger, recentErrorsService }) {
@@ -24,8 +20,7 @@ export const part = defineRoutePart({
               (auth.identity.kind === "standalone_agent" ? auth.identity.agentId : null);
             if (
               boundAgentId === null ||
-              (targetTerminalId !== undefined &&
-                normalizeSelfRef(boundAgentId) !== normalizeSelfRef(targetTerminalId))
+              (targetTerminalId !== undefined && boundAgentId !== targetTerminalId)
             ) {
               throw new ORPCError("FORBIDDEN", {
                 status: 403,

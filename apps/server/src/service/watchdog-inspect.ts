@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { LOCAL_MACHINE_CODE, type AgentProvider, type AgentSummary, type MachineCode, type OrchestrationLimits, type TerminalId } from "@orca-board/contract";
+import { AgentProviderSchema, LOCAL_MACHINE_CODE, type AgentProvider, type AgentSummary, type MachineCode, type OrchestrationLimits, type TerminalId } from "@orca-board/contract";
 import type { KnownCommandRule } from "../adapters/config-schema.ts";
 import type { HerdrClientPort, HerdrListResult, HerdrMachineView, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
@@ -181,6 +181,13 @@ export function buildAiTerminalSnapshot(params: {
   };
 }
 
+function providerFromLabel(terminal: HerdrTerminal): AgentProvider | null {
+  const explicitProvider = terminal.labels["orca.provider"];
+  if (explicitProvider === undefined) return null;
+  const parsed = AgentProviderSchema.safeParse(explicitProvider);
+  return parsed.success ? parsed.data : "other";
+}
+
 export function recognizeWatchdogProvider(params: {
   readonly terminal: HerdrTerminal;
   readonly persistedProvider: AgentProvider | null;
@@ -200,7 +207,7 @@ export function recognizeWatchdogProvider(params: {
     terminal.foreground !== null &&
     terminal.foreground !== undefined &&
     isInteractiveBareShell(terminal.foreground.name, terminal.foreground.argv)
-      ? (persistedProvider ?? "claude_code")
+      ? (providerFromLabel(terminal) ?? persistedProvider ?? "claude_code")
       : null)
   );
 }
@@ -225,7 +232,7 @@ async function collectAiTerminals(options: WatchdogInspectOptions): Promise<Coll
     });
     if (provider === null) return [];
     const agent = boardAgents.get(terminalId);
-    const sessionEndReason = options.getSessionEndReason?.(terminal.address) ?? null;
+    const sessionEndReason = options.getSessionEndReason?.(terminalId) ?? null;
     return [{
       terminalId,
       name: agent?.name ?? terminal.labels[ORCA_NAME_LABEL] ?? terminal.name ?? terminal.address,
