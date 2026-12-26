@@ -297,3 +297,25 @@ it("sends the same text typed again after a blur that came before compositionend
   fireEvent.input(h.proxy);
   expect(h.sent).toEqual(["y", "y"]);
 });
+
+it("sends held composition after the window loses focus while the pointer was still down", () => {
+  vi.useFakeTimers();
+  const h = renderProxy();
+  fireEvent.pointerDown(document);
+  fireEvent.compositionStart(h.proxy);
+  h.proxy.value = "hold";
+  fireEvent.compositionEnd(h.proxy, { data: "hold" });
+  act(() => {
+    h.proxy.blur();
+  });
+  act(() => {
+    vi.advanceTimersByTime(800);
+  });
+  expect(h.sent).toEqual([]);
+
+  fireEvent.blur(window);
+  act(() => {
+    vi.advanceTimersByTime(400);
+  });
+  expect(h.sent).toEqual(["hold"]);
+});
