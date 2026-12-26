@@ -30,11 +30,16 @@ export interface OrphanCleanupDeps {
   readonly logger: ServerLogger;
 }
 
+export interface ReadableWorkGroupRosters {
+  readonly rosters: readonly WorkGroupRosterDoc[];
+  readonly hasCorrupt: boolean;
+}
+
 async function readWorkGroupRosters(
   herdrClient: HerdrClientPort,
   skipCorrupt: boolean,
   logger?: Pick<ServerLogger, "warn">,
-): Promise<readonly WorkGroupRosterDoc[]> {
+): Promise<ReadableWorkGroupRosters> {
   const indexDoc = await readDocOrNull(
     herdrClient,
     WORK_GROUPS_INDEX_DOC_NAME,
@@ -43,11 +48,12 @@ async function readWorkGroupRosters(
   if (indexDoc.value !== null && !indexDoc.value.success) {
     if (!skipCorrupt) throw new Error(`Invalid work-group index doc: ${indexDoc.value.error.message}`);
     logger?.warn("work_group_index_corrupt_skipped", { error: indexDoc.value.error.message });
-    return [];
+    return { rosters: [], hasCorrupt: true };
   }
   const groupIds = indexDoc.value?.data.groups ?? [];
-  if (groupIds.length === 0) return [];
+  if (groupIds.length === 0) return { rosters: [], hasCorrupt: false };
   const rosters: WorkGroupRosterDoc[] = [];
+  let hasCorrupt = false;
   for (const groupId of groupIds) {
     const doc = await readDocOrNull(
       herdrClient,
@@ -58,23 +64,24 @@ async function readWorkGroupRosters(
     if (!doc.value.success) {
       if (!skipCorrupt) throw new Error(`Invalid work-group roster doc for ${groupId}: ${doc.value.error.message}`);
       logger?.warn("work_group_roster_corrupt_skipped", { groupId, error: doc.value.error.message });
+      hasCorrupt = true;
       continue;
     }
     rosters.push(doc.value.data);
   }
-  return rosters;
+  return { rosters, hasCorrupt };
 }
 
-export function readAllWorkGroupRosters(
+export async function readAllWorkGroupRosters(
   herdrClient: HerdrClientPort,
 ): Promise<readonly WorkGroupRosterDoc[]> {
-  return readWorkGroupRosters(herdrClient, false);
+  return (await readWorkGroupRosters(herdrClient, false)).rosters;
 }
 
 export function readReadableWorkGroupRosters(
   herdrClient: HerdrClientPort,
   logger?: Pick<ServerLogger, "warn">,
-): Promise<readonly WorkGroupRosterDoc[]> {
+): Promise<ReadableWorkGroupRosters> {
   return readWorkGroupRosters(herdrClient, true, logger);
 }
 

@@ -125,7 +125,7 @@ function classifyLeadNotice(kind: SupervisorNotice["kind"]): {
   if (kind === "lead_stalled") return { category: "stalled", reasonKind: "silent_timeout" };
   if (kind === "lead_error") return { category: "specific", reasonKind: "terminal_error" };
   if (kind === "lead_missing") return { category: "specific", reasonKind: "unexpected_exit" };
-  if (kind === "quota_relaunched" || kind === "quota_relaunch_failed") {
+  if (kind === "quota_relaunch_failed") {
     return { category: "specific", reasonKind: "quota_prompt" };
   }
   return null;
@@ -291,11 +291,15 @@ export class WorkGroupSupervisor {
       : undefined;
     for (const notice of notices) {
       const classified = classifyLeadNotice(notice.kind);
-      const ref = notice.terminal;
+      const previousLead = notice.kind === "quota_relaunch_failed" && typeof notice.meta?.["previousLead"] === "string"
+        ? notice.meta["previousLead"]
+        : undefined;
+      const ref = previousLead ?? notice.terminal;
       if (classified === null || ref === undefined || ref.length === 0) continue;
       const terminalId = machineCtx !== undefined ? resolveTerminalRef(ref, machineCtx).terminalId : ref;
       const terminal = findLeadTerminal(outcome.terminals, ref, matchesRef);
       const timing = timingForLeadNotice(notice, terminal);
+      if (timing.statusMs === null && timing.lastOutputMs === null) continue;
       this.notificationLedger.markReported({
         terminalId,
         statusMs: timing.statusMs,

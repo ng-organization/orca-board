@@ -193,6 +193,22 @@ class AlertsServiceImpl implements AlertsService {
       deliver: (job, cancelSignal) => this.buildSender(this.currentVapid, cancelSignal).deliver(job),
       selectEligibleTargets: () => selectEligibleMobileSubscriptions(options.store, this.currentVapid.publicKey),
       enrichDraft: (draft) => enrichDraftWithQuestionIds(draft, (agentId) => this.questionLookup.findQuestionId(agentId)),
+      onDelivered: (items) => {
+        const nowMs = this.now().getTime();
+        for (const item of items) {
+          const timing = readAgentNotificationTiming(options.boardService, item.agentId);
+          this.notificationLedger.markReported({
+            terminalId: timing.terminalId,
+            statusMs: timing.statusMs,
+            audience: "owner",
+            category: "specific",
+            statusState: timing.statusState,
+            reasonKind: item.status,
+            reportedAtMs: nowMs,
+            lastOutputMsAtReport: timing.lastOutputMs,
+          });
+        }
+      },
     });
     this.sender = this.buildSender(this.currentVapid);
     this.ruleEngine = createAlertRuleEngine({
@@ -211,22 +227,6 @@ class AlertsServiceImpl implements AlertsService {
           statusState: timing.statusState,
           currentLastOutputMs: timing.lastOutputMs,
         });
-      },
-      onAlertPushed: (items) => {
-        const nowMs = this.now().getTime();
-        for (const item of items) {
-          const timing = readAgentNotificationTiming(options.boardService, item.agentId);
-          this.notificationLedger.markReported({
-            terminalId: timing.terminalId,
-            statusMs: timing.statusMs,
-            audience: "owner",
-            category: "specific",
-            statusState: timing.statusState,
-            reasonKind: item.status,
-            reportedAtMs: nowMs,
-            lastOutputMsAtReport: timing.lastOutputMs,
-          });
-        }
       },
       emitSseAlert: (draft) => { this.emitSseAlert(draft); },
       sendWebPush: (draft) => { this.pushQueue.enqueue(draft); },

@@ -30,7 +30,7 @@ import { retryPendingLeadAndBaseStops } from "./work-group-disband-own.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
 import { runGcSweep } from "./work-group-gc-sweep.ts";
 import { checkMainAheadWatches } from "./work-group-main-ahead.ts";
-import { readAllWorkGroupRosters, readReadableWorkGroupRosters } from "./work-group-orphan-cleanup.ts";
+import { readReadableWorkGroupRosters } from "./work-group-orphan-cleanup.ts";
 import type { WorktreeReapGate } from "./work-group-reap.ts";
 import { isAwaitingFormalReport } from "./work-group-report-wake.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
@@ -320,6 +320,7 @@ async function scanMainAheadNotices(deps: SupervisorScanDeps, nowIso: string): P
 
 interface ScanSnapshot {
   readonly rosters: readonly WorkGroupRosterDoc[];
+  readonly hasCorruptRosters: boolean;
   readonly listed: HerdrListResult;
   readonly nowMs: number;
   readonly nowIso: string;
@@ -359,6 +360,7 @@ async function collectScanNotices(
  * 用严格机器视图（不在本轮快照里的机器一律当不可达），任何一步出错只记日志，不影响本轮通知。
  */
 async function runMaintenanceSweeps(deps: SupervisorScanDeps, snap: ScanSnapshot): Promise<void> {
+  if (snap.hasCorruptRosters) return;
   const machineCtx = buildStrictMachineLookupFromViews({ boardService: deps.boardService, store: deps.store, machines: snap.listed.machines, nowIso: snap.nowIso });
   try {
     await retryPendingLeadAndBaseStops(
@@ -366,11 +368,10 @@ async function runMaintenanceSweeps(deps: SupervisorScanDeps, snap: ScanSnapshot
       machineCtx,
       {
         listTerminals: async () => (await deps.herdrClient.listTerminals(true)).terminals,
-        readRosters: () => readAllWorkGroupRosters(deps.herdrClient),
+        readRosters: () => Promise.resolve(snap.rosters),
         stop: (address) => stopMemberTerminal(deps.herdrDispatch, address),
       },
     );
-    const allRosters = await readAllWorkGroupRosters(deps.herdrClient);
     await runGcSweep(
       {
         herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch, boardService: deps.boardService, store: deps.store,
@@ -379,7 +380,7 @@ async function runMaintenanceSweeps(deps: SupervisorScanDeps, snap: ScanSnapshot
         ...(deps.desktopRegistryPath !== undefined ? { desktopRegistryPath: deps.desktopRegistryPath } : {}),
         ...(deps.activeSpawningAgentIds !== undefined ? { activeSpawningAgentIds: deps.activeSpawningAgentIds } : {}),
       },
-      { rosters: allRosters, terminals: snap.listed.terminals, machineCtx, worktrees: true, gate: deps.gcGate },
+      { rosters: snap.rosters, terminals: snap.listed.terminals, machineCtx, worktrees: true, gate: deps.gcGate },
     );
     await closeFinishedSideTerminals(deps, snap.listed.terminals, machineCtx);
   } catch (err: unknown) {
@@ -389,10 +390,10 @@ async function runMaintenanceSweeps(deps: SupervisorScanDeps, snap: ScanSnapshot
 
 export async function runSupervisorScan(deps: SupervisorScanDeps, options: { readonly includeMainAhead: boolean }): Promise<SupervisorScanOutput> {
   const nowDate = deps.now();
-  const rosters = await readReadableWorkGroupRosters(deps.herdrClient, deps.logger);
+  const { rosters, hasCorrupt } = await readReadableWorkGroupRosters(deps.herdrClient, deps.logger);
   // 先读组文档、后列终端：任何已登记的成员，其终端在这份列表里要么还在、要么确已退出。
   const listed = await deps.herdrClient.listTerminals(true);
-  const snap: ScanSnapshot = { rosters, listed, nowMs: nowDate.getTime(), nowIso: nowDate.toISOString() };
+  const snap: ScanSnapshot = { rosters, hasCorruptRosters: hasCorrupt, listed, nowMs: nowDate.getTime(), nowIso: nowDate.toISOString() };
   const output = await collectScanNotices(deps, options, snap);
   await runMaintenanceSweeps(deps, snap);
   return output;

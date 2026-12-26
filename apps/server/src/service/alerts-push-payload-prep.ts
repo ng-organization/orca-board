@@ -1,3 +1,4 @@
+import type { AlertTriggeredItem } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { DEFAULT_GITLEAKS_TIMEOUT_MS } from "@orca-board/leak-scan";
 import type { ServerLogger } from "../adapters/logger.ts";
@@ -117,6 +118,7 @@ function recordDeliveredWebPush(
   outcomes: readonly DeviceDeliveryOutcome[],
   draft: AlertTriggeredDraft,
   logger: ServerLogger,
+  onDelivered?: (items: readonly AlertTriggeredItem[]) => void,
 ): void {
   let deliveredCount = 0;
   for (const outcome of outcomes) {
@@ -127,6 +129,7 @@ function recordDeliveredWebPush(
     }
   }
   if (deliveredCount === 0) return;
+  onDelivered?.(draft.items);
   logger.operation("alerts_web_push_sent", {
     severity: draft.severity,
     merged: draft.merged,
@@ -154,6 +157,7 @@ export async function finalizePreparedAlertDelivery(params: {
   readonly enriched: AlertTriggeredDraft;
   readonly preparedPromise: Promise<PreparedOutcome>;
   readonly outcomePromises: readonly Promise<DeviceDeliveryOutcome>[];
+  readonly onDelivered?: (items: readonly AlertTriggeredItem[]) => void;
 }): Promise<void> {
   const [prepared, outcomes] = await Promise.all([
     params.preparedPromise,
@@ -164,5 +168,5 @@ export async function finalizePreparedAlertDelivery(params: {
     params.logger.warn("alerts_web_push_dispatch_failed", { reason: prepared.reason });
     return;
   }
-  recordDeliveredWebPush(outcomes, params.enriched, params.logger);
+  recordDeliveredWebPush(outcomes, params.enriched, params.logger, params.onDelivered);
 }

@@ -1,4 +1,4 @@
-import type { DeviceId } from "@orca-board/contract";
+import type { AlertTriggeredItem, DeviceId } from "@orca-board/contract";
 import type { Locale } from "@orca-board/i18n";
 import type { ServerLogger } from "../adapters/logger.ts";
 import {
@@ -25,6 +25,7 @@ interface AlertsPushQueueOptions {
   readonly deliver: (job: WebPushJob, cancelSignal: AbortSignal) => Promise<WebPushSendResult>;
   readonly selectEligibleTargets: () => readonly EligiblePushTarget[];
   readonly enrichDraft: (draft: AlertTriggeredDraft) => AlertTriggeredDraft;
+  readonly onDelivered?: (items: readonly AlertTriggeredItem[]) => void;
 }
 
 export interface AlertsPushQueue {
@@ -62,6 +63,7 @@ interface QueueRuntime {
   readonly deliver: (job: WebPushJob, cancelSignal: AbortSignal) => Promise<WebPushSendResult>;
   readonly selectEligibleTargets: () => readonly EligiblePushTarget[];
   readonly enrichDraft: (draft: AlertTriggeredDraft) => AlertTriggeredDraft;
+  readonly onDelivered: ((items: readonly AlertTriggeredItem[]) => void) | undefined;
   readonly deviceQueues: Map<DeviceId, DeviceQueue>;
   generation: number;
   generationController: AbortController;
@@ -240,6 +242,7 @@ function enqueueAlertDraft(runtime: QueueRuntime, draft: AlertTriggeredDraft): v
       enriched,
       preparedPromise,
       outcomePromises,
+      ...(runtime.onDelivered !== undefined ? { onDelivered: runtime.onDelivered } : {}),
     }).catch((err: unknown) => {
       logPushDispatchFailure(runtime.logger, runtime.closed, err);
     });
@@ -263,6 +266,7 @@ export function createAlertsPushQueue(options: AlertsPushQueueOptions): AlertsPu
     deliver: options.deliver,
     selectEligibleTargets: options.selectEligibleTargets,
     enrichDraft: options.enrichDraft,
+    onDelivered: options.onDelivered,
     deviceQueues: new Map<DeviceId, DeviceQueue>(),
     generation: 0,
     generationController: new AbortController(),
