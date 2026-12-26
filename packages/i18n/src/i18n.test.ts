@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import * as i18nEntry from "./index.ts";
 import {
   SUPPORTED_LOCALES,
   createTranslator,
@@ -112,4 +113,8 @@ it("按键后失败提示绝不谎称「未发送任何按键 / No keys were sen
     expect(zhCnMessages[key]).not.toContain("未发送任何按键");
     expect(enMessages[key]).not.toContain("No keys were sent");
   }
+});
+
+it("包入口不导出 stampLocalizedText", () => {
+  expect(Object.hasOwn(i18nEntry, "stampLocalizedText")).toBe(false);
 });
