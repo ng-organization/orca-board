@@ -159,3 +159,11 @@ it.each([
   expect(outOf(run)).toMatch(why);
   expect({ ...(await untouched(w)), db: Buffer.compare(await readFile(db), dbBefore), wal: existsSync(`${db}-wal`) || existsSync(`${db}-shm`) }).toEqual({ ...UNTOUCHED, db: 0, wal: false });
 });
+
+it("AC2: 升级开头旧服务停不下来（停服命令被拒）时立即非 0 中止：库文件字节不变、current 没切、不拉起新版", async () => {
+  const w = await upgradeWorld({ failStop: true });
+  const dbBefore = await readFile(w.sb.dbFile);
+  const run = await runUpgrade(w);
+  expect({ ok: run.exitCode === OK, current: currentId(w.sb), db: Buffer.compare(await readFile(w.sb.dbFile), dbBefore), started: w.board.newStarted })
+    .toEqual({ ok: false, current: OLD, db: 0, started: false });
+});
