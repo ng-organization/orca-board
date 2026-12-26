@@ -5,7 +5,6 @@ import { useAlertMobileDrawerOpener, useMobileDrawerController } from "../agents
 import { readIsWideViewport, subscribeWideViewport } from "../agents/sidebar/board-viewport.ts";
 import { formatAgentDisplayName } from "../agents/state/labels.ts";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
-import { discardHeldTerminalComposition } from "../terminals/input/TerminalInputProxy.tsx";
 import { StatusDotIcon } from "../terminals/tree/TerminalTreeParts.tsx";
 import type { PageAlertAttentionStatus, PageAlertSummaryModel } from "./page-alert-summary.ts";
 
@@ -211,7 +210,6 @@ function PageAlertSummaryRow(props: {
   const fullSummaryText = formatSummaryFullText(locale, summary);
   const handleOpen = (event: MouseEvent<HTMLButtonElement>): void => {
     if (summary.kind === "single") {
-      discardHeldTerminalComposition();
       props.onOpenAlertAgent(summary.item.agentId);
       return;
     }
