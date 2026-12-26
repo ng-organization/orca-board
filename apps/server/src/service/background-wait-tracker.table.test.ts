@@ -4,7 +4,7 @@ import type { HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { BackgroundWaitTracker } from "./background-wait-tracker.ts";
 import { inspectTerminals } from "./watchdog-engine.ts";
 
-const AGENT = AgentIdSchema.parse("local:t1");
+const AGENT = AgentIdSchema.parse("m1:t1");
 
 const REC_A: HerdrStatus = { state: "working", app: "claude-code", title: "job a" };
 const REC_B: HerdrStatus = { state: "working", app: "claude-code", title: "job b" };
