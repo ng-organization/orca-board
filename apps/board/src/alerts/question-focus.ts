@@ -19,6 +19,7 @@ function isFocused(question: PendingQuestion, focus: QuestionFocus): boolean {
 
 class QuestionFocusStore extends ObservableState<QuestionFocus | null> {
   private readonly latestListeners = new Set<(agentId: AgentId) => void>();
+  private readonly closeOverlayListeners = new Set<() => void>();
 
   constructor() {
     super(null);
@@ -31,6 +32,7 @@ class QuestionFocusStore extends ObservableState<QuestionFocus | null> {
   /** An alert was tapped: show its question, and bring an already open conversation back to its latest message. */
   followAlert(target: AlertNavigationTarget): void {
     this.replace(target.questionId === null ? null : { agentId: target.agentId, questionId: target.questionId });
+    for (const listener of this.closeOverlayListeners) listener();
     if (target.focus !== "waiting") return;
     for (const listener of this.latestListeners) listener(target.agentId);
   }
@@ -51,6 +53,11 @@ class QuestionFocusStore extends ObservableState<QuestionFocus | null> {
   subscribeShowLatest(listener: (agentId: AgentId) => void): () => void {
     this.latestListeners.add(listener);
     return () => { this.latestListeners.delete(listener); };
+  }
+
+  subscribeCloseOverlays(listener: () => void): () => void {
+    this.closeOverlayListeners.add(listener);
+    return () => { this.closeOverlayListeners.delete(listener); };
   }
 }
 

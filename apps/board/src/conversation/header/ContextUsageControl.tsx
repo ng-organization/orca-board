@@ -8,6 +8,7 @@ import type {
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useEffect, useState, useSyncExternalStore, type ReactElement } from "react";
+import { questionFocus } from "../../alerts/question-focus.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import type { AgentQuotaFetchFailure } from "../session/use-agent-quota.ts";
 import { ContextUsageDetails } from "./ContextUsageDetails.tsx";
@@ -275,6 +276,7 @@ export function ContextUsageControl(props: ContextUsageControlProps): ReactEleme
   const { agentKey, locale, provider, telemetry, quota, referenceNowMs, onDetailsOpen } = props;
   const [openAgentKey, setOpenAgentKey] = useState<string | null>(null);
   const open = openAgentKey === agentKey;
+  useEffect(() => questionFocus.subscribeCloseOverlays(() => { setOpenAgentKey(null); }), []);
   const isDesktop = useSyncExternalStore(subscribeDesktopViewport, readDesktopViewport, () => false);
   const effectiveNowMs = useQuotaBoundaryNowMs(referenceNowMs, quota);
   const display = resolveContextUsageDisplay(telemetry?.contextUsage, telemetry?.contextUsageMissing);

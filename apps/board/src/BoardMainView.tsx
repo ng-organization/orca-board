@@ -1,6 +1,6 @@
 import type { AgentId, AgentSummary, PlainTerminalSummary, ProjectGroup, ProjectId, TerminalId } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import { useCallback, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
 import { useScopedRecentErrorsNav, type RecentErrorsViewModel } from "./agents/alerts/use-recent-errors-nav.ts";
 import { BoardEmptyState } from "./agents/shell/BoardEmptyState.tsx";
 import { BoardListDrawer } from "./agents/shell/BoardListDrawer.tsx";
@@ -17,6 +17,7 @@ import { projectDisplayName } from "./agents/tree/ProjectRowHeader.tsx";
 import { ProjectSection } from "./agents/tree/ProjectSection.tsx";
 import { buildTerminalTree, type ProjectTreeSection } from "./agents/tree/terminal-tree.ts";
 import { resolveCurrentVisibleAgentId } from "./alerts/page-alert-summary.ts";
+import { questionFocus } from "./alerts/question-focus.ts";
 import { createBoardNavHandlers } from "./agents/sidebar/board-main-view-navigation.ts";
 import type { QuoteDraftsController } from "./conversation/composer/composer-quote-format.ts";
 import { ConversationView } from "./conversation/messages/ConversationView.tsx";
@@ -293,6 +294,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
   const alertReturnFocusRef = useRef<HTMLElement | null>(null);
   const closeDrawer = useCallback((): void => { setIsDrawerOpen(false); }, []);
+  useEffect(() => questionFocus.subscribeCloseOverlays(closeDrawer), [closeDrawer]);
   const openDrawer = useCallback((): void => { setIsDrawerOpen(true); }, []);
   const openDrawerFromAlert = useCallback((trigger?: HTMLElement | null): void => {
     alertReturnFocusRef.current = trigger ?? null;

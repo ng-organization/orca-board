@@ -3,7 +3,8 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import type { AgentSummary, TerminalId } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import { useRef, type ReactElement, type Ref } from "react";
+import { useEffect, useRef, useState, type ReactElement, type Ref } from "react";
+import { questionFocus } from "../../alerts/question-focus.ts";
 
 export interface ConversationMenuProps {
   readonly ref?: Ref<HTMLButtonElement>;
@@ -139,11 +140,13 @@ export function ConversationMenu(props: ConversationMenuProps): ReactElement {
     ref, locale, agent, canRename,
     onToggleTerminalMode, onToggleSessions, onTogglePin, onOpenRename,
   } = props;
+  const [open, setOpen] = useState<boolean>(false);
   const openingRenameRef = useRef<boolean>(false);
+  useEffect(() => questionFocus.subscribeCloseOverlays(() => { setOpen(false); }), []);
   const moreAria = t(locale, "conversation.more_actions_aria");
 
   return (
-    <MenuPrimitive.Root>
+    <MenuPrimitive.Root open={open} onOpenChange={setOpen}>
       <MenuPrimitive.Trigger
         ref={ref}
         data-slot="dropdown-menu-trigger"
