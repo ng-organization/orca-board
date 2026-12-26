@@ -2,7 +2,7 @@
 // 开机无工作组也巡检、父链跳过 bash 底座、去重与恢复后重叫、重启不漏推、SessionEnd 区分退出原因。
 import { afterEach, expect, it } from "vitest";
 import {
-  MIN, NOW, baseShellAt, bootPatrolRig, claudeAt, hasForbiddenStepOneAction,
+  MIN, NOW, agyAt, baseShellAt, bootPatrolRig, claudeAt, hasForbiddenStepOneAction,
   herdrStatus, liaisonAt, postSessionEnd, pushTexts, readPatrolStatus, stopWatchdogScenes, waitNextPatrolRound, waitUntil, writeProductRoster,
 } from "./watchdog-patrol-test-fixture.ts";
 import { AGY_WORKING, claudeBashApproval } from "./watchdog-screens-1168-test-fixture.ts";
@@ -186,15 +186,28 @@ it("后台重启后不漏：负责人退出未推到对接时重启同一数据�
   }, "等待后台重启后补推负责人退出提醒");
 });
 
-it("SessionEnd 区分自己关掉和意外退出：prompt_input_exit/logout/clear/resume 不推，无收尾意外退出推一次", async () => {
+it("SessionEnd 区分自己关掉和意外退出：装钩子的 Claude 按收尾原因区分（含退回交互式 shell），未装钩子的 AI 与 agy 不误推意外退出", async () => {
+  const hookedLabels = (name: string): Record<string, string> => ({
+    "orca.managed": "1",
+    "orca.provider": "claude_code",
+    "orca.name": name,
+  });
   const rig = await bootPatrolRig({
     toml: FAST_TOML,
     terminals: [
-      claudeAt("t-exit-prompt", { status: null, reported: false, labels: { "orca.name": "exit-prompt" } }),
-      claudeAt("t-exit-logout", { status: null, reported: false, labels: { "orca.name": "exit-logout" } }),
-      claudeAt("t-exit-clear", { status: null, reported: false, labels: { "orca.name": "exit-clear" } }),
-      claudeAt("t-exit-resume", { status: null, reported: false, labels: { "orca.name": "exit-resume" } }),
-      claudeAt("t-exit-crash", { status: null, reported: false, labels: { "orca.name": "exit-crash" } }),
+      claudeAt("t-exit-prompt", { status: null, reported: true, labels: hookedLabels("exit-prompt") }),
+      claudeAt("t-exit-logout", { status: null, reported: true, labels: hookedLabels("exit-logout") }),
+      claudeAt("t-exit-clear", { status: null, reported: true, labels: hookedLabels("exit-clear") }),
+      claudeAt("t-exit-resume", { status: null, reported: true, labels: hookedLabels("exit-resume") }),
+      claudeAt("t-exit-crash", { status: null, reported: true, labels: hookedLabels("exit-crash") }),
+      claudeAt("t-shell-crash", {
+        argv: ["zsh"],
+        status: herdrStatus("working", "claude-code"),
+        reported: true,
+        labels: { "orca.managed": "1", "orca.name": "shell-crash" },
+      }),
+      agyAt("t-unhooked-agy", { status: null, reported: false, labels: { "orca.name": "unhooked-agy" } }),
+      claudeAt("t-unhooked-claude", { status: null, reported: false, labels: { "orca.name": "unhooked-claude" } }),
     ],
   });
 
@@ -202,14 +215,22 @@ it("SessionEnd 区分自己关掉和意外退出：prompt_input_exit/logout/clea
   expect(await postSessionEnd(rig.server, "m1:t-exit-logout", "logout")).toBe(200);
   expect(await postSessionEnd(rig.server, "m1:t-exit-clear", "clear")).toBe(200);
   expect(await postSessionEnd(rig.server, "m1:t-exit-resume", "resume")).toBe(200);
+  await rig.clearStatus("t-shell-crash", { pid: 201, name: "zsh", argv: ["-zsh"], cwd: "/work/repo" });
 
   await waitUntil(() => {
-    expect(pushTexts(rig.readPushes())).toContain("exit-crash");
-  }, "等待无收尾的意外退出推手机一次");
+    const pushed = pushTexts(rig.readPushes());
+    expect(pushed).toContain("exit-crash");
+    expect(pushed).toContain("shell-crash");
+  }, "等待装钩子且无收尾的意外退出推手机一次");
+
+  await waitNextPatrolRound(rig.server);
+  await waitNextPatrolRound(rig.server);
 
   const text = pushTexts(rig.readPushes());
   expect(text).not.toContain("exit-prompt");
   expect(text).not.toContain("exit-logout");
   expect(text).not.toContain("exit-clear");
   expect(text).not.toContain("exit-resume");
+  expect(text, "未装钩子的 agy 存活终端不得误判为意外退出").not.toContain("unhooked-agy");
+  expect(text, "未装看板钩子的 claude 存活终端不得误判为意外退出").not.toContain("unhooked-claude");
 });
