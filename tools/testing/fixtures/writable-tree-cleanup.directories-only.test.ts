@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -69,3 +69,27 @@ it.each(["beforeChmod", "beforeReaddir"] as const)(
     expect(existsSync(root)).toBe(false);
   },
 );
+
+it("处理只读目录里指向外部只读目录的符号链接时，不跟随修改外部目录权限也不删外部文件", async () => {
+  const outsideParent = await mkdtemp(join(tmpdir(), TEST_PREFIX));
+  const outsideDir = join(outsideParent, "locked-outside");
+  const outsideFile = join(outsideDir, "keep.txt");
+  const locked = join(root, "locked");
+  await mkdir(outsideDir);
+  await writeFile(outsideFile, "内容\n", "utf8");
+  await chmod(outsideFile, 0o444);
+  await chmod(outsideDir, 0o555);
+  await mkdir(locked);
+  await symlink(outsideDir, join(locked, "dir-link"));
+  await chmod(locked, 0o555);
+
+  try {
+    await removeReadOnlyTree(root, TEST_PREFIX);
+    expect(existsSync(root)).toBe(false);
+    expect(existsSync(outsideFile)).toBe(true);
+    expect((await stat(outsideDir)).mode & 0o777).toBe(0o555);
+    expect((await stat(outsideFile)).mode & 0o777).toBe(0o444);
+  } finally {
+    await removeReadOnlyTree(outsideParent, TEST_PREFIX);
+  }
+});

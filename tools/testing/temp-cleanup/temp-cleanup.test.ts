@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, realpath, rm, utimes, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { ORCA_ISOLATED_RUN_ENV } from "@orca-board/host-runtime";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ORCA_SHORT_SOCKET_BASE_DIR_ENV,
   ORCA_TEST_CLEANUP_STALE_MS_ENV,
@@ -22,6 +22,28 @@ import {
 } from "./temp-cleanup-fs.ts";
 import { checkNoNewOrcaEntries, takeOrcaEntriesSnapshot } from "./temp-cleanup-leak-check.ts";
 import { RUN_META_FILE_NAME, formatRunMeta } from "./temp-cleanup-run.ts";
+
+const vanishOnCheck = vi.hoisted(() => ({ target: "" }));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const wrappedLstatSync = new Proxy(actual.lstatSync, {
+    apply(target, thisArg, argArray: readonly unknown[]) {
+      const path = argArray[0];
+      if (vanishOnCheck.target.length > 0 && path === vanishOnCheck.target) {
+        const removing = vanishOnCheck.target;
+        vanishOnCheck.target = "";
+        actual.rmSync(removing, { recursive: true, force: true });
+      }
+      const result: unknown = Reflect.apply(target, thisArg, argArray);
+      return result;
+    },
+  });
+  return {
+    ...actual,
+    lstatSync: wrappedLstatSync,
+  };
+});
 
 const WORK_DIRS: string[] = [];
 
@@ -176,6 +198,23 @@ describe("temp-cleanup-fs", () => {
     expect(isPidAlive(-1)).toBe(false);
     expect(isPidAlive(0)).toBe(false);
   });
+
+  it("treats EPERM as alive and ESRCH as dead when probing a pid", () => {
+    const spy = vi.spyOn(process, "kill");
+    try {
+      spy.mockImplementationOnce(() => {
+        throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+      });
+      expect(isPidAlive(424242)).toBe(true);
+
+      spy.mockImplementationOnce(() => {
+        throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+      });
+      expect(isPidAlive(424242)).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 interface LeakSandbox {
@@ -263,6 +302,19 @@ describe("temp-cleanup leak check", () => {
     const { leakMessage, hints } = await checkNoNewOrcaEntries(snap, judgedAs());
     expect(leakMessage).toBeNull();
     expect(hints).toEqual([expect.stringMatching(/orca-odd .*metadata cannot be read/u)]);
+  });
+
+  it("ignores an unproven entry that disappears before ownership judgment finishes", async () => {
+    const { sys, shortBase } = await makeLeakSandbox();
+    const snap = await takeOrcaEntriesSnapshot(sys, shortBase);
+    const racing = join(sys, "orca-racing-vanish");
+    await mkdir(racing);
+    vanishOnCheck.target = racing;
+    try {
+      expect(await checkNoNewOrcaEntries(snap, judgedAs())).toEqual(CLEAN);
+    } finally {
+      vanishOnCheck.target = "";
+    }
   });
 });
 
