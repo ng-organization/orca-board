@@ -69,6 +69,7 @@ export interface BoardStoreSnapshot {
   readonly unhandledAgentCount: number;
   readonly totalTerminalCount: number;
   readonly questionsSyncTrigger: number;
+  readonly inboxSyncTrigger: number;
   readonly latestVapidRotation: VapidRotationNotice | null;
   readonly pushDeliveryAlerts: readonly PushDeliveryAlertEvent[];
 }
@@ -143,6 +144,17 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     return "applied";
   }
 
+  private applyInboxChanged(serverTime: string, localNowMs: number): BoardEventApplyStatus {
+    this.setSnapshot({
+      ...this.snapshot,
+      serverTimeOffsetMs: computeServerOffset(serverTime, localNowMs, this.snapshot.serverTimeOffsetMs),
+      inboxSyncTrigger: this.snapshot.inboxSyncTrigger + 1,
+      errorCode: null,
+      errorDetail: null,
+    });
+    return "applied";
+  }
+
   private applyDurableEvent(event: DurableBoardEvent, nextDurableSeq: number | null, localNowMs: number): BoardEventApplyStatus {
     const previousAgent = event.kind === "agent_upserted" ? this.agentsById.get(event.agent.id) : event.kind === "agent_removed" ? this.agentsById.get(event.agentId) : undefined;
     const affectsQuestions = durableEventAffectsQuestions(event, previousAgent);
@@ -191,8 +203,11 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
   applyEvent(event: Segment5BoardEvent, localNowMs: number = Date.now()): BoardEventApplyStatus {
     const decision = shouldApplySegment5BoardEvent(event, this.snapshot.lastAppliedDurableSeq);
     if (decision.resync) return "resync_required";
-    // Only tells pages that show the report inboxes or the work journal to ask again; nothing kept here comes from them.
-    if (!decision.apply || event.kind === "inbox_changed" || event.kind === "journal_changed") return "ignored";
+    // Only tells pages that show the work journal to ask again; nothing kept here comes from it.
+    if (!decision.apply || event.kind === "journal_changed") return "ignored";
+    if (event.kind === "inbox_changed") {
+      return this.applyInboxChanged(event.serverTime, localNowMs);
+    }
     if (event.kind === "questions_changed") {
       return this.applyQuestionsChanged(event.serverTime, localNowMs);
     }
