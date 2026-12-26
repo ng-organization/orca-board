@@ -219,6 +219,7 @@ function evaluateEnv(raw: RawEnv, context: Context): Record<string, string> {
 /** 步骤跑不跑照整个任务全绿走一遍认：static 的步骤条件要看前面步骤的结果，单看这一步判不出来。 */
 function scenarioOf(scenario: Scenario): ScenarioName {
   if (scenario.event === "merge_group") return "merge-group";
+  if (scenario.event === "push") return "push-main";
   return scenario.mode === "normal" ? "pr-normal" : "pr-check-adjustment";
 }
 

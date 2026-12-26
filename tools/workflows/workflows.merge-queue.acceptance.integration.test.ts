@@ -64,10 +64,13 @@ const PushFilterSchema = z
 const RawNeedsSchema = z.object({ needs: z.union([z.string(), z.array(z.string())]).optional() });
 const RawJobsSchema = z.object({ jobs: z.record(z.string(), RawNeedsSchema) });
 const TEST_PROJECTS = ["unit", "integration", "e2e"] as const;
+const STATIC_STEPS = new Set(loadCi().jobs["static"]?.steps.flatMap((step) => step.run ?? []));
 const STATIC_RUNS = stepsRunWhenGreen(loadCi(), "static", "merge-group");
 
+/** static 的步骤条件要看前面步骤的结果，单看判不出来，只认全绿走一遍时真跑到的；别的步骤照条件判。 */
 function stepRunsUnderMergeGroup(step: WorkflowStep): boolean {
-  return conditionUnderMergeGroup(step.if, true) || (step.run !== undefined && STATIC_RUNS.has(step.run));
+  if (step.run !== undefined && STATIC_STEPS.has(step.run)) return STATIC_RUNS.has(step.run);
+  return conditionUnderMergeGroup(step.if, true);
 }
 
 function escapeRegExp(text: string): string {
