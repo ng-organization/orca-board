@@ -83,9 +83,11 @@ interface InputBaselineMark {
 
 interface RecordedInputSince {
   readonly attachBytes: string;
+  readonly attachHex: string;
   readonly inputRpcMethods: readonly string[];
   readonly inputPostPaths: readonly string[];
   readonly firstAttachByteAtMs: number | null;
+  readonly firstInputRpcAtMs: number | null;
   readonly firstInputPostAtMs: number | null;
 }
 
@@ -116,6 +118,7 @@ export interface ReturnBoardHandle {
 const FIRST_PID = 64_001;
 const WORKING_STATUS: HerdrStatus = { state: "working", app: "claude-code", msg: "Reading files" };
 const INPUT_RPC_METHODS = new Set(["terminal.send", "terminal.interrupt", "terminal.keys"]);
+const monotonicWallMs = (): number => performance.timeOrigin + performance.now();
 
 async function queryPendingQuestions(server: RunningServer, bearerToken: string): Promise<readonly PendingQuestion[]> {
   const reply = await api(server, "GET", "/questions", { token: bearerToken });
@@ -281,8 +284,9 @@ function createReturnBackendHandle(params: {
   readonly phoneToken: string;
   readonly attachChunks: ReadonlyMap<string, readonly TimestampedAttachChunk[]>;
   readonly postRequests: readonly TimestampedPostRequest[];
+  readonly rpcTimestamps: readonly number[];
 }): ReturnAlertBackend {
-  const { root, server, clock, fakeHerdr, inbox, sub, phoneToken, attachChunks, postRequests } = params;
+  const { root, server, clock, fakeHerdr, inbox, sub, phoneToken, attachChunks, postRequests, rpcTimestamps } = params;
   const attachChunksOf = (address: string): readonly TimestampedAttachChunk[] => attachChunks.get(address) ?? [];
   const attachBufferOf = (address: string): Buffer =>
     Buffer.concat(attachChunksOf(address).map((chunk) => chunk.bytes));
@@ -321,18 +325,28 @@ function createReturnBackendHandle(params: {
     }),
     inputSince: (mark) => {
       const chunks = attachChunksOf(mark.address).slice(mark.attachChunkCount);
+      const attachBuffer = Buffer.concat(chunks.map((chunk) => chunk.bytes));
       const matchedPosts = postRequests
         .slice(mark.postCount)
         .filter((req) => /\/screen\/input$|\/messages$/u.test(req.path));
+      const calls = fakeHerdr.getCalls();
+      const inputRpcMethods: string[] = [];
+      let firstInputRpcAtMs: number | null = null;
+      for (let i = mark.rpcCount; i < calls.length; i += 1) {
+        const call = calls[i];
+        if (call === undefined || !INPUT_RPC_METHODS.has(call.method)) continue;
+        inputRpcMethods.push(call.method);
+        if (firstInputRpcAtMs === null) {
+          firstInputRpcAtMs = rpcTimestamps[i] ?? null;
+        }
+      }
       return {
-        attachBytes: Buffer.concat(chunks.map((chunk) => chunk.bytes)).toString("utf8"),
-        inputRpcMethods: fakeHerdr
-          .getCalls()
-          .slice(mark.rpcCount)
-          .map((call) => call.method)
-          .filter((method) => INPUT_RPC_METHODS.has(method)),
+        attachBytes: attachBuffer.toString("utf8"),
+        attachHex: attachBuffer.toString("hex"),
+        inputRpcMethods,
         inputPostPaths: matchedPosts.map((req) => req.path),
         firstAttachByteAtMs: chunks.find((chunk) => chunk.bytes.byteLength > 0)?.atMs ?? null,
+        firstInputRpcAtMs,
         firstInputPostAtMs: matchedPosts[0]?.atMs ?? null,
       };
     },
@@ -438,6 +452,7 @@ export async function withReturnBoard(
   const inbox = createPushInbox();
   const attachChunks = new Map<string, TimestampedAttachChunk[]>();
   const postRequests: TimestampedPostRequest[] = [];
+  const rpcTimestamps: number[] = [];
   const locator = createMultiSessionLocator(root, options.ais);
   const dist = await resolvePrebuiltBoardDist();
   let fakeHerdr: FakeHerdrServerHandle | null = null;
@@ -450,8 +465,16 @@ export async function withReturnBoard(
       initialAttachOutput: (terminalId) => `TERM_READY_${terminalId}\r\n`,
       onAttachInput: (terminalId, data) => {
         const list = attachChunks.get(terminalId) ?? [];
-        list.push({ atMs: Date.now(), bytes: Buffer.from(data) });
+        list.push({ atMs: monotonicWallMs(), bytes: Buffer.from(data) });
         attachChunks.set(terminalId, list);
+      },
+      onProtocolStep: () => {
+        if (fakeHerdr === null) return;
+        const callCount = fakeHerdr.getCalls().length;
+        const stepAtMs = monotonicWallMs();
+        while (rpcTimestamps.length < callCount) {
+          rpcTimestamps.push(stepAtMs);
+        }
       },
     });
     const activeHerdr = fakeHerdr;
@@ -506,6 +529,7 @@ export async function withReturnBoard(
       phoneToken: pairedPhone.token,
       attachChunks,
       postRequests,
+      rpcTimestamps,
     });
     await withBoardBrowserContext(device.context, async (context) => {
       context.setDefaultTimeout(8_000);
@@ -517,7 +541,7 @@ export async function withReturnBoard(
       });
       page.on("request", (req) => {
         if (req.method() === "POST") {
-          postRequests.push({ atMs: Date.now(), path: decodeURIComponent(new URL(req.url()).pathname) });
+          postRequests.push({ atMs: monotonicWallMs(), path: decodeURIComponent(new URL(req.url()).pathname) });
         }
       });
       clock.advance(EXCHANGE_GAP_MS);
