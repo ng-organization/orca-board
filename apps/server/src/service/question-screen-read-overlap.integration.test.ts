@@ -21,9 +21,12 @@ const BUILD_AGAIN = bashCall("toolu_build_again", "pnpm run build", "再构建�
 const askToGoOn = (toolUseId: string, question: string): ReturnType<typeof askCall> =>
   askCall(toolUseId, { intro: "下一步需要确认。", header: "清理缓存", question, options: [{ label: "先停下", description: "什么都不做" }, { label: "继续", description: "只清本机缓存" }] });
 
-afterEach(() => {
-  runDeviceRevokeCleanups();
-  vi.restoreAllMocks();
+afterEach(async () => {
+  try {
+    await runDeviceRevokeCleanups();
+  } finally {
+    vi.restoreAllMocks();
+  }
 });
 
 interface TimedPull {
