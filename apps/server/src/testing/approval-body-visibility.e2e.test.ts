@@ -1567,6 +1567,20 @@ it.each([
     shrink: async (page: Page, height: number) => resizeWindowHeight(page, DESKTOP_NORMAL.width, height),
   },
   {
+    label: "电脑拉矮窗口、旧内容一行且末尾带换行",
+    preset: DESKTOP_NORMAL,
+    oldString: "const line_1 = 0;\n",
+    heights: [460, 448, 444, 438, 432, 426, 400],
+    shrink: async (page: Page, height: number) => resizeWindowHeight(page, DESKTOP_NORMAL.width, height),
+  },
+  {
+    label: "手机竖屏弹键盘、旧内容一行且末尾带换行",
+    preset: PHONE_PORTRAIT,
+    oldString: "const line_1 = 0;\n",
+    heights: [540, 520, 510, 500, 490, 480, 470],
+    shrink: async (page: Page, height: number) => setSoftKeyboard(page, height),
+  },
+  {
     label: "手机竖屏弹键盘、旧内容为空",
     preset: PHONE_PORTRAIT,
     oldString: "",
@@ -1720,6 +1734,32 @@ it("命令和按项分开排的参数两个框（电脑 1280×600）：各保 4 
       expect(enabledAllowCount).toBe(1);
       expect(blocks).toHaveLength(2);
       expect(Math.min(...blocks.map((block) => block.visibleLines))).toBeGreaterThanOrEqual(3.95);
+    },
+  );
+});
+
+it.each([
+  { label: "电脑平常窗口（1280×800）", preset: DESKTOP_NORMAL },
+  { label: "手机竖屏（390×844）", preset: PHONE_PORTRAIT },
+])("$label：旧内容三行、末尾带换行，新内容很长：真露出来的正文够 4 行，照常给点允许", async ({ preset }) => {
+  await withHookApprovalPage(
+    preset,
+    {
+      toolName: "Edit",
+      summary: "/workspace/release/deploy.ts",
+      command: null,
+      inputPreview: JSON.stringify({
+        file_path: "/workspace/release/deploy.ts",
+        old_string: "openGate();\nrunChecks();\ncloseGate();\n",
+        new_string: SIXTY_LINE_WRITE_CONTENT,
+      }),
+      suggestionLabel: null,
+    },
+    async ({ questionId, session }) => {
+      const bodyLines = Number(await session.page.evaluate(VISIBLE_FIELD_BODY_LINES_JS));
+      expect(bodyLines, "前提：真露出来的正文超过 4 行").toBeGreaterThan(4);
+      const { enabledAllowCount, clippedNoticeText } = await inspectApprovalDock(session.page, questionId);
+      expect({ enabledAllowCount, clippedNoticeText }).toEqual({ enabledAllowCount: 1, clippedNoticeText: null });
     },
   );
 });

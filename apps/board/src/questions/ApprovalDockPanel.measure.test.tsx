@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { PendingQuestionSchema } from "@orca-board/contract";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApprovalDockPanel } from "./ApprovalDockPanel.tsx";
 
@@ -32,7 +32,9 @@ class FakeResizeObserver {
   }
 }
 
-function makeQuestion() {
+const SIX_LINE_COMMAND = "line1\nline2\nline3\nline4\nline5\nline6";
+
+function makeQuestion(body: { readonly command: string | null; readonly inputPreview: string | null } = { command: SIX_LINE_COMMAND, inputPreview: null }) {
   return PendingQuestionSchema.parse({
     id: QUESTION_ID,
     questionNumber: 1,
@@ -51,8 +53,8 @@ function makeQuestion() {
     approval: {
       toolName: "Bash",
       summary: "运行构建脚本",
-      command: "line1\nline2\nline3\nline4\nline5\nline6",
-      inputPreview: null,
+      command: body.command,
+      inputPreview: body.inputPreview,
       suggestions: [],
     },
   });
@@ -178,7 +180,113 @@ it("卡宽高从 0 变成已排版且露够时，尺寸通知回调返回瞬间�
     for (const observer of FakeResizeObserver.instances) {
       observer.trigger();
     }
-    expect(screen.queryByTestId(`question-allow-once-${QUESTION_ID}`)).not.toBeNull();
+    const allowBtn = screen.getByTestId(`question-allow-once-${QUESTION_ID}`);
+    expect({ hidden: allowBtn.hidden, display: allowBtn.style.display }).toEqual({ hidden: false, display: "" });
+  } finally {
+    restore();
+  }
+});
+
+it("拦住以后还没重画又露够了：允许按钮马上放开，重画以后也还在", async () => {
+  const layout = { laidOut: false, boxHeight: 30 };
+  const restore = stubLayoutGeometry(layout);
+  try {
+    const question = makeQuestion();
+    if (question.approval === undefined) throw new Error("missing approval");
+    render(
+      <ApprovalDockPanel
+        locale="zh-CN"
+        question={question}
+        detail={question.approval}
+        isSubmitting={false}
+        quotes={[]}
+        onRemoveQuote={() => undefined}
+        onSubmitAnswer={() => undefined}
+        onOpenTerminal={() => undefined}
+      />,
+    );
+    const readAllow = () => {
+      const btn = screen.getByTestId(`question-allow-once-${QUESTION_ID}`);
+      return {
+        hidden: btn.hidden,
+        ariaHidden: btn.getAttribute("aria-hidden"),
+        display: btn.style.display,
+        pointerEvents: btn.style.pointerEvents,
+      };
+    };
+    const triggerAll = (): void => {
+      for (const observer of FakeResizeObserver.instances) observer.trigger();
+    };
+    layout.laidOut = true;
+    triggerAll();
+    expect(readAllow().hidden, "前提：先被拦住").toBe(true);
+    layout.boxHeight = 160;
+    triggerAll();
+    const open = { hidden: false, ariaHidden: null, display: "", pointerEvents: "" };
+    expect(readAllow()).toEqual(open);
+    await act(async () => Promise.resolve());
+    expect(readAllow()).toEqual(open);
+  } finally {
+    restore();
+  }
+});
+
+const FIELDS_ONLY = {
+  command: null,
+  inputPreview: JSON.stringify({ file_path: "/workspace/release/deploy.ts", content: "a\nb\nc\nd\ne" }),
+};
+
+it.each([
+  { label: "原文框量出来高是 0", body: undefined, boxHeight: 0, damage: () => undefined },
+  {
+    label: "该有正文、框却不在",
+    body: undefined,
+    boxHeight: 160,
+    damage: (box: HTMLElement) => { box.hidden = true; },
+  },
+  {
+    label: "量的时候抛错",
+    body: undefined,
+    boxHeight: 160,
+    damage: (box: HTMLElement) => {
+      box.getBoundingClientRect = () => { throw new Error("measure failed"); };
+    },
+  },
+  {
+    label: "分项框里找不到值",
+    body: FIELDS_ONLY,
+    boxHeight: 160,
+    damage: (box: HTMLElement) => {
+      for (const el of box.querySelectorAll("[data-field-value]")) el.removeAttribute("data-field-value");
+    },
+  },
+])("卡已经排版，$label：不给点允许", async ({ body, boxHeight, damage }) => {
+  const layout = { laidOut: false, boxHeight };
+  const restore = stubLayoutGeometry(layout);
+  try {
+    const question = makeQuestion(body);
+    if (question.approval === undefined) throw new Error("missing approval");
+    render(
+      <ApprovalDockPanel
+        locale="zh-CN"
+        question={question}
+        detail={question.approval}
+        isSubmitting={false}
+        quotes={[]}
+        onRemoveQuote={() => undefined}
+        onSubmitAnswer={() => undefined}
+        onOpenTerminal={() => undefined}
+      />,
+    );
+    expect(screen.queryByTestId(`question-allow-once-${QUESTION_ID}`), "前提：还没排版时不判").not.toBeNull();
+    damage(screen.getByTestId("question-command-text"));
+    layout.laidOut = true;
+    await act(async () => {
+      for (const observer of FakeResizeObserver.instances) observer.trigger();
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId(`question-allow-once-${QUESTION_ID}`)).toBeNull();
+    expect(screen.getByTestId("approval-clipped-notice")).not.toBeNull();
   } finally {
     restore();
   }
