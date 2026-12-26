@@ -1,10 +1,12 @@
 // 不变式（#1998）：标不标新回复只看「上次停下以后有没有人问过」。人早先打的命令、打断、后台那轮什么时候
 // 读到对话记录，都不算新的提问；人在后台那轮里插话、话带大截图，都算。派工开场白不是人问的。
+import { writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   NOTIFICATION,
   WAIT_REC,
   runTurnStarterCleanups,
+  startBoardWithTranscript,
   startLiaison,
   type Liaison,
 } from "./background-wait-turn-starter-test-fixture.ts";
@@ -91,6 +93,69 @@ describe("没有人问过：后台叫醒的一轮保持处理中", () => {
     await ai.readTranscript();
     await ai.readTranscript();
     expect(ai.status()).toBe("working");
+  });
+
+  it.each([
+    ["普通文字", "内部自动检查"],
+    ["纯图片", [{ type: "image", source: {} }]],
+  ] as const)("记录里来源字段写明不是 human（%s），即使不是斜杠命令也不算人发话", async (...[, content]) => {
+    const ai = await startWaitingLiaison();
+    ai.write({ type: "user", origin: { kind: "internal" }, message: { role: "user", content } });
+    await ai.report("working", {});
+    ai.reply("已核对，继续等。");
+    await ai.report("done", { wait1: WAIT_REC });
+    await ai.readTranscript();
+    expect(ai.status()).toBe("working");
+  });
+
+  it("这一轮打的是 /compact，即使记录带 origin.kind 为 human 也不算人发问", async () => {
+    const ai = await startWaitingLiaison();
+    await ai.report("working", {});
+    ai.write({
+      type: "user",
+      origin: { kind: "human" },
+      message: {
+        role: "user",
+        content: "<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>",
+      },
+    });
+    ai.write({ type: "user", isCompactSummary: true, origin: { kind: "human" }, message: { role: "user", content: "摘要" } });
+    ai.user("<local-command-stdout>Compacted</local-command-stdout>");
+    await ai.report("done", { wait1: WAIT_REC });
+    await ai.readTranscript();
+    expect(ai.status()).toBe("working");
+  });
+
+  it("本机对话记录里只有压缩摘要和回复、挂着等候停下：读完收口后，改标题不再反复重读对话文件", async () => {
+    const { board, herdr, clock, filePath, reads, currentAgent } = await startBoardWithTranscript(() => "located");
+    await vi.waitFor(() => {
+      expect(reads.started).toBeGreaterThan(0);
+      expect(reads.inFlight).toBe(0);
+    });
+    clock.ms += 1_000;
+    writeFileSync(
+      filePath,
+      [
+        JSON.stringify({ type: "user", isCompactSummary: true, timestamp: new Date(clock.ms).toISOString(), message: { role: "user", content: "摘要" } }),
+        JSON.stringify({ type: "assistant", timestamp: new Date(clock.ms + 10).toISOString(), message: { role: "assistant", content: "继续等。" } }),
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    await herdr.emit("status", "t1", { status: { state: "working", app: "claude-code" }, reported: true, status_ms: clock.ms });
+    clock.ms += 1_000;
+    await herdr.emit("status", "t1", { status: { state: "done", app: "claude-code" }, records: { wait1: WAIT_REC }, reported: true, status_ms: clock.ms });
+    await board.pollMachinesOnce();
+    await vi.waitFor(() => { expect(reads.inFlight).toBe(0); });
+    const settledReads = reads.started;
+    for (let idx = 1; idx <= 3; idx += 1) {
+      await herdr.emit("title", "t1", { title: `T-${String(idx)}` });
+    }
+    await vi.waitFor(() => {
+      expect(currentAgent().activity).toBe("T-3");
+      expect(currentAgent().status).toBe("working");
+      expect(reads.inFlight).toBe(0);
+    });
+    expect(reads.started).toBe(settledReads);
   });
 });
 
