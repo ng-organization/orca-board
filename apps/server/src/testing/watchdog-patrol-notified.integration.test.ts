@@ -1,7 +1,8 @@
-import { WorkGroupRosterDocSchema, workGroupRosterDocName } from "@orca-board/contract";
+import { AgentIdSchema, WorkGroupRosterDocSchema, workGroupRosterDocName } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import { createPushInbox } from "./alerts-push-inbox-test-fixture.ts";
 import {
   FAST_PATROL_TOML, MIN, NOW, PROJECT_ID, agyAt, bootPatrolRig, claudeAt, herdrStatus, liaisonAt, stopWatchdogScenes,
   waitNextPatrolRound, waitUntil, writeProductRoster, type PatrolRig,
@@ -95,4 +96,67 @@ it("巡检中途新登记的成员，终端还活着：角色临时目录不许�
   await waitNextPatrolRound(rig.server);
   expect(joined).toBe(true);
   expect(removed).toEqual([]);
+});
+
+it("第一次等你推送还在路上时切去干活又进入第二次等你：送到记账必须按推的那一次", async () => {
+  const inbox = createPushInbox();
+  let pushCalls = 0;
+  let resolveFirstStarted: () => void = () => undefined;
+  let releaseFirstPush: () => void = () => undefined;
+  let resolveFirstDone: () => void = () => undefined;
+  const firstPushStarted = new Promise<void>((resolve) => { resolveFirstStarted = resolve; });
+  const firstPushGate = new Promise<void>((resolve) => { releaseFirstPush = resolve; });
+  const firstPushDone = new Promise<void>((resolve) => { resolveFirstDone = resolve; });
+  const customPushFetch: typeof inbox.fetch = async (url, init) => {
+    pushCalls += 1;
+    if (pushCalls === 1) {
+      resolveFirstStarted();
+      await firstPushGate;
+      const response = await inbox.fetch(url, init);
+      resolveFirstDone();
+      return response;
+    }
+    return inbox.fetch(url, init);
+  };
+  const rig = await bootPatrolRig({
+    toml: "[limits]\nsupervisor_interval_seconds = 60\nstall_minutes = 20\nbackground_wait_minutes = 60\n",
+    alerts: { pushFetch: customPushFetch },
+    terminals: [
+      claudeAt("t-solo", {
+        status: herdrStatus("working", "claude-code", { msg: "start" }),
+        status_ms: NOW - 5 * MIN,
+        turn: 1,
+        labels: { "orca.name": "solo-blocked" },
+      }),
+    ],
+    screens: { "t-solo": AGY_WORKING },
+  });
+  const agentId = AgentIdSchema.parse("m1:t-solo");
+  await rig.scene.core.setStatus("t-solo", herdrStatus("blocked", "claude-code", { msg: "Waiting for first question" }), NOW);
+  await firstPushStarted;
+
+  const workingMs = NOW + 10_000;
+  rig.scene.core.clock.nowMs = workingMs;
+  await rig.scene.core.setStatus("t-solo", herdrStatus("working", "claude-code", { msg: "Working on task" }), workingMs);
+  await waitUntil(() => {
+    expect(rig.server.boardService.getAgentRuntime(agentId)?.summary.status).toBe("working");
+  }, "等待切回干活生效");
+  await new Promise<void>((resolve) => { setTimeout(resolve, 20); });
+
+  const secondBlockedMs = NOW + 60_000;
+  const secondSinceIso = new Date(secondBlockedMs).toISOString();
+  rig.scene.core.clock.nowMs = secondBlockedMs;
+  await rig.scene.core.setStatus("t-solo", herdrStatus("blocked", "claude-code", { msg: "Waiting for second question" }), secondBlockedMs);
+  await waitUntil(() => {
+    const summary = rig.server.boardService.getAgentRuntime(agentId)?.summary;
+    expect(summary?.status).toBe("waiting");
+    expect(summary?.statusSince).toBe(secondSinceIso);
+  }, "等待第二次等你(乙)生效");
+
+  releaseFirstPush();
+  await firstPushDone;
+
+  await waitUntil(() => {
+    expect(inbox.requests).toHaveLength(2);
+  }, "等待第二次等你(乙)推到手机");
 });
