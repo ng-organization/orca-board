@@ -144,7 +144,17 @@ async function startOverviewWorld(): Promise<OverviewWorld> {
       now: () => new Date(clockNow().getTime() + clockOffsetMs),
       herdrDispatch: core.dispatch,
       sessionLocator: { locate: () => Promise.resolve({ kind: "empty" }) },
-      herdrClient: { ...core.client, start: (given) => { handlerRef.current = given; return core.client.start(given); } },
+      herdrClient: {
+        ...core.client,
+        start: (given) => { handlerRef.current = given; return core.client.start(given); },
+        setTerminalLabels: async (params) => {
+          await core.setLabels(params.terminal, params.labels);
+          const address = toAddress(params.terminal);
+          const found = (await core.client.listTerminals(true)).terminals.find((terminal) => terminal.address === address);
+          if (found === undefined) throw new Error(`fake core has no terminal ${address}`);
+          return found;
+        },
+      },
       createGithubCliAdapter: () => ({ readJson: github.readJson, readApi: github.readApi, dispose: () => undefined }),
       projectResolver: { resolveProject: () => Promise.resolve(PROJECT), lookupRemoteRepo: () => Promise.resolve(REMOTE), clearCache: () => undefined },
     }),
@@ -183,14 +193,25 @@ async function startOverviewWorld(): Promise<OverviewWorld> {
     if (found === undefined) throw new Error("waiting agent not ready yet");
     return found;
   }, SETTLE);
-  server.questionService.registerQuestion(
-    { kind: "standalone_agent", agentId: asker.id, machineCode: asker.machineCode },
+  const askerCaller = { kind: "standalone_agent" as const, agentId: asker.id, machineCode: asker.machineCode };
+  const registeredQuestion = server.questionService.registerQuestion(
+    askerCaller,
     {
       source: "hook",
       kind: "ask_user",
       askUser: { items: [{ question: "Keep old cache option?", multiSelect: false, allowFreeText: true, options: [] }] },
     },
   );
+  if (!registeredQuestion.ok) throw new Error(`registerQuestion failed: ${registeredQuestion.code}`);
+  // 像真 hook 一样保持长等，避免前面用例拨过 15s 宽限期后被判成 hook_disconnected 清掉。
+  const questionWaitAbort = new AbortController();
+  const questionWaitDone = server.questionService.waitQuestion(
+    askerCaller,
+    { questionId: registeredQuestion.output.question.id, timeoutSeconds: 600 },
+    questionWaitAbort.signal,
+  ).then((result) => {
+    if (!result.ok) throw new Error(`waitQuestion failed: ${result.code}`);
+  });
 
   const contexts = createScopedBoardContexts(await getSharedBoardBrowser());
   return {
@@ -212,6 +233,8 @@ async function startOverviewWorld(): Promise<OverviewWorld> {
       return page;
     },
     close: async () => {
+      questionWaitAbort.abort();
+      await questionWaitDone;
       await contexts.closeAll();
       await server.stop();
       await dist.cleanup();
@@ -381,7 +404,6 @@ it("电脑 1280（鼠标，中英文）：从左栏入口进总览、四块和�
         options: ["Option A", "Option B"],
         recommendation: "Option A",
         reason: "Testing live refresh",
-        issueNumber: 101,
       },
     }), "workGroups.report");
     const { entryId } = z.looseObject({ entryId: z.string() }).parse(reported);
@@ -400,7 +422,7 @@ it("电脑 1280（鼠标，中英文）：从左栏入口进总览、四块和�
     // 断开 gh，拨过缓存间隔并触发重查：用到 gh 的块写查不到/GitHub 连不上，别的照常
     github.failWhen = () => "failed";
     advanceClockMs(REFRESH_ADVANCE_MS);
-    await call(server, "POST", `/work-groups/${groupId}/report`, {
+    okJson(await call(server, "POST", `/work-groups/${groupId}/report`, {
       groupId,
       from: LEAD,
       seq: 2,
@@ -410,9 +432,8 @@ it("电脑 1280（鼠标，中英文）：从左栏入口进总览、四块和�
         options: ["Yes", "No"],
         recommendation: "Yes",
         reason: "Refresh trigger",
-        issueNumber: 101,
       },
-    });
+    }), "workGroups.report");
     await page.getByText(t("zh-CN", "work_overview.reason_github")).first().waitFor({ state: "visible", timeout: 5_000 });
     expect(await page.getByText(/#101/u).first().isVisible(), "本地在做的数据照常还在").toBe(true);
     expect(await page.getByText(/#90/u).first().isVisible(), "本地最近完成的数据照常还在").toBe(true);
@@ -421,8 +442,9 @@ it("电脑 1280（鼠标，中英文）：从左栏入口进总览、四块和�
     github.failWhen = () => undefined;
     advanceClockMs(REFRESH_ADVANCE_MS);
     await page.getByRole("button", { name: t("zh-CN", "work_overview.retry") }).first().click();
+    // 断网期间仍保留上次成功拿到的条目，要等缺口提示真的消失再核对恢复后的内容。
+    await expect.poll(() => page.getByText(t("zh-CN", "work_overview.reason_github")).count(), { timeout: 5_000 }).toBe(0);
     await page.getByText(/Design check for owner/u).waitFor({ state: "visible", timeout: 5_000 });
-    expect(await page.getByText(t("zh-CN", "work_overview.reason_github")).count()).toBe(0);
 
     // 切到英文核对标题、入口与无横向滚动条
     await pageBar(page).getByTestId("more-open-button").click();
@@ -435,77 +457,75 @@ it("电脑 1280（鼠标，中英文）：从左栏入口进总览、四块和�
   }
 });
 
-it("手机 390（.tap()，中英文）：从入口进、四块上下排、四个数滚下去贴顶且点击跳到标题不被挡、热区 ≥ 44、三条杠带件数、320/375/390 四按钮不折不截", async () => {
+it.each(LOCALES)("手机 390（.tap()，%s）：从入口进、四块上下排、四个数滚下去贴顶且点击跳到标题不被挡、热区 ≥ 44、三条杠带件数、320/375/390 四按钮不折不截", async (locale) => {
   const { openPage } = getWorld();
-  const page = await openPage("zh-CN", PHONE, true);
+  const page = await openPage(locale, PHONE, true);
   try {
-    for (const locale of LOCALES) {
-      // 320/375/390 宽，列表页底栏四个按钮都不折行、不截断、热区 ≥ 44
-      for (const width of PHONE_WIDTHS) {
-        await page.setViewportSize({ width, height: PHONE.height });
-        expectFourButtonsFit(await measureFourButtonBar(page, "page"), `${locale} ${String(width)} 列表页`);
-      }
+    // 320/375/390 宽，列表页底栏四个按钮都不折行、不截断、热区 ≥ 44
+    for (const width of PHONE_WIDTHS) {
+      await page.setViewportSize({ width, height: PHONE.height });
+      expectFourButtonsFit(await measureFourButtonBar(page, "page"), `${locale} ${String(width)} 列表页`);
+    }
 
-      await page.setViewportSize(PHONE);
-      await pageBar(page).getByTestId("overview-open-button").tap();
-      await page.getByRole("heading", { level: 2, name: t(locale, "work_overview.title") }).waitFor({ state: "visible" });
-      await settleMotion(page);
+    await page.setViewportSize(PHONE);
+    await pageBar(page).getByTestId("overview-open-button").tap();
+    await page.getByRole("heading", { level: 2, name: t(locale, "work_overview.title") }).waitFor({ state: "visible" });
+    await settleMotion(page);
 
-      expect(await pageBar(page).getByTestId("overview-open-button").getAttribute("aria-pressed")).toBe("true");
-      expect(await readPageOverflow(page), `${locale} 390 总览页无横向滚动条`).toBeLessThanOrEqual(0);
+    expect(await pageBar(page).getByTestId("overview-open-button").getAttribute("aria-pressed")).toBe("true");
+    expect(await readPageOverflow(page), `${locale} 390 总览页无横向滚动条`).toBeLessThanOrEqual(0);
 
-      // 四块上下排
-      const blocks = await readBlockTops(page, locale);
-      for (let i = 1; i < blocks.length; i += 1) {
-        expect.soft(blocks[i]?.box.top ?? 0, `${locale} ${blocks[i]?.key ?? "unknown"} 排在前一块下方`).toBeGreaterThanOrEqual((blocks[i - 1]?.box.bottom ?? 0) - 1);
-      }
+    // 四块上下排
+    const blocks = await readBlockTops(page, locale);
+    for (let i = 1; i < blocks.length; i += 1) {
+      expect.soft(blocks[i]?.box.top ?? 0, `${locale} ${blocks[i]?.key ?? "unknown"} 排在前一块下方`).toBeGreaterThanOrEqual((blocks[i - 1]?.box.bottom ?? 0) - 1);
+    }
 
-      // 滚到底以后四个数仍贴顶
-      const jumpNav = page.getByRole("navigation", { name: t(locale, "work_overview.jump_label") });
-      const initialNavTop = (await jumpNav.boundingBox())?.y ?? -1;
-      await page.evaluate(`(() => {
-        const scroller = document.querySelector(".main-subpage-scroll");
-        if (scroller !== null) scroller.scrollTop = scroller.scrollHeight;
-      })()`);
+    // 滚到底以后四个数仍贴顶
+    const jumpNav = page.getByRole("navigation", { name: t(locale, "work_overview.jump_label") });
+    const initialNavTop = (await jumpNav.boundingBox())?.y ?? -1;
+    await page.evaluate(`(() => {
+      const scroller = document.querySelector(".main-subpage-scroll");
+      if (scroller !== null) scroller.scrollTop = scroller.scrollHeight;
+    })()`);
+    await settleFrames(page);
+    const scrolledNavBox = await jumpNav.boundingBox();
+    expect.soft(scrolledNavBox?.y ?? -1, `${locale} 滚动后四个数仍贴顶`).toBeGreaterThanOrEqual(0);
+    expect.soft(Math.abs((scrolledNavBox?.y ?? -999) - initialNavTop), `${locale} 滚动后四个数位置不变`).toBeLessThanOrEqual(2);
+
+    // 依次 .tap() 每个数：真的滚到对应块且标题不被挡住，且热区 ≥ 44px
+    for (const key of BLOCK_KEYS) {
+      const label = t(locale, blockTitleKey[key]);
+      const jumpBtn = jumpNav.getByRole("button").filter({ hasText: label });
+      const btnBox = await jumpBtn.boundingBox();
+      expect.soft(btnBox?.height ?? 0, `${locale} 跳转按钮「${label}」热区 ≥ 44`).toBeGreaterThanOrEqual(MIN_TAP - 0.01);
+      await jumpBtn.tap();
       await settleFrames(page);
-      const scrolledNavBox = await jumpNav.boundingBox();
-      expect.soft(scrolledNavBox?.y ?? -1, `${locale} 滚动后四个数仍贴顶`).toBeGreaterThanOrEqual(0);
-      expect.soft(Math.abs((scrolledNavBox?.y ?? -999) - initialNavTop), `${locale} 滚动后四个数位置不变`).toBeLessThanOrEqual(2);
+      const navBox = await jumpNav.boundingBox();
+      const headingBox = await page.locator("h3").filter({ hasText: new RegExp(`^${label}$`, "u") }).boundingBox();
+      expect.soft(headingBox?.y ?? -1, `${locale} 点「${label}」后标题完整露在四个数下面`).toBeGreaterThanOrEqual((navBox?.y ?? 0) + (navBox?.height ?? 0) - 1);
+    }
 
-      // 依次 .tap() 每个数：真的滚到对应块且标题不被挡住，且热区 ≥ 44px
-      for (const key of BLOCK_KEYS) {
-        const label = t(locale, blockTitleKey[key]);
-        const jumpBtn = jumpNav.getByRole("button").filter({ hasText: label });
-        const btnBox = await jumpBtn.boundingBox();
-        expect.soft(btnBox?.height ?? 0, `${locale} 跳转按钮「${label}」热区 ≥ 44`).toBeGreaterThanOrEqual(MIN_TAP - 0.01);
-        await jumpBtn.tap();
-        await settleFrames(page);
-        const navBox = await jumpNav.boundingBox();
-        const headingBox = await page.locator("h3").filter({ hasText: new RegExp(`^${label}$`, "u") }).boundingBox();
-        expect.soft(headingBox?.y ?? -1, `${locale} 点「${label}」后标题完整露在四个数下面`).toBeGreaterThanOrEqual((navBox?.y ?? 0) + (navBox?.height ?? 0) - 1);
-      }
+    // 点一行去对话页：三条杠带着与入口一致的件数；抽屉里 320/375/390 四按钮不折不截
+    const overviewCount = await readEntryBadgeText(pageBar(page), locale);
+    await page.getByRole("button", { name: /Keep old cache option\?/u }).tap();
+    await page.getByTestId("conversation-view").waitFor({ state: "visible" });
+    expect((await page.getByTestId("mobile-drawer-trigger").innerText()).trim(), `${locale} 三条杠件数与入口一致`).toBe(overviewCount);
 
-      // 点一行去对话页：三条杠带着与入口一致的件数；抽屉里 320/375/390 四按钮不折不截
-      const overviewCount = await readEntryBadgeText(pageBar(page), locale);
-      await page.getByRole("button", { name: /Keep old cache option\?/u }).tap();
-      await page.getByTestId("conversation-view").waitFor({ state: "visible" });
-      expect((await page.getByTestId("mobile-drawer-trigger").innerText()).trim(), `${locale} 三条杠件数与入口一致`).toBe(overviewCount);
+    await page.getByTestId("mobile-drawer-trigger").tap();
+    await drawerBar(page).waitFor({ state: "visible" });
+    for (const width of PHONE_WIDTHS) {
+      await page.setViewportSize({ width, height: PHONE.height });
+      expectFourButtonsFit(await measureFourButtonBar(page, "drawer"), `${locale} ${String(width)} 抽屉`);
+    }
+    await page.setViewportSize(PHONE);
+    await drawerBar(page).getByTestId("overview-open-button").tap();
+    await page.getByRole("heading", { level: 2, name: t(locale, "work_overview.title") }).waitFor({ state: "visible" });
 
-      await page.getByTestId("mobile-drawer-trigger").tap();
-      await drawerBar(page).waitFor({ state: "visible" });
-      for (const width of PHONE_WIDTHS) {
-        await page.setViewportSize({ width, height: PHONE.height });
-        expectFourButtonsFit(await measureFourButtonBar(page, "drawer"), `${locale} ${String(width)} 抽屉`);
-      }
-      await page.setViewportSize(PHONE);
-      await drawerBar(page).getByTestId("overview-open-button").tap();
-      await page.getByRole("heading", { level: 2, name: t(locale, "work_overview.title") }).waitFor({ state: "visible" });
-
-      if (locale === "zh-CN") {
-        await pageBar(page).getByTestId("more-open-button").tap();
-        await page.getByTestId("locale-toggle").tap();
-        await page.getByRole("heading", { level: 2, name: t("en", "work_overview.title") }).waitFor({ state: "visible" });
-      }
+    if (locale === "zh-CN") {
+      await pageBar(page).getByTestId("more-open-button").tap();
+      await page.getByTestId("locale-toggle").tap();
+      await page.getByRole("heading", { level: 2, name: t("en", "work_overview.title") }).waitFor({ state: "visible" });
     }
   } finally {
     await page.context().close();

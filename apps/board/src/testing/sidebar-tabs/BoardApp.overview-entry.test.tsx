@@ -4,7 +4,7 @@
 // 真起后台 + 真浏览器（电脑 1280 鼠标、手机 390 `.tap()`、320/375/390 底栏、#1842 主屏幕高度、断开/恢复 gh）在 apps/server/src/api/work-overview.entry.e2e.test.ts。
 import type { ConversationEvent, Segment5BoardEvent } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { BoardApp } from "../../BoardApp.tsx";
@@ -606,7 +606,7 @@ it("埋错 3（去掉合并查询）：一秒内来 20 次变化，查询不超�
   expect(addedCalls, "一秒内 20 次变化必须合并成 1～2 次查询").toBeGreaterThanOrEqual(1);
   expect(addedCalls, "一秒内 20 次变化查询不超过 2 次").toBeLessThanOrEqual(2);
 
-  await board.user.click(within(pageBar()).getByTestId("overview-open-button"));
+  fireEvent.click(within(pageBar()).getByTestId("overview-open-button"));
   await act(async () => { await vi.advanceTimersByTimeAsync(100); });
   expect(document.body.textContent).toContain("第 20 次变化");
 });

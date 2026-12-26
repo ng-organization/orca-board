@@ -194,17 +194,18 @@ export type MeasuredBar = z.infer<typeof BarSchema>;
 // 页面里用的：盒子、一个元素里全部文字占的框、字排了几行、有没有被哪一层截掉。
 const IN_PAGE_HELPERS = `
   const boxOf = (r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height });
-  const textNodes = (el) => {
+  const textNodes = (el, exclude = null) => {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     const found = [];
     for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      if (exclude !== null && exclude.contains(node)) continue;
       if (node.data.trim() !== "" && node.parentElement.checkVisibility()) found.push(node);
     }
     return found;
   };
   const rangeOf = (from, to) => { const range = document.createRange(); range.setStartBefore(from); range.setEndAfter(to); return range; };
-  const textInfo = (el) => {
-    const nodes = textNodes(el);
+  const textInfo = (el, exclude = null) => {
+    const nodes = textNodes(el, exclude);
     if (nodes.length === 0) throw new Error("no visible text in " + el.outerHTML.slice(0, 120));
     const range = rangeOf(nodes[0], nodes[nodes.length - 1]);
     const rects = nodes.flatMap((node) => [...rangeOf(node, node).getClientRects()]).filter((r) => r.width > 0);
@@ -227,7 +228,9 @@ export async function measureBar(page: Page, spot: keyof typeof BARS): Promise<M
     ${IN_PAGE_HELPERS}
     const nav = [...document.querySelectorAll(selector)].find((el) => el.checkVisibility());
     const buttons = [...nav.querySelectorAll("button")].map((el) => {
-      const label = textInfo(el);
+      // Count badge is positioned separately from the main label; keep checking clipping against the button box.
+      const badge = el.querySelector('[data-testid$="-waiting-badge"]');
+      const label = textInfo(el, badge);
       const icon = el.querySelector("svg");
       if (icon === null) throw new Error("no icon in " + el.dataset.testid);
       return { id: el.dataset.testid, text: el.textContent.trim(), color: getComputedStyle(icon).color, lit: el.getAttribute("aria-pressed") === "true",
