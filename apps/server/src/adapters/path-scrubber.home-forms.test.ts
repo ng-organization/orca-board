@@ -164,16 +164,37 @@ describe("主目录遮盖：长串斜杠不变慢", () => {
   });
 });
 
-describe("主目录遮盖：反斜杠相对路径不分大小写与 file:// 保留", () => {
+describe("主目录遮盖：反斜杠相对路径与 file:// 保留", () => {
   it.each([
-    "..\\..\\USERS\\other9\\a.txt",
-    "..\\..\\users\\other9\\a.txt",
-    ".\\..\\HOME\\other9\\a.txt",
-    "..\\users/other9/a.txt",
-    "../users\\other9/a.txt",
-  ])("带反斜杠的相对路径不分大小写：%s", (text) => {
+    "..\\..\\Users\\other9\\a.txt",
+    "..\\../Users/other9/a.txt",
+    "../..\\Users\\other9\\a.txt",
+    ".\\..\\home\\other9\\a.txt",
+    "../Users\\other9/a.txt",
+  ])("正反斜杠混着写也认得：%s", (text) => {
     expect(hasUnscrubbedHomePath(text)).toBe(true);
     expect(scrubHomePaths(text)).not.toContain("other9");
+  });
+
+  it.each([
+    "..\\users\\api\\list.ts",
+    "..\\..\\users\\components\\x.tsx",
+    "..\\Home\\sections\\x.tsx",
+    '"../users/api/list.ts\\n"',
+    '"../home/index\\n"',
+  ])("带反斜杠的普通相对路径原样显示：%s", (text) => {
+    expect(hasUnscrubbedHomePath(text)).toBe(false);
+    expect(scrubHomePaths(text)).toBe(text);
+  });
+
+  it.each(OWN_HOMES)("冒号前的单词以 file 结尾时照样只换主目录那一段（%s）", (homeDir) => {
+    const wrong = ["file:", "logfile:", "Makefile:", "COPY Dockerfile:"]
+      .flatMap((front) => ["", "/a.txt", ":3:5", "&&ls"].map((back) => ({
+        shown: scrubHomePaths(`${front}${homeDir}${back}`, homeDir),
+        expected: `${front}~${back}`,
+      })))
+      .filter(({ shown, expected }) => shown !== expected);
+    expect(wrong).toEqual([]);
   });
 
   it.each([
@@ -191,5 +212,15 @@ describe("主目录遮盖：反斜杠相对路径不分大小写与 file:// 保�
     { input: `/data/people/${ACCOUNT}7/x`, homeDir: `/data/people/${ACCOUNT}`, expected: `/data/people/${ACCOUNT}7/x` },
   ])("盘符前边界与更长账号名原样保留：$input", ({ input, homeDir, expected }) => {
     expect(scrubHomePaths(input, homeDir)).toBe(expected);
+  });
+});
+
+describe("主目录遮盖：没有空白的长串不变慢", () => {
+  it.each(["-.", "../home/", "_../src/", "../Users/"])("二十万字的 %s", (piece) => {
+    const text = piece.repeat(Math.ceil(200_000 / piece.length));
+    const startedAt = performance.now();
+    expect(scrubHomePaths(text, LINUX_HOME)).toBe(text);
+    expect(hasUnscrubbedHomePath(text)).toBe(false);
+    expect(performance.now() - startedAt).toBeLessThan(1000);
   });
 });
