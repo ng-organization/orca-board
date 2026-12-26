@@ -1,4 +1,4 @@
-// Adapted from shadcn-ui/ui apps/v4/registry/bases/base/ui/alert-dialog.tsx@e6e247e (MIT, Copyright (c) 2023 shadcn); modified.
+// Adapted from https://github.com/shadcn-ui/ui/blob/e6e247e/apps/v4/registry/bases/base/ui/alert-dialog.tsx (MIT, Copyright (c) 2023 shadcn); modified.
 
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
 import type { LocalizedText } from "@orca-board/i18n";
