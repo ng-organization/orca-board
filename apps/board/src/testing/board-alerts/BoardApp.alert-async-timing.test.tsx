@@ -147,6 +147,22 @@ function replyFixedSwVersion(version: string): (msg: ServiceWorkerMessageForward
   };
 }
 
+/**
+ * 冻结定时器直到跨线程版本握手完成，避免 CI 负载抖动让真实的 400ms 超时先于 SW 回话触发。
+ * 保持 MessageChannel 真实运行，flushCrossThreadMessages 仍按跨线程宏任务顺序推进。
+ */
+function freezeTimersForHandshake(): () => void {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  let restored = false;
+  const restore = (): void => {
+    if (restored) return;
+    restored = true;
+    vi.useRealTimers();
+  };
+  onTestFinished(restore);
+  return restore;
+}
+
 it("跨线程夹具校对：回给发话方（event.source）和回给消息带来的端口（event.ports[0]）都支持，且回话都在下一轮宏任务以后才到", async () => {
   const sw = await bootConnectedServiceWorker({ origin: BOARD_ORIGIN, windowUrls: [`${BOARD_ORIGIN}/`] });
   installFakePushEnvironment({
@@ -188,6 +204,7 @@ it("跨线程夹具校对：回给发话方（event.source）和回给消息带�
 });
 
 it("新版 Service Worker 回话慢一拍时：在线上报与点开记录带的都是真版本号，从头到尾不发一次 legacy", async () => {
+  const restoreTimers = freezeTimersForHandshake();
   const server = createAlertsFakeServer();
   server.setQuestions([CLAUDE_ASK_QUESTION]);
   const coldUrl = `/?agent=${encodeURIComponent(CLAUDE_PLANNER.id)}&focus=waiting&question=${encodeURIComponent(CLAUDE_QID)}`;
@@ -199,6 +216,9 @@ it("新版 Service Worker 回话慢一拍时：在线上报与点开记录带的
       .then(() => scene.sw().receivePageMessage({ data: msg.data, ports: msg.ports, reply: msg.reply, clientUrl: window.location.href }))
       .catch(reportTestAsyncErr);
   });
+
+  await act(async () => { await flushCrossThreadMessages(8); });
+  restoreTimers();
 
   await expectConversationOf(CLAUDE_PLANNER);
   await screen.findByTestId(`ask-user-dock-${CLAUDE_QID}`);
@@ -327,10 +347,13 @@ it("重新打开页面时取一次待取去处：Cache Storage 里有没过期�
   await closedSw.deliverPush(alertPushPayload(AGY_REVIEWER, "waiting", AGY_ALERTED_QID));
   await closedSw.clickAlertAt(0);
 
+  const restoreTimers = freezeTimersForHandshake();
   await mountConnectedAlertScene({
     device: "iphone_standalone", server, snapshot: boardSnapshot(ALL_AGENTS),
     initialUrl: "/", caches, indexedDb,
   });
+  await act(async () => { await flushCrossThreadMessages(8); });
+  restoreTimers();
 
   await expectConversationOf(AGY_REVIEWER);
   await screen.findByTestId(`ask-user-dock-${AGY_ALERTED_QID}`);
@@ -401,7 +424,10 @@ it("凭证从 IndexedDB 异步读回的空档里送到 orca:navigate-alert：不
   await act(async () => { await Promise.resolve(); });
   expect(asyncStore.read(), "消息到达时尚未完成凭证恢复").toBeNull();
 
+  const restoreTimers = freezeTimersForHandshake();
   hydrationGate.release();
+  await act(async () => { await flushCrossThreadMessages(8); });
+  restoreTimers();
   await waitFor(() => { expect(asyncStore.read()).toBe("tok-owner"); });
   act(() => { scene.feed().push(boardSnapshot(ALL_AGENTS)); });
 
