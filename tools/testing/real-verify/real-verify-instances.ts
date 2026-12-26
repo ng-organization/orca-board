@@ -55,7 +55,7 @@ const InstanceRecordSchema = z.object({
 
 export type InstanceRecord = z.infer<typeof InstanceRecordSchema>;
 
-export type InstanceRecordStatus =
+type InstanceRecordStatus =
   | { readonly kind: "ok"; readonly record: InstanceRecord }
   | { readonly kind: "missing" }
   | { readonly kind: "corrupt"; readonly reason: string };
@@ -128,7 +128,7 @@ function defaultSignalPid(pid: number, signal: NodeJS.Signals): boolean {
   }
 }
 
-export function isPortListening(port: number): Promise<boolean> {
+function isPortListening(port: number): Promise<boolean> {
   return new Promise<boolean>((resolvePromise) => {
     const socket = connect({ host: "127.0.0.1", port });
     const finish = (open: boolean): void => {
@@ -208,9 +208,9 @@ function inspectVerifyProcess(pid: number, role: VerifyProcessRole, expected?: P
   return actualStart === expected.startTime ? "match" : "mismatch";
 }
 
-export type VerifyProcessState = "match" | "mismatch" | "dead" | "unknown";
+type VerifyProcessState = "match" | "mismatch" | "dead" | "unknown";
 
-export function checkVerifyProcessState(
+function checkVerifyProcessState(
   pid: number,
   role: VerifyProcessRole,
   expected?: ProcessExpectation,
@@ -268,7 +268,7 @@ export async function writeInstanceRecord(instanceDir: string, record: InstanceR
   }
 }
 
-export async function readInstanceRecordStatus(instanceDir: string): Promise<InstanceRecordStatus> {
+async function readInstanceRecordStatus(instanceDir: string): Promise<InstanceRecordStatus> {
   let raw: string;
   try {
     raw = await readFile(instanceRecordPath(instanceDir), "utf8");
