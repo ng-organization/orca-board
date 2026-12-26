@@ -391,3 +391,15 @@ it("多项目对接隔离、禁向脚本对接发话与脚本现任对接异常�
   expect(pushes.some((p) => p.body.includes("lead-b")), "同项目仅有脚本对接无法发话时退回推手机").toBe(true);
   expect(pushes.some((p) => p.body.includes("liaison-crashed")), "脚本起的现任对接崩溃退出必须推手机").toBe(true);
 });
+
+it("整个终端都没了的算被人关掉：自己开的 AI 和它的帮手，终端以非零退出码结束也不推", async () => {
+  const gone = { state: "finished", exit_code: 1, reason: "exited", finished_ms: NOW - MIN, status: null } as const;
+  const terminals = [
+    claudeTerminal("t-solo-gone", { ...gone, labels: { "orca.name": "solo-gone" } }),
+    claudeTerminal("t-owner-main", { status_ms: NOW - MIN, labels: { "orca.name": "owner-main" } }),
+    claudeTerminal("t-helper-gone", { ...gone, parent: "t-owner-main", labels: { "orca.name": "helper-gone" } }),
+  ];
+  const { deps, pushes } = makeDeps({ nowMs: NOW });
+  await runWholeMachinePatrol(deps, terminals, []);
+  expect(pushes.map((push) => push.body)).toEqual([]);
+});

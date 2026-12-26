@@ -25,6 +25,10 @@ describe("孤儿工作目录：排队轮到时现判", () => {
     { when: "被锁上了", change: (world, orphan) => { world.trees.set(orphan, { locked: true }); } },
     { when: "终端名单取不到了", change: (world) => { world.terminalsFail = true; } },
     { when: "组文档读不出来了", change: (world) => { world.core.writeDocDirect(`owg-${GROUP_ID}`, { broken: true }); } },
+    { when: "另一个组的组文档读不出来了", change: (world) => {
+      world.core.writeDocDirect("owg-index", { groups: [GROUP_ID, "wg-102-abc002"] });
+      world.core.writeDocDirect("owg-wg-102-abc002", { broken: true });
+    } },
     { when: "放进了验收临时目录登记", change: (world, orphan) => { world.patch({ scratchDirs: [{ machineCode: "m1", path: orphan, issueNumber: 101 }] }); } },
   ])("排队期间$when：不删", async ({ change }) => {
     const { world, orphan } = await seenOrphan();
