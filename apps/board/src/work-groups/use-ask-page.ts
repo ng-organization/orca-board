@@ -68,6 +68,7 @@ interface LocalPendingRecord {
   readonly item: AskItemView;
   readonly text: string;
   readonly sendAt: string;
+  readonly sawDisconnect?: boolean;
 }
 
 interface LocalUnsentRecord {
@@ -448,10 +449,12 @@ function syncPendingFromServer(
     localPending.delete(key);
     return persistedPending.delete(key);
   }
+  const prevLocal = localPending.get(key);
   localPending.set(key, {
     item: current,
     text: current.pending.text,
     sendAt: current.pending.sendAt,
+    ...(prevLocal?.sawDisconnect === true ? { sawDisconnect: true } : {}),
   });
   const nextSendAtMs = Date.parse(current.pending.sendAt);
   if (!Number.isFinite(nextSendAtMs)) return false;
@@ -523,7 +526,7 @@ function reconcileSingleLocalPending(
   const removed = persistedPending.delete(key);
   if (isDeliveredHere) {
     deliveredByKey.set(key, {
-      item: toDeliveredItem(tracked.item, null),
+      item: toDeliveredItem(tracked.item, tracked.sawDisconnect === true ? null : tracked.text),
       index: lastIndexByKey.get(key) ?? mappedLength,
     });
   }
@@ -713,6 +716,13 @@ export function useAskPage(params: UseAskPageParams): AskPageController {
   }, [inboxSyncTrigger, refresh]);
 
   useEffect(() => {
+    if (connectionState !== undefined && connectionState !== "connected") {
+      for (const [key, tracked] of localPendingRef.current.entries()) {
+        if (tracked.sawDisconnect !== true) {
+          localPendingRef.current.set(key, { ...tracked, sawDisconnect: true });
+        }
+      }
+    }
     const reconnected = isReconnected(prevConnectionStateRef.current, connectionState);
     prevConnectionStateRef.current = connectionState;
     if (reconnected) refresh();
