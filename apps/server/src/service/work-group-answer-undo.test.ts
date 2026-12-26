@@ -359,6 +359,20 @@ describe("#1537 延迟发送与撤回（假时钟）", () => {
     expect(await unreadable.service.answer(OWNER, { entryId: "e1", text: SECRET, undoable: true })).toMatchObject({ ok: false, reason: "read_failed" });
   });
 
+  it("转交对接时没有对接在：当场和到点都写没有对接，不写成提问的 AI 已关闭", async () => {
+    const atOnce = await createRig([askEntry("e1", WORKER, false)]);
+    await atOnce.core.finish(LIAISON);
+    expect(await atOnce.service.answer(OWNER, { entryId: "e1", text: SECRET, undoable: true, toLiaison: true })).toMatchObject({ ok: false, reason: "no_liaison" });
+
+    const whenDue = await createRig([askEntry("e1", WORKER, false)]);
+    await whenDue.service.answer(OWNER, { entryId: "e1", text: SECRET, undoable: true, toLiaison: true });
+    await whenDue.core.finish(LIAISON);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(whenDue.entry("e1")?.pending).toBeUndefined();
+    expect(whenDue.entry("e1")?.unsent).toEqual({ text: SECRET, acceptedAt: START_ISO, reason: "no_liaison" });
+    expect(whenDue.core.sendsTo(WORKER)).toHaveLength(0);
+  });
+
   it("抄送对接失败：照样算送到，copiedToLiaison 为 false", async () => {
     const rig = await createRig([askEntry("e1", WORKER, false)], {
       send: (params) => (toAddress(params.terminal) === toAddress(LIAISON) ? Promise.reject(new Error("liaison offline")) : Promise.resolve({ turn: 1 })),
