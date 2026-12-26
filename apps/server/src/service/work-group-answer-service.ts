@@ -156,8 +156,11 @@ export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroup
     }
   };
   const recover = async (): Promise<void> => {
+    if (scheduler.isClosed()) return;
+    const sinceSeq = scheduler.beginRecovery();
     try {
       const { inboxes, unreadable } = await readAllInboxes(deps);
+      if (scheduler.isClosed()) return;
       const nowMs = deps.now().getTime();
       const pendingTargets = inboxes.flatMap((inbox) =>
         inbox.entries.flatMap((entry) => {
@@ -166,11 +169,15 @@ export function createWorkGroupAnswerService(deps: AnswerServiceDeps): WorkGroup
           return [{ groupId: inbox.groupId, entryId: entry.id, sendAt: state.pending.sendAt }];
         }),
       );
-      for (const target of pendingTargets) scheduler.schedule(target.groupId, target.entryId, target.sendAt);
+      for (const target of pendingTargets) {
+        scheduler.scheduleFromRecovery(target.groupId, target.entryId, target.sendAt, sinceSeq);
+      }
       if (unreadable.length > 0) scheduler.scheduleRecoveryRetry();
     } catch (err: unknown) {
       deps.logger.warn("work_group_answer_recover_failed", describeAnswerError(err));
-      scheduler.scheduleRecoveryRetry();
+      if (!scheduler.isClosed()) scheduler.scheduleRecoveryRetry();
+    } finally {
+      scheduler.endRecovery();
     }
   };
   const scheduler = createPendingTimerScheduler({

@@ -13,7 +13,11 @@ export const part = defineServicePart({
     const service = createWorkGroupAnswerService({ herdrClient, herdrDispatch, boardService, store, eventBus, logger, now, getOrchestration });
     return {
       service,
-      start: () => service.start(),
+      start: () => {
+        void service.start().catch((err: unknown) => {
+          logger.warn("work_group_answer_start_failed", { errorName: err instanceof Error ? err.name : typeof err });
+        });
+      },
       close: () => { service.close(); },
     };
   },
