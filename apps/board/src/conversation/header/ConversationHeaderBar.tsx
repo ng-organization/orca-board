@@ -7,7 +7,8 @@ import {
   type TerminalId,
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import { useRef, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { questionFocus } from "../../alerts/question-focus.ts";
 import { MobileDrawerTrigger } from "../../agents/shell/MobileDrawerTrigger.tsx";
 import {
   formatAgentDisplayName,
@@ -253,6 +254,7 @@ function useRenameDialogController(
   const [draft, setDraft] = useState<string>("");
   const [saving, setSaving] = useState<boolean>(false);
   const submittingRef = useRef<boolean>(false);
+  useEffect(() => questionFocus.subscribeCloseOverlays(() => { setOpen(false); setDraft(""); }), []);
   const canRename = agent !== null && onRenameAgent !== undefined;
   if (!canRename && open && !saving) setOpen(false);
 
