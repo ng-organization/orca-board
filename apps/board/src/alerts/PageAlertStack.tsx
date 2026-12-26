@@ -4,6 +4,7 @@ import type { MouseEvent, ReactElement } from "react";
 import { useAlertMobileDrawerOpener, useMobileDrawerController } from "../agents/shell/MobileDrawerContext.tsx";
 import { formatAgentDisplayName } from "../agents/state/labels.ts";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
+import { discardHeldTerminalComposition } from "../terminals/input/TerminalInputProxy.tsx";
 import { StatusDotIcon } from "../terminals/tree/TerminalTreeParts.tsx";
 import type { PageAlertAttentionStatus, PageAlertSummaryModel } from "./page-alert-summary.ts";
 
@@ -144,6 +145,7 @@ function PageAlertSummaryRow(props: {
   const mobileDrawer = useMobileDrawerController();
   const handleOpen = (event: MouseEvent<HTMLButtonElement>): void => {
     if (summary.kind === "single") {
+      discardHeldTerminalComposition();
       props.onOpenAlertAgent(summary.item.agentId);
       return;
     }

@@ -26,6 +26,7 @@ import { IssueDetailView } from "./gh/issues/IssueDetailView.tsx";
 import type { QuestionsController } from "./questions/use-questions.ts";
 import type { BoardApiClientBundle } from "./shared/api/api-client.ts";
 import { RecentErrorsNavigationContext } from "./shared/errors/recent-errors-context.ts";
+import { discardHeldTerminalComposition } from "./terminals/input/TerminalInputProxy.tsx";
 import { PlainTerminalDetailView, TerminalInputPausedContext } from "./terminals/screen/TerminalScreenView.tsx";
 import type { TerminalScreenStreamAdapter } from "./terminals/screen/terminal-screen-stream.ts";
 
@@ -226,15 +227,19 @@ function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, ma
   const { expandedProjectIds, toggleProject } = useSidebarProjectExpandState(sections, props.selection, { isAutoSelection: props.isAutoSelection === true });
   const togglePlainGroup = useCallback((id: string): void => { setExpandedToggleIds((p) => toggleIdInSet(p, id)); }, []);
   const handleSelectAgent = (agent: AgentSummary): void => {
+    const isSameAgent = props.activeMainPage === null && props.selection?.kind === "agent" && props.selection.agentId === agent.id;
+    if (!isSameAgent) discardHeldTerminalComposition();
     closeDrawer(); props.onCloseMainPage(); subpages.setSelectedIssue(null); markPendingFocus(); props.onSelectAgent(agent);
   };
   const handleSelectTerminal = (terminal: PlainTerminalSummary): void => {
+    const isSameTerminal = props.activeMainPage === null && props.selection?.kind === "terminal" && props.selection.terminalId === terminal.id;
+    if (!isSameTerminal) discardHeldTerminalComposition();
     closeDrawer(); props.onCloseMainPage(); subpages.setSelectedIssue(null); markPendingFocus(); props.onSelectTerminal(terminal);
   };
   const handleOpenIssueAgent = (agentId: AgentId): void => {
     closeDrawer(); props.onCloseMainPage(); subpages.setSelectedIssue(null);
     const { agent } = findAgentEntryInProjects(props.snapshot.projects, agentId);
-    if (agent !== null) handleSelectAgent(agent); else props.onSelectAgentId?.(agentId);
+    if (agent !== null) handleSelectAgent(agent); else { discardHeldTerminalComposition(); props.onSelectAgentId?.(agentId); }
   };
   const { setSelectedIssue } = subpages;
   const resetTransientOverlays = useCallback((): void => { closeDrawer(); setSelectedIssue(null); }, [closeDrawer, setSelectedIssue]);

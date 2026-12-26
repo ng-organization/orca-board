@@ -117,6 +117,13 @@ function discardCompositionState(state: CompositionState, node: HTMLTextAreaElem
   clearElementValue(node);
 }
 
+const discardListeners = new Set<() => void>();
+
+/** Drop any held IME composition in mounted terminal input proxies before leaving the screen. */
+export function discardHeldTerminalComposition(): void {
+  for (const listener of discardListeners) listener();
+}
+
 function canSendToElement(
   state: CompositionState,
   opts: ProxyActionOptions,
@@ -256,6 +263,10 @@ function useTerminalProxyEvents(
       state.pointerDown = false;
       armQueuedTimer(state, optsRef, localElRef);
     };
+    const onDiscard = (): void => {
+      discardCompositionState(state, localElRef.current);
+    };
+    discardListeners.add(onDiscard);
     doc.addEventListener("pointerdown", onPointerDown, true);
     doc.addEventListener("pointerup", onPointerUp, true);
     doc.addEventListener("pointercancel", onPointerUp, true);
@@ -263,6 +274,7 @@ function useTerminalProxyEvents(
     return () => {
       state.unmounted = true;
       state.pointerDown = false;
+      discardListeners.delete(onDiscard);
       doc.removeEventListener("pointerdown", onPointerDown, true);
       doc.removeEventListener("pointerup", onPointerUp, true);
       doc.removeEventListener("pointercancel", onPointerUp, true);

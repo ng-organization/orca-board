@@ -7,6 +7,7 @@ import type { BoardStore, BoardStoreSnapshot } from "../agents/state/board-store
 import type { PairingDeviceEnvironment } from "../pairing/exchange/device-environment.ts";
 import type { LocationHistoryLike } from "../pairing/shell/auth.ts";
 import type { BoardApiClientBundle } from "../shared/api/api-client.ts";
+import { discardHeldTerminalComposition } from "../terminals/input/TerminalInputProxy.tsx";
 import { PageAlertStack } from "./PageAlertStack.tsx";
 import {
   EMPTY_DISMISSED_SNAPSHOT,
@@ -166,6 +167,7 @@ export function useBoardRuntimeAlerts(
 
   const openAgentById = useCallback(
     (agentId: AgentId): void => {
+      discardHeldTerminalComposition();
       onClearMainPage();
       const matched = findAgentById(boardStore.getSnapshot().projects, agentId);
       if (matched !== null) onSelectAgent(matched);
