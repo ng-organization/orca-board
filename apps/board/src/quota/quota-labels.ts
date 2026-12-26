@@ -217,15 +217,14 @@ export function formatQuotaStaleBanner(
   locale: Locale,
   group: QuotaProviderGroup,
 ): LocalizedText {
-  const provider = formatQuotaProviderName(locale, group.provider);
   const reasonKey = group.refreshErrorReason ?? group.unavailableReason ?? "command_failed";
   const reason = formatQuotaUnavailableShortReason(locale, reasonKey);
   const sourceIso = group.lastKnownAt ?? group.dataUpdatedAt;
   const clock = sourceIso !== null ? formatLocalClock(sourceIso) : null;
   if (clock === null) {
-    return t(locale, "quota.stale_banner_no_time", { provider, reason });
+    return t(locale, "quota.stale_banner_no_time", { reason });
   }
-  return t(locale, "quota.stale_banner", { provider, reason, time: clock });
+  return t(locale, "quota.stale_banner", { reason, time: clock });
 }
 
 export function formatQuotaExtraPoolLabel(

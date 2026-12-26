@@ -5,6 +5,8 @@ import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { QuotaAccountRow } from "./QuotaAccountRow.tsx";
 import {
   formatQuotaProviderName,
+  formatQuotaStaleBanner,
+  formatQuotaUnavailableReason,
   formatQuotaUnavailableShortReason,
   getQuotaProviderDotClass,
 } from "./quota-labels.ts";
@@ -78,6 +80,13 @@ function ProviderUnavailableBox(props: {
 export function QuotaProviderCard(props: QuotaProviderCardProps): ReactElement {
   const { locale, group, referenceNowMs } = props;
   const hasAccounts = group.accounts.length > 0;
+  const staleReasonKey = group.refreshErrorReason ?? group.unavailableReason ?? "command_failed";
+  const staleAccessibleLabel = group.stale === true
+    ? t(locale, "quota.stale_banner_aria", {
+        provider: formatQuotaProviderName(locale, group.provider),
+        reason: formatQuotaUnavailableReason(locale, staleReasonKey),
+      })
+    : undefined;
 
   return (
     <article className="flex w-full min-w-0 flex-col gap-2 rounded-xl bg-bg-surface p-3">
@@ -100,6 +109,18 @@ export function QuotaProviderCard(props: QuotaProviderCardProps): ReactElement {
           </span>
         ) : null}
       </div>
+
+      {group.stale === true ? (
+        <div
+          role="status"
+          data-testid={`quota-stale-banner-${group.provider}`}
+          title={staleAccessibleLabel}
+          aria-label={staleAccessibleLabel}
+          className="rounded-lg border border-warning-border bg-status-waiting-bg px-3 py-2 text-caption leading-body wrap-anywhere text-status-waiting-fg"
+        >
+          {formatQuotaStaleBanner(locale, group)}
+        </div>
+      ) : null}
 
       {hasAccounts ? (
         <div className="flex flex-col">

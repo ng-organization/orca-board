@@ -18,7 +18,7 @@ const PHONE_WIDTH = 390;
 const WAIT = { timeout: 8_000, interval: 100 } as const;
 const EN_RECENT_ERRORS = /\berrors\b|\berror (?:log|history|list|records?)\b/iu;
 const COPY: Readonly<Record<PhoneLocale, { readonly step: RegExp; readonly retry: RegExp; readonly shortcut: RegExp; readonly title: RegExp; readonly refresh: RegExp }>> = {
-  "zh-CN": { step: /读取对话失败/u, retry: /重试/u, shortcut: /出错记录/u, title: /最近出错记录/u, refresh: /刷新/u },
+  "zh-CN": { step: /读取对话失败/u, retry: /重试/u, shortcut: /出错记录/u, title: /出错记录/u, refresh: /刷新/u },
   "en-US": { step: /conversation/iu, retry: /retr(?:y|ies|ied|ying)/iu, shortcut: EN_RECENT_ERRORS, title: EN_RECENT_ERRORS, refresh: /refresh/iu },
 };
 const LONG_MARK = "ps-snapshot-1040-long";

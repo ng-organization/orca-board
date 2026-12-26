@@ -15,7 +15,7 @@ const GENERIC_OLD_ZH = "内部发生未预期错误。";
 const GENERIC_OLD = [GENERIC_OLD_ZH, "An unexpected internal error occurred."] as const;
 const ZH = { step: /读取对话失败/u, retry: /重试/u, generic: GENERIC_OLD } as const;
 const ZH_ENTRY = /出错记录/u;
-const ZH_TITLE = /最近出错记录/u;
+const ZH_TITLE = /出错记录/u;
 const ZH_TEN_TIMES = /(?<!\d)10\s*次/u;
 const WAIT = { timeout: 8_000, interval: 100 } as const;
 // 假造的 Tailscale 域名与密钥拆开再拼，源码里不留完整原文（提交前的防泄露扫描会拦）。

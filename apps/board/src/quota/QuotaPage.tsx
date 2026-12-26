@@ -5,7 +5,6 @@ import type { InternalErrorDetail } from "../shared/api/api-client.ts";
 import { DetailedErrorAlert } from "../shared/errors/DetailedErrorAlert.tsx";
 import { useOfflineNoticeShowsTailscaleHint } from "../shared/shell/tailscale-hint-context.ts";
 import { QuotaProviderCard } from "./QuotaProviderCard.tsx";
-import { formatQuotaStaleBanner } from "./quota-labels.ts";
 import type { QuotaListState } from "./use-quota-list.ts";
 
 export interface QuotaPageProps {
@@ -47,7 +46,7 @@ function QuotaErrorAlert(props: {
       type="button"
       disabled={props.isRefreshing}
       onClick={props.onRetry}
-      className="inline-flex min-h-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border-strong bg-bg-raised px-3 text-caption leading-tight font-medium whitespace-nowrap text-text-primary hover:bg-bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50"
+      className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border-strong bg-bg-raised px-3 text-caption leading-tight font-medium whitespace-nowrap text-text-primary hover:bg-bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-9 lg:min-w-0"
     >
       {t(props.locale, "quota.retry")}
     </button>
@@ -55,13 +54,16 @@ function QuotaErrorAlert(props: {
   if (props.errorCode === "INTERNAL_ERROR" && props.errorDetail !== undefined && props.errorDetail !== null) {
     return <DetailedErrorAlert locale={props.locale} detail={props.errorDetail} variant="card" trailingAction={retryBtn} />;
   }
+  const message = props.errorCode === "INTERNAL_ERROR"
+    ? t(props.locale, "errors.step.quota_list")
+    : formatBoardApiError(props.locale, props.errorCode, { suppressTailscaleHint });
   return (
     <div
       role="alert"
       className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger-border bg-danger-bg px-3 py-2"
     >
       <p className="m-0 min-w-0 flex-1 text-caption leading-body wrap-anywhere text-danger-fg">
-        {formatBoardApiError(props.locale, props.errorCode, { suppressTailscaleHint })}
+        {message}
       </p>
       {retryBtn}
     </div>
@@ -75,34 +77,20 @@ function QuotaReadyBody(props: {
 }): ReactElement {
   const { locale, state, referenceNowMs } = props;
   const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
-  const staleGroups = state.data.providers.filter((group) => group.stale === true);
 
   return (
     <>
-      {staleGroups.length > 0 ? (
-        <div className="flex flex-col gap-1.5">
-          {staleGroups.map((group) => (
-            <div
-              key={group.provider}
-              role="status"
-              data-testid={`quota-stale-banner-${group.provider}`}
-              className="rounded-lg border border-warning-border bg-status-waiting-bg px-3 py-2 text-caption leading-body text-status-waiting-fg"
-            >
-              {formatQuotaStaleBanner(locale, group)}
-            </div>
-          ))}
-        </div>
-      ) : null}
-
       {state.refreshError !== null ? (
         state.refreshError === "INTERNAL_ERROR" && state.refreshErrorDetail !== undefined && state.refreshErrorDetail !== null ? (
           <DetailedErrorAlert locale={locale} detail={state.refreshErrorDetail} variant="inline" />
         ) : (
           <div
             role="status"
-            className="rounded-lg border border-warning-border bg-status-waiting-bg px-3 py-2 text-caption leading-body text-status-waiting-fg"
+            className="rounded-lg border border-warning-border bg-status-waiting-bg px-3 py-2 text-caption leading-body wrap-anywhere text-status-waiting-fg"
           >
-            {formatBoardApiError(locale, state.refreshError, { suppressTailscaleHint })}
+            {state.refreshError === "INTERNAL_ERROR"
+              ? t(locale, "errors.step.quota_list")
+              : formatBoardApiError(locale, state.refreshError, { suppressTailscaleHint })}
           </div>
         )
       ) : null}

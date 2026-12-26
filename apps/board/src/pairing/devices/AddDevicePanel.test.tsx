@@ -298,7 +298,7 @@ it("shows detailed internal error with step, errorId, expandable summary, and le
   expect(alert.textContent).toContain("E-8A9B0C");
   expect(alert.textContent).not.toContain("tailscale status probe timed out");
 
-  const toggle = screen.getByRole("button", { name: /查看简短原因/u });
+  const toggle = screen.getByRole("button", { name: /查看原因/u });
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(toggle);
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
