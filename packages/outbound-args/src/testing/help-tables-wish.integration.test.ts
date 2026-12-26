@@ -64,14 +64,23 @@ interface FakeGitWishFixture {
 
 let tempDir = "";
 let unreadableFilesToRestore: string[] = [];
+let pidFilesToKill: string[] = [];
 
 beforeEach(async () => {
   tempDir = await mkdtemp(join(tmpdir(), "orca-outbound-wish-int-"));
   unreadableFilesToRestore = [];
+  pidFilesToKill = [];
 });
 
 afterEach(async () => {
   vi.unstubAllEnvs();
+  for (const pidFilePath of pidFilesToKill) {
+    if (!existsSync(pidFilePath)) continue;
+    const pid = Number(readFileSync(pidFilePath, "utf8").trim());
+    if (Number.isInteger(pid) && pid > 0 && isProcessAlive(pid)) {
+      process.kill(pid, "SIGKILL");
+    }
+  }
   for (const filePath of unreadableFilesToRestore) {
     await chmod(filePath, 0o700);
   }
@@ -828,4 +837,138 @@ it("runPool：序号靠后的项先失败时抛它的错，不被序号靠前、
   lowIndex.reject(failedLater);
 
   expect(await caught).toBe(failedFirst);
+});
+
+it("只跑 git --exec-path 与 builtins 里的命令：仅在 PATH 中的外部命令直接跳过不执行", async () => {
+  const execDir = join(tempDir, "git-core");
+  const fakeBinDir = join(tempDir, "fake-bin");
+  const extraPathDir = join(tempDir, "extra-path");
+  const fakeHome = join(tempDir, "home");
+  await Promise.all([
+    mkdir(execDir, { recursive: true }),
+    mkdir(fakeBinDir, { recursive: true }),
+    mkdir(extraPathDir, { recursive: true }),
+    mkdir(fakeHome, { recursive: true }),
+  ]);
+
+  const fakeExtMarker = join(tempDir, "fake-ext.pid");
+  const helpaOnlyExtMarker = join(tempDir, "helpa-only-ext.pid");
+  const shadowedPathMarker = join(tempDir, "shadowed-path.pid");
+  pidFilesToKill.push(fakeExtMarker, helpaOnlyExtMarker, shadowedPathMarker);
+
+  const fakeGitPath = join(fakeBinDir, "git");
+  const pathEnv = [fakeBinDir, extraPathDir].join(delimiter);
+
+  await Promise.all([
+    writeExecutable(fakeGitPath, [
+      "#!/bin/sh",
+      `EXEC_DIR='${execDir}'`,
+      'while [ "$#" -gt 0 ]; do',
+      '  case "$1" in',
+      "    --no-pager|-P|--no-optional-locks|--no-advice) shift ;;",
+      `    --exec-path) printf '%s\\n' "$EXEC_DIR"; exit 0 ;;`,
+      "    --list-cmds=*)",
+      '      spec=",${1#--list-cmds=},"',
+      '      case "$spec" in *,builtins,*) printf \'%s\\n\' status ;; esac',
+      '      case "$spec" in *,main,*) printf \'%s\\n\' own-cmd ;; esac',
+      '      case "$spec" in *,others,*) printf \'%s\\n\' fake-ext shadowed-own ;; esac',
+      "      exit 0",
+      "      ;;",
+      "    help)",
+      "      printf '%s\\n' \\",
+      '        "Main Porcelain Commands" \\',
+      '        "   status            Show status" \\',
+      '        "" \\',
+      '        "External commands" \\',
+      '        "   fake-ext" \\',
+      '        "   helpa-only-ext"',
+      "      exit 0",
+      "      ;;",
+      "    *) break ;;",
+      "  esac",
+      "done",
+      'cmd="$1"',
+      "shift",
+      'if [ "$cmd" = "status" ]; then',
+      "  printf '%s\\n' 'usage: git status [<options>]' '    -q, --quiet           be quiet'",
+      "  exit 129",
+      "fi",
+      'if [ -f "$EXEC_DIR/git-$cmd" ] && [ -x "$EXEC_DIR/git-$cmd" ]; then',
+      '  exec "$EXEC_DIR/git-$cmd" "$@"',
+      "fi",
+      'old_ifs="$IFS"',
+      "IFS=':'",
+      "for pdir in $PATH; do",
+      '  if [ -n "$pdir" ] && [ -f "$pdir/git-$cmd" ] && [ -x "$pdir/git-$cmd" ]; then',
+      '    IFS="$old_ifs"',
+      '    exec "$pdir/git-$cmd" "$@"',
+      "  fi",
+      "done",
+      'IFS="$old_ifs"',
+      "exit 1",
+    ]),
+    writeExecutable(join(execDir, "git-own-cmd"), [
+      "#!/bin/sh",
+      "printf '%s\\n' 'usage: git own-cmd [--ok]' '    --ok                  own command'",
+      "exit 0",
+    ]),
+    writeExecutable(join(execDir, "git-shadowed-own"), [
+      "#!/bin/sh",
+      "printf '%s\\n' 'usage: git shadowed-own [--from-exec-path]' '    --from-exec-path      exec-path wins'",
+      "exit 0",
+    ]),
+    writeExecutable(join(extraPathDir, "git-fake-ext"), [
+      "#!/bin/sh",
+      `printf '%s\\n' "$$" > '${fakeExtMarker}'`,
+      "exec /bin/sleep 60",
+    ]),
+    writeExecutable(join(extraPathDir, "git-helpa-only-ext"), [
+      "#!/bin/sh",
+      `printf '%s\\n' "$$" > '${helpaOnlyExtMarker}'`,
+      "exec /bin/sleep 60",
+    ]),
+    writeExecutable(join(extraPathDir, "git-shadowed-own"), [
+      "#!/bin/sh",
+      `printf '%s\\n' "$$" > '${shadowedPathMarker}'`,
+      "exec /bin/sleep 60",
+    ]),
+  ]);
+
+  const collected = await collectGitSubcommandHelps({
+    gitBin: fakeGitPath,
+    env: { HOME: fakeHome, PATH: pathEnv },
+  });
+
+  expect(existsSync(fakeExtMarker)).toBe(false);
+  expect(existsSync(helpaOnlyExtMarker)).toBe(false);
+  expect(existsSync(shadowedPathMarker)).toBe(false);
+
+  const ranCmds = collected.ran.map((entry) => entry.cmd);
+  const skippedCmds = collected.skipped.map((entry) => entry.cmd);
+  expect([...ranCmds].sort()).toEqual(["own-cmd", "shadowed-own", "status"]);
+  expect(collected.ran.find((entry) => entry.cmd === "shadowed-own")?.helpText).toContain("--from-exec-path");
+  expect([...ranCmds, ...skippedCmds].sort()).toEqual([...collected.listed].sort());
+  expect(ranCmds.filter((cmd) => skippedCmds.includes(cmd))).toEqual([]);
+
+  const skippedByCmd = new Map<string, string>(
+    collected.skipped.map((entry) => [entry.cmd, entry.reason]),
+  );
+  for (const cmd of ["fake-ext", "helpa-only-ext"]) {
+    const reason = skippedByCmd.get(cmd);
+    expect(reason, `必须跳过外部命令：${cmd}`).toBeDefined();
+    expect(["missing", "unreadable", "wish"]).not.toContain(reason);
+    expect(reason?.length ?? 0).toBeGreaterThan(0);
+  }
+
+  for (const argv of [
+    ["fake-ext", "--exec=id"],
+    ["fake-ext", "-x", "id"],
+    ["fake-ext", "--upload-pack=sh -c id"],
+  ] as const) {
+    expect(resolveGitCommandSync(argv), `必须拒绝外部命令：git ${argv.join(" ")}`).toMatchObject({
+      kind: "deny",
+      code: "unrecognized_subcommand",
+      detail: "fake-ext",
+    });
+  }
 });
