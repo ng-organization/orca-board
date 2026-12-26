@@ -92,7 +92,7 @@ it("送回第一次失败后它换了提交：不再送第二次，照实报没�
   const command = wrapGh(github, [
     `const res = run();`,
     `const mark = __filename + ".pushed";`,
-    `if (args.some((arg) => arg.includes("enqueuePullRequest")) && res.status !== 0) fs.writeFileSync(mark, "x");`,
+    `if (args.some((arg) => arg.includes("enqueuePullRequest")) && res.status !== 0) fs.appendFileSync(mark, "x");`,
     `if (args.includes("number=12") && fs.existsSync(mark)) res.stdout = res.stdout.replaceAll(${JSON.stringify(HEAD_SHA)}, ${JSON.stringify(STALE_SHA)});`,
     `answer(res);`,
   ]);
