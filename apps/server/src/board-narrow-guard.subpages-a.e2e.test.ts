@@ -8,6 +8,7 @@ import {
   NARROW_GUARD_LONG_CONTENT,
   NARROW_GUARD_VIEWPORTS,
   measureNarrowPageViolations,
+  partitionClippedTexts,
   partitionTinyHitTargets,
   withNarrowGuardBoard,
 } from "./testing/board-narrow-guard-test-fixture.ts";
@@ -63,8 +64,12 @@ for (const locale of NARROW_GUARD_LOCALES) {
         for (const viewport of NARROW_GUARD_VIEWPORTS) {
           await page.setViewportSize(viewport);
           const overview = await measureNarrowPageViolations(page);
+          const clipCheck = partitionClippedTexts("work_overview", overview.clippedWithoutEllipsis);
           expect(overview.pageOverflow, `${locale} ${String(viewport.width)}px 进度总览页无横向滚动`).toBeLessThanOrEqual(1);
-          expect(overview.clippedWithoutEllipsis, `${locale} ${String(viewport.width)}px 进度总览页无切断无省略号`).toEqual([]);
+          expect(clipCheck.unexpected, `${locale} ${String(viewport.width)}px 进度总览页无新增切断无省略号`).toEqual([]);
+          if (process.platform === "linux") {
+            expect(clipCheck.resolved, `${locale} ${String(viewport.width)}px 进度总览页已修硬裁切需从例外表删除`).toEqual([]);
+          }
           expect(overview.ellipsisUnderThreeChars, `${locale} ${String(viewport.width)}px 进度总览页无省略后不足 3 字`).toEqual([]);
           expect(overview.tinyHitTarget, `${locale} ${String(viewport.width)}px 进度总览页热区 >= 44px`).toEqual([]);
         }

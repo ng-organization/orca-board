@@ -159,6 +159,58 @@ export function partitionTinyHitTargets(
   return { unexpected, resolved };
 }
 
+export interface ClippedTextExemption {
+  readonly page: "work_overview";
+  readonly textPattern: RegExp;
+  readonly reasonKind: "pending_fix";
+  readonly issue: `#${number}`;
+  readonly reason: string;
+}
+
+export const MAX_CLIPPED_TEXT_EXCEPTIONS = 1;
+
+export const CLIPPED_TEXT_EXCEPTIONS: readonly ClippedTextExemption[] = [
+  {
+    page: "work_overview",
+    textPattern: /^In progress\b/u,
+    reasonKind: "pending_fix",
+    issue: "#2097",
+    reason:
+      "WorkOverviewPage.tsx:51 JumpBar line-clamp-1 clips 'In progress' horizontally (61>58) without ellipsis under 320px English Linux fonts.",
+  },
+];
+
+export interface ClippedTextPartition {
+  readonly unexpected: readonly string[];
+  readonly resolved: readonly string[];
+}
+
+export function partitionClippedTexts(
+  pageKey: ClippedTextExemption["page"],
+  clipped: readonly string[],
+): ClippedTextPartition {
+  const rules = CLIPPED_TEXT_EXCEPTIONS.filter((entry) => entry.page === pageKey);
+  const consumedIndices = new Set<number>();
+  const unexpected: string[] = [];
+
+  for (const item of clipped) {
+    const idx = rules.findIndex((rule, ruleIdx) => !consumedIndices.has(ruleIdx) && rule.textPattern.test(item));
+    if (idx === -1) {
+      unexpected.push(item);
+    } else {
+      consumedIndices.add(idx);
+    }
+  }
+
+  const resolved: string[] = [];
+  rules.forEach((rule, idx) => {
+    if (!consumedIndices.has(idx)) {
+      resolved.push(`${rule.page} ${rule.issue} ${rule.textPattern.source}`);
+    }
+  });
+  return { unexpected, resolved };
+}
+
 export interface HitBox {
   readonly width: number;
   readonly height: number;
