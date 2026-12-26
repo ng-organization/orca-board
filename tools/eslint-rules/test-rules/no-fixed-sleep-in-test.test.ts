@@ -17,6 +17,7 @@ runOrcaRuleTest({
     "await waitForEvent(emitter, 'ready');",
     "await page.getByText('ready').waitFor();",
     "await page.waitForLoadState('load');",
+    "// test-guard-reason: 长按要真按住这么久\nawait page.waitForTimeout(400);",
     "const sleep = () => 'not-called-with-ms'; sleep();",
   ],
   invalid: [
@@ -58,6 +59,10 @@ runOrcaRuleTest({
     },
     {
       code: "await page.waitForTimeout(300);",
+      errors: [{ messageId: "noFixedSleep" }],
+    },
+    {
+      code: "// test-guard-reason:   \nawait page.waitForTimeout(300);",
       errors: [{ messageId: "noFixedSleep" }],
     },
     {

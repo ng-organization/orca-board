@@ -164,6 +164,47 @@ const EXEC_SCRIPT_BAD: Readonly<Record<string, Lines>> = {
     "  execFileSync(script, []);",
     "}",
   ],
+  "没有可执行位、交给 node 跑（合并队列里红过的假 claude 就是这样写的）": [
+    "export function startFake(root: string, sessionId: string): unknown {",
+    '  const script = join(root, "fake-claude.mjs");',
+    '  writeFileSync(script, FAKE_CLAUDE_SCRIPT, "utf8");',
+    "  const args = [script, sessionId];",
+    '  return spawn("/bin/sh", ["-c", \'"$0" "$@"; exit $?\', process.execPath, ...args], { cwd: root });',
+    "}",
+  ],
+  "写完再补可执行位": [
+    "export function runFake(script: string, source: string): void {",
+    '  writeFileSync(script, source, "utf8");',
+    "  chmodSync(script, 0o755);",
+    "  execFileSync(script, []);",
+    "}",
+  ],
+  "改名在写之前，写完没有换进去": [
+    "export function runFake(script: string): void {",
+    "  const tmp = `${script}.${String(process.pid)}.tmp`;",
+    "  renameSync(tmp, script);",
+    '  writeFileSync(tmp, "#!/bin/sh\\nexit 0\\n", { mode: 0o755 });',
+    "  execFileSync(script, []);",
+    "}",
+  ],
+  "只看得出可执行位，看不出内容": [
+    "export function runFake(script: string, source: string): void {",
+    "  writeFileSync(script, source, { mode: 0o700 });",
+    '  spawnSync("sh", ["-c", "./fake"], { cwd: dirname(script) });',
+    "}",
+  ],
+  "只看得出 #! 开头的模板，没写可执行位": [
+    "export function runFake(script: string, log: string): void {",
+    '  writeFileSync(script, `#!/bin/sh\\necho start >> "${log}"\\n`);',
+    '  spawn("sh", ["-c", "./fake"], { cwd: dirname(script) });',
+    "}",
+  ],
+  "异步写": [
+    "export async function runFake(script: string, source: string): Promise<void> {",
+    "  await writeFile(script, source, { mode: 0o755 });",
+    "  spawn(script, []);",
+    "}",
+  ],
 };
 
 const EXEC_SCRIPT_OK: Readonly<Record<string, Lines>> = {

@@ -23,6 +23,7 @@ runOrcaRuleTest({
     '// test-guard-reason: 等待上游契约字段落地\ndescribe.todo("pending suite");',
     '// test-guard-reason: 已知上游问题复现用例\nit.fails("known issue", () => {});',
     '// test-guard-reason: 仅 Linux 并发测试适用\nit.concurrent.skipIf(isMac)("chained allowed", () => {});',
+    '// test-guard-reason: 已知上游问题复现用例\nit("options with reason", { fails: true }, () => {});',
   ],
   invalid: [
     {
@@ -104,6 +105,22 @@ runOrcaRuleTest({
     {
       code: '// test-guard-reason: 跨了空行\n\nit.skipIf(cond)("gap line", () => {});',
       errors: [{ messageId: "noUnjustifiedTestModifier", data: { modifier: "skipIf" } }],
+    },
+    {
+      code: 'const x = 1; // test-guard-reason: 说的是这一行的 x\nit.skipIf(cond)("trailing comment", () => {});',
+      errors: [{ messageId: "noUnjustifiedTestModifier", data: { modifier: "skipIf" } }],
+    },
+    {
+      code: '// test-guard-reason: 说的是整组\ndescribe("suite", () =>\n  it.skipIf(cond)("inner", () => {}));',
+      errors: [{ messageId: "noUnjustifiedTestModifier", data: { modifier: "skipIf" } }],
+    },
+    {
+      code: 'it("options todo", { todo: true }, () => {});',
+      errors: [{ messageId: "noUnjustifiedTestModifier", data: { modifier: "todo" } }],
+    },
+    {
+      code: 'it("options fails", { fails: true }, () => {});',
+      errors: [{ messageId: "noUnjustifiedTestModifier", data: { modifier: "fails" } }],
     },
   ],
 });
