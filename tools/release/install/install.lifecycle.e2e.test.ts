@@ -1,3 +1,4 @@
+// @reads-real-docs: runReleasePackage 经 git 对象库读取 HEAD 的 docs/reference/third-party-notices.md
 // #925 验收预写（AC3 全链路隔离端到端）：用 tools/release/release-package.ts --target 真打一版本机包 v0.1.0，再把它的 release-metadata.json 改成
 // v0.2.0 / releaseSeq 2 后按规范 tar 重新打包，两版都用现生成的测试钥匙签名；然后在隔离 ORCA_HOME + ORCA_ISOLATED_RUN=1 的一次性沙盒里按顺序真跑：
 // `sh install.sh` 全新安装（核验指纹、包装启动器、收据）→ `orca setup` + `orca doctor` → `orca upgrade` 升到 v0.2.0 → `orca upgrade --rollback --yes`

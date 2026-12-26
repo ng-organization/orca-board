@@ -8,7 +8,7 @@
 //     后面的步骤只有在 steps.scope.outputs.scope 恰好是 docs 时才走轻量，空的、别的值都跑全套。
 //   - 轻量时用 node tools/testing/runner-isolation/doc-reading-tests.ts --project <unit|integration|e2e> 列出要跑的测试文件
 //     （一行一个），只把这些文件交给 vitest；它退出码非 0 或一行都没有，任务必须红。
-//     e2e 只在第 1 片跑这组（不再带 --shard），其余片判完以后没有别的步骤。
+//     e2e 六片各自带 --shard=i/6 跑这组；unit / integration 只在第 1 片跑这组（不带 --shard），其余片判完以后没有别的步骤。
 //   - 列文件和跑测试写在同一步里，或经 $RUNNER_TEMP 下的文件传；本机也要跑得动这段 bash（macOS 自带的是 3.2，没有 mapfile）。
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -67,20 +67,33 @@ function scopeStepProblems(run: JobRun, scenario: ScenarioName): readonly string
 }
 
 /** 轻量时真正跑测试的那个任务：先装依赖，再只跑列出来的那些文件，不带放松或分片参数。 */
-function docTestProblems(run: JobRun, project: string): readonly string[] {
+function docTestProblems(run: JobRun, project: string, expectedShard: string | null): readonly string[] {
   const calls = callsOf(run, true);
   const vitestCalls = calls.flatMap((c, at) => vitestRunsOf(c).map((args) => ({ at, args })));
   const install = calls.findIndex(({ call }) => call[0] === "pnpm" && call[1] === "install" && call.includes("--frozen-lockfile"));
-  const banned = vitestCalls.flatMap(({ args }) => [...looseningFlags(args), ...args.filter((a) => /^--(?:shard|passWithNoTests)?(?:=|$)/u.test(a))]);
+  const banned = vitestCalls.flatMap(({ args }) => [
+    ...looseningFlags(args),
+    ...args.filter((a) => (expectedShard === null ? /^--(?:shard|passWithNoTests)?(?:=|$)/u : /^--passWithNoTests(?:=|$)/u).test(a)),
+  ]);
+  const shards = vitestCalls.map(({ args }) => flagValue(args, "--shard"));
   const facts = {
     failed: run.steps.filter((s) => s.active && s.exitCode !== 0).map((s) => `${s.name}：${s.stderr.slice(-200)}`),
     files: vitestCalls.flatMap(({ args }) => filesOf(args)).sort(),
     projects: [...new Set(vitestCalls.map(({ args }) => flagValue(args, "--project")))],
+    shards,
     banned,
     installedFirst: install >= 0 && vitestCalls.every(({ at }) => at > install),
     ranWithoutFiles: vitestCalls.some(({ args }) => filesOf(args).length === 0),
   };
-  const wanted = { failed: [], files: DOC_TESTS[project], projects: [project], banned: [], installedFirst: true, ranWithoutFiles: false };
+  const wanted = {
+    failed: [],
+    files: DOC_TESTS[project],
+    projects: [project],
+    shards: [expectedShard],
+    banned: [],
+    installedFirst: true,
+    ranWithoutFiles: false,
+  };
   return JSON.stringify(facts) === JSON.stringify(wanted) ? [] : [`跑的是 ${JSON.stringify(facts)}，应为 ${JSON.stringify(wanted)}`];
 }
 
@@ -89,12 +102,14 @@ function lightJobProblems(scenario: ScenarioName, run: JobRun): readonly string[
   if (project === undefined) return [];
   const scopeAt = run.steps.findIndex((s) => s.id === "scope");
   const after = run.steps.filter((s) => s.active && s.index > scopeAt).map((s) => s.name);
-  const body = run.comboIndex === 0 ? docTestProblems(run, project) : after.map((name) => `判完以后还跑了「${name}」`);
+  const body = project === "e2e"
+    ? docTestProblems(run, project, `${String(run.comboIndex + 1)}/6`)
+    : run.comboIndex === 0 ? docTestProblems(run, project, null) : after.map((name) => `判完以后还跑了「${name}」`);
   return [...scopeStepProblems(run, scenario), ...body].map((p) => `${scenario}：${label(run)} ${p}`);
 }
 
 describe("#1256 第 3 件：纯文档走轻量检查", () => {
-  it("表「纯文档」各行：unit / integration / e2e 第 1 片只跑读文档的测试，e2e 其余片判完就结束；别的任务和跑全套时一步不差", () => {
+  it("表「纯文档」各行：unit / integration 第 1 片和 e2e 六片只跑读文档的测试，unit / integration 其余片判完就结束；别的任务和跑全套时一步不差", () => {
     const problems: string[] = [];
     for (const scenario of DOCS_SCENARIOS) {
       const light = simulateWorkflow(ci, scenario, { scopeOutput: "docs", replies: LISTED });
@@ -114,7 +129,7 @@ describe("#1256 第 3 件：纯文档走轻量检查", () => {
     };
     const green = Object.entries(broken).flatMap(([name, replies]) =>
       simulateWorkflow(ci, "merge-group", { scopeOutput: "docs", replies })
-        .filter((run) => projectOf(run) !== undefined && run.comboIndex === 0 && !isRed(run))
+        .filter((run) => projectOf(run) !== undefined && (projectOf(run) === "e2e" || run.comboIndex === 0) && !isRed(run))
         .map((run) => `${name}：${label(run)} 没红`),
     );
     expect(green).toEqual([]);

@@ -1,3 +1,4 @@
+// @reads-real-docs: runReleasePackage 经 git 对象库读取 HEAD 的 docs/reference/third-party-notices.md
 // #925 验收预写（AC2）：发版打包闭环与替身安装隔离对齐。
 // - `tools/release/release-package.ts --target <本机目标>` 只打一个目标的 .tar.gz（供 --from-checkout 复用，不再白打四个平台），包内带防泄露替身快照
 //   `app/shims/`（check-git-push.mjs、check-outbound-github.mjs、owner-quote.mjs、git-push-hooks/pre-push、含 nodeVersion 的 manifest.json）与
