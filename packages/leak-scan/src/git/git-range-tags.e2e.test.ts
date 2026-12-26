@@ -334,15 +334,28 @@ it("说明里贴着「commit <提交号>」、说明是空的：两条路都是�
   expect(res.ok ? res.commits.map((c) => c.sha) : res.message).toEqual([pasted, empty, last]);
 });
 
-it("仅设 i18n.commitEncoding=ISO_5428：回退逐提交读取并检出转码内容，不静默漏扫", async () => {
-  const iso = NARROW_ENCODINGS.find((entry) => entry.encoding === "ISO_5428");
+it("仅设 i18n.commitEncoding=ISO_5428：回退逐提交读取并按本机转码能力检出内容，不静默漏扫", async () => {
+  const iso = PROBED_NARROW_ENCODINGS.find((entry) => entry.encoding === "ISO_5428");
   if (iso === undefined) throw new Error("missing ISO_5428 fixture");
   git(["config", "i18n.commitEncoding", "ISO_5428"]);
   const person = `${iso.source} <${iso.source.slice(0, 3)}>`;
   const root = writeCommit({ message: iso.source, author: person, committer: person });
-  const { quotes, leaks } = await readBothPaths(root);
-  expect(quotes).toContain(iso.shown);
-  expect(leaks).toContain(iso.shown);
+  const expected = iso.converts ? iso.shown : iso.source;
+  const added = await extractForQuotes(root);
+  expect(added.ok ? added.commits[0]?.otherMessages?.[0] : added.message).toContain(expected);
+  const range = await extractGitRangeContent({ revArgs: [`${base}..${root}`], gitBin, cwd, env });
+  const messages = range.ok ? range.virtualFiles.map((f) => f.lines.filter((l) => l.location.includes("message")).map((l) => l.text)) : range.message;
+  expect(messages).toEqual([[expected], [iso.source]]);
+  expect(await findInBothPaths(root, iso.converts ? iso.shown : person)).toEqual(SHOWN);
+  const calls = join(cwd, "iso-commit-enc-calls.txt");
+  const countingGit = join(cwd, "iso-commit-enc-counting-git");
+  writeFileSync(countingGit, `#!/bin/sh\necho " $* " >> "${calls}"\nexec "${gitBin}" "$@"\n`, { mode: 0o755 });
+  const first = writeCommit({ parent: base, message: "clean" });
+  const second = writeCommit({ parent: first, message: iso.source });
+  const res = await extractGitRangeContent({ revArgs: [`${base}..${second}`], gitBin: countingGit, cwd, env });
+  expect(res.ok ? res.commits.map((c) => c.sha) : res.message).toEqual([first, second]);
+  const logCalls = readFileSync(calls, "utf8").split("\n").filter((line) => line.includes(" log "));
+  expect(logCalls).toHaveLength(2);
 });
 
 it("仅设 i18n.commitEncoding=UTF-16LE：自动回退逐提交读取且不报错", async () => {
