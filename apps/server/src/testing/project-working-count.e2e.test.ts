@@ -105,10 +105,22 @@ it("「等你回应」在电脑和手机上的颜色相等，停住那行仍是�
     async ({ openPage }) => {
       const desktopPage = await openPage("desktop", "zh-CN");
       await setProjectExpanded(desktopPage, "desktop", PROJECT_NAME, true);
+      await expect
+        .poll(async () => {
+          const colors = await readWaitingAndStalledColors(desktopPage, "desktop", "等你回应", "停住");
+          return colors.waitingOwnerColor !== null && colors.stalledColor !== null;
+        }, WAIT)
+        .toBe(true);
       const desktopColors = await readWaitingAndStalledColors(desktopPage, "desktop", "等你回应", "停住");
 
       const phonePage = await openPage("phone", "zh-CN");
       await setProjectExpanded(phonePage, "phone", PROJECT_NAME, true);
+      await expect
+        .poll(async () => {
+          const colors = await readWaitingAndStalledColors(phonePage, "phone", "等你回应", "停住");
+          return colors.waitingOwnerColor !== null && colors.stalledColor !== null;
+        }, WAIT)
+        .toBe(true);
       const phoneColors = await readWaitingAndStalledColors(phonePage, "phone", "等你回应", "停住");
 
       expect(phoneColors.waitingOwnerColor).not.toBeNull();
