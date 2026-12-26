@@ -64,9 +64,9 @@ describe("#1256 第 2 件：草稿 PR 不跑浏览器测试", () => {
     expect(simulateWorkflow(ci, "pr-ready")).toEqual(simulateWorkflow(ci, "pr-normal"));
   });
 
-  it("pull_request 的触发类型在原有四个之外多了 ready_for_review，一个不少", () => {
+  it("pull_request 的触发类型在原有三个之外多了 ready_for_review，一个不少（edited 改由 sync-pr-edit-ci.yml 按需处理）", () => {
     const { types } = PullRequestTriggerSchema.parse(ci.root["on"]).pull_request;
-    expect([...types].sort()).toEqual(["edited", "opened", "ready_for_review", "reopened", "synchronize"]);
+    expect([...types].sort()).toEqual(["opened", "ready_for_review", "reopened", "synchronize"]);
   });
 });
 

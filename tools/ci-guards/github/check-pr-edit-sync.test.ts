@@ -15,11 +15,10 @@ import type { GitHubApiClientOptions } from "./github-api.ts";
 const REPO = { owner: "o", repo: "r" } as const;
 const HEAD_SHA = "aaaaaaa1";
 const EDITED_AT = "2026-12-25T00:05:00Z";
-const FAST_WAIT = {
-  pollIntervalMs: 1,
-  timeoutMs: 5,
-  sleep: () => Promise.resolve(),
-};
+
+function waitFor(github: FakeGitHub) {
+  return { now: github.now, sleep: github.sleep };
+}
 
 function makePrEditClient(params: {
   readonly github: FakeGitHub;
@@ -130,7 +129,7 @@ describe("syncPrEditToCi", () => {
       editedAt: EDITED_AT,
       hasBodyChange: false,
       previousBody: "",
-      waitOptions: FAST_WAIT,
+      waitOptions: waitFor(github),
     });
 
     expect(outcome.ok).toBe(true);
@@ -154,7 +153,7 @@ describe("syncPrEditToCi", () => {
       editedAt: EDITED_AT,
       hasBodyChange: true,
       previousBody: "修好了拼写错别字\nCloses #10",
-      waitOptions: FAST_WAIT,
+      waitOptions: waitFor(github),
     });
 
     expect(outcome.ok).toBe(true);
@@ -177,7 +176,7 @@ describe("syncPrEditToCi", () => {
       editedAt: EDITED_AT,
       hasBodyChange: true,
       previousBody: "Closes #10",
-      waitOptions: FAST_WAIT,
+      waitOptions: waitFor(github),
     });
 
     expect(outcome.ok).toBe(true);
@@ -201,7 +200,7 @@ describe("syncPrEditToCi", () => {
       editedAt: EDITED_AT,
       hasBodyChange: true,
       previousBody: "Closes #10",
-      waitOptions: FAST_WAIT,
+      waitOptions: waitFor(github),
     });
 
     expect(outcome.ok).toBe(true);
@@ -224,7 +223,7 @@ describe("syncPrEditToCi", () => {
       editedAt: EDITED_AT,
       hasBodyChange: true,
       previousBody: "Closes #10",
-      waitOptions: FAST_WAIT,
+      waitOptions: waitFor(github),
     });
 
     expect(outcome.ok).toBe(true);
@@ -248,7 +247,7 @@ describe("syncPrEditToCi", () => {
       editedAt: EDITED_AT,
       hasBodyChange: true,
       previousBody: "Closes #10",
-      waitOptions: FAST_WAIT,
+      waitOptions: waitFor(github),
     });
 
     expect(outcome.ok).toBe(false);
