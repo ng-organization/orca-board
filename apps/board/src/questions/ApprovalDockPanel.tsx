@@ -12,6 +12,7 @@ import type { ComposerQuote } from "../conversation/composer/composer-quote-form
 import { ComposerQuoteStrip } from "../conversation/composer/ComposerQuoteStrip.tsx";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { sanitizeTerminalScreenText } from "../terminals/screen/terminal-sanitizer.ts";
+import { ApprovalFieldsBox } from "./ApprovalFieldsBox.tsx";
 import { ApprovalScreenBox } from "./ApprovalScreenBox.tsx";
 import {
   ALLOW_ONCE_BUTTON_CLASS,
@@ -41,6 +42,9 @@ export interface ApprovalDockPanelProps {
 
 const CODE_PRE_CLASS =
   "m-0 max-h-(--size-code-pre-max-height) min-h-0 w-full max-w-full min-w-0 overflow-x-auto overflow-y-auto rounded-lg border border-solid border-border-subtle bg-terminal-bg px-3 py-2 font-mono text-caption leading-body whitespace-pre text-terminal-fg";
+
+const WRAPPED_PRE_CLASS =
+  "m-0 max-h-(--size-code-pre-max-height) min-h-0 w-full max-w-full min-w-0 overflow-x-hidden overflow-y-auto rounded-lg border border-solid border-border-subtle bg-terminal-bg px-3 py-2 font-mono text-caption leading-body whitespace-pre-wrap wrap-anywhere text-terminal-fg";
 
 function TerminalGlyph(): ReactElement {
   return (
@@ -174,9 +178,12 @@ function ApprovalPromptHeader(props: {
         className={mergeClassNames("size-2 shrink-0 rounded-full bg-status-waiting-fg", compact === true ? "mt-1" : "mt-1.5")}
       />
       <p
+        data-testid="approval-explanation"
         className={mergeClassNames(
-          "m-0 min-w-0 flex-1 wrap-anywhere text-text-primary",
-          compact === true ? "text-caption leading-compact" : "text-agent leading-body",
+          "m-0 min-w-0 flex-1 overflow-y-auto wrap-anywhere text-text-primary",
+          compact === true
+            ? "max-h-(--size-approval-explanation-compact-max-height) text-caption leading-compact"
+            : "max-h-(--size-approval-explanation-max-height) text-agent leading-body",
         )}
       >
         {explanation}
@@ -203,14 +210,16 @@ function ApprovalCommandBlocks(props: {
   return (
     <div className="flex min-h-0 w-full min-w-0 flex-col gap-2 overflow-y-auto">
       {detail.command !== null ? (
-        <pre className={CODE_PRE_CLASS} data-testid="question-command-text">
+        <pre className={WRAPPED_PRE_CLASS} data-testid="question-command-text">
           {t(locale, "questions.raw_text", { text: detail.command })}
         </pre>
       ) : null}
       {showInputPreview ? (
-        <pre className={CODE_PRE_CLASS} data-testid={hasCommand ? "question-input-preview" : "question-command-text"}>
-          {t(locale, "questions.raw_text", { text: detail.inputPreview ?? "" })}
-        </pre>
+        <ApprovalFieldsBox
+          locale={locale}
+          rawText={detail.inputPreview ?? ""}
+          testId={hasCommand ? "question-input-preview" : "question-command-text"}
+        />
       ) : null}
       <DockFallbackScreenPre locale={locale} fallbackScreen={fallbackScreen} />
     </div>
