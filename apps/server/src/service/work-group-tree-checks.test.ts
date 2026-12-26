@@ -30,7 +30,7 @@ describe("checkTreeCommits 三样核对", () => {
 
   it.each([
     { when: "现在是别的分支", answers: { "symbolic-ref": fakeHcExecResult({ stdout: "refs/heads/feat/2\n" }) }, kind: "branch_changed", mergeProven: true },
-    { when: "没有合入的 PR", answers: { gh: fakeHcExecResult({ stdout: "[]" }) }, kind: "unmerged", mergeProven: false },
+    { when: "没有合入的 PR", answers: { gh: fakeHcExecResult({ stdout: "[]" }), cherry: fakeHcExecResult({ stdout: `+ ${TIP}\n` }) }, kind: "unmerged", mergeProven: false },
     { when: "有内容不在主干里的提交", answers: { cherry: fakeHcExecResult({ stdout: `+ ${TIP}\n` }) }, kind: "unmerged", mergeProven: false },
     { when: "多一个没推的合并提交", answers: { "rev-list": fakeHcExecResult({ stdout: `${MERGE} ${TIP} ${OLDER}\n` }) }, kind: "unpushed", mergeProven: true },
     { when: "游离、提交不在主干里", answers: { "symbolic-ref": fakeHcExecResult({ code: 1 }), "rev-list": fakeHcExecResult({ stdout: `${MERGE} ${TIP}\n` }) }, kind: "detached", mergeProven: true },
