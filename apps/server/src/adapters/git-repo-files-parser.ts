@@ -74,11 +74,6 @@ function classifyRelativePath(path: string, maxPathLength: number): DecodedLsFil
   return { kind: "keep", path };
 }
 
-/**
- * Parses one NUL-terminated record from `git ls-files --cached --others --deleted --exclude-standard -s -t -z`:
- * - Untracked (`--others`): `? <path>`
- * - Index entry (`--cached` / `--deleted`): `<tag> <mode> <oid> <stage>\t<path>`
- */
 function decodeLsFilesRecord(rawSlice: Uint8Array, maxPathLength: number): DecodedLsFilesRecord {
   if (rawSlice.length === 0) return { kind: "skip" };
   const decoded = decodeUtf8Strict(rawSlice);

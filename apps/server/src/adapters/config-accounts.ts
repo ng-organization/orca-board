@@ -98,12 +98,6 @@ function lookupProviderAccountTableForMachine(
   return readOwnRecordProperty(readOwnRecordProperty(accounts, fallbackMachine), provider);
 }
 
-/**
- * Forward lookup: resolves an account short name to its positive integer account
- * number string on `(machineId, provider)`. Prefers authoritative `[[account_bindings]]`
- * when provided, then falls back to transitional `[accounts.<machineId>.<provider>]`.
- * Guards every lookup level with `Object.hasOwn` to reject prototype keys.
- */
 export function resolveAccountNumberByShortName(
   accountsOrConfig: AccountsConfigMap | ServerAccountsCarrier,
   machineId: string,
@@ -137,11 +131,6 @@ export function resolveAccountNumberByShortName(
   return typeof value === "string" ? value : null;
 }
 
-/**
- * Reverse lookup: resolves a local positive integer account number string to
- * its configured short name on `(machineId, provider)`. Prefers authoritative
- * `[[account_bindings]]` when provided, then falls back to transitional `[accounts.*]`.
- */
 export function resolveAccountShortNameByNumber(
   accountsOrConfig: AccountsConfigMap | ServerAccountsCarrier,
   machineId: string,
@@ -247,10 +236,6 @@ function checkBindingAgainstMachineAccounts(params: {
   return issues;
 }
 
-/**
- * Validates transitional consistency between `[accounts.<machineId>.<provider>]`
- * in `config.toml` and `[[account_bindings]]` in sibling `orchestration.toml`.
- */
 export function collectAccountBindingsConsistencyIssues(params: {
   readonly accounts: AccountsConfigMap | undefined;
   readonly configFile: string;

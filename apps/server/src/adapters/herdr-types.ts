@@ -249,10 +249,6 @@ export interface HerdrSendParams {
   readonly terminal: string;
   readonly text: string;
   readonly ifStatus?: "idle" | "working";
-  /**
-   * Who wrote `text`. Omitted means the product did, and the text is sent inside an `<hc from="orca-board">` envelope.
-   * `"owner"` sends it byte for byte, so the owner-quote check treats it as typed by the owner; only `OwnerSendService` may set it.
-   */
   readonly source?: "owner";
 }
 
@@ -261,18 +257,11 @@ export interface HerdrKeysParams {
   readonly keys: readonly string[];
 }
 
-/**
- * Who reads a terminal screen: a person looking at it, the board pulling questions, a push finding
- * a question number, the rereads of a half-painted approval box, the last look at a card before its
- * keys, and the key presses themselves. Each queues on its own, so a read that gets no answer holds
- * back nobody else.
- */
 export type ScreenReadLane = "view" | "pull" | "lookup" | "reread" | "recheck" | "press";
 
 export interface HerdrReadParams {
   readonly terminal: string;
   readonly lines?: number;
-  /** What the screen is read for; left out by the server's own patrols. */
   readonly lane?: ScreenReadLane;
 }
 

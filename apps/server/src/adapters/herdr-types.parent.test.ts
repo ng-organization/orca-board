@@ -1,11 +1,6 @@
 import { expect, it } from "vitest";
 import { HerdrListResultSchema, HerdrTerminalSchema } from "./herdr-types.ts";
 
-/*
- * #351 第 1 条：后台解析 herdr-core 终端记录时保留 `parent`。
- * 记录照 `hc schema` 的 Terminal 原样造（含后台不认的字段）：`parent` 是起它的那个终端（如 "t3"），
- * 开起来时定下，没有时为 null（schema 里默认 null）。
- */
 function rawTerminalRecord(extra: Record<string, unknown>): Record<string, unknown> {
   return {
     address: "t4",

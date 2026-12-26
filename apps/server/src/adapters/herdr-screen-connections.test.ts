@@ -1,4 +1,3 @@
-// #1588 同一个终端的读屏连接：画面变了要拿到新画面，关连接慢时不卡住读屏，终端不答时不越堆越多连接。
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createHerdrClient } from "./herdr-client.ts";
 import { startSlowScreenTerminal } from "./herdr-slow-screen-test-fixture.ts";

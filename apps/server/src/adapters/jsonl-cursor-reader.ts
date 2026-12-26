@@ -80,11 +80,6 @@ export async function createTailCursorAtOffset(
   };
 }
 
-/**
- * Initializes a live tail cursor at the current end-of-file complete-line
- * boundary in a single tail read, returning trailing complete lines for silent
- * tool-call index warmup without replaying historical blocks to subscribers.
- */
 export async function initTailCursorAtEof(
   reader: FileSliceReaderPort,
   filePath: string,

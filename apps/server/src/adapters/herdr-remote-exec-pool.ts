@@ -15,7 +15,6 @@ export interface HerdrRemoteExecPoolDeps {
   readonly logger: ServerLogger;
 }
 
-/** Conversation reads have a connection of their own: a connection runs one command at a time. */
 const CONVERSATION_KEY_SUFFIX = "\0conversation";
 
 export class HerdrRemoteExecPool {
@@ -88,7 +87,6 @@ export class HerdrRemoteExecPool {
     }
   }
 
-  /** Drops the conversation connections; reads under way fail at once and the next read opens anew. */
   closeConversationConnections(): void {
     for (const [connKey, conn] of [...this.conns]) {
       if (!connKey.endsWith(CONVERSATION_KEY_SUFFIX)) continue;

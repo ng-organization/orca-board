@@ -27,8 +27,6 @@ const HerdrRpcErrorDataSchema = zod.object({
   kind: zod.string().min(1),
 });
 
-// Wire shape of herdr-core `machine.exec`: stdout and stderr travel as base64 strings.
-// Kept private inside HerdrClient's action helper so callers only ever receive decoded Buffers.
 const HerdrExecWireResultSchema = zod.object({
   code: zod.number().int().nullable().optional(),
   signal: zod.number().int().nullable().optional(),
@@ -50,11 +48,6 @@ const FORBIDDEN_REMOTE_EXEC_BINS = new Set<string>([
   "herdr-core",
 ]);
 
-/**
- * Exact arguments permitted for the #449 slash-commands `initialize` probe.
- * Other `claude` invocations and all other entries in `FORBIDDEN_REMOTE_EXEC_BINS`
- * remain denied here until #452 decides the fate of the list as a whole.
- */
 export const CLAUDE_SLASH_COMMANDS_PROBE_ARGS = [
   "-p",
   "--input-format",

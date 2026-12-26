@@ -44,11 +44,6 @@ const builtinCmd = (name: string, description: string, argumentHint: string | nu
   name, description, argumentHint, aliases: [], builtin: true,
 });
 
-/**
- * Official conversational `agy` slash commands that execute in-turn when sent
- * as `/<name> ...`. Pure TUI modal commands (`config`, `theme`, `mcp`, `resume`,
- * `permissions`, `diff`, `rewind`, etc.) are intentionally excluded.
- */
 export const AGY_CHAT_BUILTIN_COMMANDS: readonly SlashCommand[] = [
   builtinCmd("compact", "Free up context with a summary", "[instructions]"),
   builtinCmd("clear", "Start over with an empty context"),
@@ -67,7 +62,6 @@ const AGY_BUILTIN_NAME_SET: ReadonlySet<string> = new Set(
   AGY_CHAT_BUILTIN_COMMANDS.map((cmd) => cmd.name.toLowerCase()),
 );
 
-/** Extracts only YAML frontmatter between `---` fences, discarding skill Markdown body. */
 export function extractSkillFrontmatterBlock(rawMarkdown: string): string | null {
   const cleaned = rawMarkdown.startsWith("\uFEFF") ? rawMarkdown.slice(1) : rawMarkdown;
   if (EMPTY_FRONTMATTER_RE.test(cleaned)) return "";
@@ -235,7 +229,6 @@ function replaceDirPrefix(text: string, dirPath: string | undefined, replacement
   return text.replace(re, `$1${replacement}`);
 }
 
-/** Scrubs home dirs, cwd, and residual absolute paths while preserving `~/...`, URLs, and `/cmd`. */
 export function scrubAgyCommandText(
   text: string,
   homeDirs: readonly (string | undefined)[],
@@ -279,7 +272,6 @@ function normalizeAliases(
   return out;
 }
 
-/** Deduplicates custom skills in priority order and merges `AGY_CHAT_BUILTIN_COMMANDS` (built-ins win on collisions). */
 export function assembleAgySlashCommands(params: {
   readonly rawSkills: readonly RawAgySkillEntry[];
   readonly homeDirs: readonly (string | undefined)[];

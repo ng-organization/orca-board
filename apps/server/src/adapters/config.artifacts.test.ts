@@ -1,5 +1,3 @@
-// 验收测试：[artifacts] 七项配置。起步值照 ADR 0037 第 7 节的表；写错、缺了、互相对不上，读配置时就报错（后台起不来），写明文件和项名。
-// 「缺一项」只能出在自带的默认表里（自己的 config.toml 缺了会用默认表补），所以换掉读到的默认表来测。
 import { readFileSync } from "node:fs";
 import { DEFAULTS_TOML_PATH } from "@orca-board/host-runtime";
 import { afterEach, expect, it, vi } from "vitest";
@@ -38,7 +36,6 @@ function loadWith(toml: string | null): ReturnType<typeof loadServerConfig> {
 
 const ownConfigFile = (): string => loadWith(null).paths.configFile;
 
-/** 报错全文；照样读成了就回空字符串。 */
 function loadError(toml: string | null): string {
   try {
     loadWith(toml);

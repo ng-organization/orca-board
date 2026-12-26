@@ -12,12 +12,6 @@ interface ProtocolConnOpts {
   readonly recordedCalls: { readonly label: string; readonly method: string }[];
 }
 
-/**
- * Simulates real herdr-core protocol behavior:
- * after `events.subscribe`, that connection switches to notification-only mode
- * and never replies to subsequent JSON-RPC requests (so calls stay pending
- * until closed or timed out).
- */
 function makeProtocolConn(opts: ProtocolConnOpts): HerdrConnection {
   let closed = false;
   let subscribed = false;

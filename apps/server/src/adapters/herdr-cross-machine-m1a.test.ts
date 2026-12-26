@@ -11,10 +11,6 @@ import { createHerdrDispatch } from "./herdr-dispatch.ts";
 import type { HerdrFactEvent } from "./herdr-types.ts";
 import { createNoopLogger } from "./logger.ts";
 
-/*
- * #759（M1a）验收标准 3：herdr-core 跨设备原语的线协议。
- * 假 herdr-core 只记下每次 RPC 的方法与参数，按 `hc schema`（0.1.23）的结果形状回包；不起子进程。
- */
 interface WireCall {
   readonly label: string;
   readonly method: string;

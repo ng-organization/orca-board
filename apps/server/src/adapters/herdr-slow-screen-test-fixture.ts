@@ -1,17 +1,14 @@
-// 一个读屏答得慢（或一直不答）的终端，接在真的读屏排队逻辑后面；配 `vi.useFakeTimers()` 用。
 import type { z } from "zod";
 import type { HerdrConnection } from "./herdr-rpc-protocol.ts";
 import { createHerdrScreenReader } from "./herdr-screen-connections.ts";
 import type { HerdrReadParams } from "./herdr-types.ts";
 
 export interface SlowScreenTerminal {
-  /** 读到的画面；读不到就抛错。 */
   readonly read: (params: Omit<HerdrReadParams, "terminal">) => Promise<string>;
   readonly show: (text: string) => void;
   readonly openNow: () => number;
 }
 
-/** 一个 `answerMs` 毫秒才答的终端（null = 永远不答），答的是读屏命令送到那一刻的画面；关一条连接要 `closeMs` 毫秒。 */
 export function startSlowScreenTerminal(answerMs: number | null, closeMs = 0): SlowScreenTerminal {
   let screen = "before";
   let open = 0;
