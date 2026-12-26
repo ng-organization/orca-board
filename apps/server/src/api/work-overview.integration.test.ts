@@ -137,6 +137,7 @@ it("四块各摆一条，接口返回的跟摆的一致；组解散后刚做完�
   const overview = parseJson(text, WorkOverviewSchema);
   expect({ ...overview, generatedAt: null }).toEqual({
     generatedAt: null,
+    githubRefreshSeconds: 60,
     waiting: {
       ...okBlock([
         {

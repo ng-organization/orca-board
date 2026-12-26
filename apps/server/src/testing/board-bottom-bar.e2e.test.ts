@@ -55,9 +55,9 @@ async function eachPhoneWidth(page: Page, run: (width: number) => Promise<void>)
   }
 }
 
-it("标准 1、5 手机：320、375、390 宽，中英文，列表页和拉出来的抽屉里都是一行放得下的三个按钮；切换语言刷新后还记得", async () => {
+it("标准 1、5 手机：320、375、390 宽，中英文，列表页和拉出来的抽屉里都是一行放得下的四个按钮；切换语言刷新后还记得", async () => {
   const page = await sharedBoard().openPhone();
-  const ids = ["conversations-open-button", "issues-open-button", "more-open-button"];
+  const ids = ["conversations-open-button", "overview-open-button", "issues-open-button", "more-open-button"];
   for (const locale of LOCALES) {
     await eachPhoneWidth(page, async (width) => {
       expectPhoneRow(await measureBar(page, "page"), ids, `${locale} ${String(width)} 列表页`);

@@ -105,6 +105,7 @@ export function buildWorkOverview(input: WorkOverviewInput): WorkOverview {
   const workGaps = gapsOf(openIssues, groupQueues, issueInfo, mergedEntries);
   return {
     generatedAt: now,
+    ...(input.githubRefreshSeconds !== undefined ? { githubRefreshSeconds: input.githubRefreshSeconds } : {}),
     waiting: buildWaiting(input, book),
     inProgress: openIssues.ok ? okBlock(inProgress, workGaps, openIssues.value.unrecordedCount) : unavailable(workGaps),
     queued: groupQueues.ok ? okBlock(queued, workGaps) : unavailable(workGaps),

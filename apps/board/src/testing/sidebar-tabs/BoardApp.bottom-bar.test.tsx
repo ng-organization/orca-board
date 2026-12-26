@@ -82,9 +82,10 @@ function pageBar(): HTMLElement {
   return bar;
 }
 
-const barTexts = (bar: HTMLElement): readonly string[] => within(bar).getAllByRole("button").map((el) => el.textContent.trim());
+const buttonLabel = (el: HTMLElement): string => el.querySelector("span")?.textContent.trim() ?? el.textContent.trim();
+const barTexts = (bar: HTMLElement): readonly string[] => within(bar).getAllByRole("button").map(buttonLabel);
 const litTexts = (bar: HTMLElement): readonly string[] => within(bar).getAllByRole("button")
-  .filter((el) => el.getAttribute("aria-pressed") === "true").map((el) => el.textContent.trim());
+  .filter((el) => el.getAttribute("aria-pressed") === "true").map(buttonLabel);
 
 type PageName = "conversations" | "issues" | "issue detail" | "ci" | "quota" | "devices" | "recent errors";
 const PAGE_MARKS: Readonly<Record<PageName, string>> = {
@@ -155,12 +156,12 @@ async function openRow(user: UserEvent, kind: "agent" | "terminal"): Promise<voi
   await screen.findByTestId("plain-terminal-header-meta");
 }
 
-it.each(PHONE_PAGES)("标准 2、3、7 手机：%s 页有一条底栏「对话、工单、更多」，亮的那个对，没有三条杠，也看不到总览和编排", async (page) => {
+it.each(PHONE_PAGES)("标准 2、3、7 手机：%s 页有一条底栏「对话、总览、工单、更多」，亮的那个对，没有三条杠，也看不到编排", async (page) => {
   const { user, push } = mountBoard(PHONE);
   push(makeSeg3BoardSnapshot());
   await openPhonePage(user, page);
 
-  expect(barTexts(pageBar())).toEqual(["对话", "工单", "更多"]);
+  expect(barTexts(pageBar())).toEqual(["对话", "总览", "工单", "更多"]);
   expect(litTexts(pageBar())).toEqual(LIT_ON_PHONE[page]);
   expect(shown("mobile-drawer-trigger"), "没有三条杠").toEqual([]);
   await user.click(within(pageBar()).getByTestId("more-open-button"));
@@ -171,10 +172,10 @@ it.each(PHONE_PAGES)("标准 2、3、7 手机：%s 页有一条底栏「对话�
 it("标准 2 手机：对话列表还在读取、一个 AI 都没有时，底栏也在，亮着「对话」", async () => {
   const { push } = mountBoard(PHONE);
   await screen.findByTestId("board-loading");
-  expect([barTexts(pageBar()), litTexts(pageBar())]).toEqual([["对话", "工单", "更多"], ["对话"]]);
+  expect([barTexts(pageBar()), litTexts(pageBar())]).toEqual([["对话", "总览", "工单", "更多"], ["对话"]]);
   push({ kind: "snapshot", seq: 1, serverTime: NOW_ISO, reason: "initial", projects: [] });
   await screen.findByTestId("board-empty");
-  expect([barTexts(pageBar()), litTexts(pageBar())]).toEqual([["对话", "工单", "更多"], ["对话"]]);
+  expect([barTexts(pageBar()), litTexts(pageBar())]).toEqual([["对话", "总览", "工单", "更多"], ["对话"]]);
 });
 
 it.each(PHONE_PAGES)("标准 3 手机：从 %s 页能到工单、CI、额度、设备，也能回对话列表；每到一页，亮的都对", async (page) => {
@@ -199,7 +200,7 @@ it.each(["agent", "terminal"] as const)("标准 2、3、8 手机：%s 的页没�
   await user.click(screen.getByTestId("mobile-drawer-trigger"));
   const drawer = within(await screen.findByTestId("mobile-drawer-content"));
   const drawerBar = drawer.getByTestId("sidebar-bottom-entries");
-  expect([barTexts(drawerBar), litTexts(drawerBar)]).toEqual([["对话", "工单", "更多"], ["对话"]]);
+  expect([barTexts(drawerBar), litTexts(drawerBar)]).toEqual([["对话", "总览", "工单", "更多"], ["对话"]]);
   await user.click(within(drawerBar).getByTestId("more-open-button"));
   await user.click(within(await screen.findByTestId("more-menu-popup")).getByTestId("ci-open-button"));
   await waitFor(() => { expect(screen.queryByTestId("mobile-drawer-content"), "选完抽屉也关").toBeNull(); });
@@ -251,13 +252,13 @@ it("标准 5 手机：在「更多」里切换语言，底栏、页面和「更�
   await user.click(within(pageBar()).getByTestId("more-open-button"));
   await user.click(within(await screen.findByTestId("more-menu-popup")).getByTestId("locale-toggle"));
   await waitFor(() => { expect(screen.queryByTestId("more-menu-popup")).toBeNull(); });
-  expect(barTexts(pageBar())).toEqual(["Conversations", "Issues", "More"]);
+  expect(barTexts(pageBar())).toEqual(["Conversations", "Work", "Issues", "More"]);
   expect(document.documentElement.lang).toBe("en");
   expect(globalThis.localStorage.getItem("orca-board.locale")).toBe("en");
   await expectOnPage("devices");
 });
 
-it("标准 2、3、7 电脑：只有左栏底下一条「工单、更多」，右边页面里没有；每一页亮的都对，看对话时都不亮", async () => {
+it("标准 2、3、7 电脑：只有左栏底下一条「总览、工单、更多」，右边页面里没有；每一页亮的都对，看对话时都不亮", async () => {
   const { user, push } = mountBoard(DESKTOP);
   push(makeSeg3BoardSnapshot());
   await screen.findByTestId("sidebar-project-list");
@@ -265,22 +266,22 @@ it("标准 2、3、7 电脑：只有左栏底下一条「工单、更多」，�
     expect(pageBar().closest("aside.board-sidebar"), "底栏在左栏里").not.toBeNull();
     return [barTexts(pageBar()), litTexts(pageBar())];
   };
-  expect(state()).toEqual([["工单", "更多"], []]);
+  expect(state()).toEqual([["总览", "工单", "更多"], []]);
   for (const page of ["issues", "ci", "quota", "devices"] as const) {
     const bar = within(pageBar());
     if (page !== "issues") await user.click(bar.getByTestId("more-open-button"));
     await user.click(await screen.findByTestId(`${page}-open-button`));
     await waitFor(() => { expect(shown(PAGE_MARKS[page])).toHaveLength(1); });
-    expect(state(), page).toEqual([["工单", "更多"], [page === "issues" ? "工单" : "更多"]]);
+    expect(state(), page).toEqual([["总览", "工单", "更多"], [page === "issues" ? "工单" : "更多"]]);
   }
   expect(shown("mobile-drawer-trigger")).toEqual([]);
 });
 
-it("标准 2、7 电脑：还没拿到列表就先开了设备页，底栏也是电脑的「工单、更多」", async () => {
+it("标准 2、7 电脑：还没拿到列表就先开了设备页，底栏也是电脑的「总览、工单、更多」", async () => {
   const { user } = mountBoard(DESKTOP);
   await screen.findByTestId("board-loading");
   await user.click(within(pageBar()).getByTestId("more-open-button"));
   await user.click(await screen.findByTestId("devices-open-button"));
   await screen.findByTestId("devices-view");
-  expect([barTexts(pageBar()), litTexts(pageBar())]).toEqual([["工单", "更多"], ["更多"]]);
+  expect([barTexts(pageBar()), litTexts(pageBar())]).toEqual([["总览", "工单", "更多"], ["更多"]]);
 });

@@ -77,6 +77,7 @@ interface OverviewProject {
 
 export interface WorkOverviewInput {
   readonly now: string;
+  readonly githubRefreshSeconds?: number;
   readonly waitingAgents: OverviewSource<readonly WaitingAgent[]>;
   readonly openReports: OverviewSource<readonly OpenReport[]>;
   readonly reviewIssues: OverviewSource<readonly ReviewIssue[]>;

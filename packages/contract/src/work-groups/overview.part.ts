@@ -143,6 +143,7 @@ const JustMergedItemSchema = z.strictObject({
 
 const WorkOverviewSchema = z.strictObject({
   generatedAt: IsoTimestampSchema,
+  githubRefreshSeconds: z.number().int().min(60).max(3600).optional(),
   waiting: WaitingBlockSchema,
   inProgress: overviewBlock(InProgressItemSchema),
   queued: overviewBlock(QueuedItemSchema),
