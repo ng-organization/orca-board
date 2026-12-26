@@ -94,10 +94,21 @@ export function resolveApprovalManualNoticeText(
   detail: ApprovalQuestionDetail,
   readOnlyReason: ObservedApprovalReadOnlyReason | null,
 ): LocalizedText | null | undefined {
-  if (readOnlyReason === null) return undefined;
-  return detail.toolName.trim().toLowerCase() === "permission" && unreadScreenWords(detail, readOnlyReason) === null
-    ? null
-    : t(locale, READONLY_REASON_MESSAGE_KEYS[readOnlyReason]);
+  const normalizedToolName = detail.toolName.trim().toLowerCase();
+  const isQuestionCard = normalizedToolName === "question";
+  if (readOnlyReason === null) {
+    return isQuestionCard ? t(locale, "questions.ask_manual_notice") : undefined;
+  }
+  if (normalizedToolName === "permission" && unreadScreenWords(detail, readOnlyReason) === null) {
+    return null;
+  }
+  const messageKey = READONLY_REASON_MESSAGE_KEYS[readOnlyReason];
+  return t(
+    locale,
+    isQuestionCard && messageKey === "questions.approval_manual_notice"
+      ? "questions.ask_manual_notice"
+      : messageKey,
+  );
 }
 
 export function isScreenRecognizedApprovalCard(

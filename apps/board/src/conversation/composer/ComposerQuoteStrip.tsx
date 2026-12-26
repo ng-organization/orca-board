@@ -24,7 +24,7 @@ function ComposerQuoteCard(props: {
   const previewLine = extractQuotePreviewLine(quote.text);
   return (
     <div
-      className="flex w-full min-w-0 items-center gap-2 rounded-xl border border-solid border-border-subtle bg-bg-subtle py-1.5 pr-2 pl-3 text-text-secondary"
+      className="flex w-full min-w-0 items-center gap-2 rounded-xl border border-solid border-border-subtle bg-bg-subtle py-0 pr-2 pl-3 text-text-secondary lg:py-1.5"
       data-testid={`composer-quote-${String(index)}`}
     >
       <span
@@ -44,7 +44,7 @@ function ComposerQuoteCard(props: {
       </p>
       <button
         type="button"
-        className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-text-muted transition-colors hover:bg-bg-raised-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-45 lg:size-5"
+        className="inline-flex -my-px size-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-text-muted transition-colors hover:bg-bg-raised-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-45 lg:my-0 lg:size-5"
         disabled={disabled}
         aria-label={t(locale, "conversation.composer_remove_quote_aria")}
         onClick={() => { onRemove(index); }}
