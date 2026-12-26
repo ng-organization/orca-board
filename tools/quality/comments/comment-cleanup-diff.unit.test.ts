@@ -166,4 +166,46 @@ describe("diffFileCommentCleanup 细节边界", () => {
     expect(result.ok).toBe(false);
     expect(result.issues[0]?.line).toBe(2);
   });
+
+  it("删除行内块注释时保留单个空格防粘连可通过", async () => {
+    const tsRes = await diffFileCommentCleanup({
+      filePath: "src/lex-space.ts",
+      oldContent: "export function f(): number { return/* old */1; }\n",
+      newContent: "export function f(): number { return 1; }\n",
+    });
+    expect(tsRes.ok).toBe(true);
+
+    const cssRes = await diffFileCommentCleanup({
+      filePath: "src/lex-space.css",
+      oldContent: ".card { border: 1px/* old */solid red; }\n",
+      newContent: ".card { border: 1px solid red; }\n",
+    });
+    expect(cssRes.ok).toBe(true);
+  });
+
+  it("Python 含 UTF-8 BOM 的文件仅删注释时通过", async () => {
+    const result = await diffFileCommentCleanup({
+      filePath: "tools/bom.py",
+      oldContent: "\uFEFFlabel = '中文'  # old header\n",
+      newContent: "\uFEFFlabel = '中文'\n",
+    });
+    expect(result.ok).toBe(true);
+    expect(result.issues).toEqual([]);
+  });
+
+  it("YAML !!set 集合仅删注释通过且不同集合报错", () => {
+    const okRes = verifyYamlCleanup(
+      "config/tags.yml",
+      "# header\ntags: !!set\n  ? alpha\n  ? beta\n",
+      "tags: !!set\n  ? alpha\n  ? beta\n",
+    );
+    expect(okRes.issues).toEqual([]);
+
+    const badRes = verifyYamlCleanup(
+      "config/tags.yml",
+      "tags: !!set\n  ? alpha\n  ? beta\n",
+      "tags: !!set\n  ? alpha\n  ? gamma\n",
+    );
+    expect(badRes.issues.length).toBeGreaterThan(0);
+  });
 });
