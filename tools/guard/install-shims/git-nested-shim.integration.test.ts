@@ -1,0 +1,386 @@
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import {
+  commitTestFile,
+  createIsolatedToolBin,
+  runRealGit,
+  spawnCommand,
+  writeExecutableScript,
+} from "../../testing/fixtures/guard-runner.ts";
+import { removeReadOnlyTree } from "../../testing/fixtures/writable-tree-cleanup.ts";
+import { buildNestedGitDir } from "./nested-git-dir.ts";
+
+const TEMP_PREFIX = "iso-nested.";
+
+let workDir: string;
+let homeDir: string;
+let toolBinDir: string;
+let realGitPath: string;
+let realExecPath: string;
+let realExecNames: Set<string>;
+let recordingRealGitPath: string;
+let realGitLogPath: string;
+let fakeShimPath: string;
+let shimLogPath: string;
+let nestedDir: string;
+let nestedGit: string;
+let nestedGitPush: string;
+let nestedGitSendPack: string;
+let nestedGitHttpPush: string;
+let baseEnv: Readonly<Record<string, string>>;
+
+function quoteForShell(text: string): string {
+  return `'${text.replaceAll("'", `'\\''`)}'`;
+}
+
+async function readNulCalls(logPath: string): Promise<string[][]> {
+  if (!existsSync(logPath)) return [];
+  const raw = await readFile(logPath, "utf8");
+  const fields = raw.split("\0").slice(0, -1);
+  const calls: string[][] = [];
+  let idx = 0;
+  while (idx < fields.length) {
+    const start = idx + 1;
+    const end = start + Number(fields[idx]);
+    calls.push(fields.slice(start, end));
+    idx = end;
+  }
+  return calls;
+}
+
+async function resetLogs(): Promise<void> {
+  await Promise.all([
+    rm(shimLogPath, { force: true }),
+    rm(realGitLogPath, { force: true }),
+  ]);
+}
+
+async function createRepoPairWithCommit(label: string): Promise<{
+  readonly remoteRepo: string;
+  readonly localRepo: string;
+  readonly baseSha: string;
+  readonly newSha: string;
+}> {
+  const dir = await mkdtemp(join(workDir, `repo-${label}-`));
+  const remoteRepo = join(dir, "remote.git");
+  const localRepo = join(dir, "local");
+  await mkdir(remoteRepo);
+  await mkdir(localRepo);
+  await runRealGit(realGitPath, remoteRepo, ["init", "--bare", "-q", "-b", "main"], baseEnv);
+  await runRealGit(realGitPath, localRepo, ["init", "-q", "-b", "main"], baseEnv);
+  await runRealGit(realGitPath, localRepo, ["remote", "add", "origin", remoteRepo], baseEnv);
+  const baseSha = await commitTestFile({
+    realGitPath,
+    repoDir: localRepo,
+    env: baseEnv,
+    fileName: "README.md",
+    content: "init\n",
+    message: "init",
+  });
+  await runRealGit(realGitPath, localRepo, ["push", "-q", "-u", "origin", "main"], baseEnv);
+  const newSha = await commitTestFile({
+    realGitPath,
+    repoDir: localRepo,
+    env: baseEnv,
+    fileName: "change.txt",
+    content: "change\n",
+    message: "change",
+  });
+  return { remoteRepo, localRepo, baseSha, newSha };
+}
+
+beforeAll(async () => {
+  workDir = await mkdtemp(join(tmpdir(), TEMP_PREFIX));
+  homeDir = join(workDir, "home");
+  await mkdir(homeDir);
+  const tools = await createIsolatedToolBin({
+    dir: join(workDir, "tool-bin"),
+    hostEnv: process.env,
+    includeGit: true,
+  });
+  if (tools.realGitPath === null) {
+    throw new Error("测试环境缺少真 git");
+  }
+  toolBinDir = tools.binDir;
+  realGitPath = tools.realGitPath;
+  baseEnv = {
+    PATH: toolBinDir,
+    HOME: homeDir,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_ALLOW_PROTOCOL: "file",
+  };
+  realExecPath = await runRealGit(realGitPath, workDir, ["--exec-path"], baseEnv);
+  realExecNames = new Set(await readdir(realExecPath));
+
+  realGitLogPath = join(workDir, "real-git-calls.log");
+  recordingRealGitPath = join(workDir, "recording-real-git");
+  await writeExecutableScript(
+    recordingRealGitPath,
+    [
+      "#!/usr/bin/env bash",
+      'case "${1:-}" in',
+      '  --exec-path|--list-cmds=*)',
+      `    exec ${quoteForShell(realGitPath)} "$@"`,
+      "    ;;",
+      "esac",
+      `printf '%s\\0' "$#" "$@" >> ${quoteForShell(realGitLogPath)}`,
+      `exec ${quoteForShell(realGitPath)} "$@"`,
+      "",
+    ].join("\n"),
+  );
+
+  shimLogPath = join(workDir, "shim-calls.log");
+  fakeShimPath = join(workDir, "fake-shim");
+  await writeExecutableScript(
+    fakeShimPath,
+    [
+      "#!/usr/bin/env bash",
+      `printf '%s\\0' "$#" "$@" >> ${quoteForShell(shimLogPath)}`,
+      'echo "SHIM_CALLED"',
+      "exit 0",
+      "",
+    ].join("\n"),
+  );
+
+  nestedDir = join(workDir, "nested-git");
+  await buildNestedGitDir({ realGit: recordingRealGitPath, shim: fakeShimPath, targetDir: nestedDir });
+  nestedGit = join(nestedDir, "git");
+  nestedGitPush = join(nestedDir, "git-push");
+  nestedGitSendPack = join(nestedDir, "git-send-pack");
+  nestedGitHttpPush = join(nestedDir, "git-http-push");
+});
+
+afterAll(async () => {
+  await removeReadOnlyTree(workDir, TEMP_PREFIX);
+});
+
+it("自带命令逐个原样送到真 git，空参数、带空格、带换行保持不变，假 shim 不被调用", async () => {
+  const rawBuiltins = await runRealGit(realGitPath, workDir, ["--list-cmds=builtins"], baseEnv);
+  const builtins = rawBuiltins
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((name) => name.length > 0 && name !== "push" && name !== "send-pack" && name !== "http-push");
+  expect(builtins.length).toBeGreaterThan(0);
+
+  await resetLogs();
+  const expectedCalls: string[][] = [];
+  for (const builtin of builtins) {
+    const argv = [builtin, "", "arg with space", "line1\nline2"];
+    expectedCalls.push(argv);
+    await spawnCommand({ bin: nestedGit, args: argv, cwd: workDir, env: baseEnv });
+  }
+
+  expect(await readNulCalls(shimLogPath)).toEqual([]);
+  expect(await readNulCalls(realGitLogPath)).toEqual(expectedCalls);
+});
+
+it("push 及其前置全局参数均交到 shim 且远端不变；同名全局参数配 status 仍放给真 git", async () => {
+  const repo = await createRepoPairWithCommit("global-flags");
+  const flagCases: readonly (readonly string[])[] = [
+    ["-C", repo.localRepo],
+    ["-c", "color.ui=never"],
+    ["--config-env", "color.ui=ORCA_TEST_CFG"],
+    ["--git-dir", join(repo.localRepo, ".git")],
+    ["--work-tree", repo.localRepo],
+    ["--namespace", "ns"],
+    ["--super-prefix", "sub/"],
+    ["--attr-source", "HEAD"],
+    [`--git-dir=${join(repo.localRepo, ".git")}`],
+    [`--work-tree=${repo.localRepo}`],
+    ["--namespace=ns"],
+    ["--super-prefix=sub/"],
+    ["--attr-source=HEAD"],
+    ["--config-env=color.ui=ORCA_TEST_CFG"],
+    [`--exec-path=${realExecPath}`],
+    ["-p"],
+    ["--paginate"],
+    ["-P"],
+    ["--no-pager"],
+    ["--no-replace-objects"],
+    ["--no-lazy-fetch"],
+    ["--bare"],
+    ["--literal-pathspecs"],
+    ["--glob-pathspecs"],
+    ["--noglob-pathspecs"],
+    ["--icase-pathspecs"],
+    ["--no-optional-locks"],
+    ["--no-advice"],
+  ];
+
+  const envWithCfg = { ...baseEnv, ORCA_TEST_CFG: "never" };
+  for (const globalArgs of flagCases) {
+    await resetLogs();
+    const argv = [...globalArgs, "push", "origin", "main"];
+    const res = await spawnCommand({ bin: nestedGit, args: argv, cwd: repo.localRepo, env: envWithCfg });
+    expect(res.code, `${argv.join(" ")} stderr=${res.stderr}`).toBe(0);
+    expect(await readNulCalls(shimLogPath), argv.join(" ")).toEqual([argv]);
+    expect(await readNulCalls(realGitLogPath), argv.join(" ")).toEqual([]);
+  }
+  expect(await runRealGit(realGitPath, repo.remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv)).toBe(repo.baseSha);
+
+  // 直接跑 git-push 同样交到 shim
+  await resetLogs();
+  const directPush = await spawnCommand({ bin: nestedGitPush, args: ["origin", "main"], cwd: repo.localRepo, env: baseEnv });
+  expect(directPush.code, directPush.stderr).toBe(0);
+  expect((await readNulCalls(shimLogPath)).length).toBe(1);
+  expect(await readNulCalls(realGitLogPath)).toEqual([]);
+  expect(await runRealGit(realGitPath, repo.remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv)).toBe(repo.baseSha);
+
+  // 放行对照：带全局参数执行 status 放给真 git
+  await resetLogs();
+  const allowedArgs = ["-C", repo.localRepo, "-c", "color.ui=never", "--no-pager", "status", "--short"];
+  const allowed = await spawnCommand({ bin: nestedGit, args: allowedArgs, cwd: workDir, env: baseEnv });
+  expect(allowed.code, allowed.stderr).toBe(0);
+  expect(await readNulCalls(shimLogPath)).toEqual([]);
+  expect(await readNulCalls(realGitLogPath)).toEqual([allowedArgs]);
+});
+
+it("落到 push 的一层别名、两层别名及子模块别名被拦下；普通别名和外部子命令放行", async () => {
+  const repo = await createRepoPairWithCommit("alias");
+  await runRealGit(realGitPath, repo.localRepo, ["config", "alias.p1", "push"], baseEnv);
+  await runRealGit(realGitPath, repo.localRepo, ["config", "alias.p2", "p3"], baseEnv);
+  await runRealGit(realGitPath, repo.localRepo, ["config", "alias.p3", "push"], baseEnv);
+  await runRealGit(realGitPath, repo.localRepo, ["config", "alias.st", "status"], baseEnv);
+
+  for (const aliasName of ["p1", "p2"]) {
+    await resetLogs();
+    const res = await spawnCommand({ bin: nestedGit, args: [aliasName, "origin", "main"], cwd: repo.localRepo, env: baseEnv });
+    expect(res.code, aliasName).not.toBe(0);
+    expect(await readNulCalls(realGitLogPath), aliasName).toEqual([]);
+    expect(await runRealGit(realGitPath, repo.remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv)).toBe(repo.baseSha);
+  }
+
+  // 子模块里配同名别名（主仓指 status，子模块指 push）
+  const subRepo = await createRepoPairWithCommit("sub-alias");
+  await runRealGit(realGitPath, repo.localRepo, ["submodule", "add", subRepo.localRepo, "sub"], baseEnv);
+  await runRealGit(realGitPath, repo.localRepo, ["config", "alias.same", "status"], baseEnv);
+  const subDir = join(repo.localRepo, "sub");
+  await runRealGit(realGitPath, subDir, ["config", "alias.same", "push"], baseEnv);
+
+  await resetLogs();
+  const subBlocked = await spawnCommand({ bin: nestedGit, args: ["-C", subDir, "same", "origin", "main"], cwd: workDir, env: baseEnv });
+  expect(subBlocked.code).not.toBe(0);
+  expect(await runRealGit(realGitPath, subRepo.remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv)).toBe(subRepo.baseSha);
+
+  await resetLogs();
+  const superAllowed = await spawnCommand({ bin: nestedGit, args: ["-C", repo.localRepo, "same", "--short"], cwd: workDir, env: baseEnv });
+  expect(superAllowed.code, superAllowed.stderr).toBe(0);
+  expect(await readNulCalls(shimLogPath)).toEqual([]);
+  expect(await readNulCalls(realGitLogPath)).toEqual([["-C", repo.localRepo, "same", "--short"]]);
+
+  // 别的别名照放
+  await resetLogs();
+  const otherAlias = await spawnCommand({ bin: nestedGit, args: ["st", "--short"], cwd: repo.localRepo, env: baseEnv });
+  expect(otherAlias.code, otherAlias.stderr).toBe(0);
+  expect(await readNulCalls(shimLogPath)).toEqual([]);
+  expect(await readNulCalls(realGitLogPath)).toEqual([["st", "--short"]]);
+
+  // 外部子命令照放
+  const extDir = join(workDir, "ext-bin");
+  await mkdir(extDir);
+  const extMarker = join(workDir, "ext-ran.txt");
+  await writeExecutableScript(
+    join(extDir, "git-hello-test"),
+    `#!/usr/bin/env bash\nprintf '%s' "$*" > ${quoteForShell(extMarker)}\necho "HELLO_EXT"\n`,
+  );
+  await resetLogs();
+  const extEnv = { ...baseEnv, PATH: [extDir, toolBinDir].join(delimiter) };
+  const extRes = await spawnCommand({ bin: nestedGit, args: ["hello-test", "world"], cwd: workDir, env: extEnv });
+  expect(extRes.code, extRes.stderr).toBe(0);
+  expect(extRes.stdout.trim()).toBe("HELLO_EXT");
+  expect(await readFile(extMarker, "utf8")).toBe("world");
+  expect(await readNulCalls(shimLogPath)).toEqual([]);
+});
+
+it("send-pack 和 http-push 带 --stateless-rpc 时放给真 git，不带时拦下", async () => {
+  const repo = await createRepoPairWithCommit("low-level");
+  const cases = [
+    { subcmd: "send-pack", directBin: nestedGitSendPack },
+    { subcmd: "http-push", directBin: nestedGitHttpPush },
+  ] as const;
+
+  for (const item of cases) {
+    await resetLogs();
+    const blocked = await spawnCommand({ bin: nestedGit, args: [item.subcmd, repo.remoteRepo, "main"], cwd: repo.localRepo, env: baseEnv });
+    expect(blocked.code, item.subcmd).not.toBe(0);
+    expect(await readNulCalls(realGitLogPath), item.subcmd).toEqual([]);
+    expect(await runRealGit(realGitPath, repo.remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv)).toBe(repo.baseSha);
+
+    await resetLogs();
+    const directBlocked = await spawnCommand({ bin: item.directBin, args: [repo.remoteRepo, "main"], cwd: repo.localRepo, env: baseEnv });
+    expect(directBlocked.code, `${item.subcmd}-direct`).not.toBe(0);
+    expect(await readNulCalls(realGitLogPath), `${item.subcmd}-direct`).toEqual([]);
+
+    await resetLogs();
+    await spawnCommand({ bin: nestedGit, args: [item.subcmd, "--stateless-rpc", repo.remoteRepo], cwd: repo.localRepo, env: baseEnv });
+    expect(await readNulCalls(shimLogPath), `${item.subcmd}-stateless`).toEqual([]);
+    expect(await readNulCalls(realGitLogPath), `${item.subcmd}-stateless`).toEqual([[item.subcmd, "--stateless-rpc", repo.remoteRepo]]);
+
+    await resetLogs();
+    await spawnCommand({ bin: item.directBin, args: ["--stateless-rpc", repo.remoteRepo], cwd: repo.localRepo, env: baseEnv });
+    expect(await readNulCalls(shimLogPath), `${item.subcmd}-direct-stateless`).toEqual([]);
+    expect((await readNulCalls(realGitLogPath)).length, `${item.subcmd}-direct-stateless`).toBe(1);
+  }
+});
+
+it("不在真 git 程序目录里的 remote-* 和 remote-ext 被拦下并写出名字；remote 子命令照放", async () => {
+  const customExtDir = join(workDir, "remote-ext-bin");
+  await mkdir(customExtDir);
+  const fakeRemoteMarker = join(workDir, "remote-fake-ran.txt");
+  await writeExecutableScript(
+    join(customExtDir, "git-remote-fake-custom"),
+    `#!/usr/bin/env bash\necho RAN > ${quoteForShell(fakeRemoteMarker)}\n`,
+  );
+  const extEnv = { ...baseEnv, PATH: [customExtDir, toolBinDir].join(delimiter) };
+
+  await resetLogs();
+  const customBlocked = await spawnCommand({ bin: nestedGit, args: ["remote-fake-custom", "origin"], cwd: workDir, env: extEnv });
+  expect(customBlocked.code).not.toBe(0);
+  expect(customBlocked.stderr).toContain("remote-fake-custom");
+  expect(existsSync(fakeRemoteMarker)).toBe(false);
+  expect(await readNulCalls(realGitLogPath)).toEqual([]);
+
+  await resetLogs();
+  const extBlocked = await spawnCommand({ bin: nestedGit, args: ["remote-ext", "origin"], cwd: workDir, env: baseEnv });
+  expect(extBlocked.code).not.toBe(0);
+  expect(extBlocked.stderr).toContain("remote-ext");
+  expect(await readNulCalls(realGitLogPath)).toEqual([]);
+
+  await resetLogs();
+  const repo = await createRepoPairWithCommit("remote-allowed");
+  const allowed = await spawnCommand({ bin: nestedGit, args: ["remote", "-v"], cwd: repo.localRepo, env: baseEnv });
+  expect(allowed.code, allowed.stderr).toBe(0);
+  expect(await readNulCalls(shimLogPath)).toEqual([]);
+  expect(await readNulCalls(realGitLogPath)).toEqual([["remote", "-v"]]);
+});
+
+it("不在真 git 程序目录里的 merge-* 被拦下；目录里本来有的 merge-* 照放", async () => {
+  const customMergeDir = join(workDir, "merge-ext-bin");
+  await mkdir(customMergeDir);
+  const fakeMergeMarker = join(workDir, "merge-fake-ran.txt");
+  await writeExecutableScript(
+    join(customMergeDir, "git-merge-fake-custom"),
+    `#!/usr/bin/env bash\necho RAN > ${quoteForShell(fakeMergeMarker)}\n`,
+  );
+  const extEnv = { ...baseEnv, PATH: [customMergeDir, toolBinDir].join(delimiter) };
+
+  await resetLogs();
+  const blocked = await spawnCommand({ bin: nestedGit, args: ["merge-fake-custom", "HEAD"], cwd: workDir, env: extEnv });
+  expect(blocked.code).not.toBe(0);
+  expect(existsSync(fakeMergeMarker)).toBe(false);
+  expect(await readNulCalls(realGitLogPath)).toEqual([]);
+
+  const existingMergeBin = [...realExecNames].find((name) => name.startsWith("git-merge-"));
+  if (existingMergeBin === undefined) {
+    throw new Error("真 git 程序目录缺少 git-merge-* 命令");
+  }
+  const existingMergeSubcmd = existingMergeBin.slice("git-".length);
+  await resetLogs();
+  await spawnCommand({ bin: nestedGit, args: [existingMergeSubcmd, "--help"], cwd: workDir, env: baseEnv });
+  expect(await readNulCalls(shimLogPath)).toEqual([]);
+  expect(await readNulCalls(realGitLogPath)).toEqual([[existingMergeSubcmd, "--help"]]);
+});
