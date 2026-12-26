@@ -163,3 +163,33 @@ describe("主目录遮盖：长串斜杠不变慢", () => {
     expect(performance.now() - startedAt).toBeLessThan(1000);
   });
 });
+
+describe("主目录遮盖：反斜杠相对路径不分大小写与 file:// 保留", () => {
+  it.each([
+    "..\\..\\USERS\\other9\\a.txt",
+    "..\\..\\users\\other9\\a.txt",
+    ".\\..\\HOME\\other9\\a.txt",
+    "..\\users/other9/a.txt",
+    "../users\\other9/a.txt",
+  ])("带反斜杠的相对路径不分大小写：%s", (text) => {
+    expect(hasUnscrubbedHomePath(text)).toBe(true);
+    expect(scrubHomePaths(text)).not.toContain("other9");
+  });
+
+  it.each([
+    { input: `file:///home/${ACCOUNT}/a.txt`, homeDir: LINUX_HOME },
+    { input: `file:///Users/${ACCOUNT}/a.txt`, homeDir: MAC_HOME },
+    { input: "file:///root/a.txt", homeDir: "/root" },
+    { input: `file:///data/people/${ACCOUNT}/a.txt`, homeDir: `/data/people/${ACCOUNT}` },
+  ])("file:// 后的双斜杠保留（$homeDir）", ({ input, homeDir }) => {
+    expect(scrubHomePaths(input, homeDir)).toBe("file://~/a.txt");
+  });
+
+  it.each([
+    { input: `host_c:\\Users\\${ACCOUNT}\\a.txt`, homeDir: `C:\\Users\\${ACCOUNT}`, expected: "host_c:~\\a.txt" },
+    { input: `errorC:\\Users\\${ACCOUNT}\\a`, homeDir: `C:\\Users\\${ACCOUNT}`, expected: "errorC:~\\a" },
+    { input: `/data/people/${ACCOUNT}7/x`, homeDir: `/data/people/${ACCOUNT}`, expected: `/data/people/${ACCOUNT}7/x` },
+  ])("盘符前边界与更长账号名原样保留：$input", ({ input, homeDir, expected }) => {
+    expect(scrubHomePaths(input, homeDir)).toBe(expected);
+  });
+});
