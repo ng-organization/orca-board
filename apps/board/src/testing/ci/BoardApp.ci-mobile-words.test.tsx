@@ -197,6 +197,41 @@ function hasAriaHiddenLeafWithText(el: HTMLElement, expectedText: string): boole
   );
 }
 
+function assertOfflineRunner(page: HTMLElement, runnerName: string, locale: "zh-CN" | "en"): void {
+  const row = findRunnerRow(page, runnerName);
+  const visible = visibleTextWithoutSrOnly(row);
+  const aria = row.getAttribute("aria-label") ?? "";
+  const offlineLabel = locale === "zh-CN" ? "离线" : "Offline";
+  expect(visible).toContain(offlineLabel);
+  expect(visible).not.toMatch(/闲|空闲|忙|运行中|\b(?:Idle|Busy|In progress)\b|·/iu);
+  expect(aria).toContain(offlineLabel);
+  expect(aria).not.toMatch(/闲|空闲|忙|运行中|\b(?:Idle|Busy|In progress)\b/iu);
+}
+
+function resolveOnlineActivity(locale: "zh-CN" | "en", busy: boolean): string {
+  if (locale === "zh-CN") {
+    return busy ? "运行中" : "空闲";
+  }
+  return busy ? "In progress" : "Idle";
+}
+
+function assertOnlineRunner(
+  page: HTMLElement,
+  runnerName: string,
+  locale: "zh-CN" | "en",
+  busy: boolean,
+): void {
+  const row = findRunnerRow(page, runnerName);
+  const visible = visibleTextWithoutSrOnly(row);
+  const aria = row.getAttribute("aria-label") ?? "";
+  const onlineLabel = locale === "zh-CN" ? "在线" : "Online";
+  const expectedActivity = resolveOnlineActivity(locale, busy);
+  expect(visible).toContain(onlineLabel);
+  expect(visible).toContain(expectedActivity);
+  expect(visible).not.toMatch(/(?<![\u4e00-\u9fff])[忙闲](?![\u4e00-\u9fff])|\bBusy\b/iu);
+  expect(aria).toContain(expectedActivity);
+}
+
 describe("expected red before #2024 implementation", () => {
   it("中文机器状态：在线忙写运行中、在线闲写空闲、离线只写离线，不再出现忙/闲/离线·闲", async () => {
     const { page } = await openCi("zh-CN", new FakeCiApi(buildProjects()));
@@ -330,40 +365,21 @@ describe("expected red before #2024 implementation", () => {
   });
 
   it("不变量：任意在线离线与忙闲状态组合在中英文下离线永不带活动词且在线只用定稿词", async () => {
-    const runnerStates = [
-      { name: RUNNER_ONLINE_BUSY, online: true, busy: true },
-      { name: RUNNER_ONLINE_IDLE, online: true, busy: false },
-      { name: RUNNER_OFFLINE_IDLE, online: false, busy: false },
-      { name: RUNNER_OFFLINE_BUSY, online: false, busy: true },
+    const onlineRunners = [
+      { name: RUNNER_ONLINE_BUSY, busy: true },
+      { name: RUNNER_ONLINE_IDLE, busy: false },
     ] as const;
+    const offlineRunners = [RUNNER_OFFLINE_IDLE, RUNNER_OFFLINE_BUSY] as const;
 
     for (const locale of ["zh-CN", "en"] as const) {
       const { page } = await openCi(locale, new FakeCiApi(buildProjects()));
       await waitForRun(page, URLS.running);
 
-      for (const state of runnerStates) {
-        const row = findRunnerRow(page, state.name);
-        const visible = visibleTextWithoutSrOnly(row);
-        const aria = row.getAttribute("aria-label") ?? "";
-        if (!state.online) {
-          expect(visible).toContain(locale === "zh-CN" ? "离线" : "Offline");
-          expect(visible).not.toMatch(/闲|空闲|忙|运行中|\b(?:Idle|Busy|In progress)\b|·/iu);
-          expect(aria).toContain(locale === "zh-CN" ? "离线" : "Offline");
-          expect(aria).not.toMatch(/闲|空闲|忙|运行中|\b(?:Idle|Busy|In progress)\b/iu);
-        } else {
-          const expectedActivity =
-            locale === "zh-CN"
-              ? state.busy
-                ? "运行中"
-                : "空闲"
-              : state.busy
-                ? "In progress"
-                : "Idle";
-          expect(visible).toContain(locale === "zh-CN" ? "在线" : "Online");
-          expect(visible).toContain(expectedActivity);
-          expect(visible).not.toMatch(/(?<![\u4e00-\u9fff])[忙闲](?![\u4e00-\u9fff])|\bBusy\b/iu);
-          expect(aria).toContain(expectedActivity);
-        }
+      for (const runnerName of offlineRunners) {
+        assertOfflineRunner(page, runnerName, locale);
+      }
+      for (const runner of onlineRunners) {
+        assertOnlineRunner(page, runner.name, locale, runner.busy);
       }
       cleanup();
     }
