@@ -331,3 +331,84 @@ it("第 5 条：改文件框副标题很短又折行、里面带经 .. 绕回自
     reason: "home-path",
   });
 });
+
+it.each([
+  {
+    label: "Linux /tmp/claude",
+    command: "ls /tmp/claude/-home-zed7-project-demo/tasks",
+    homeDir: "/home/zed7",
+    cwd: "/home/zed7/demo-repo",
+  },
+  {
+    label: "Linux ~/.claude/projects",
+    command: "cat ~/.claude/projects/-home-zed7-demo/a.jsonl",
+    homeDir: "/home/zed7",
+    cwd: "/home/zed7/demo-repo",
+  },
+  {
+    label: "macOS /tmp/claude",
+    command: "ls /tmp/claude/-Users-zed7-project-demo/tasks",
+    homeDir: "/Users/zed7",
+    cwd: "/Users/zed7/demo-repo",
+  },
+  {
+    label: "macOS ~/.claude/projects",
+    command: "cat ~/.claude/projects/-Users-zed7-demo/a.jsonl",
+    homeDir: "/Users/zed7",
+    cwd: "/Users/zed7/demo-repo",
+  },
+])("#1825-3 批准卡：拼进目录名里的自己主目录账号名（$label）不许露账号名", ({
+  command,
+  homeDir,
+  cwd,
+}) => {
+  const screen = withBashRows([` ${command}`]);
+  const reading = readApprovalBox(screen, bashApprovalTerminal(command, homeDir, cwd));
+  const outcome = reading.ok
+    ? {
+        ok: true as const,
+        leaksAccount: reading.box.shown.includes("zed7"),
+        keepsOriginal: reading.box.original.includes(command),
+      }
+    : { ok: false as const, reason: reading.reason };
+  const expected = reading.ok
+    ? { ok: true as const, leaksAccount: false, keepsOriginal: true }
+    : { ok: false as const, reason: "home-path" };
+  expect(outcome).toEqual(expected);
+});
+
+it.each([
+  {
+    label: "-home-page",
+    command: "ls -home-page",
+    homeDir: "/home/zed7",
+    cwd: "/home/zed7/demo-repo",
+  },
+  {
+    label: "my-home-zed7-tools",
+    command: "ls my-home-zed7-tools",
+    homeDir: "/home/zed7",
+    cwd: "/home/zed7/demo-repo",
+  },
+  {
+    label: "Linux 他人账号",
+    command: "ls /tmp/claude/-home-other9-project-demo/tasks",
+    homeDir: "/home/zed7",
+    cwd: "/home/zed7/demo-repo",
+  },
+  {
+    label: "macOS 他人账号",
+    command: "cat ~/.claude/projects/-Users-other9-demo/a.jsonl",
+    homeDir: "/Users/zed7",
+    cwd: "/Users/zed7/demo-repo",
+  },
+])("#1825-3 批准卡守卫：普通词和他人账号拼成的串（$label）照旧可点且原样保留", ({
+  command,
+  homeDir,
+  cwd,
+}) => {
+  const screen = withBashRows([` ${command}`]);
+  const box = requireClickableBox(screen, command, homeDir, cwd);
+  expect(box.shown).toContain(command);
+  expect(box.shown).toBe(box.original);
+});
