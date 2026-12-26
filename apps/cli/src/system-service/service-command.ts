@@ -9,6 +9,7 @@ import type { ServicePlatformAdapter } from "./service-platform.ts";
 import { buildServiceEnvironment, normalizeServicePlatform, resolveManagedInstallPaths, resolveManagedInstallRoot, resolveServiceFiles, resolveServiceIdentity, type ServiceDefinitionSpec } from "./service-spec.ts";
 import type { ServiceAction, ServiceMutationOutput, ServiceOpContext, ServiceOpError, ServiceOpResult, ServiceStatusOutput } from "./service-types.ts";
 
+// https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html
 export const DEFAULT_SERVICE_READY_TIMEOUT_MS = 60_000;
 const MIN_READY_TIMEOUT_MS = 500;
 const MAX_READY_TIMEOUT_MS = 120_000;
