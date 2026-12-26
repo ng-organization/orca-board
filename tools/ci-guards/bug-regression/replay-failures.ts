@@ -37,7 +37,7 @@ const JSON_IMPORT_ERROR =
   /^(?:Error: )?(?:expected .+|key must be a string|trailing (?:comma|characters)|EOF while parsing .+|invalid .+|control character .+) at line \d+ column \d+$/u;
 const TRANSFORM_LOCATION = /\[\s*([^\]\s]+):\d+:\d+\s*\]/u;
 
-export function toRepoPath(roots: readonly string[], path: string): string | null {
+function toRepoPath(roots: readonly string[], path: string): string | null {
   const bare = path.startsWith("file://") ? path.slice("file://".length) : path;
   if (!posix.isAbsolute(bare)) return posix.normalize(bare);
   const root = roots.find((dir) => bare.startsWith(`${dir}/`));
