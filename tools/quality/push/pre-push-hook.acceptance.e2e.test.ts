@@ -177,10 +177,13 @@ it("#1670 删远端分支和只推标签时，不跑检查命令", async () => {
   const delRes = await fx.runGitPush(["origin", "--delete", "temp-branch"], { PATH: pathEnv });
   expect(delRes.code, delRes.combined).toBe(0);
   expect(await fx.remoteRefSha("refs/heads/temp-branch")).toBeNull();
+  // 不跑就是一声不出：检查没起来、只报一句「跑不起来」也算跑了。
+  expect(delRes.combined).not.toContain("[pre-push]");
 
   const tagRes = await fx.runGitPush(["origin", "refs/tags/v0.0.1-test"], { PATH: pathEnv });
   expect(tagRes.code, tagRes.combined).toBe(0);
   expect(await fx.remoteRefSha("refs/tags/v0.0.1-test")).not.toBeNull();
+  expect(tagRes.combined).not.toContain("[pre-push]");
   expect(await readFile(callsFile, "utf8")).toBe("");
 });
 
