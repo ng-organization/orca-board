@@ -87,7 +87,7 @@ afterAll(async () => {
   rmSync(suite.rootDir, { recursive: true, force: true });
 });
 
-/** AI 列表出来以后才能点开某个 AI；刚打开、重新打开页面都要先等它。 */
+/** AI 列表出来以后才能点开某个 AI；刚打开页面要先等它。 */
 async function waitForAgentList(page: Page): Promise<void> {
   await page.locator("[data-testid=project-list], [data-testid=sidebar-project-list]").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
 }
@@ -153,7 +153,8 @@ it.each(DEVICES)("[$name] 顶着旧对话时写可能不是最新的；读得到
   host.broken = true;
   try {
     await page.goto(live().server.baseUrl);
-    await waitForAgentList(page);
+    // 同一个标签页重新打开会自动回到原对话，手机上这时看不见列表。
+    await page.getByTestId("conversation-view").waitFor({ state: "visible", timeout: 8_000 });
     await openAgentConversation(page, agentId(device.outdated));
     const notice = page.getByTestId("conversation-view").getByText(/可能不是最新/u).first();
     await expectReadable(page, notice);

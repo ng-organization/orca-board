@@ -365,6 +365,9 @@ export async function waitForSwDraftRestoreSettled(page: Page): Promise<void> {
 }
 
 export async function reloadMobileConversation(page: Page, onFrameNavigated?: () => void): Promise<void> {
+  // 刷新前开着对话的，刷新后自动回到那个对话，手机上看不见列表；没开着的照旧等列表。
+  const conversation = page.getByTestId("conversation-view");
+  const hadConversation = await conversation.isVisible();
   await page.evaluate("window.__orcaPreReloadFlag = 1");
   if (onFrameNavigated !== undefined) {
     const handler = (): void => {
@@ -375,7 +378,8 @@ export async function reloadMobileConversation(page: Page, onFrameNavigated?: ()
   }
   await page.reload();
   onFrameNavigated?.();
-  await waitForSignedIn(page);
+  if (hadConversation) await conversation.waitFor({ state: "visible", timeout: 8_000 });
+  else await waitForSignedIn(page);
   expect(z.boolean().parse(await page.evaluate("window.__orcaPreReloadFlag === undefined"))).toBe(true);
   expect(z.boolean().parse(await page.evaluate("navigator.serviceWorker.controller !== null"))).toBe(true);
 }
