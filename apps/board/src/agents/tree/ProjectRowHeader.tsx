@@ -80,7 +80,7 @@ export function ProjectCardHeader(props: {
     >
       <ShellCollapsibleTrigger
         ariaLabel={t(locale, "board.project_toggle_aria", { name: displayName })}
-        className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center p-0 text-text-muted after:absolute after:inset-0 focus-visible:outline-none"
+        className="-m-3.5 inline-flex size-11 shrink-0 cursor-pointer items-center justify-center p-0 text-text-muted after:absolute after:inset-0 focus-visible:outline-none lg:m-0 lg:size-4"
       >
         <span
           className={mergeClassNames("disclosure-chevron", isExpanded && "disclosure-chevron--open")}

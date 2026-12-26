@@ -52,21 +52,25 @@ function RecentErrorsEntryButton(props: {
       aria-pressed={active}
       title={ariaLabel}
       onClick={onOpen}
-      className={mergeClassNames(
-        "inline-flex min-h-8 min-w-8 shrink-0 cursor-pointer appearance-none items-center justify-center gap-1 rounded-md border px-1.5 py-1 text-caption leading-tight font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
-        active
-          ? "border-accent bg-bg-selected text-accent"
-          : hasErrors
-            ? "border-danger-border bg-danger-bg text-danger-fg hover:bg-bg-raised-hover"
-            : "border-transparent bg-transparent text-text-muted hover:border-border-strong hover:bg-bg-raised-hover hover:text-text-primary",
-      )}
+      className="group -m-1.5 inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer appearance-none items-center justify-center border-0 bg-transparent p-0 focus-visible:outline-none lg:m-0 lg:min-h-0 lg:min-w-0"
     >
-      <RecentErrorsIcon />
-      {hasErrors ? (
-        <span data-testid="recent-errors-badge" className="font-mono text-compact leading-tight tabular-nums">
-          {t(props.locale, "errors.recent.entry_badge", { count })}
-        </span>
-      ) : null}
+      <span
+        className={mergeClassNames(
+          "inline-flex min-h-8 min-w-8 items-center justify-center gap-1 rounded-md border px-1.5 py-1 text-caption leading-tight font-medium whitespace-nowrap transition-colors group-focus-visible:outline-2 group-focus-visible:-outline-offset-2 group-focus-visible:outline-accent",
+          active
+            ? "border-accent bg-bg-selected text-accent"
+            : hasErrors
+              ? "border-danger-border bg-danger-bg text-danger-fg group-hover:bg-bg-raised-hover"
+              : "border-transparent bg-transparent text-text-muted group-hover:border-border-strong group-hover:bg-bg-raised-hover group-hover:text-text-primary",
+        )}
+      >
+        <RecentErrorsIcon />
+        {hasErrors ? (
+          <span data-testid="recent-errors-badge" className="font-mono text-compact leading-tight tabular-nums">
+            {t(props.locale, "errors.recent.entry_badge", { count })}
+          </span>
+        ) : null}
+      </span>
     </button>
   );
 }
