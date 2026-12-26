@@ -188,6 +188,13 @@ function stepSubcommandToken(
   return { ok: true, nextIndex: index + 1 };
 }
 
+/** 最后这个选项带值、不带值都行。 */
+function endsWithOptionalValueOption(arg: string, spec: GitSubcommandOptionSpec): boolean {
+  if (arg.startsWith("--")) return spec.boolLong.has(arg) && spec.valLong.has(arg);
+  const last = arg.slice(-1);
+  return arg.startsWith("-") && spec.boolShort.has(last) && spec.valShort.has(last);
+}
+
 function checkSpecialSubcommandPositionals(
   subcommand: string,
   positionals: readonly string[],
@@ -226,6 +233,7 @@ export function validateGitSubcommandArgs(
     const res = stepSubcommandToken(subcommand, arg, args[i + 1], i, spec, positionals);
     if (!res.ok) return res;
     i = res.nextIndex;
+    if (args[i] === "--" && endsWithOptionalValueOption(arg, spec)) i += 1;
   }
   return checkSpecialSubcommandPositionals(subcommand, positionals);
 }
