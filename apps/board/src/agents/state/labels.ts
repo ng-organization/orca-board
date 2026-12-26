@@ -217,6 +217,7 @@ const DIRECT_DOMAIN_ERROR_ENTRIES = [
   ["LAUNCH_PROVIDER_UNSUPPORTED", "questions.error_invalid_answer"],
   ["AGENT_LAUNCH_FAILED", "errors.message.backend_unavailable"],
   ["INVALID_CURSOR", "errors.message.invalid_cursor"],
+  ["UNAUTHORIZED", "board.pairing_expired"],
 ] as const;
 
 const DIRECT_DOMAIN_ERROR_KEYS = new Map<

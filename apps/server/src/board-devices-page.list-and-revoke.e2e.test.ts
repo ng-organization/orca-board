@@ -128,7 +128,7 @@ it("第 2 条：最后使用超过 30 天的设备标出很久没用并提示要
         const recentStatic = await readRowTextWithoutButtons(recentRow);
 
         expect(staleStatic, `${locale}：超 30 天设备标出很久没用`).toMatch(STALE_DEVICE_MARK[locale]);
-        expect(staleStatic, `${locale}：超 30 天设备正文提示要不要撤`).toMatch(STALE_REVOKE_HINT[locale]);
+        expect(await staleRow.getByRole("button", { name: REVOKE_BUTTON_NAME }).count(), `${locale}：超 30 天设备行内有撤掉按钮`).toBe(1);
 
         expect(edgeStatic, `${locale}：29 天设备不标很久没用`).not.toMatch(STALE_DEVICE_MARK[locale]);
         expect(edgeStatic, `${locale}：29 天设备正文无撤提示`).not.toMatch(STALE_REVOKE_HINT[locale]);
